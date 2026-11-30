@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from src.constants import FIELD_LABELS
+from src.constants import FIELD_LABELS, SOFT_WARNING_GUIDANCE
 from src.extraction import coord_parser
 from src.temporal.duration_parser import parse_chinese_number
 
@@ -496,13 +496,13 @@ def ground_blocked_publish_instructions(reply: str, *, hard: bool,
         next_step = (
             "Please resolve the hard constraint issues above before re-validating; publication cannot be confirmed yet."
             if hard else
-            'If you accept these soft warnings, reply "Ignore soft warnings" first and confirm publication after re-validation.'
+            SOFT_WARNING_GUIDANCE[norm_lang]
         )
     else:
         next_step = (
             "请先修正上述硬约束问题，再继续校验；当前不能确认发布。"
             if hard else
-            "如接受这些软警告，请先明确回复“忽略软警告”，待系统重新校验后再确认发布。"
+            SOFT_WARNING_GUIDANCE[norm_lang]
         )
     guidance_emitted = False
     warning_choice_rows: set[int] = set()
@@ -548,20 +548,33 @@ def ground_blocked_publish_instructions(reply: str, *, hard: bool,
             if re.search(r"请勿|不要|不能|无法|不得|不应|不可", instruction):
                 direct_action = None
         warning_action = re.search(
-            r"(?:请|可|回复|输入|发送|点击|选择)[^。！？!?]{0,30}(?:忽略|接受)[“\"']?(?:这些|上述)?软警告",
+            r"(?:请|可|回复|输入|发送|点击|选择)[^。！？!?]{0,30}(?:忽略|接受)[“\"']?(?:这些|上述|当前|此|该)?(?:软(?:性)?(?:约束)?)?警告",
             text,
         )
         if warning_action and re.search(r"请勿|不要|不得|不能|不应|不可", warning_action.group(0)):
             warning_action = None
-        if not (false_publication or false_acknowledgement or false_phase or direct_action or warning_action):
+        english_warning = re.search(
+            r"\b(?:ignore|skip|disregard)\s+(?:(?:the|these|current|active|soft)\s+)*warnings?\b"
+            r"|\backnowledge (?:the )?risk (?:and|&) continue checks\b", text, re.I,
+        )
+        if english_warning and re.search(r"\b(?:not|never|cannot|don't|shouldn't|mustn't)\b(?:\s+(?:ever|reply|with|select|click|choose|say|type))*\s*[\"“']*$",
+                                         text[:english_warning.start()], re.I):
+            english_warning = None
+        canonical_action = "确认风险并继续核验" in text and not re.search(r"不要|请勿|不得|不能", text)
+        if not (false_publication or false_acknowledgement or false_phase or direct_action
+                or warning_action or english_warning or canonical_action):
             return original
         if not include_guidance or guidance_emitted:
             return ""
         guidance_emitted = True
         prefix = re.match(r"(\s*(?:\d+[.)、]\s*|[-*+]\s+))", original)
-        return (prefix.group(1) if prefix else "") + next_step
+        leading = prefix.group(1) if prefix else original[:len(original) - len(original.lstrip())]
+        return leading + next_step
 
-    grounded = re.sub(r"[^。！？!?\n]+[。！？!?]?(?:[*_`]+)?", correct_instruction, reply)
+    # Split English prose at sentence boundaries while retaining decimal values and numbered items.
+    pattern = (r"(?:\d+[.)][ \t]+)?(?:[^.。！？!?\n]|\.(?=\S))+[.。！？!?]?(?:[*_`]+)?"
+               if norm_lang == "en" else r"[^。！？!?\n]+[。！？!?]?(?:[*_`]+)?")
+    grounded = re.sub(pattern, correct_instruction, reply)
     if warning_choice_rows:
         lines = grounded.splitlines()
         source_lines = reply.splitlines()

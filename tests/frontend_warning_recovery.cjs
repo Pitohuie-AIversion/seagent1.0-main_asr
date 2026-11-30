@@ -65,7 +65,7 @@ vm.runInContext(`
   assert.equal(button.disabled,false,'handled network failure must allow a deliberate retry');
   assert(!card.classList.contains('warning-card-resolving'));
   assert(button.innerHTML.includes('确认风险并继续核验'));
-  assert.equal(test.sent.length,1,'the client must not replay the warning acknowledgement');
+  assert.deepEqual(Array.from(test.sent),['确认风险并继续核验'],'the chat receives the visible risk action exactly once');
 
   const next=test.render();
   assert(card.classList.contains('warning-card-resolved'),'consecutive soft warnings must retire older controls');

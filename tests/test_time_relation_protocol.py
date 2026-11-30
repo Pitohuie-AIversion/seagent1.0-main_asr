@@ -2,6 +2,7 @@
 import copy
 import json
 from datetime import datetime
+from importlib.util import find_spec
 from types import SimpleNamespace
 
 import jsonschema
@@ -9,6 +10,7 @@ import pytest
 
 from src.temporal.duration_parser import DurationState, parse_duration_spec
 from src.extraction.extractor import ParameterExtractor
+from src.extraction.schemas import COMPACT_SLOT_EXTRACTION_SCHEMA
 from src.llm_client import LLMClient, SLOT_EXTRACTION_JSON_SCHEMA, TEMPORAL_RELATION_JSON_SCHEMA
 from src.temporal.relative_time_parser import parse_time_range
 
@@ -155,8 +157,13 @@ def test_schema_constrained_generation_reaches_real_extractor(monkeypatch, profi
     monkeypatch.setattr('src.llm_client.SamplingParams', lambda **kw: SimpleNamespace(**kw))
     monkeypatch.setattr('src.llm_client.StructuredOutputsParams', lambda **kw: SimpleNamespace(**kw))
     rel = relation('ADD', 'start_time', keep=True)
-    outputs = [extraction([candidate('start_time', '推迟半小时', '2026-09-18T08:30:00')],
-                          None if dedicated else rel)]
+    # xgrammar emits object keys in schema order. Only candidate rows use the
+    # compact wire representation; the dedicated temporal model still returns an object.
+    rel = {key: rel[key] for key in TEMPORAL_RELATION_JSON_SCHEMA['properties']}
+    outputs = [{
+        'slot_candidates': [['start_time', 'start_time', '推迟半小时', 0.95, '2026-09-18T08:30:00']],
+        'list_mutations': [], 'time_relation': None if dedicated else rel, 'unresolved': [],
+    }]
     if dedicated:
         outputs.append(rel)
     schemas = []
@@ -164,15 +171,20 @@ def test_schema_constrained_generation_reaches_real_extractor(monkeypatch, profi
         output = outputs.pop(0)
         schema = sampling.structured_outputs.json
         jsonschema.validate(output, schema)
+        encoded = json.dumps(output, ensure_ascii=False)
+        if find_spec('xgrammar') is not None:
+            from xgrammar import Grammar
+            from xgrammar.testing import _is_grammar_accept_string
+            assert _is_grammar_accept_string(Grammar.from_json_schema(schema), encoded)
         schemas.append(schema)
-        return [SimpleNamespace(outputs=[SimpleNamespace(text=json.dumps(output, ensure_ascii=False))])]
+        return [SimpleNamespace(outputs=[SimpleNamespace(text=encoded)])]
     llm = LLMClient(SimpleNamespace(generate=generate),
                     SimpleNamespace(apply_chat_template=lambda *a, **kw: 'offline prompt'))
     result = ParameterExtractor(llm).extract_updates(SHIFT, current_state=STATE,
         task_type_key='pipeline_burial', required=[{'key': 'start_time', 'type': 'datetime'},
                                                   {'key': 'end_time', 'type': 'datetime'}])
     assert times(result) == {'start_time': '2026-09-18T09:30:00', 'end_time': '2026-09-18T13:30:00'}
-    assert len(schemas) == (2 if dedicated else 1)
+    assert schemas == [COMPACT_SLOT_EXTRACTION_SCHEMA] + ([TEMPORAL_RELATION_JSON_SCHEMA] if dedicated else [])
     assert not outputs
 
 

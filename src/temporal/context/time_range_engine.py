@@ -15,6 +15,9 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from enum import Enum
 from typing import Any, Optional
+from zoneinfo import ZoneInfo
+
+from ..parsers.english_window import english_window_points, local_wall_time
 
 from ..parsers.duration_parser import (
     DurationSpec,
@@ -192,10 +195,12 @@ def _parse_time_point_spec(
 
     iso_dt = _parse_iso_datetime(raw)
     if iso_dt is not None:
+        if iso_dt.tzinfo is not None:
+            iso_dt = iso_dt.astimezone(ZoneInfo(timezone_id))
         return TimePointSpec(
             state=TimeFieldState.EXPLICIT,
             raw_text=raw,
-            value=iso_dt,
+            value=iso_dt.replace(tzinfo=None),
             iso_string=_isoformat_seconds(iso_dt),
             parse_method="absolute_iso",
             has_explicit_date=True,
@@ -316,9 +321,21 @@ def parse_time_range(
     if base_dt is None:
         from .simulated_time import get_current_datetime
         base_dt = get_current_datetime()
-    base_naive = base_dt.replace(tzinfo=None, microsecond=0)
+    zone = ZoneInfo(timezone_id)
+    base_naive = local_wall_time(base_dt, zone).replace(microsecond=0)
+    if previous_start is not None:
+        previous_start = local_wall_time(previous_start, zone)
+    if previous_end is not None:
+        previous_end = local_wall_time(previous_end, zone)
 
     result = TimeRangeParseResult()
+    if isinstance(start_text, str) and isinstance(end_text, str):
+        try:
+            endpoints = english_window_points(start_text, end_text, zone)
+        except ValueError:
+            return _fail_time_range(result, "INVALID_TIME_RANGE", "请核对作业日期、时区和时间范围。")
+        if endpoints is not None:
+            start_text, end_text = (value.isoformat(timespec="seconds") for value in endpoints)
     if not _normalize_missing_text(start_text) and previous_start is not None:
         start = _history_time_point(previous_start)
     else:
@@ -455,6 +472,12 @@ def parse_time_range(
     if result.end_time.state == TimeFieldState.MISSING and duration_seconds is not None:
         derived_end = start_dt + timedelta(seconds=duration_seconds)
         result.end_time = _derived_time_point(derived_end, "duration_arithmetic")
+        # Preserve the offset on a duration computed from an offset-qualified start.
+        # Comparisons use local wall times even when one endpoint has no offset.
+        if start.parse_method == "absolute_iso":
+            source = _parse_iso_datetime(start.raw_text)
+            if source is not None and source.tzinfo is not None:
+                result.end_time.iso_string = _isoformat_seconds(derived_end.replace(tzinfo=zone))
         result.resolution_method = (
             "duration_delta_from_history"
             if result.duration.parse_method == "duration_delta"

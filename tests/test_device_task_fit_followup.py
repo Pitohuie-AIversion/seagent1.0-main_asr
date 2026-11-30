@@ -10,7 +10,7 @@ from src.slots.slot_store import Slot
 from tests.interaction_plan_support import ScriptedLLM, make_plan
 
 
-def make_manager(*, task="tree_valve_operation", depth=305, selected=True, plan=None):
+def make_manager(*, task="tree_valve_operation", depth=305, selected_unit="WROV-250-001", plan=None):
     llm = ScriptedLLM(default_plan=plan or make_plan(
         "READ", query_intent="KNOWLEDGE_QA", subject_type="unknown",
         relation="unknown", source_policy="project_kb",
@@ -21,11 +21,13 @@ def make_manager(*, task="tree_valve_operation", depth=305, selected=True, plan=
         "task_type": "采油树控制面板插入" if task == "tree_valve_operation" else "管缆巡检",
         "water_depth": depth,
     }
-    if selected:
+    if selected_unit:
+        unit = manager.kb.resolve_robot_unit(selected_unit)
+        variant = manager.kb.get_rov(unit["variant_id"])
         state.update({
-            "equipment_family": "通用工作级深海机器人",
-            "equipment_type": "通用工作级深海机器人 250HP",
-            "equipment_unit_id": "WROV-250-001",
+            "equipment_family": variant["family_full_name"],
+            "equipment_type": variant["full_name"],
+            "equipment_unit_id": unit["unit_id"],
         })
     for key, value in state.items():
         manager.slot_store.slots[key] = Slot(
@@ -47,6 +49,71 @@ def ask_read_only(manager, message):
     assert manager.llm.extract_calls == []
     assert manager.final_result is None
     return reply
+
+
+@pytest.mark.parametrize("message,expected_units", [
+    ("我们机器人只有1号是吗", ("OBSROV-75-001", "LROV-150-002")),
+    ("轻型工作级深海机器人150HP只有1号机吗？", ("LROV-150-001", "LROV-150-002")),
+    ("我们选的天鹰座都登记了哪些机号？", ("LROV-150-001", "LROV-150-002")),
+    ("整个机队都有哪些机器人编号？", ("OBSROV-75-001", "LROV-150-002", "CRAWLER-1600-001")),
+])
+def test_registered_unit_followup_in_selected_task(message, expected_units):
+    manager = make_manager(task="pipeline_inspection", selected_unit="OBSROV-75-001", plan=make_plan(
+        "READ", query_intent="DEVICE_STATUS", subject_type="device",
+        relation="status", source_policy="realtime_state",
+    ))
+    reply = ask_read_only(manager, message)
+    assert all(unit in reply for unit in expected_units), reply
+    assert "OBSROV-75-002" not in reply
+
+
+@pytest.mark.parametrize("message,subject", [
+    ("请把轻型工作级深海机器人150HP的单机登记清单发给我。", "轻型工作级深海机器人150HP"),
+    ("我们选的天鹰座都登记了哪些机号？", "天鹰座"),
+])
+def test_inventory_plan_resolves_requested_model_over_task_selection(message, subject):
+    manager = make_manager(task="pipeline_inspection", selected_unit="OBSROV-75-001", plan=make_plan(
+        "READ", query_intent="DEVICE_CAPABILITY", subject_type="device",
+        subject_text=subject, relation="unit_inventory", source_policy="project_kb",
+    ))
+    reply = ask_read_only(manager, message)
+    assert "LROV-150-001" in reply and "LROV-150-002" in reply
+    assert "OBSROV-75-001" not in reply
+
+
+@pytest.mark.parametrize("subject", ["观察级深海机器人 75HP", "OBSROV-75-001", "机队"])
+def test_planner_hint_preserves_both_scopes_of_implicit_inventory_question(subject):
+    manager = make_manager(task="pipeline_inspection", selected_unit="OBSROV-75-001", plan=make_plan(
+        "READ", query_intent="DEVICE_CAPABILITY", subject_type="device",
+        subject_text=subject, relation="unit_inventory", source_policy="project_kb",
+    ))
+    reply = ask_read_only(manager, "我们机器人只有1号是吗")
+    assert "只登记" in reply and "OBSROV-75-001" in reply
+    assert "LROV-150-002" in reply
+
+
+def test_inventory_answer_follows_registered_units(monkeypatch):
+    manager = make_manager(selected_unit="OBSROV-75-001", plan=make_plan(
+        "READ", query_intent="DEVICE_CAPABILITY", relation="unit_inventory",
+        source_policy="project_kb",
+    ))
+    rows = deepcopy(manager.kb.get_all_rovs())
+    observation = next(row for row in rows if row["variant_id"] == "observation_rov_75hp")
+    observation["fleet_units"].append({"unit_id": "OBSROV-75-003", "serial_no": "003"})
+    monkeypatch.setattr(manager.kb, "get_all_rovs", lambda: rows)
+    reply = ask_read_only(manager, "观察级75HP还登记了哪些机号？")
+    assert "OBSROV-75-001" in reply and "OBSROV-75-003" in reply
+    assert "LROV-150-002" not in reply
+
+
+def test_online_status_question_still_checks_telemetry(monkeypatch):
+    manager = make_manager(task="pipeline_inspection", selected_unit="OBSROV-75-001", plan=make_plan(
+        "READ", query_intent="DEVICE_STATUS", subject_type="device",
+        relation="status", source_policy="realtime_state",
+    ))
+    monkeypatch.setattr(manager.kb, "get_robot_state_dict", lambda unit: {"state_version": 2})
+    reply = ask_read_only(manager, "现在只有1号机器人在线吗？")
+    assert "遥测更新时间未提供" in reply
 
 
 @pytest.mark.parametrize("message", [
@@ -83,7 +150,7 @@ def test_selected_device_does_not_imply_depth_suitability():
 
 
 def test_unselected_device_reference_asks_for_device():
-    reply = ask_read_only(make_manager(selected=False), "这台机器人为什么适合当前任务？")
+    reply = ask_read_only(make_manager(selected_unit=None), "这台机器人为什么适合当前任务？")
     assert "尚未选定" in reply or "请说明" in reply
     assert "本系统当前支持以下" not in reply
 
@@ -169,7 +236,7 @@ def test_tree_task_device_options_use_current_task_without_selecting(plan_relati
 
 @pytest.mark.parametrize("depth,excluded", [(100, []), (1000, ["履带式海底重载作业机器人 1600HP", "拖曳式海底重载作业机器人 1500HP"])])
 def test_burial_device_recommendation_filters_capability_and_depth(depth, excluded):
-    manager = make_manager(task="pipeline_burial", depth=depth, selected=False)
+    manager = make_manager(task="pipeline_burial", depth=depth, selected_unit=None)
     manager.task_state["task_type"] = "管缆埋设"
     reply = ask_read_only(manager, f"目前有哪些机器人能完成这个{depth}米水深的管缆埋设任务？你建议选哪一台，为什么？先不要替我选。")
     assert "特种工作级深海机器人" in reply
@@ -182,7 +249,7 @@ def test_burial_device_recommendation_filters_capability_and_depth(depth, exclud
 
 
 def test_task_device_options_report_no_candidate_when_depth_is_impossible():
-    manager = make_manager(depth=9000, selected=False)
+    manager = make_manager(depth=9000, selected_unit=None)
     reply = ask_read_only(manager, "这个任务有哪些机器人可以执行？")
     assert "没有满足静态能力条件的机器人" in reply
     assert "9000" in reply

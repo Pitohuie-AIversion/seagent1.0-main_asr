@@ -45,7 +45,7 @@ class ROVTelemetry:
     vel_z: float = 0.0
     altitude: float = 0.0
     ctr_mode: int = 0
-    health: int = 0
+    health: Optional[int] = None
     task_list: List[TaskStatusItem] = field(default_factory=list)
     raw_msg: Dict[str, Any] = field(default_factory=dict)
 
@@ -274,7 +274,7 @@ class TaskStatusTracker:
             vel_z=float(linear.get("z", 0.0)),
             altitude=float(msg.get("alt", 0.0)),
             ctr_mode=int(msg.get("ctr_mode", 0)),
-            health=int(msg.get("health", 0)),
+            health=int(msg["health"]) if msg.get("health") is not None else None,
             task_list=task_items,
             raw_msg=msg,
         )

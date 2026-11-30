@@ -5,6 +5,7 @@ src/web/routes_dev.py - 开发者热重载与 SSE 事件流路由
 import json
 import logging
 import time
+from datetime import datetime, timezone
 from flask import Blueprint, Response, jsonify, request, stream_with_context
 
 from src.web.state import _require_api_token
@@ -342,7 +343,22 @@ def dev_poll_fleet_telemetry():
     if not gw.list_drivers():
         gw.register_driver(SimulatedRobotDriver(unit_id="SIM-ROV-001"), is_default=True)
 
-    telemetry_map = {uid: snap.to_dict() for uid, snap in gw.poll_fleet_telemetry().items()}
+    snapshots = gw.poll_fleet_telemetry()
+    sampled_at = datetime.now(timezone.utc)
+    telemetry_map = {}
+    for driver in gw.list_drivers():
+        unit_id = driver["unit_id"]
+        connected = driver["is_connected"]
+        snapshot = snapshots.get(unit_id)
+        entry = snapshot.to_dict() if snapshot is not None else {"unit_id": unit_id}
+        simulated = driver["driver_name"] == "simulated_driver" or bool(entry.get("raw_data", {}).get("simulated"))
+        state = snapshot.monitoring_state(connected, sampled_at) if snapshot else ("unavailable" if connected else "offline")
+        if state == "unavailable" or not entry.get("timestamp_iso"):
+            # A poll without an observation can contain numeric driver defaults.
+            for key in entry.keys() - {"unit_id", "timestamp_iso", "raw_data"}:
+                entry[key] = None
+        entry.update(source="simulator" if simulated else "device", connected=connected, telemetry_state=state)
+        telemetry_map[unit_id] = entry
     return jsonify({
         "ok": True,
         "code": 200,

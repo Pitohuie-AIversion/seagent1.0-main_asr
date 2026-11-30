@@ -315,11 +315,18 @@ class SlotListMutationEngine:
             cat_candidates = [text]
 
         if allowed_values:
-            for cand in cat_candidates:
+            candidates = [(cat_id, name) for name in cat_candidates]
+            # Keep exact catalog choices ahead of a shorthand's configured
+            # alternative, including when the equipment lists both items.
+            fallback_id = payload_catalog.get(cat_id, {}).get("selection_fallback_id")
+            fallback_name = payload_catalog.get(fallback_id, {}).get("name")
+            if fallback_name:
+                candidates.append((fallback_id, fallback_name))
+            for candidate_id, cand in candidates:
                 cand_key = normalize_payload_match_key(cand)
                 for a_val in allowed_values:
                     if isinstance(a_val, str) and normalize_payload_match_key(a_val) == cand_key:
-                        return cat_id, a_val
+                        return candidate_id, a_val
             return cat_id, None
 
         if cat_id and payload_catalog.get(cat_id, {}).get("name"):

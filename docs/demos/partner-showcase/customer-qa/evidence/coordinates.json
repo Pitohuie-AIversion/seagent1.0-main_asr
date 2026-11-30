@@ -1,0 +1,1157 @@
+{
+  "source_evidence": "customer/draft-brief.json from current live service; all comparative results below were offline native function calls with the local pipeline_inspection schema and an initially empty worksheet. No network/model/backend mutation.",
+  "live_saved_slots": {
+    "start_point": {
+      "value": {
+        "lat": 1.0,
+        "lon": 0.0
+      },
+      "raw_value": "Please draft a subsea oil and gas pipeline inspection for 1 December 2026, from 10:00 to 12:00 UTC. Use LROV-150-001 with side-scan sonar and support vessel HYSY 681. Start at 19.80 N, 113.00 E and finish at 20.00 N, 113.00 E. The surveyed water depth is 1,000 feet.",
+      "source": "user_input",
+      "status": "valid"
+    },
+    "end_point": {
+      "value": {
+        "lat": 20.0,
+        "lon": 113.0
+      },
+      "raw_value": "20.00 N, 113.00 E",
+      "source": "user_input",
+      "status": "valid"
+    },
+    "water_depth": {
+      "value": 304.8,
+      "raw_value": "1,000 feet",
+      "source": "user_input",
+      "status": "valid"
+    }
+  },
+  "schema_coord_fields": [
+    "end_point",
+    "start_point"
+  ],
+  "synthetic_grounding_input": [
+    {
+      "raw_key": "start_point",
+      "canonical_key": "start_point",
+      "normalized_value": {
+        "lat": 19.8,
+        "lon": 113.0
+      },
+      "raw_value": "19.80 N, 113.00 E",
+      "resolution_method": "test_control_correct_candidate",
+      "confidence": 1
+    },
+    {
+      "raw_key": "end_point",
+      "canonical_key": "end_point",
+      "normalized_value": {
+        "lat": 20.0,
+        "lon": 113.0
+      },
+      "raw_value": "20.00 N, 113.00 E",
+      "resolution_method": "test_control_correct_candidate",
+      "confidence": 1
+    }
+  ],
+  "cases": {
+    "01_original_exact_live_prompt": {
+      "prompt": "Please draft a subsea oil and gas pipeline inspection for 1 December 2026, from 10:00 to 12:00 UTC. Use LROV-150-001 with side-scan sonar and support vessel HYSY 681. Start at 19.80 N, 113.00 E and finish at 20.00 N, 113.00 E. The surveyed water depth is 1,000 feet.",
+      "directional_pairs_whole": [
+        [
+          "19.80 N, 113.00 E",
+          [
+            176,
+            193
+          ]
+        ],
+        [
+          "20.00 N, 113.00 E",
+          [
+            208,
+            225
+          ]
+        ]
+      ],
+      "all_pairs_whole": [
+        {
+          "lat": 19.8,
+          "lon": 113.0
+        },
+        {
+          "lat": 20.0,
+          "lon": 113.0
+        },
+        {
+          "lat": 1.0,
+          "lon": 0.0
+        }
+      ],
+      "word_anchors": [],
+      "bare_pair_regex_matches": [
+        [
+          "1,000",
+          [
+            255,
+            260
+          ]
+        ]
+      ],
+      "clauses_used_for_evidence": [
+        {
+          "text": "Please draft a subsea oil and gas pipeline inspection for 1 December 2026",
+          "parsed_pairs": []
+        },
+        {
+          "text": " from 10:00 to 12:00 UTC. Use LROV-150-001 with side-scan sonar and support vessel HYSY 681. Start at 19.80 N",
+          "parsed_pairs": []
+        },
+        {
+          "text": " 113.00 E and finish at 20.00 N",
+          "parsed_pairs": []
+        },
+        {
+          "text": " 113.00 E. The surveyed water depth is 1,000 feet.",
+          "parsed_pairs": [
+            {
+              "lat": 1.0,
+              "lon": 0.0
+            }
+          ]
+        }
+      ],
+      "extracted_coordinate_updates": {
+        "start_point": {
+          "lat": 1.0,
+          "lon": 0.0
+        }
+      },
+      "protected_fields": [],
+      "issues": [],
+      "ground_with_correct_proposed_coordinates": {
+        "coordinates": {
+          "end_point": {
+            "normalized_value": {
+              "lat": 20.0,
+              "lon": 113.0
+            },
+            "raw_value": "20.00 N, 113.00 E",
+            "resolution_method": "test_control_correct_candidate",
+            "confidence": 1
+          },
+          "start_point": {
+            "normalized_value": {
+              "lat": 1.0,
+              "lon": 0.0
+            },
+            "raw_value": "Please draft a subsea oil and gas pipeline inspection for 1 December 2026, from 10:00 to 12:00 UTC. Use LROV-150-001 with side-scan sonar and support vessel HYSY 681. Start at 19.80 N, 113.00 E and finish at 20.00 N, 113.00 E. The surveyed water depth is 1,000 feet.",
+            "resolution_method": "explicit_text_exact",
+            "confidence": 1.0
+          }
+        },
+        "unresolved": []
+      },
+      "ground_with_no_coordinate_proposal": {
+        "coordinates": {
+          "start_point": {
+            "normalized_value": {
+              "lat": 1.0,
+              "lon": 0.0
+            },
+            "raw_value": "Please draft a subsea oil and gas pipeline inspection for 1 December 2026, from 10:00 to 12:00 UTC. Use LROV-150-001 with side-scan sonar and support vessel HYSY 681. Start at 19.80 N, 113.00 E and finish at 20.00 N, 113.00 E. The surveyed water depth is 1,000 feet.",
+            "resolution_method": "explicit_text_exact",
+            "confidence": 1.0
+          }
+        },
+        "unresolved": []
+      }
+    },
+    "02_only_remove_thousands_comma": {
+      "prompt": "Please draft a subsea oil and gas pipeline inspection for 1 December 2026, from 10:00 to 12:00 UTC. Use LROV-150-001 with side-scan sonar and support vessel HYSY 681. Start at 19.80 N, 113.00 E and finish at 20.00 N, 113.00 E. The surveyed water depth is 1000 feet.",
+      "directional_pairs_whole": [
+        [
+          "19.80 N, 113.00 E",
+          [
+            176,
+            193
+          ]
+        ],
+        [
+          "20.00 N, 113.00 E",
+          [
+            208,
+            225
+          ]
+        ]
+      ],
+      "all_pairs_whole": [
+        {
+          "lat": 19.8,
+          "lon": 113.0
+        },
+        {
+          "lat": 20.0,
+          "lon": 113.0
+        }
+      ],
+      "word_anchors": [],
+      "bare_pair_regex_matches": [],
+      "clauses_used_for_evidence": [
+        {
+          "text": "Please draft a subsea oil and gas pipeline inspection for 1 December 2026",
+          "parsed_pairs": []
+        },
+        {
+          "text": " from 10:00 to 12:00 UTC. Use LROV-150-001 with side-scan sonar and support vessel HYSY 681. Start at 19.80 N",
+          "parsed_pairs": []
+        },
+        {
+          "text": " 113.00 E and finish at 20.00 N",
+          "parsed_pairs": []
+        },
+        {
+          "text": " 113.00 E. The surveyed water depth is 1000 feet.",
+          "parsed_pairs": []
+        }
+      ],
+      "extracted_coordinate_updates": {},
+      "protected_fields": [],
+      "issues": [],
+      "ground_with_correct_proposed_coordinates": {
+        "coordinates": {
+          "start_point": {
+            "normalized_value": {
+              "lat": 19.8,
+              "lon": 113.0
+            },
+            "raw_value": "19.80 N, 113.00 E",
+            "resolution_method": "test_control_correct_candidate",
+            "confidence": 1
+          },
+          "end_point": {
+            "normalized_value": {
+              "lat": 20.0,
+              "lon": 113.0
+            },
+            "raw_value": "20.00 N, 113.00 E",
+            "resolution_method": "test_control_correct_candidate",
+            "confidence": 1
+          }
+        },
+        "unresolved": []
+      },
+      "ground_with_no_coordinate_proposal": {
+        "coordinates": {},
+        "unresolved": []
+      }
+    },
+    "03_move_depth_before_route": {
+      "prompt": "Please draft a subsea oil and gas pipeline inspection for 1 December 2026, from 10:00 to 12:00 UTC. Use LROV-150-001 with side-scan sonar and support vessel HYSY 681. The surveyed water depth is 1,000 feet. Start at 19.80 N, 113.00 E and finish at 20.00 N, 113.00 E.",
+      "directional_pairs_whole": [
+        [
+          "19.80 N, 113.00 E",
+          [
+            216,
+            233
+          ]
+        ],
+        [
+          "20.00 N, 113.00 E",
+          [
+            248,
+            265
+          ]
+        ]
+      ],
+      "all_pairs_whole": [
+        {
+          "lat": 1.0,
+          "lon": 0.0
+        },
+        {
+          "lat": 19.8,
+          "lon": 113.0
+        },
+        {
+          "lat": 20.0,
+          "lon": 113.0
+        }
+      ],
+      "word_anchors": [],
+      "bare_pair_regex_matches": [
+        [
+          "1,000",
+          [
+            195,
+            200
+          ]
+        ]
+      ],
+      "clauses_used_for_evidence": [
+        {
+          "text": "Please draft a subsea oil and gas pipeline inspection for 1 December 2026",
+          "parsed_pairs": []
+        },
+        {
+          "text": " from 10:00 to 12:00 UTC. Use LROV-150-001 with side-scan sonar and support vessel HYSY 681. The surveyed water depth is 1,000 feet. Start at 19.80 N",
+          "parsed_pairs": [
+            {
+              "lat": 1.0,
+              "lon": 0.0
+            }
+          ]
+        },
+        {
+          "text": " 113.00 E and finish at 20.00 N",
+          "parsed_pairs": []
+        },
+        {
+          "text": " 113.00 E.",
+          "parsed_pairs": []
+        }
+      ],
+      "extracted_coordinate_updates": {
+        "start_point": {
+          "lat": 1.0,
+          "lon": 0.0
+        }
+      },
+      "protected_fields": [],
+      "issues": [],
+      "ground_with_correct_proposed_coordinates": {
+        "coordinates": {
+          "end_point": {
+            "normalized_value": {
+              "lat": 20.0,
+              "lon": 113.0
+            },
+            "raw_value": "20.00 N, 113.00 E",
+            "resolution_method": "test_control_correct_candidate",
+            "confidence": 1
+          },
+          "start_point": {
+            "normalized_value": {
+              "lat": 1.0,
+              "lon": 0.0
+            },
+            "raw_value": "Please draft a subsea oil and gas pipeline inspection for 1 December 2026, from 10:00 to 12:00 UTC. Use LROV-150-001 with side-scan sonar and support vessel HYSY 681. The surveyed water depth is 1,000 feet. Start at 19.80 N, 113.00 E and finish at 20.00 N, 113.00 E.",
+            "resolution_method": "explicit_text_exact",
+            "confidence": 1.0
+          }
+        },
+        "unresolved": []
+      },
+      "ground_with_no_coordinate_proposal": {
+        "coordinates": {
+          "start_point": {
+            "normalized_value": {
+              "lat": 1.0,
+              "lon": 0.0
+            },
+            "raw_value": "Please draft a subsea oil and gas pipeline inspection for 1 December 2026, from 10:00 to 12:00 UTC. Use LROV-150-001 with side-scan sonar and support vessel HYSY 681. The surveyed water depth is 1,000 feet. Start at 19.80 N, 113.00 E and finish at 20.00 N, 113.00 E.",
+            "resolution_method": "explicit_text_exact",
+            "confidence": 1.0
+          }
+        },
+        "unresolved": []
+      }
+    },
+    "04_move_depth_then_remove_thousands_comma": {
+      "prompt": "Please draft a subsea oil and gas pipeline inspection for 1 December 2026, from 10:00 to 12:00 UTC. Use LROV-150-001 with side-scan sonar and support vessel HYSY 681. The surveyed water depth is 1000 feet. Start at 19.80 N, 113.00 E and finish at 20.00 N, 113.00 E.",
+      "directional_pairs_whole": [
+        [
+          "19.80 N, 113.00 E",
+          [
+            215,
+            232
+          ]
+        ],
+        [
+          "20.00 N, 113.00 E",
+          [
+            247,
+            264
+          ]
+        ]
+      ],
+      "all_pairs_whole": [
+        {
+          "lat": 19.8,
+          "lon": 113.0
+        },
+        {
+          "lat": 20.0,
+          "lon": 113.0
+        }
+      ],
+      "word_anchors": [],
+      "bare_pair_regex_matches": [],
+      "clauses_used_for_evidence": [
+        {
+          "text": "Please draft a subsea oil and gas pipeline inspection for 1 December 2026",
+          "parsed_pairs": []
+        },
+        {
+          "text": " from 10:00 to 12:00 UTC. Use LROV-150-001 with side-scan sonar and support vessel HYSY 681. The surveyed water depth is 1000 feet. Start at 19.80 N",
+          "parsed_pairs": []
+        },
+        {
+          "text": " 113.00 E and finish at 20.00 N",
+          "parsed_pairs": []
+        },
+        {
+          "text": " 113.00 E.",
+          "parsed_pairs": []
+        }
+      ],
+      "extracted_coordinate_updates": {},
+      "protected_fields": [],
+      "issues": [],
+      "ground_with_correct_proposed_coordinates": {
+        "coordinates": {
+          "start_point": {
+            "normalized_value": {
+              "lat": 19.8,
+              "lon": 113.0
+            },
+            "raw_value": "19.80 N, 113.00 E",
+            "resolution_method": "test_control_correct_candidate",
+            "confidence": 1
+          },
+          "end_point": {
+            "normalized_value": {
+              "lat": 20.0,
+              "lon": 113.0
+            },
+            "raw_value": "20.00 N, 113.00 E",
+            "resolution_method": "test_control_correct_candidate",
+            "confidence": 1
+          }
+        },
+        "unresolved": []
+      },
+      "ground_with_no_coordinate_proposal": {
+        "coordinates": {},
+        "unresolved": []
+      }
+    },
+    "05_set_the_start_at_end_at": {
+      "prompt": "Please draft a subsea oil and gas pipeline inspection for 1 December 2026, from 10:00 to 12:00 UTC. Use LROV-150-001 with side-scan sonar and support vessel HYSY 681. Set the start at 19.80 N, 113.00 E and the end at 20.00 N, 113.00 E. The surveyed water depth is 1,000 feet.",
+      "directional_pairs_whole": [
+        [
+          "19.80 N, 113.00 E",
+          [
+            184,
+            201
+          ]
+        ],
+        [
+          "20.00 N, 113.00 E",
+          [
+            217,
+            234
+          ]
+        ]
+      ],
+      "all_pairs_whole": [
+        {
+          "lat": 19.8,
+          "lon": 113.0
+        },
+        {
+          "lat": 20.0,
+          "lon": 113.0
+        },
+        {
+          "lat": 1.0,
+          "lon": 0.0
+        }
+      ],
+      "word_anchors": [],
+      "bare_pair_regex_matches": [
+        [
+          "1,000",
+          [
+            264,
+            269
+          ]
+        ]
+      ],
+      "clauses_used_for_evidence": [
+        {
+          "text": "Please draft a subsea oil and gas pipeline inspection for 1 December 2026",
+          "parsed_pairs": []
+        },
+        {
+          "text": " from 10:00 to 12:00 UTC. Use LROV-150-001 with side-scan sonar and support vessel HYSY 681. Set the start at 19.80 N",
+          "parsed_pairs": []
+        },
+        {
+          "text": " 113.00 E and the end at 20.00 N",
+          "parsed_pairs": []
+        },
+        {
+          "text": " 113.00 E. The surveyed water depth is 1,000 feet.",
+          "parsed_pairs": [
+            {
+              "lat": 1.0,
+              "lon": 0.0
+            }
+          ]
+        }
+      ],
+      "extracted_coordinate_updates": {
+        "start_point": {
+          "lat": 1.0,
+          "lon": 0.0
+        }
+      },
+      "protected_fields": [],
+      "issues": [],
+      "ground_with_correct_proposed_coordinates": {
+        "coordinates": {
+          "end_point": {
+            "normalized_value": {
+              "lat": 20.0,
+              "lon": 113.0
+            },
+            "raw_value": "20.00 N, 113.00 E",
+            "resolution_method": "test_control_correct_candidate",
+            "confidence": 1
+          },
+          "start_point": {
+            "normalized_value": {
+              "lat": 1.0,
+              "lon": 0.0
+            },
+            "raw_value": "Please draft a subsea oil and gas pipeline inspection for 1 December 2026, from 10:00 to 12:00 UTC. Use LROV-150-001 with side-scan sonar and support vessel HYSY 681. Set the start at 19.80 N, 113.00 E and the end at 20.00 N, 113.00 E. The surveyed water depth is 1,000 feet.",
+            "resolution_method": "explicit_text_exact",
+            "confidence": 1.0
+          }
+        },
+        "unresolved": []
+      },
+      "ground_with_no_coordinate_proposal": {
+        "coordinates": {
+          "start_point": {
+            "normalized_value": {
+              "lat": 1.0,
+              "lon": 0.0
+            },
+            "raw_value": "Please draft a subsea oil and gas pipeline inspection for 1 December 2026, from 10:00 to 12:00 UTC. Use LROV-150-001 with side-scan sonar and support vessel HYSY 681. Set the start at 19.80 N, 113.00 E and the end at 20.00 N, 113.00 E. The surveyed water depth is 1,000 feet.",
+            "resolution_method": "explicit_text_exact",
+            "confidence": 1.0
+          }
+        },
+        "unresolved": []
+      }
+    },
+    "06_start_point_end_point": {
+      "prompt": "Please draft a subsea oil and gas pipeline inspection for 1 December 2026, from 10:00 to 12:00 UTC. Use LROV-150-001 with side-scan sonar and support vessel HYSY 681. Start point: 19.80 N, 113.00 E and end point: 20.00 N, 113.00 E. The surveyed water depth is 1,000 feet.",
+      "directional_pairs_whole": [
+        [
+          "19.80 N, 113.00 E",
+          [
+            180,
+            197
+          ]
+        ],
+        [
+          "20.00 N, 113.00 E",
+          [
+            213,
+            230
+          ]
+        ]
+      ],
+      "all_pairs_whole": [
+        {
+          "lat": 19.8,
+          "lon": 113.0
+        },
+        {
+          "lat": 20.0,
+          "lon": 113.0
+        },
+        {
+          "lat": 1.0,
+          "lon": 0.0
+        }
+      ],
+      "word_anchors": [
+        [
+          "start_point",
+          167,
+          178
+        ],
+        [
+          "end_point",
+          202,
+          211
+        ]
+      ],
+      "bare_pair_regex_matches": [
+        [
+          "1,000",
+          [
+            260,
+            265
+          ]
+        ]
+      ],
+      "clauses_used_for_evidence": [
+        {
+          "text": "Please draft a subsea oil and gas pipeline inspection for 1 December 2026",
+          "parsed_pairs": []
+        },
+        {
+          "text": " from 10:00 to 12:00 UTC. Use LROV-150-001 with side-scan sonar and support vessel HYSY 681. Start point: 19.80 N",
+          "parsed_pairs": []
+        },
+        {
+          "text": " 113.00 E and end point: 20.00 N",
+          "parsed_pairs": []
+        },
+        {
+          "text": " 113.00 E. The surveyed water depth is 1,000 feet.",
+          "parsed_pairs": [
+            {
+              "lat": 1.0,
+              "lon": 0.0
+            }
+          ]
+        }
+      ],
+      "extracted_coordinate_updates": {},
+      "protected_fields": [],
+      "issues": [],
+      "ground_with_correct_proposed_coordinates": {
+        "coordinates": {
+          "start_point": {
+            "normalized_value": {
+              "lat": 19.8,
+              "lon": 113.0
+            },
+            "raw_value": "19.80 N, 113.00 E",
+            "resolution_method": "test_control_correct_candidate",
+            "confidence": 1
+          },
+          "end_point": {
+            "normalized_value": {
+              "lat": 20.0,
+              "lon": 113.0
+            },
+            "raw_value": "20.00 N, 113.00 E",
+            "resolution_method": "test_control_correct_candidate",
+            "confidence": 1
+          }
+        },
+        "unresolved": []
+      },
+      "ground_with_no_coordinate_proposal": {
+        "coordinates": {},
+        "unresolved": []
+      }
+    },
+    "07_original_without_coordinate_commas": {
+      "prompt": "Please draft a subsea oil and gas pipeline inspection for 1 December 2026, from 10:00 to 12:00 UTC. Use LROV-150-001 with side-scan sonar and support vessel HYSY 681. Start at 19.80 N 113.00 E and finish at 20.00 N 113.00 E. The surveyed water depth is 1,000 feet.",
+      "directional_pairs_whole": [
+        [
+          "19.80 N 113.00 E",
+          [
+            176,
+            192
+          ]
+        ],
+        [
+          "20.00 N 113.00 E",
+          [
+            207,
+            223
+          ]
+        ]
+      ],
+      "all_pairs_whole": [
+        {
+          "lat": 19.8,
+          "lon": 113.0
+        },
+        {
+          "lat": 20.0,
+          "lon": 113.0
+        },
+        {
+          "lat": 1.0,
+          "lon": 0.0
+        }
+      ],
+      "word_anchors": [],
+      "bare_pair_regex_matches": [
+        [
+          "1,000",
+          [
+            253,
+            258
+          ]
+        ]
+      ],
+      "clauses_used_for_evidence": [
+        {
+          "text": "Please draft a subsea oil and gas pipeline inspection for 1 December 2026",
+          "parsed_pairs": []
+        },
+        {
+          "text": " from 10:00 to 12:00 UTC. Use LROV-150-001 with side-scan sonar and support vessel HYSY 681. Start at 19.80 N 113.00 E and finish at 20.00 N 113.00 E. The surveyed water depth is 1,000 feet.",
+          "parsed_pairs": [
+            {
+              "lat": 19.8,
+              "lon": 113.0
+            },
+            {
+              "lat": 20.0,
+              "lon": 113.0
+            },
+            {
+              "lat": 1.0,
+              "lon": 0.0
+            }
+          ]
+        }
+      ],
+      "extracted_coordinate_updates": {},
+      "protected_fields": [
+        "end_point",
+        "start_point"
+      ],
+      "issues": [
+        "提供的坐标数量多于待补充的坐标字段，无法确定对应关系，未写入。"
+      ],
+      "ground_with_correct_proposed_coordinates": {
+        "coordinates": {},
+        "unresolved": [
+          "提供的坐标数量多于待补充的坐标字段，无法确定对应关系，未写入。"
+        ]
+      },
+      "ground_with_no_coordinate_proposal": {
+        "coordinates": {},
+        "unresolved": [
+          "提供的坐标数量多于待补充的坐标字段，无法确定对应关系，未写入。"
+        ]
+      }
+    },
+    "08_original_without_coordinate_commas_or_thousands_comma": {
+      "prompt": "Please draft a subsea oil and gas pipeline inspection for 1 December 2026, from 10:00 to 12:00 UTC. Use LROV-150-001 with side-scan sonar and support vessel HYSY 681. Start at 19.80 N 113.00 E and finish at 20.00 N 113.00 E. The surveyed water depth is 1000 feet.",
+      "directional_pairs_whole": [
+        [
+          "19.80 N 113.00 E",
+          [
+            176,
+            192
+          ]
+        ],
+        [
+          "20.00 N 113.00 E",
+          [
+            207,
+            223
+          ]
+        ]
+      ],
+      "all_pairs_whole": [
+        {
+          "lat": 19.8,
+          "lon": 113.0
+        },
+        {
+          "lat": 20.0,
+          "lon": 113.0
+        }
+      ],
+      "word_anchors": [],
+      "bare_pair_regex_matches": [],
+      "clauses_used_for_evidence": [
+        {
+          "text": "Please draft a subsea oil and gas pipeline inspection for 1 December 2026",
+          "parsed_pairs": []
+        },
+        {
+          "text": " from 10:00 to 12:00 UTC. Use LROV-150-001 with side-scan sonar and support vessel HYSY 681. Start at 19.80 N 113.00 E and finish at 20.00 N 113.00 E. The surveyed water depth is 1000 feet.",
+          "parsed_pairs": [
+            {
+              "lat": 19.8,
+              "lon": 113.0
+            },
+            {
+              "lat": 20.0,
+              "lon": 113.0
+            }
+          ]
+        }
+      ],
+      "extracted_coordinate_updates": {
+        "start_point": {
+          "lat": 19.8,
+          "lon": 113.0
+        },
+        "end_point": {
+          "lat": 20.0,
+          "lon": 113.0
+        }
+      },
+      "protected_fields": [],
+      "issues": [],
+      "ground_with_correct_proposed_coordinates": {
+        "coordinates": {
+          "start_point": {
+            "normalized_value": {
+              "lat": 19.8,
+              "lon": 113.0
+            },
+            "raw_value": "Please draft a subsea oil and gas pipeline inspection for 1 December 2026, from 10:00 to 12:00 UTC. Use LROV-150-001 with side-scan sonar and support vessel HYSY 681. Start at 19.80 N 113.00 E and finish at 20.00 N 113.00 E. The surveyed water depth is 1000 feet.",
+            "resolution_method": "explicit_text_exact",
+            "confidence": 1.0
+          },
+          "end_point": {
+            "normalized_value": {
+              "lat": 20.0,
+              "lon": 113.0
+            },
+            "raw_value": "Please draft a subsea oil and gas pipeline inspection for 1 December 2026, from 10:00 to 12:00 UTC. Use LROV-150-001 with side-scan sonar and support vessel HYSY 681. Start at 19.80 N 113.00 E and finish at 20.00 N 113.00 E. The surveyed water depth is 1000 feet.",
+            "resolution_method": "explicit_text_exact",
+            "confidence": 1.0
+          }
+        },
+        "unresolved": []
+      },
+      "ground_with_no_coordinate_proposal": {
+        "coordinates": {
+          "start_point": {
+            "normalized_value": {
+              "lat": 19.8,
+              "lon": 113.0
+            },
+            "raw_value": "Please draft a subsea oil and gas pipeline inspection for 1 December 2026, from 10:00 to 12:00 UTC. Use LROV-150-001 with side-scan sonar and support vessel HYSY 681. Start at 19.80 N 113.00 E and finish at 20.00 N 113.00 E. The surveyed water depth is 1000 feet.",
+            "resolution_method": "explicit_text_exact",
+            "confidence": 1.0
+          },
+          "end_point": {
+            "normalized_value": {
+              "lat": 20.0,
+              "lon": 113.0
+            },
+            "raw_value": "Please draft a subsea oil and gas pipeline inspection for 1 December 2026, from 10:00 to 12:00 UTC. Use LROV-150-001 with side-scan sonar and support vessel HYSY 681. Start at 19.80 N 113.00 E and finish at 20.00 N 113.00 E. The surveyed water depth is 1000 feet.",
+            "resolution_method": "explicit_text_exact",
+            "confidence": 1.0
+          }
+        },
+        "unresolved": []
+      }
+    },
+    "09_only_original_route_sentence": {
+      "prompt": "Start at 19.80 N, 113.00 E and finish at 20.00 N, 113.00 E.",
+      "directional_pairs_whole": [
+        [
+          "19.80 N, 113.00 E",
+          [
+            9,
+            26
+          ]
+        ],
+        [
+          "20.00 N, 113.00 E",
+          [
+            41,
+            58
+          ]
+        ]
+      ],
+      "all_pairs_whole": [
+        {
+          "lat": 19.8,
+          "lon": 113.0
+        },
+        {
+          "lat": 20.0,
+          "lon": 113.0
+        }
+      ],
+      "word_anchors": [],
+      "bare_pair_regex_matches": [],
+      "clauses_used_for_evidence": [
+        {
+          "text": "Start at 19.80 N",
+          "parsed_pairs": []
+        },
+        {
+          "text": " 113.00 E and finish at 20.00 N",
+          "parsed_pairs": []
+        },
+        {
+          "text": " 113.00 E.",
+          "parsed_pairs": []
+        }
+      ],
+      "extracted_coordinate_updates": {},
+      "protected_fields": [],
+      "issues": [],
+      "ground_with_correct_proposed_coordinates": {
+        "coordinates": {
+          "start_point": {
+            "normalized_value": {
+              "lat": 19.8,
+              "lon": 113.0
+            },
+            "raw_value": "19.80 N, 113.00 E",
+            "resolution_method": "test_control_correct_candidate",
+            "confidence": 1
+          },
+          "end_point": {
+            "normalized_value": {
+              "lat": 20.0,
+              "lon": 113.0
+            },
+            "raw_value": "20.00 N, 113.00 E",
+            "resolution_method": "test_control_correct_candidate",
+            "confidence": 1
+          }
+        },
+        "unresolved": []
+      },
+      "ground_with_no_coordinate_proposal": {
+        "coordinates": {},
+        "unresolved": []
+      }
+    },
+    "10_only_depth_sentence": {
+      "prompt": "The surveyed water depth is 1,000 feet.",
+      "directional_pairs_whole": [],
+      "all_pairs_whole": [
+        {
+          "lat": 1.0,
+          "lon": 0.0
+        }
+      ],
+      "word_anchors": [],
+      "bare_pair_regex_matches": [
+        [
+          "1,000",
+          [
+            28,
+            33
+          ]
+        ]
+      ],
+      "clauses_used_for_evidence": [
+        {
+          "text": "The surveyed water depth is 1,000 feet.",
+          "parsed_pairs": [
+            {
+              "lat": 1.0,
+              "lon": 0.0
+            }
+          ]
+        }
+      ],
+      "extracted_coordinate_updates": {
+        "start_point": {
+          "lat": 1.0,
+          "lon": 0.0
+        }
+      },
+      "protected_fields": [],
+      "issues": [],
+      "ground_with_correct_proposed_coordinates": {
+        "coordinates": {
+          "end_point": {
+            "normalized_value": {
+              "lat": 20.0,
+              "lon": 113.0
+            },
+            "raw_value": "20.00 N, 113.00 E",
+            "resolution_method": "test_control_correct_candidate",
+            "confidence": 1
+          },
+          "start_point": {
+            "normalized_value": {
+              "lat": 1.0,
+              "lon": 0.0
+            },
+            "raw_value": "The surveyed water depth is 1,000 feet.",
+            "resolution_method": "explicit_text_exact",
+            "confidence": 1.0
+          }
+        },
+        "unresolved": []
+      },
+      "ground_with_no_coordinate_proposal": {
+        "coordinates": {
+          "start_point": {
+            "normalized_value": {
+              "lat": 1.0,
+              "lon": 0.0
+            },
+            "raw_value": "The surveyed water depth is 1,000 feet.",
+            "resolution_method": "explicit_text_exact",
+            "confidence": 1.0
+          }
+        },
+        "unresolved": []
+      }
+    },
+    "11_named_points_no_axis_commas_depth_before_route": {
+      "prompt": "Please draft a subsea oil and gas pipeline inspection for 1 December 2026, from 10:00 to 12:00 UTC. Use LROV-150-001 with side-scan sonar and support vessel HYSY 681. The surveyed water depth is 1,000 feet. Start point: 19.80 N 113.00 E; end point: 20.00 N 113.00 E.",
+      "directional_pairs_whole": [
+        [
+          "19.80 N 113.00 E",
+          [
+            220,
+            236
+          ]
+        ],
+        [
+          "20.00 N 113.00 E",
+          [
+            249,
+            265
+          ]
+        ]
+      ],
+      "all_pairs_whole": [
+        {
+          "lat": 1.0,
+          "lon": 0.0
+        },
+        {
+          "lat": 19.8,
+          "lon": 113.0
+        },
+        {
+          "lat": 20.0,
+          "lon": 113.0
+        }
+      ],
+      "word_anchors": [
+        [
+          "start_point",
+          207,
+          218
+        ],
+        [
+          "end_point",
+          238,
+          247
+        ]
+      ],
+      "bare_pair_regex_matches": [
+        [
+          "1,000",
+          [
+            195,
+            200
+          ]
+        ]
+      ],
+      "clauses_used_for_evidence": [
+        {
+          "text": "Please draft a subsea oil and gas pipeline inspection for 1 December 2026",
+          "parsed_pairs": []
+        },
+        {
+          "text": " from 10:00 to 12:00 UTC. Use LROV-150-001 with side-scan sonar and support vessel HYSY 681. The surveyed water depth is 1,000 feet. Start point: 19.80 N 113.00 E;",
+          "parsed_pairs": [
+            {
+              "lat": 1.0,
+              "lon": 0.0
+            },
+            {
+              "lat": 19.8,
+              "lon": 113.0
+            }
+          ]
+        },
+        {
+          "text": " end point: 20.00 N 113.00 E.",
+          "parsed_pairs": [
+            {
+              "lat": 20.0,
+              "lon": 113.0
+            }
+          ]
+        }
+      ],
+      "extracted_coordinate_updates": {
+        "start_point": {
+          "lat": 19.8,
+          "lon": 113.0
+        },
+        "end_point": {
+          "lat": 20.0,
+          "lon": 113.0
+        }
+      },
+      "protected_fields": [],
+      "issues": [],
+      "ground_with_correct_proposed_coordinates": {
+        "coordinates": {
+          "start_point": {
+            "normalized_value": {
+              "lat": 19.8,
+              "lon": 113.0
+            },
+            "raw_value": "Please draft a subsea oil and gas pipeline inspection for 1 December 2026, from 10:00 to 12:00 UTC. Use LROV-150-001 with side-scan sonar and support vessel HYSY 681. The surveyed water depth is 1,000 feet. Start point: 19.80 N 113.00 E; end point: 20.00 N 113.00 E.",
+            "resolution_method": "explicit_text_exact",
+            "confidence": 1.0
+          },
+          "end_point": {
+            "normalized_value": {
+              "lat": 20.0,
+              "lon": 113.0
+            },
+            "raw_value": "Please draft a subsea oil and gas pipeline inspection for 1 December 2026, from 10:00 to 12:00 UTC. Use LROV-150-001 with side-scan sonar and support vessel HYSY 681. The surveyed water depth is 1,000 feet. Start point: 19.80 N 113.00 E; end point: 20.00 N 113.00 E.",
+            "resolution_method": "explicit_text_exact",
+            "confidence": 1.0
+          }
+        },
+        "unresolved": []
+      },
+      "ground_with_no_coordinate_proposal": {
+        "coordinates": {
+          "start_point": {
+            "normalized_value": {
+              "lat": 19.8,
+              "lon": 113.0
+            },
+            "raw_value": "Please draft a subsea oil and gas pipeline inspection for 1 December 2026, from 10:00 to 12:00 UTC. Use LROV-150-001 with side-scan sonar and support vessel HYSY 681. The surveyed water depth is 1,000 feet. Start point: 19.80 N 113.00 E; end point: 20.00 N 113.00 E.",
+            "resolution_method": "explicit_text_exact",
+            "confidence": 1.0
+          },
+          "end_point": {
+            "normalized_value": {
+              "lat": 20.0,
+              "lon": 113.0
+            },
+            "raw_value": "Please draft a subsea oil and gas pipeline inspection for 1 December 2026, from 10:00 to 12:00 UTC. Use LROV-150-001 with side-scan sonar and support vessel HYSY 681. The surveyed water depth is 1,000 feet. Start point: 19.80 N 113.00 E; end point: 20.00 N 113.00 E.",
+            "resolution_method": "explicit_text_exact",
+            "confidence": 1.0
+          }
+        },
+        "unresolved": []
+      }
+    }
+  },
+  "source_trace": {
+    "English coordinate field aliases (does not include start at or finish at)": "src/extraction/coord_parser.py:26",
+    "comma-delimited generic bare coordinate regex": "src/extraction/coord_parser.py:56",
+    "clause protection omits hemisphere patterns": "src/extraction/coord_parser.py:235",
+    "split unprotected commas": "src/extraction/coord_parser.py:244",
+    "field anchor check": "src/extraction/coord_parser.py:337",
+    "collect unanchored pairs clause by clause": "src/extraction/coord_parser.py:382",
+    "bare pair appended to list": "src/extraction/coord_parser.py:534",
+    "positional assignment to unfilled coordinates": "src/extraction/coord_parser.py:442",
+    "prevalidation grounder calls deterministic parser": "src/handlers/extraction/explicit_value_grounding.py:598",
+    "remove same-key model candidates, insert explicit candidate with whole message as raw_value": "src/handlers/extraction/explicit_value_grounding.py:605",
+    "explicit candidate confidence 1.0 and resolution explicit_text_exact": "src/handlers/extraction/explicit_value_grounding.py:324",
+    "workflow call site": "src/handlers/extraction/slot_extraction_pipeline.py:333"
+  },
+  "conclusion": "The exact prompt yields only the false start in the deterministic parser. Correct numbers were detected on the unsplit text, then the two N/E pairs were broken into separate clauses while the grouped depth survived. The observed frontend result is reproduced by the real grounder even when seeded with correct coordinates. The actual LLM proposals prior to grounding were not captured and cannot be inferred from this offline control."
+}

@@ -131,7 +131,18 @@ OFFLINE_MOCK=1 ENABLE_MCP=0 python run.py
 TRANSFORMERS_OFFLINE=1 HF_HUB_OFFLINE=1 \
 LOCAL_MODEL_PATH=/path/to/Qwen3.5-9B \
 python run.py
+
+# 单张 RTX PRO 6000 96 GB，同卡运行 Qwen3.8-27B BF16 和 Qwen3-ASR-1.7B
+CUDA_VISIBLE_DEVICES=0 /root/miniconda3/envs/seagent/bin/python run.py --full
 ```
+
+`--full` 默认使用 `/root/autodl-tmp/model/Qwen3.8-27B` 和
+`/root/autodl-tmp/model/Qwen3-ASR-1.7B`。所有对话角色使用同一个本地引擎。
+引擎的上下文上限为 65,536 tokens，调度序列上限为 4，vLLM 显存比例为 0.80。其余显存供同卡 ASR 和运行时使用。
+更换权重存放位置时可设置 `LOCAL_MODEL_PATH` 和 `SEAGENT_ASR_MODEL_PATH`，ASR 设备可由 `SEAGENT_ASR_DEVICE` 指定。
+主模型预热和 ASR 加载成功后，工作台通过同一端口提供 `POST /api/chat`、`POST /api/chat/stream` 和 `POST /api/asr`。
+英文工作台上传录音时带上表单字段 `language=English` 和 `translate_to_chinese=false`，将英文原文填入输入框，点击发送后才进入对话。
+其他客户端只传 `language=English` 时，`text` 仍返回英文原文，`corrected_text` 默认返回译成中文后经术语纠正的文本。
 
 `run.py` 默认走真实模型模式，并从 `LOCAL_MODEL_PATH`、`SEAGENT_MODEL_DIR`
 或 `/root/autodl-tmp/model/Qwen3.5-9B` 读取模型。没有本地模型或 GPU 依赖时，

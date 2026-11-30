@@ -1,0 +1,16 @@
+{
+  "only_test_service": true,
+  "bridge_enabled": false,
+  "readonly_on_restore": true,
+  "early_check_state": "SCHEDULED",
+  "pre_window_english_message_after_click": "Task saved and awaiting scheduled start time; manually verify execution conditions and dispatch when due.",
+  "in_window_clock": "2026-12-01T20:05:00.000003+08:00",
+  "after_clock_only": "SCHEDULED",
+  "after_manual_check": {
+    "error": "Task start time 2026-12-01 20:00:00 is earlier than the current system time 2026-12-01 20:05:02, which may indicate an expired start time. Please confirm to continue or update the start time to the future.; Environment and robot state was last updated at 2026-08-21T18:03:20.554033+08:00, exceeding the 30-minute freshness window and no longer reflecting live conditions. Please refresh telemetry before continuing.; Cannot publish task: robot LROV-150-001 is currently busy.",
+    "message": "Pre-execution validation failed; task was not dispatched.",
+    "retry_allowed": true,
+    "state": "BLOCKED"
+  },
+  "http": 200
+}

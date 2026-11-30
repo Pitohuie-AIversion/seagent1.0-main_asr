@@ -257,7 +257,7 @@ def test_ground_write_reply_en_reflects_updates_unresolved_missing_and_soft_warn
     assert "Water Depth (m): 450 m" in reply
     assert "⚠️ Unrecorded or pending clarification: unknown field foo." in reply
     assert "Still required: Start Time." in reply
-    assert "Ignore soft warnings" in reply
+    assert "Acknowledge risk and continue checks" in reply
     assert "published" not in reply.lower() or "has not been published" in reply.lower()
 
 

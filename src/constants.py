@@ -4,6 +4,12 @@ src/constants.py - 全局业务常量与字段标签定义
 
 from __future__ import annotations
 
+SOFT_WARNING_GUIDANCE = {
+    "zh": "查看任务工作单中的“待确认风险”后，可修改相关参数，或在接受风险后点击“确认风险并继续核验”（也可发送同名指令），待核验通过后再单独确认发布。",
+    "en": 'After reading “Risk to review” in the task worksheet, revise the affected parameters or select “Acknowledge risk and continue checks” (also accepted in chat) to recheck the task before confirming publication separately.',
+}
+
+
 FIELD_LABELS = {
     "task_id":             "任务编号",
     "task_type":           "任务类型",

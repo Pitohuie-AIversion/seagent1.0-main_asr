@@ -155,12 +155,10 @@ constraints:
     check_type: "future_task_runtime_notice"
     violation_message: >
       任务计划开始时间为 {start_time}，已识别为未来排期任务。
-      当前海流、浑浊度及机器人实时遥测已跳过即时强校验，
-      系统将在任务执行窗口期前（运行时）再行自动核验与设备状态绑定。
+      海流、浑浊度及机器人实时遥测将在执行时核验。请在计划窗口内点击“检查执行条件并下发”；系统将核验最新状态，条件满足后方可下发。
     violation_message_en: >
-      Scheduled task start time is {start_time}; recognized as a future-scheduled task.
-      Immediate strict checks for ocean current, turbidity, and live robot telemetry are skipped
-      and will be automatically verified with equipment state binding before the execution window (at runtime).
+      This task is scheduled for {start_time}. During the scheduled window, select “Check conditions and dispatch”.
+      SEAgent checks ocean current, turbidity, and live robot telemetry. It dispatches the task only if the execution checks pass.
     severity: "soft"
 
   - id: "C033"

@@ -218,6 +218,9 @@ def test_poll_telemetry_invokes_real_tracker_method_and_handles_none(monkeypatch
     assert isinstance(snap.raw_data, dict)
     assert snap.raw_data["alt"] == 18.5
 
+    real_tracker._on_sys_status({"pose": {"pose": {"position": {"z": -25.0}}}})
+    assert driver.poll_telemetry().health_status is None
+
     # Guard against raw_msg=None from a custom telemetry object
     driver._tracker = SimpleNamespace(
         latest_telemetry=lambda: ROVTelemetry(

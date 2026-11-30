@@ -64,7 +64,7 @@ class StandardTelemetrySnapshot:
     altitude_m: float = 0.0
     battery_pct: float | None = None
     control_mode: str | int = "AUTO"
-    health_status: str | int = "HEALTHY"
+    health_status: str | int | None = None
     active_task_id: str | None = None
     active_task_status: str | None = None
     raw_data: dict[str, Any] = field(default_factory=dict)
@@ -73,6 +73,22 @@ class StandardTelemetrySnapshot:
     def water_depth_m(self) -> float:
         """Absolute water depth in positive meters."""
         return abs(self.pose_z)
+
+    def monitoring_state(self, connected: bool, now: datetime) -> str:
+        """Classify a received sample against the five-second live telemetry window."""
+        if not connected:
+            return "offline"
+        try:
+            timestamp = self.timestamp_iso or ""
+            if timestamp.endswith("Z"):
+                timestamp = timestamp[:-1] + "+00:00"
+            received = datetime.fromisoformat(timestamp)
+            age = (now - received).total_seconds()
+        except (TypeError, ValueError):
+            return "unavailable"
+        if age < 0:
+            return "unavailable"
+        return "fresh" if age <= 5.0 else "stale"
 
     def to_dict(self) -> dict[str, Any]:
         return {

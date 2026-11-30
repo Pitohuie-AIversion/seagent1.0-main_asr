@@ -33,7 +33,7 @@ SubjectType = Literal[
 RelationType = Literal[
     "definition", "describe", "list", "compare", "supports", "belongs_to",
     "capabilities", "limitations", "status", "missing_fields", "filled_fields",
-    "procedure", "recommend", "unknown",
+    "procedure", "recommend", "unit_inventory", "unknown",
 ]
 SourcePolicyType = Literal[
     "project_kb", "session_state", "realtime_state", "general_domain",
@@ -48,7 +48,7 @@ VALID_SUBJECT_TYPES = {
 VALID_RELATIONS = {
     "definition", "describe", "list", "compare", "supports", "belongs_to",
     "capabilities", "limitations", "status", "missing_fields", "filled_fields",
-    "procedure", "recommend", "unknown",
+    "procedure", "recommend", "unit_inventory", "unknown",
 }
 VALID_SOURCE_POLICIES = {
     "project_kb", "session_state", "realtime_state", "general_domain",
@@ -76,6 +76,7 @@ class InteractionPlan:
     reason_code: str
     warning_action: str | None = None
     pending_action: str | None = None
+    receipt_only: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -92,6 +93,7 @@ class InteractionPlan:
             "warning_action": self.warning_action,
             "emergency_action": self.emergency_action,
             "pending_action": self.pending_action,
+            "receipt_only": self.receipt_only,
             "confidence": self.confidence,
             "reason_code": self.reason_code,
         }
@@ -313,6 +315,7 @@ def validate_interaction_plan(
             confidence=confidence,
             reason_code=reason_code,
             pending_action=pending_action,
+            receipt_only=operation == "WRITE" and data.get("receipt_only") is True,
         )
     except (TypeError, ValueError) as exc:
         logger.warning("[validate_interaction_plan] 协议校验失败: %s", exc)

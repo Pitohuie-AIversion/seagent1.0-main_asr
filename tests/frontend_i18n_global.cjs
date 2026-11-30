@@ -231,6 +231,15 @@ function testLanguagePref() {
   assert.strictEqual(setItemCalls, 0, 'storage sync must not write back to localStorage');
   assert.deepStrictEqual(eventsB, ['zh']);
   assert(loggedErrors.some((msg) => msg.includes('boom-subscriber')));
+
+  // Clearing the saved choice returns to the first supported browser locale.
+  ctx.navigator = { languages: ['fr-FR', 'en-GB', 'zh-CN'] };
+  listeners.storage.forEach(fn => fn({ key: 'seagent_lang', newValue: null }));
+  assert.strictEqual(api.get(), 'en');
+  ctx.navigator.languages = ['fr-FR'];
+  listeners.storage.forEach(fn => fn({ key: null, newValue: null }));
+  assert.strictEqual(api.get(), 'zh');
+  assert.strictEqual(setItemCalls, 0);
 }
 
 function testIndexI18nHelpers() {
@@ -716,6 +725,133 @@ function testC032RiskCardLiveBilingualToggle() {
   const legacyCard = container.children[0].children[1];
   assert(!/[\u4e00-\u9fff]/.test(legacyCard.children[0].textContent));
   assert(!/[\u4e00-\u9fff]/.test(legacyCard.children[1].textContent));
+
+  // Constraint check error object toggles ZH <-> EN cleanly without [object Object]
+  const errUiState = {
+    phase: 'collecting',
+    read_only: false,
+    actions: { can_send: true, can_modify: true },
+    slots: [],
+    constraint_state: {
+      source: 'validation_result',
+      hard_violations: [],
+      soft_warnings: [],
+      ignored_soft_warnings: [],
+      error: {
+        code: 'INVALID_WATER_DEPTH',
+        message: '水深必须为大于 0 的正数。',
+        message_zh: '水深必须为大于 0 的正数。',
+        message_en: 'Water depth must be a positive number greater than 0.',
+      },
+    },
+  };
+  sandbox.lastResponseData = { ui_state: errUiState };
+  sandbox.__setLang('zh');
+  sandbox.__render(container, errUiState, () => '');
+  const errNodeZh = container.children.find((c) => c.className === 'constraint-check-error');
+  assert(errNodeZh && errNodeZh.textContent.includes('水深必须为大于 0 的正数'));
+  assert(!errNodeZh.textContent.includes('[object Object]'));
+
+  sandbox.__setLang('en');
+  sandbox.__render(container, errUiState, () => '');
+  const errNodeEn = container.children.find((c) => c.className === 'constraint-check-error');
+  assert(errNodeEn && errNodeEn.textContent.includes('Water depth must be a positive number greater than 0.'));
+  assert(!/[\u4e00-\u9fff]/.test(errNodeEn.textContent));
+  assert(!errNodeEn.textContent.includes('[object Object]'));
+}
+
+async function testDemoDashboardFixesAndHistoryError() {
+  const indexSrc = fs.readFileSync(path.resolve(__dirname, '..', 'frontend/js/index.js'), 'utf8');
+  const dashboardSrc = fs.readFileSync(path.resolve(__dirname, '..', 'frontend/ros2_dashboard.html'), 'utf8');
+
+  // 1. loadHistoryList displays visible error on HTTP 500 instead of silently returning
+  const loadHistSlice = extract(indexSrc, '    async function loadHistoryList()', '    async function restoreHistory(');
+  const histEl = makeMockElement('div');
+  histEl.style.display = 'none';
+  const histCtx = vm.createContext({
+    API_BASE: '',
+    currentLang: 'en',
+    lastHistoryRecords: [],
+    console: { error() {} },
+    escapeHtml: (s) => String(s),
+    renderHistoryList() {},
+    document: { getElementById: (id) => (id === 'historyList' ? histEl : null) },
+    fetch: () => Promise.resolve({
+      ok: false,
+      status: 500,
+      json: () => Promise.resolve({ code: 500, msg: 'history db offline' }),
+    }),
+  });
+  vm.runInContext(`${loadHistSlice}\n__loadHistory = loadHistoryList;`, histCtx);
+  await histCtx.__loadHistory();
+  assert.strictEqual(histEl.style.display, 'block');
+  assert(histEl.innerHTML.includes('Failed to load history: history db offline'));
+
+  // 2. Dashboard subpath helper, valve fault lookup in Array nodes, and world-model lat/lon snapshot
+  const devPrefixCode = extract(dashboardSrc, '    const devApiPrefix = (() => {', '    async function refreshStatus(');
+  const faultSlice = extract(dashboardSrc, '      const findFaultTargetNodeId = (graph) => {', '      btnDecompose?.addEventListener');
+  const dashCtx = vm.createContext({
+    dashboardApi: { status: '/proxy/8890/api/bridge/status' },
+  });
+  vm.runInContext(`${devPrefixCode}\n${faultSlice}\n__devUrl = devUrl; __findFault = findFaultTargetNodeId;`, dashCtx);
+  assert.strictEqual(dashCtx.__devUrl('/api/dev/world-model/snapshot'), '/proxy/8890/api/dev/world-model/snapshot');
+  assert.strictEqual(
+    dashCtx.__findFault({
+      nodes: [
+        { node_id: 'TI_MISSION_VALVE_approach', task_type: 'visual_inspection' },
+        { node_id: 'TI_MISSION_VALVE_turn_valve', task_type: 'valve_control' },
+      ],
+    }),
+    'TI_MISSION_VALVE_turn_valve',
+  );
+
+  const wmSlice = extract(dashboardSrc, '    function initWorldModelUI() {', '      btnRefresh?.addEventListener');
+  const snapContent = makeMockElement('div');
+  const wmStat = makeMockElement('div');
+  const wmElements = {
+    btnRefreshWorldModel: makeMockElement('button'),
+    worldModelSnapshotContent: snapContent,
+    statWmAssetsCount: wmStat,
+    statWmGeofencesCount: makeMockElement('div'),
+    statWmObstaclesCount: makeMockElement('div'),
+  };
+  wmElements.btnRefreshWorldModel.addEventListener = () => {};
+  const wmInitCtx = vm.createContext({
+    dashLang: 'en',
+    tr: (_zh, en) => en,
+    devUrl: dashCtx.__devUrl,
+    document: {
+      getElementById: (id) => wmElements[id] || null,
+    },
+    fetch: (url) => {
+      assert.strictEqual(url, '/proxy/8890/api/dev/world-model/snapshot');
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: () => Promise.resolve({
+          ok: true,
+          world_model: {
+            assets_count: 1,
+            geofences_count: 0,
+            obstacles_count: 0,
+            assets: [{
+              asset_id: 'AST-01',
+              name: 'LH11-1 Manifold',
+              asset_type: 'manifold',
+              bounding_radius_m: 15,
+              geodetic: { lat: 20.815, lon: 115.735, depth_m: 305 },
+            }],
+            geofences: [],
+            dynamic_obstacles: [],
+          },
+        }),
+      });
+    },
+  });
+  vm.runInContext(`${wmSlice}\n      return loadSnapshot;\n    }\n    __loadSnap = initWorldModelUI();`, wmInitCtx);
+  await wmInitCtx.__loadSnap();
+  assert(snapContent.textContent.includes('20.8150, 115.7350'), `Expected formatted lat/lon, got: ${snapContent.textContent}`);
+  assert.strictEqual(String(wmStat.textContent), '1');
 }
 
 (async () => {
@@ -725,6 +861,7 @@ function testC032RiskCardLiveBilingualToggle() {
   testOptionChipsAndDashboardParity();
   testC032RiskCardLiveBilingualToggle();
   await testEnglishStreamStepsAndPreTranslatedReply();
+  await testDemoDashboardFixesAndHistoryError();
   console.log('frontend_i18n_global.cjs OK');
 })().catch((err) => {
   console.error(err);

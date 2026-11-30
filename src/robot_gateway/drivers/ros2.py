@@ -4,7 +4,6 @@ from __future__ import annotations
 import logging
 import uuid
 from typing import Any
-from datetime import datetime, timezone
 
 from ..driver import BaseRobotDriver
 from ..models import (
@@ -230,7 +229,7 @@ class ROS2BridgeDriver(BaseRobotDriver):
             if telemetry is not None:
                 return StandardTelemetrySnapshot(
                     unit_id=self.unit_id,
-                    timestamp_iso=getattr(telemetry, "received_at", "") or datetime.now(timezone.utc).isoformat(),
+                    timestamp_iso=getattr(telemetry, "received_at", "") or "",
                     pose_x=getattr(telemetry, "pose_x", 0.0),
                     pose_y=getattr(telemetry, "pose_y", 0.0),
                     pose_z=getattr(telemetry, "pose_z", 0.0),
@@ -239,12 +238,12 @@ class ROS2BridgeDriver(BaseRobotDriver):
                     vel_z=getattr(telemetry, "vel_z", 0.0),
                     altitude_m=getattr(telemetry, "altitude", 0.0),
                     control_mode=getattr(telemetry, "ctr_mode", "AUTO"),
-                    health_status=getattr(telemetry, "health", "HEALTHY"),
+                    health_status=getattr(telemetry, "health", None),
                     raw_data=getattr(telemetry, "raw_msg", {}) or {},
                 )
 
         return StandardTelemetrySnapshot(
             unit_id=self.unit_id,
-            timestamp_iso=datetime.now(timezone.utc).isoformat(),
+            timestamp_iso="",
             health_status="DISCONNECTED" if not self.is_connected() else "STANDBY",
         )

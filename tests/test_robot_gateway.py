@@ -171,6 +171,46 @@ def test_api_dev_gateway_endpoints():
     assert isinstance(data_telem["fleet_telemetry"], dict)
 
 
+def test_monitor_distinguishes_connection_from_fresh_observations(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+
+    from src.robot_gateway import ROS2BridgeDriver
+    from web_backend import app
+
+    gateway = RobotGateway()
+    monkeypatch.setattr(RobotGateway, "get_instance", lambda: gateway)
+    gateway.register_driver(SimulatedRobotDriver("sim-offline"))
+    simulator = SimulatedRobotDriver("sim-connected")
+    simulator.connect()
+    gateway.register_driver(simulator)
+    now = datetime.now(timezone.utc)
+    for unit_id, received_at in [
+        ("live", now.isoformat().replace("+00:00", "Z")), ("stale", (now - timedelta(minutes=1)).isoformat()),
+        ("no-timestamp", ""), ("future", (now + timedelta(hours=1)).isoformat()),
+        ("no-observation", None)
+    ]:
+        driver = ROS2BridgeDriver(unit_id)
+        monkeypatch.setattr(driver, "is_connected", lambda: True)
+        observation = SimpleNamespace(received_at=received_at, health=0, pose_z=-30)
+        driver._tracker = SimpleNamespace(latest_telemetry=None if received_at is None else observation)
+        gateway.register_driver(driver)
+
+    rows = app.test_client().get("/api/dev/gateway/telemetry").get_json()["fleet_telemetry"]
+    assert rows["sim-offline"]["telemetry_state"] == "offline"
+    assert rows["sim-offline"]["timestamp_iso"] == ""
+    assert rows["sim-offline"]["water_depth_m"] is None
+    assert rows["sim-offline"]["health_status"] is None
+    assert rows["sim-connected"]["source"] == "simulator"
+    assert rows["sim-connected"]["telemetry_state"] == "fresh"
+    assert rows["live"]["source"] == "device"
+    assert rows["live"]["telemetry_state"] == "fresh"
+    assert rows["stale"]["telemetry_state"] == "stale"
+    for unit_id in ("no-timestamp", "no-observation", "future"):
+        assert rows[unit_id]["connected"]
+        assert rows[unit_id]["telemetry_state"] == "unavailable"
+
+
 def test_robot_gateway_bridge_compliance_and_dispatch_completed_task(monkeypatch):
     from types import SimpleNamespace
     from unittest.mock import Mock

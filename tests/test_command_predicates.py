@@ -187,6 +187,15 @@ class TestCommandPredicates:
             assert is_ignore_warning(cmd) is False, f"Failed negative: {cmd}"
             assert DialogueManager._is_ignore_warning(cmd) is False
 
+    def test_visible_risk_action_only_acknowledges_a_standalone_request(self):
+        for command in ("确认风险并继续核验", "确认风险，并继续核验。", "Acknowledge risk and continue checks",
+                        "Acknowledge the risk and continue checks.", "Acknowledge Risk & Continue Checks"):
+            assert is_ignore_warning(command)
+            assert not is_final_publish_confirmation(command)
+        for text in ("不要确认风险并继续核验", "确认风险并继续核验？", "确认风险并继续核验，并把水深改成300米",
+                     "Should I acknowledge risk and continue checks?", "Do not acknowledge risk and continue checks"):
+            assert not is_ignore_warning(text)
+
     def test_user_cancelled(self):
         positives = [
             "取消任务",

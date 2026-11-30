@@ -152,6 +152,7 @@ class InteractionPlanContract(BaseModel):
             "filled_fields",
             "procedure",
             "recommend",
+            "unit_inventory",
             "unknown",
         ]
     ] = None
@@ -161,6 +162,7 @@ class InteractionPlanContract(BaseModel):
     emergency_action: Optional[Literal["stop", "pause", "abort", "cancel"]] = None
     pending_action: Optional[Literal["confirm", "reject"]] = None
     warning_action: Optional[Literal["acknowledge"]] = None
+    receipt_only: bool = False
     confidence: float = Field(default=1.0, ge=0.0, le=1.0)
     reason_code: str = ""
 
@@ -240,7 +242,7 @@ class TaskSelectionResultContract(BaseModel):
 def _build_interaction_plan_json_schema() -> dict[str, Any]:
     schema = compile_pydantic_json_schema(
         InteractionPlanContract,
-        required_override=["operation", "warning_action"],
+        required_override=["operation", "warning_action", "receipt_only"],
     )
     # Match exact legacy schema representation for schema_version & emergency_action order.
     sv = schema["properties"]["schema_version"]
@@ -335,6 +337,45 @@ def format_validation_error_feedback(exc: ValidationError) -> str:
         msg = err.get("msg", "validation failed")
         lines.append(f"- {loc}: {msg}")
     return "\n".join(lines[:12])
+
+
+# Use positional JSON only between the model and extractor; public candidates
+# retain their named, validated fields. Four entries mean raw == normalized.
+_CANDIDATE_COLUMNS = ("canonical_key", "raw_key", "raw_value", "confidence", "normalized_value", "resolution_method")
+
+
+def _compact_slot_schema(schema: dict[str, Any]) -> dict[str, Any]:
+    compact = deepcopy(schema)
+    for branch in [compact, *compact["anyOf"]]:
+        candidates = branch["properties"]["slot_candidates"]
+        properties = candidates["items"]["properties"]
+        columns = [properties[name] for name in _CANDIDATE_COLUMNS]
+        # xgrammar requires every prefixItems entry. Explicit alternatives make
+        # the shorter forms valid in the actual decoder as well as JSON Schema.
+        candidates["items"] = {"anyOf": [
+            {"type": "array", "prefixItems": columns[:size], "items": False,
+             "minItems": size, "maxItems": size}
+            for size in (4, 5, 6)
+        ]}
+    return compact
+
+
+COMPACT_TASK_SELECTION_SCHEMA = _compact_slot_schema(TASK_SELECTION_JSON_SCHEMA)
+COMPACT_SLOT_EXTRACTION_SCHEMA = _compact_slot_schema(SLOT_EXTRACTION_JSON_SCHEMA)
+
+
+def expand_slot_candidates(payload: Any) -> Any:
+    if not isinstance(payload, dict) or not isinstance(payload.get("slot_candidates"), list):
+        return payload
+    expanded = []
+    for row in payload["slot_candidates"]:
+        if not isinstance(row, list) or len(row) not in (4, 5, 6):
+            expanded.append(row)  # The existing public contract reports malformed rows.
+            continue
+        candidate = dict(zip(_CANDIDATE_COLUMNS, row))
+        candidate.setdefault("normalized_value", candidate["raw_value"])
+        expanded.append(candidate)
+    return {**payload, "slot_candidates": expanded}
 
 
 def validate_extraction_payload(

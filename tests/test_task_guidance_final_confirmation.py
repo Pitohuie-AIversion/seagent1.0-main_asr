@@ -94,7 +94,7 @@ class TestTaskGuidanceFinalConfirmation(unittest.TestCase):
         reply = self.dm.process("确认发布")
         self.assertEqual(self.dm.phase, "blocked_soft")
         self.assertIn("当前仍存在软警告", reply)
-        self.assertIn("接受当前软警告", reply)
+        self.assertIn("确认风险并继续核验", reply)
 
     def test_06_blocked_soft_phase_with_hulve_jianguo_creates_acknowledgement(self):
         """6. blocked_soft + “忽略警告” -> 触发 soft warning 确认逻辑"""

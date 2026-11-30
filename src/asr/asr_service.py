@@ -1,5 +1,5 @@
 """
-ASR service wrapper for Qwen3-ASR-0.6B.
+ASR service wrapper for local Qwen3-ASR models.
 
 The web layer should only call ``transcribe_file``. Model loading, device
 selection, and inference serialization stay here so DialogueManager remains a

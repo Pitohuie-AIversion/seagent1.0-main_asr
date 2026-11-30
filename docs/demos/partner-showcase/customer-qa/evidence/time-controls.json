@@ -1,0 +1,26 @@
+[
+  {
+    "input": [
+      "1 December 2026, 10:00 UTC",
+      "1 December 2026, 12:00 UTC"
+    ],
+    "start": null,
+    "end": null
+  },
+  {
+    "input": [
+      "2026-12-01T10:00:00Z",
+      "12:00"
+    ],
+    "exception": "TypeError",
+    "detail": "can't compare offset-naive and offset-aware datetimes"
+  },
+  {
+    "input": [
+      "2026-12-01T10:00:00Z",
+      "2026-12-01T12:00:00Z"
+    ],
+    "start": "2026-12-01T10:00:00+00:00",
+    "end": "2026-12-01T12:00:00+00:00"
+  }
+]

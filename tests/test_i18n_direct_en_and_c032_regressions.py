@@ -67,6 +67,7 @@ def test_r1_c032_future_task_runtime_notice_localized_in_en_and_zh(shared_kb, mo
         assert not CJK_RE.search(c032_en["constraint_name"]), c032_en["constraint_name"]
         assert not CJK_RE.search(c032_en["message"]), c032_en["message"]
         assert "2026-11-27" in c032_en["message"]
+        assert "Check conditions and dispatch" in c032_en["message"]
         assert CJK_RE.search(c032_en["constraint_name_localized"]["zh"])
         assert not CJK_RE.search(c032_en["constraint_name_localized"]["en"])
         assert CJK_RE.search(c032_en["message_localized"]["zh"])
@@ -301,10 +302,196 @@ def test_r4_english_value_normalization_and_task_insights_colon():
 
     const detailNode = elements.taskNextStepBody.children[1];
     assert.strictEqual(detailNode.textContent, 'English localized soft warning');
-    const afterText = elements.taskChangesList.children[0].children[2].textContent;
-    assert(!afterText.includes('：'), 'English describe() must not contain fullwidth colon: ' + afterText);
-    assert(afterText.includes('Input: 9999m'), afterText);
-    assert(afterText.includes('Previous value: 200'), afterText);
+    const afterTextVal = elements.taskChangesList.children[0].children[2].textContent;
+    assert(!afterTextVal.includes('：'), 'English describe() must not contain fullwidth colon: ' + afterTextVal);
+    assert(afterTextVal.includes('Input: 9999m'), afterTextVal);
+    assert(afterTextVal.includes('Previous value: 200'), afterTextVal);
     """
     proc = subprocess.run(["node", "-e", script], cwd=str(ROOT), capture_output=True, text=True, check=False)
     assert proc.returncode == 0, f"Node task-insights test failed:\nSTDOUT: {proc.stdout}\nSTDERR: {proc.stderr}"
+
+
+def test_r5_identity_query_who_are_you_in_en_and_zh(shared_kb):
+    """Identity queries return the system self-introduction even if KB returns found=True."""
+    from src.extraction.prompts import PUBLIC_IDENTITY_REPLY, PUBLIC_IDENTITY_REPLY_EN
+    from tests.interaction_plan_support import ScriptedLLM, make_plan
+
+    llm = ScriptedLLM(default_plan=make_plan(
+        "READ", query_intent="KNOWLEDGE_QA", subject_type="unknown",
+        relation="describe", source_policy="project_kb",
+    ))
+    dm = DialogueManager(llm, shared_kb, session_id="test_r5_identity")
+    reply_en = dm.process("Who are you?", lang="en")
+    assert reply_en == PUBLIC_IDENTITY_REPLY_EN
+    assert not CJK_RE.search(reply_en)
+
+    reply_zh = dm.process("你是什么系统？", lang="zh")
+    assert reply_zh == PUBLIC_IDENTITY_REPLY
+
+
+def test_r5_ui_state_builder_constraint_error_preserves_bilingual_fields(shared_kb):
+    """constraint_state.error retains both message_zh and message_en across languages."""
+    from tests.interaction_plan_support import ScriptedLLM
+
+    dm = DialogueManager(ScriptedLLM(), shared_kb, session_id="test_r5_cs_err")
+    dm.slot_store.validation_result = SimpleNamespace(
+        overall_status="error",
+        validated_at="2026-11-30T12:00:00+08:00",
+        task_version=1,
+        validation_version=1,
+        validation_fingerprint="fp_err",
+        state_snapshot={},
+        violations=[],
+        error={
+            "code": "INVALID_WATER_DEPTH",
+            "message": "水深必须为大于 0 的正数。",
+            "message_en": "Water depth must be a positive number greater than 0.",
+        },
+    )
+
+    ui_en = build_frontend_ui_state(dm, lang="en")
+    err_en = ui_en["constraint_state"]["error"]
+    assert isinstance(err_en, dict)
+    assert err_en["message"] == "Water depth must be a positive number greater than 0."
+    assert err_en["message_zh"] == "水深必须为大于 0 的正数。"
+    assert err_en["message_en"] == "Water depth must be a positive number greater than 0."
+
+    ui_zh = build_frontend_ui_state(dm, lang="zh")
+    err_zh = ui_zh["constraint_state"]["error"]
+    assert err_zh["message"] == "水深必须为大于 0 的正数。"
+    assert err_zh["message_zh"] == "水深必须为大于 0 的正数。"
+    assert err_zh["message_en"] == "Water depth must be a positive number greater than 0."
+
+
+def test_r5_legacy_snapshot_dispatch_localized_on_history_load(shared_kb, tmp_path):
+    """Done-phase legacy snapshots populate message_en and /api/history/load translates when lang=en."""
+    from unittest.mock import patch
+    import web_backend
+    from src.dispatch.task_intent_builder import TaskIntentBuilder, validate_uuid4
+
+    dm = DialogueManager(None, shared_kb, session_id="test_r5_legacy_src")
+    dm.task_state.update({
+        "task_id": "PI-20261130-001",
+        "task_type": "管缆巡检",
+        "task_type_key": "pipeline_inspection",
+        "intent_id": "TI2026113001",
+        "internal_id": "11111111-1111-4111-8111-111111111111",
+        "start_time": "2026-11-30T20:00:00+08:00",
+        "end_time": "2026-11-30T22:00:00+08:00",
+        "cable_type": "海底油气管道",
+        "start_point": {"lat": 19.8, "lon": 113.0},
+        "end_point": {"lat": 20.0, "lon": 113.0},
+        "water_depth": 200.0,
+        "equipment_class": "observation_rov",
+        "equipment_family": "轻型工作级深海机器人",
+        "equipment_type": "轻型工作级深海机器人 150HP",
+        "equipment_unit_id": "LROV-150-001",
+        "payload": ["侧扫声呐系统"],
+        "support_vessel": "海洋石油 681",
+        "oilfield_name": "流花11-1油田",
+    })
+    published_payload = TaskIntentBuilder(shared_kb).prepare(
+        dm.task_state, dict(dm.task_state), "normal", "pipeline_inspection", intent_id="TI2026113001",
+    )
+    pub_file = tmp_path / "task_intent_TI2026113001.json"
+    pub_file.write_text(json.dumps(published_payload, ensure_ascii=False), encoding="utf-8")
+
+    snapshot = {
+        "phase": "done",
+        "mode": "normal",
+        "intent_id": "TI2026113001",
+        "ros2_dispatch": None,
+        "task_state": dict(dm.task_state),
+        "conversation_history": [],
+        "slots": {
+            "task_id": {"value": "PI-20261130-001", "status": "valid", "value_type": "string"},
+            "task_type": {"value": "管缆巡检", "status": "valid", "value_type": "string"},
+            "task_type_key": {"value": "pipeline_inspection", "status": "valid", "value_type": "string"},
+            "internal_id": {"value": "11111111-1111-4111-8111-111111111111", "status": "valid", "value_type": "string"},
+            "water_depth": {"value": 200.0, "status": "valid", "value_type": "number"},
+        },
+    }
+    assert validate_uuid4(snapshot["slots"]["internal_id"]["value"])
+
+    old_testing = web_backend.app.testing
+    web_backend.app.testing = True
+    try:
+        client = web_backend.app.test_client()
+        with patch("src.web.routes.time_history.load_history", return_value=snapshot), \
+             patch("src.dispatch.task_intent_builder.get_task_dir", return_value=tmp_path):
+            res_en = client.post(
+                "/api/history/load",
+                json={"history_id": "hist_legacy_1", "session_id": "new_sid_1", "lang": "en"},
+            )
+        assert res_en.status_code == 200
+        body = res_en.get_json()
+        assert body["ros2_dispatch"]["state"] == "UNKNOWN"
+        assert not CJK_RE.search(body["ros2_dispatch"]["message"])
+        assert "not recorded" in body["ros2_dispatch"]["message"]
+        assert body["published_task_intent"] == published_payload
+        assert "schema_version" not in body["built_json"]
+        restored = client.get(
+            "/api/session/state", query_string={"session_id": body["session_id"], "lang": "en"}
+        ).get_json()
+        assert restored["published_task_intent"] == published_payload
+        assert restored["final_json"] == body["built_json"]
+    finally:
+        web_backend.app.testing = old_testing
+
+
+def test_r5_asr_errors_localized_for_english_requests(monkeypatch, tmp_path):
+    """422 ASRInputError and 503 ASRUnavailableError return English messages when language=English."""
+    import io
+    from unittest.mock import MagicMock
+    import web_backend
+    from src.asr.asr_service import ASRInputError, ASRUnavailableError
+
+    mock_asr = MagicMock()
+    old_asr = web_backend._shared_asr
+    old_testing = web_backend.app.testing
+    web_backend.app.testing = True
+    monkeypatch.setattr("src.web.state._shared_asr", mock_asr)
+    try:
+        client = web_backend.app.test_client()
+        mock_asr.transcribe_file.side_effect = ASRInputError("音频文件为空，请重新录音或上传有效音频。")
+        res_422 = client.post(
+            "/api/asr",
+            data={"audio": (io.BytesIO(b"bad"), "empty.wav"), "language": "English"},
+            content_type="multipart/form-data",
+        )
+        assert res_422.status_code == 422
+        assert not CJK_RE.search(res_422.get_json()["msg"])
+
+        mock_asr.transcribe_file.side_effect = ASRUnavailableError("down")
+        res_503 = client.post(
+            "/api/asr",
+            data={"audio": (io.BytesIO(b"ok"), "test.wav"), "language": "English"},
+            content_type="multipart/form-data",
+        )
+        assert res_503.status_code == 503
+        assert not CJK_RE.search(res_503.get_json()["msg"])
+    finally:
+        web_backend.app.testing = old_testing
+        web_backend._shared_asr = old_asr
+
+
+def test_r5_dashboard_html_contracts_for_catenary_world_model_valve_and_subpath():
+    """Verify ros2_dashboard.html fixes for catenary inputs, world-model lat/lon, valve lookup, and subpath devUrl."""
+    dash_html = (ROOT / "frontend" / "ros2_dashboard.html").read_text(encoding="utf-8")
+
+    # Catenary input must no longer default to 1000m payout length fed into current_speed_knots
+    assert 'id="inputCatLength" value="1.5" step="0.1" min="0" max="15"' in dash_html
+    assert "simCatLength: 'Current Speed (knots)'" in dash_html
+
+    # World model snapshot handles geodetic.lat / geodetic.lon safely
+    assert "a.geodetic.lat ?? a.geodetic.latitude" in dash_html
+    assert "a.geodetic.lon ?? a.geodetic.longitude" in dash_html
+
+    # Valve fault node lookup supports TaskGraph array nodes
+    assert "const findFaultTargetNodeId = (graph) =>" in dash_html
+    assert "Object.keys(currentMissionGraph.nodes" not in dash_html
+
+    # Subpath prefix helper used for /api/dev/ routes and OTel clear checks HTTP errors
+    assert "const devUrl = (path) => `${devApiPrefix}${path}`;" in dash_html
+    assert "Failed to clear tracing spans:" in dash_html
+    assert "data.error || data.msg" in dash_html

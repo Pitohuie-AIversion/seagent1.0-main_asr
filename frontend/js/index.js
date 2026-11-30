@@ -77,6 +77,7 @@
         collected: "已收集字段",
         missing: "缺失字段",
         finaljson: "最终任务JSON",
+        archivedWorksheetJson: "归档工作单 JSON",
         history: "历史记录",
         historyBtn: "查看历史",
         resetBtn: "重新开始",
@@ -100,7 +101,7 @@
         taskPlanMsg: "✅ 信息收集完成，当前为【未来规划任务】，已加入计划池。",
         taskCancelMsg: "任务已取消。如需重新规划，请重新开始。",
         taskRejectedMsg: "⚠️ 任务已被拒绝，请修改参数后重新开始。",
-        taskSuccessMsg: "✅ 任务信息已补全并通过约束检查，最终任务描述如下：",
+        taskSuccessMsg: "归档工作单字段",
         welcomeMsg: `您好，SEAgent 水下多智能体任务决策系统已就绪。
 
 系统提供以下两类核心交互能力，并将根据您的输入自动识别需求并进入相应处理流程：
@@ -177,6 +178,7 @@
         collected: "Collected Fields",
         missing: "Missing Fields",
         finaljson: "Final Task JSON",
+        archivedWorksheetJson: "Archived worksheet JSON",
         history: "History",
         historyBtn: "View History",
         resetBtn: "Restart",
@@ -200,7 +202,7 @@
         taskPlanMsg: "✅ Information collection complete, task planned for future, added to the planning pool.",
         taskCancelMsg: "Task cancelled. Click 'Restart' to plan a new one.",
         taskRejectedMsg: "⚠️ Task rejected. Please modify parameters and restart.",
-        taskSuccessMsg: "✅ Task information completed and verified. Final task description:",
+        taskSuccessMsg: "Archived worksheet fields",
         welcomeMsg: `Hello, SEAgent Underwater Multi-Agent Task Decision System is ready.
 
 The system provides the following two core interaction capabilities and will automatically identify requirements and enter the corresponding workflow based on your input:
@@ -520,6 +522,7 @@ Please describe your operational requirements directly, or ask the question you 
         if (msgDiv.dataset.messageKind === 'welcome') {
           return;
         }
+        if (msgDiv.classList.contains('preserved-draft-notice')) return;
         if (['streaming', 'streaming-status'].includes(msgDiv.dataset.messageKind)) return;
         const originalText = msgDiv.getAttribute('data-original');
         const btn = msgDiv.querySelector('.msg-translate-bar');
@@ -561,6 +564,20 @@ Please describe your operational requirements directly, or ask the question you 
       if (historyListEl && historyListEl.style.display !== 'none' && Array.isArray(lastHistoryRecords)) {
         renderHistoryList(lastHistoryRecords);
       }
+      document.querySelectorAll('.preserved-draft-notice').forEach(noticeEl => {
+        const localizedNotice = currentLang === 'zh'
+          ? '原草稿已保存到历史记录，所选历史已在新会话中打开。'
+          : 'Your previous draft was saved to history. The selected history is open in a new session.';
+        noticeEl.setAttribute('data-original', localizedNotice);
+        const bubble = noticeEl.querySelector('.bubble');
+        if (bubble) {
+          bubble.textContent = localizedNotice;
+        }
+        const draftBtn = noticeEl.querySelector('.session-recovery-btn');
+        if (draftBtn) {
+          draftBtn.textContent = currentLang === 'zh' ? '打开原草稿' : 'Open previous draft';
+        }
+      });
       if (asrPanel && asrPanel.classList.contains('visible') && lastAsrPanelState) {
         if (lastAsrPanelState.type === 'normalization') {
           setAsrStatus(renderAsrNormalization(lastAsrPanelState.data, lastAsrPanelState.autoSent), true, lastAsrPanelState);
@@ -1128,8 +1145,14 @@ Please describe your operational requirements directly, or ask the question you 
       };
       document.getElementById('dispatchTitle').textContent = zh ? '任务发送状态' : 'Task dispatch';
       document.getElementById('dispatchStatus').textContent = labels[dispatch.state] || labels.UNKNOWN;
+      const localizedDispatchMsg = zh
+        ? (dispatch.error || dispatch.message || '')
+        : (dispatch.error_en || dispatch.message_en || (dispatch.reason === 'legacy_history'
+            ? 'Dispatch outcome was not recorded for this archived task. Please check dispatch records.'
+            : (dispatch.error || dispatch.message || '')));
       document.getElementById('dispatchDetail').textContent = [
-        dispatch.error || dispatch.message || '', data.persistence_warning || '',
+        !zh && dispatch.state === 'SCHEDULED' && !dispatch.error && !dispatch.error_en && !dispatch.reason ? '' : localizedDispatchMsg,
+        data.persistence_warning || '',
       ].filter(Boolean).join(' ');
       let reviewSection = document.getElementById('runtimeExecutionReview');
       if (review) {
@@ -1322,7 +1345,7 @@ Please describe your operational requirements directly, or ask the question you 
           if (ruleId === 'C032' || checkType === 'future_task_runtime_notice') {
             const rawObs = String(violation.observed_value || '').replace('T', ' ').replace(/\+08:00$/, '').trim();
             const timePart = rawObs ? ` (${rawObs})` : '';
-            message = `Planned start time${timePart} is in the future. Immediate ocean current, turbidity, and robot telemetry checks have been deferred and will be automatically verified before the execution window.`;
+            message = `Planned start time${timePart} is in the future. During the scheduled window, select “Check conditions and dispatch” to check ocean current, turbidity, and live robot telemetry before dispatch.`;
           } else {
             message = violation.message || '';
           }
@@ -1366,7 +1389,7 @@ Please describe your operational requirements directly, or ask the question you 
       const groups = [
         { kind: 'hard', label: zh ? '必须处理' : 'Correction required', items: cs.hard_violations || [] },
         { kind: 'soft', label: zh ? '待确认风险' : 'Risk to review', items: (cs.soft_warnings || []).filter(item => !ignoredIds.has(item.constraint_id)) },
-        { kind: 'ignored-soft', label: zh ? '已确认忽略' : 'Acknowledged warning', items: ignored },
+        { kind: 'ignored-soft', label: zh ? '已确认风险' : 'Acknowledged risk', items: ignored },
       ];
       if (cs.telemetry_freshness?.usable === false && cs.state_snapshot?.unit_id && groups.some(group => group.items.length)) {
         const notice = document.createElement('p');
@@ -1446,8 +1469,9 @@ Please describe your operational requirements directly, or ask the question you 
           section.appendChild(card);
         }
         if (group.kind === 'soft' && uiState.actions?.can_ignore_soft_warning) {
-          addAction(section, zh ? '确认风险并继续核验' : 'Acknowledge risk and continue checks', 'ignore', async () => {
-            if (typeof window.sendMessage === 'function') await window.sendMessage(currentLang === 'zh' ? '忽略警告' : 'Ignore warning');
+          const acknowledgeLabel = zh ? '确认风险并继续核验' : 'Acknowledge risk and continue checks';
+          addAction(section, acknowledgeLabel, 'ignore', async () => {
+            if (typeof window.sendMessage === 'function') await window.sendMessage(acknowledgeLabel);
           });
         }
         container.appendChild(section);
@@ -1455,7 +1479,11 @@ Please describe your operational requirements directly, or ask the question you 
       if (cs.error) {
         const error = document.createElement('p');
         error.className = 'constraint-check-error';
-        const errText = cs.error && typeof cs.error === 'object' ? (cs.error.message || cs.error.message_en || JSON.stringify(cs.error)) : cs.error;
+        const errText = cs.error && typeof cs.error === 'object'
+          ? (currentLang === 'en'
+              ? (cs.error.message_en || cs.error.message || cs.error.message_zh || JSON.stringify(cs.error))
+              : (cs.error.message_zh || cs.error.message || cs.error.message_en || JSON.stringify(cs.error)))
+          : cs.error;
         error.textContent = `${zh ? '校验未完成：' : 'Validation incomplete: '}${errText}`;
         container.appendChild(error);
       }
@@ -1872,8 +1900,10 @@ Please describe your operational requirements directly, or ask the question you 
         }
       }
 
-      const finalJson = data.final_json || (uiState && uiState.phase === 'done' ? data.built_json : null);
+      const finalJson = data.published_task_intent || data.final_json || (uiState && uiState.phase === 'done' ? data.built_json : null);
       if (finalJson) {
+        document.getElementById('title-finaljson').innerText = data.published_task_intent
+          ? I18N[currentLang].finaljson : I18N[currentLang].archivedWorksheetJson;
         document.getElementById('resultCard').style.display = 'block';
         document.getElementById('finalJson').innerText = JSON.stringify(finalJson, null, 2);
       } else {
@@ -2213,7 +2243,8 @@ Please describe your operational requirements directly, or ask the question you 
         const ignoreBtn = document.createElement('button');
         ignoreBtn.type = 'button';
         ignoreBtn.className = 'btn-ignore-warning-confirm';
-        ignoreBtn.innerHTML = `<span>⚡</span><span>${currentLang === 'zh' ? '确认风险并继续核验' : 'Acknowledge Risk & Continue Checks'}</span>`;
+        const acknowledgeLabel = currentLang === 'zh' ? '确认风险并继续核验' : 'Acknowledge risk and continue checks';
+        ignoreBtn.innerHTML = `<span>⚡</span><span>${acknowledgeLabel}</span>`;
         ignoreBtn.addEventListener('click', async (e) => {
           e.stopPropagation();
           if (!isCurrentCard(card) || isSending || !currentActions.can_ignore_soft_warning || typeof window.sendMessage !== 'function') return;
@@ -2223,7 +2254,7 @@ Please describe your operational requirements directly, or ask the question you 
           card.classList.add('warning-card-resolving');
           ignoreBtn.innerHTML = `<span>⏳</span><span>${currentLang === 'zh' ? '正在提交确认...' : 'Submitting...'}</span>`;
           try {
-            await window.sendMessage(currentLang === 'zh' ? '忽略警告' : 'Ignore warning');
+            await window.sendMessage(acknowledgeLabel);
           } finally {
             if (submitGen === sessionGeneration && isCurrentCard(card)) {
               ignoreBtn.disabled = !currentActions.can_ignore_soft_warning;
@@ -3162,7 +3193,7 @@ Please describe your operational requirements directly, or ask the question you 
           const rawTime = String(data.current_time || '');
           const dt = new Date(/[zZ]$|[+-]\d{2}:\d{2}$/.test(rawTime) ? rawTime : rawTime + '+08:00');
           if (Number.isNaN(dt.getTime())) return;
-          const formatted = dt.toLocaleString(currentLang === 'zh' ? 'zh-CN' : 'en-US',
+          const formatted = dt.toLocaleString(currentLang === 'zh' ? 'zh-CN' : undefined,
             { timeZone: 'Asia/Shanghai', hourCycle: 'h23' });
           const display = document.getElementById('simulatedTimeDisplay');
           display.innerText = formatted;
@@ -3225,10 +3256,13 @@ Please describe your operational requirements directly, or ask the question you 
     function renderAsrNormalization(data, autoSent = false) {
       const rawText = (data.text || data.transcript || '').trim();
       const correctedText = (data.corrected_text || rawText).trim();
+      const displayCorrected = (currentLang === 'en' && rawText && !hasChinese(rawText) && hasChinese(correctedText))
+        ? rawText
+        : correctedText;
       const replacements = Array.isArray(data.replacements) ? data.replacements : [];
       const warnings = Array.isArray(data.warnings) ? data.warnings : [];
       let html = `<strong>${I18N[currentLang].rawTranscript}</strong>${escapeHtml(rawText)}<br>`;
-      html += `<strong>${I18N[currentLang].correctedTranscript}</strong>${escapeHtml(correctedText)}<br>`;
+      html += `<strong>${I18N[currentLang].correctedTranscript}</strong>${escapeHtml(displayCorrected)}<br>`;
       const listSep = currentLang === 'zh' ? '；' : '; ';
       if (replacements.length) {
         html += `<strong>${I18N[currentLang].replacementList}</strong><div class="asr-replacements">`;
@@ -3296,10 +3330,11 @@ Please describe your operational requirements directly, or ask the question you 
       return new Blob([view], { type: 'audio/wav' });
     }
 
-    async function uploadAudioForAsr(audioBlob, signal) {
+    async function uploadAudioForAsr(audioBlob, signal, transcriptLang) {
       const formData = new FormData();
       formData.append('audio', audioBlob, 'voice_input.wav');
-      formData.append('language', currentLang === 'zh' ? 'Chinese' : 'English');
+      formData.append('language', transcriptLang === 'en' ? 'English' : 'Chinese');
+      if (transcriptLang === 'en') formData.append('translate_to_chinese', 'false');
 
       const res = await fetch(API_BASE + '/api/asr', {
         method: 'POST',
@@ -3468,10 +3503,15 @@ Please describe your operational requirements directly, or ask the question you 
       asrAbortController = controller;
       if (typeof updateVoiceControls === 'function') updateVoiceControls();
       try {
-        const data = await uploadAudioForAsr(audioBlob, controller.signal);
+        const transcriptLang = currentLang;
+        const data = await uploadAudioForAsr(audioBlob, controller.signal, transcriptLang);
         if (asrGeneration !== sessionGeneration) return;
         if (controller.signal.aborted || voiceVersion !== (cancelVoiceActivity.version || 0)) return;
-        const transcript = (data.corrected_text || data.text || data.transcript || '').trim();
+        const transcript = (
+          transcriptLang === 'en'
+            ? (data.text || data.transcript || data.corrected_text || '')
+            : (data.corrected_text || data.text || data.transcript || '')
+        ).trim();
         const directToLlm = data.direct_to_llm !== false;
 
         if (!transcript) {
@@ -3482,7 +3522,7 @@ Please describe your operational requirements directly, or ask the question you 
         const hasRiskOrChanges = (data.warnings && data.warnings.length > 0) ||
                                  (data.replacements && data.replacements.length > 0) ||
                                  !!data.normalization_changed;
-        const shouldAutoSend = directToLlm && !hasRiskOrChanges && !messageInput.value.trim();
+        const shouldAutoSend = transcriptLang !== 'en' && directToLlm && !hasRiskOrChanges && !messageInput.value.trim();
 
         if (shouldAutoSend) {
           setAsrStatus(renderAsrNormalization(data, true), true, { type: 'normalization', data, autoSent: true });
@@ -3545,7 +3585,7 @@ Please describe your operational requirements directly, or ask the question you 
         return;
       }
       let html = '';
-      const locale = currentLang === 'zh' ? 'zh-CN' : 'en-US';
+      const locale = currentLang === 'zh' ? 'zh-CN' : undefined;
       for (const rec of records) {
         const localizedType = translateValue('task_type_key', rec.task_type);
         html += `
@@ -3566,11 +3606,21 @@ Please describe your operational requirements directly, or ask the question you 
     }
 
     async function loadHistoryList() {
+      const listDiv = document.getElementById('historyList');
       try {
         const res = await fetch(API_BASE + '/api/history/list');
-        const data = await res.json();
-        if (data.code !== 200) return;
-        const listDiv = document.getElementById('historyList');
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.code !== 200) {
+          if (listDiv) {
+            listDiv.innerHTML = `<div class="history-error" style="padding:8px; color:var(--error-color, #C81E3A); font-size:0.75rem;">${escapeHtml(
+              currentLang === 'zh'
+                ? `加载历史列表失败：${data.msg || ('HTTP ' + res.status)}`
+                : `Failed to load history: ${data.msg || ('HTTP ' + res.status)}`
+            )}</div>`;
+            listDiv.style.display = 'block';
+          }
+          return;
+        }
         lastHistoryRecords = Array.isArray(data.data) ? data.data : [];
         renderHistoryList(lastHistoryRecords);
         if (listDiv.style.display === 'none') {
@@ -3580,6 +3630,14 @@ Please describe your operational requirements directly, or ask the question you 
         }
       } catch (err) {
         console.error('加载历史列表失败', err);
+        if (listDiv) {
+          listDiv.innerHTML = `<div class="history-error" style="padding:8px; color:var(--error-color, #C81E3A); font-size:0.75rem;">${escapeHtml(
+            currentLang === 'zh'
+              ? `加载历史列表失败：${err.message || err}`
+              : `Failed to load history: ${err.message || err}`
+          )}</div>`;
+          listDiv.style.display = 'block';
+        }
       }
     }
 
@@ -3640,11 +3698,10 @@ Please describe your operational requirements directly, or ask the question you 
             emergency: data.mode === 'emergency',
             collected: data.built_json,
             missing: data.missing,
+            published_task_intent: isCompleted ? data.published_task_intent : null,
             final_json: isCompleted ? data.built_json : null
           }, { origin: 'restore' });
           if (isCompleted) {
-            document.getElementById('resultCard').style.display = 'block';
-            document.getElementById('finalJson').innerText = JSON.stringify(data.built_json, null, 2);
             messageInput.disabled = true;
             sendBtn.disabled = true;
             addMessage('bot', I18N[currentLang].historyLoadedReadOnly);
@@ -3997,7 +4054,7 @@ Please describe your operational requirements directly, or ask the question you 
                 }
                 const phase = data.ui_state ? data.ui_state.phase : (data.done ? 'done' : null);
                 if (phase === 'done' && !data.rejected) {
-                  if (data.final_json) {
+                  if (!data.published_task_intent && data.final_json) {
                     addMessage('bot', I18N[currentLang].taskSuccessMsg);
                     addMessage('bot', '```json\n' + JSON.stringify(data.final_json, null, 2) + '\n```', { preTranslated: true });
                   }
@@ -4111,7 +4168,7 @@ Please describe your operational requirements directly, or ask the question you 
 
           const phase = data.ui_state ? data.ui_state.phase : (data.done ? 'done' : null);
           if (phase === 'done' && !data.rejected) {
-            if (data.final_json) {
+            if (!data.published_task_intent && data.final_json) {
               addMessage('bot', I18N[currentLang].taskSuccessMsg);
               addMessage('bot', '```json\n' + JSON.stringify(data.final_json, null, 2) + '\n```', { preTranslated: true });
             }

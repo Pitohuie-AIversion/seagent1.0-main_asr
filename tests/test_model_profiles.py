@@ -12,6 +12,7 @@
 import math
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
 import yaml
@@ -679,6 +680,47 @@ class TestRemoteBackendAutoRegistration(unittest.TestCase):
 
     def tearDown(self):
         ModelProfileRegistry.get_instance().clear_cache()
+
+    @patch("src.llm_client.is_model_profiles_v2_enabled", return_value=True)
+    @patch("src.llm_client._get_vllm_components", return_value=(None, MagicMock(), MagicMock()))
+    def test_local_only_reports_loaded_model_and_pins_all_roles(self, components, profiles):
+        model = "/models/Qwen3.8-27B"
+        engine = MagicMock()
+        engine.llm_engine.model_config.model = model
+        engine.generate.return_value = [SimpleNamespace(outputs=[SimpleNamespace(text="ok")])]
+        tokenizer = MagicMock(name_or_path="/different/tokenizer")
+        tokenizer.apply_chat_template.return_value = "prompt"
+        with patch("src.extraction.model_profile.load_backend_configs") as load_backends:
+            client = LLMClient(engine, tokenizer, local_only=True)
+        load_backends.assert_not_called()
+        self.assertNotIn("gpu1_heavy", client.backends)
+        for role in ModelRole:
+            self.assertIs(client.get_backend(role=role), client.backends["default"])
+
+        from src.web.routes.dev import dev_bp
+        from flask import Flask
+        app = Flask(__name__)
+        app.register_blueprint(dev_bp)
+        with patch("src.web.state._shared_llm", client):
+            reported = app.test_client().get("/api/dev/backends").get_json()["backends"]
+        self.assertEqual({backend["model_name"] for backend in reported}, {model})
+
+        with patch("src.llm_client.trace_gen_ai_call") as trace, \
+             patch("src.llm_client.record_gen_ai_response_attributes") as record:
+            self.assertEqual(client.chat([{"role": "user", "content": "Hello"}], role=ModelRole.GENERAL_REASONING), "ok")
+        self.assertEqual(trace.call_args.kwargs["model"], model)
+        self.assertEqual(record.call_args.kwargs["model_name"], model)
+        engine.generate.assert_called_once()
+
+    def test_local_model_identity_falls_back_to_tokenizer_then_legacy_label(self):
+        from src.llm_backends.local_vllm import LocalVllmBackend
+        tokenizer = SimpleNamespace(name_or_path="tokenizer-name")
+        backend = LocalVllmBackend(SimpleNamespace(model_config=SimpleNamespace(model="engine-name")), tokenizer)
+        self.assertEqual(backend.model_name, "engine-name")
+        self.assertEqual(LocalVllmBackend(object(), tokenizer).model_name, "tokenizer-name")
+        unnamed = LocalVllmBackend(MagicMock(), MagicMock())
+        self.assertIsNone(unnamed.loaded_model_name)
+        self.assertEqual(unnamed.model_name, "local-engine")
 
     @patch("src.llm_client.SamplingParams", MagicMock())
     def test_init_configured_remote_backends_reads_model_name(self):

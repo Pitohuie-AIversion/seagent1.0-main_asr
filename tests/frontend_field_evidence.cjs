@@ -131,7 +131,7 @@ function byClass(root, name) { return nodes(root).filter(node=>node.className.sp
   assert.equal(byClass(app.container,'constraint-edit-action').length,0,'missing related_fields do not imply an edit target');
   const acknowledge=byClass(app.container,'btn-ignore-warning-action')[0];
   await acknowledge.click(); await acknowledge.click();
-  assert.deepEqual(Array.from(app.sends),['忽略警告'],'in-flight guard prevents repeated acknowledgement');
+  assert.deepEqual(Array.from(app.sends),['确认风险并继续核验'],'in-flight guard prevents repeated acknowledgement');
   app.busy(false);
   app.changeContext();
   await acknowledge.click();
@@ -140,7 +140,7 @@ function byClass(root, name) { return nodes(root).filter(node=>node.className.sp
   app.render(state({soft_warnings:[{constraint_id:'C003',message:'old'}],ignored_soft_warnings:[{constraint_id:'C003',message:'acknowledged'}]}));
   assert.equal(byClass(app.container,'btn-ignore-warning-action').length,0);
   assert(!text(app.container).includes('old'));
-  assert(text(app.container).includes('已确认忽略'));
+  assert(text(app.container).includes('已确认风险'));
   app.render(state());
   assert(!text(app.container).includes('通过'),'absence of violations is not proof of successful validation');
   app.render(state({error:'deadline exceeded'}));

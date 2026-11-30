@@ -456,14 +456,21 @@ class TelemetryGate:
                     msg_zh = c["violation_message"].replace("{equipment_name}", unit_disp)
                     msg_en = c.get("violation_message_en", msg_zh).replace("{equipment_name}", unit_disp)
                     if is_offline:
-                        msg_zh = f"无法发布任务：机器人 {unit_disp} 当前处于离线状态。"
-                        msg_en = f"Cannot publish task: robot {unit_disp} is currently offline."
+                        status_zh, status_en = "离线状态", "offline"
                     elif overall in ("maintenance", "fault") or task_status in ("maintenance", "fault"):
-                        msg_zh = f"无法发布任务：机器人 {unit_disp} 当前处于故障/维护状态。"
-                        msg_en = f"Cannot publish task: robot {unit_disp} is currently in fault/maintenance state."
+                        status_zh, status_en = "故障/维护状态", "in fault or maintenance"
+                    elif overall == "unavailable":
+                        status_zh, status_en = "不可用状态", "unavailable"
                     elif is_busy_status:
-                        msg_zh = f"无法发布任务：机器人 {unit_disp} 当前处于忙碌状态。"
-                        msg_en = f"Cannot publish task: robot {unit_disp} is currently busy."
+                        status_zh, status_en = "忙碌状态", "busy"
+                    else:
+                        status_zh, status_en = str(overall), str(overall)
+                    if purpose == "runtime_execution":
+                        msg_zh = f"机器人 {unit_disp} 当前处于{status_zh}。请核实单机可用状态并刷新遥测，再检查执行条件。"
+                        msg_en = f"Robot {unit_disp} is {status_en}. Verify its availability, refresh telemetry, then check execution conditions again."
+                    elif is_offline or is_busy_status:
+                        msg_zh = f"无法发布任务：机器人 {unit_disp} 当前处于{status_zh}。"
+                        msg_en = f"Cannot publish task: robot {unit_disp} is currently {status_en}."
                     return make_rule_violation(
                         c,
                         msg_zh=msg_zh,

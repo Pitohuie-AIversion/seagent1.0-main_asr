@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>SEAgent | Recorded simulator feedback</title>
+<style>
+:root{--ink:#102b37;--paper:#f4f5ef;--navy:#092c3b;--teal:#12695f;--mint:#98e8ce;--line:#cbd6cf;--soft:#526660;font-family:Inter,Roboto,"Arial",sans-serif;color:var(--ink);background:var(--paper)}
+*{box-sizing:border-box}body{margin:0}main{max-width:1376px;margin:auto;padding:32px clamp(18px,5vw,72px) 25px}header{display:flex;justify-content:space-between;align-items:baseline;gap:18px;border-bottom:1px solid var(--ink);padding-bottom:12px}.brand{font-size:21px;font-weight:750;letter-spacing:-.06em}.kind{font-size:15px;font-weight:650;color:var(--teal)}h1{font-size:clamp(37px,4.5vw,66px);letter-spacing:-.056em;line-height:1.04;margin:30px 0 10px}.route{color:var(--soft);font-size:clamp(14px,1.6vw,20px);margin:0 0 24px;line-height:1.45}.panels{display:grid;grid-template-columns:1.2fr 1fr;gap:clamp(18px,3vw,40px);align-items:stretch}.signal{background:var(--navy);color:#f7faf7;padding:clamp(23px,3vw,40px);display:flex;flex-direction:column;min-height:371px}.caps{font-size:12px;line-height:1.3;letter-spacing:.13em;font-weight:750;text-transform:uppercase;margin:0}.signal .caps{color:#b5d8cd}.event{font-family:"IBM Plex Mono","Courier New",monospace;color:var(--mint);font-weight:750;font-size:clamp(43px,5vw,70px);letter-spacing:-.065em;line-height:1;margin:22px 0 12px}.detail{font-size:clamp(18px,1.6vw,23px);margin:0;line-height:1.4;max-width:36ch}.transport{display:grid;grid-template-columns:1fr 1fr;gap:18px;border-top:1px solid #44636a;margin:auto 0 0;padding-top:18px}.transport dt{font-size:14px;color:#bbd0cc}.transport dd{margin:6px 0 0;font-family:"IBM Plex Mono","Courier New",monospace;font-size:clamp(20px,2.5vw,30px);color:white;font-weight:700}.trace-panel{border-top:2px solid var(--teal);padding-top:14px}h2{font-size:clamp(20px,2.15vw,30px);letter-spacing:-.04em;margin:0 0 5px}.topic{font:14px/1.4 "IBM Plex Mono","Courier New",monospace;color:var(--soft);margin:0 0 10px}ol{list-style:none;padding:0;margin:0}li{border-top:1px solid var(--line)}.trace-row{width:100%;border:0;background:transparent;display:grid;grid-template-columns:15px 1fr 96px;align-items:center;padding:8px 10px;text-align:start;gap:10px;color:var(--ink);font-size:15px;cursor:pointer;min-height:34px}.trace-row::before{content:"";display:block;width:9px;height:9px;border:1.5px solid #698079;border-radius:50%}.trace-row .code{font-family:"IBM Plex Mono","Courier New",monospace;font-weight:700;letter-spacing:.02em}.trace-row .time{justify-self:end;font-variant-numeric:tabular-nums;color:#526660;font-size:14px}.trace-row.done::before{background:var(--teal);border-color:var(--teal)}.trace-row[aria-pressed="true"]{background:#dcebe0;color:#104e46;box-shadow:inset 3px 0 var(--teal)}.trace-row[aria-pressed="true"]::before{background:var(--teal);border-color:var(--teal)}button:focus-visible{outline:3px solid #e6801a;outline-offset:2px;position:relative;z-index:1}.trace-row:hover{background:#e5ece4}.controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:21px 0 10px}.action{appearance:none;border:1px solid #7c8d83;background:transparent;color:var(--ink);padding:10px 19px;border-radius:5px;font-size:15px;font-weight:650;cursor:pointer;min-width:72px}.action:hover{background:#dbe5da}.action.primary{background:var(--teal);border-color:var(--teal);color:white}.action.primary:hover{background:#0b524a}.action:disabled{opacity:.45;cursor:default}.index{font-size:14px;color:var(--soft);margin-left:5px;font-variant-numeric:tabular-nums}.context{font-size:14px;line-height:1.55;color:var(--soft);margin:0;max-width:100ch}footer{border-top:1px solid var(--line);padding-top:12px;margin-top:22px;color:var(--soft);font-size:13px;line-height:1.5}footer code{color:var(--ink);font-family:"IBM Plex Mono","Courier New",monospace}.visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+@media (min-width:761px) and (max-height:800px){main{padding-top:20px;padding-bottom:12px}h1{font-size:48px;margin-top:19px;margin-bottom:7px}.route{margin-bottom:18px}.signal{min-height:330px;padding:27px}.controls{margin-top:14px}.context{max-width:none}footer{margin-top:14px;padding-top:8px}}
+@media (max-width:760px){main{padding-top:18px}.panels{grid-template-columns:1fr}.signal{min-height:270px}.trace-row{min-height:43px}h1{margin-top:24px}.route{margin-bottom:16px}.controls{margin-top:16px}.transport{padding-top:12px}.signal{gap:8px}.event{margin:7px 0 3px}}
+@media print{main{padding:0}.controls{display:none}.signal{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+</style>
+</head>
+<body>
+<main>
+<header><div class="brand">SEAgent</div><div class="kind">Recorded simulator feedback</div></header>
+<h1>Pipeline inspection</h1>
+<p class="route" id="route">Synthetic inspection route</p>
+<div class="panels">
+<section class="signal" aria-labelledby="signal-heading">
+<h2 class="caps" id="signal-heading">Simulated receiver state</h2>
+<div role="status" aria-live="polite" aria-atomic="true"><p id="event" class="event">READY</p><p id="detail" class="detail"></p></div>
+<dl class="transport"><div><dt>ROS task ID</dt><dd id="task"></dd></div><div><dt>Transport record</dt><dd id="transport"></dd></div></dl>
+</section>
+<section class="trace-panel" aria-labelledby="trace-heading">
+<h2 id="trace-heading">Receiver trace</h2>
+<p class="topic" id="topic"></p>
+<ol id="rows" aria-label="Recorded events and seconds since dispatch"></ol>
+</section>
+</div>
+<nav class="controls" aria-label="Replay controls"><button type="button" class="action primary" id="play">Play</button><button type="button" class="action" id="pause">Pause</button><button type="button" class="action" id="restart">Restart</button><span class="index" id="index"></span></nav>
+<p class="context">Each event stays on screen for 2 seconds. The times beside the events measure the software simulator’s response after dispatch. Select a row to inspect it.</p>
+<footer>Separate simulation run <code id="intent"></code>. This offline replay reads the captured receiver trace.</footer>
+<noscript>Enable JavaScript to inspect the seven recorded receiver events.</noscript>
+</main>
+<script id="trace" type="application/json">{"source": "Isolated loopback WebSocket, SEAgent ROS 2 bridge and simulated receiver", "intent": {"schema_version": 2, "intent_id": "SEAGENT-SIM-PIPELINE-01", "task_type": "pipeline_inspection", "priority": 10, "location": {"water_depth_m": 200.0}, "task": {"details": {"start_point": {"latitude": 19.8, "longitude": 113.0}, "end_point": {"latitude": 20.0, "longitude": 113.0}}}}, "dispatch_record": {"dispatch_state": "SENT", "dispatched_at": "2026-11-30T10:49:49.102+00:00", "error": null, "intent_id": "SEAGENT-SIM-PIPELINE-01", "task_id": 524289, "task_type": 2}, "received_task_id": 524289, "received_task_type": 2, "status_topic": "/task/system_status", "states": [{"t_plus_s": 0.01, "state": "READY", "task_id": 524289, "task_type": 2}, {"t_plus_s": 0.312, "state": "PLAN", "task_id": 524289, "task_type": 2}, {"t_plus_s": 0.512, "state": "ENTER", "task_id": 524289, "task_type": 2}, {"t_plus_s": 0.713, "state": "ONGOING", "task_id": 524289, "task_type": 2}, {"t_plus_s": 0.726, "state": "PAUSE", "task_id": 524289, "task_type": 2}, {"t_plus_s": 1.465, "state": "ONGOING", "task_id": 524289, "task_type": 2}, {"t_plus_s": 1.966, "state": "FINISH", "task_id": 524289, "task_type": 2}]}</script>
+<script>
+"use strict";
+const trace = JSON.parse(document.getElementById("trace").textContent);
+const states = trace.states;
+const descriptions = {
+  READY: "The receiver has registered the inspection.",
+  PLAN: "The simulator is preparing the task.",
+  ENTER: "The simulator is entering the task.",
+  ONGOING: "The simulator reports that the inspection is running.",
+  PAUSE: "The simulated receiver reports a pause after the suspend command.",
+  FINISH: "The simulated receiver reports completion for this task ID."
+};
+const byId = id => document.getElementById(id);
+const route = trace.intent.task.details;
+const latitude = n => Math.abs(n).toFixed(1) + "° " + (n < 0 ? "S" : "N");
+const longitude = n => Math.abs(n).toFixed(1) + "° " + (n < 0 ? "W" : "E");
+const coord = pt => latitude(pt.latitude) + ", " + longitude(pt.longitude);
+byId("route").textContent = coord(route.start_point) + "  →  " + coord(route.end_point) + "   ·   " + trace.intent.location.water_depth_m + " m water depth";
+byId("task").textContent = "0x" + trace.received_task_id.toString(16).toUpperCase();
+byId("transport").textContent = trace.dispatch_record.dispatch_state;
+byId("topic").textContent = trace.status_topic;
+byId("intent").textContent = trace.intent.intent_id;
+const rows = states.map((event, index) => {
+  const item = document.createElement("li");
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "trace-row";
+  button.setAttribute("aria-label", event.state + ", " + event.t_plus_s.toFixed(3) + " seconds after dispatch");
+  const code = document.createElement("span");
+  code.className = "code";
+  code.textContent = event.state;
+  const time = document.createElement("span");
+  time.className = "time";
+  time.textContent = "+" + event.t_plus_s.toFixed(3) + " s";
+  button.append(code, time);
+  button.addEventListener("click", () => { stop(); show(index); });
+  item.append(button);
+  byId("rows").append(item);
+  return button;
+});
+let current = 0;
+let timer = null;
+function show(index) {
+  current = index;
+  const state = states[index].state;
+  byId("event").textContent = state;
+  byId("detail").textContent = state === "ONGOING" && index > 0 && states[index - 1].state === "PAUSE"
+    ? "The simulated receiver reports that the inspection has resumed."
+    : descriptions[state];
+  byId("index").textContent = "Event " + (index + 1) + " of " + states.length;
+  rows.forEach((row, i) => {
+    row.classList.toggle("done", i < index);
+    row.setAttribute("aria-pressed", String(i === index));
+  });
+}
+function stop() {
+  clearInterval(timer);
+  timer = null;
+  byId("play").disabled = false;
+  byId("pause").disabled = true;
+}
+function play() {
+  stop();
+  if (current === states.length - 1) show(0);
+  byId("play").disabled = true;
+  byId("pause").disabled = false;
+  timer = setInterval(() => {
+    show(current + 1);
+    if (current === states.length - 1) stop();
+  }, 2000);
+}
+byId("play").addEventListener("click", play);
+byId("pause").addEventListener("click", stop);
+byId("restart").addEventListener("click", () => { show(0); play(); });
+stop();
+show(0);
+</script>
+</body>
+</html>

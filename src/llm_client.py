@@ -69,15 +69,21 @@ from src.extraction.schemas import (
 class LLMClient:
     """仅负责推理、JSON 解码与协议级分流，不处理业务字段映射。"""
 
+    supports_compact_slot_candidates = True
+
     def __init__(
         self,
         llm_instance: Any = None,
         tokenizer: Any = None,
         backends: dict[str, BaseLLMBackend] | None = None,
         default_backend_name: str = "default",
+        *,
+        local_only: bool = False,
     ):
         if (llm_instance is None) != (tokenizer is None):
             raise ValueError("llm_instance and tokenizer must be provided together")
+        if local_only and llm_instance is None:
+            raise ValueError("local_only requires a local LLM engine and tokenizer")
         if llm_instance is not None:
             _llm_cls, _sp_cls, _ = _get_vllm_components()
             effective_sp = SamplingParams if SamplingParams is not None else _sp_cls
@@ -89,12 +95,16 @@ class LLMClient:
         self.lock = threading.Lock()
         self.backends: dict[str, BaseLLMBackend] = dict(backends or {})
         self.default_backend_name = default_backend_name
+        self._local_backend = None
+        self._local_only = local_only
 
         if llm_instance is not None:
-            self.backends.setdefault("default", LocalVllmBackend(llm_instance, tokenizer, self.lock))
+            self._local_backend = LocalVllmBackend(llm_instance, tokenizer, self.lock)
+            self.backends.setdefault("default", self._local_backend)
             self.backends.setdefault("local", self.backends["default"])
             self.backends.setdefault("gpu0_fast", self.backends["default"])
-            self._init_configured_remote_backends()
+            if not local_only:
+                self._init_configured_remote_backends()
         else:
             self.backends.setdefault("default", MockBackend())
             self.backends.setdefault("mock", self.backends["default"])
@@ -143,6 +153,8 @@ class LLMClient:
         role: ModelRole | str | None = None,
     ) -> BaseLLMBackend:
         """解析并返回适用的计算后端。"""
+        if self._local_only:
+            return self._local_backend
         if name and name in self.backends:
             return self.backends[name]
 
@@ -245,7 +257,8 @@ class LLMClient:
             return "openai", str(getattr(backend, "model_name", None) or options.profile_name or "remote")
         if self.is_mock or isinstance(backend, MockBackend):
             return "mock", "mock"
-        return "vllm", str(options.profile_name or "local_vllm")
+        model_name = backend.loaded_model_name if isinstance(backend, LocalVllmBackend) else None
+        return "vllm", model_name or options.profile_name or "local_vllm"
 
     def generate_text(
         self,
@@ -362,7 +375,7 @@ class LLMClient:
                 span,
                 finish_reason="stop",
                 usage=vllm_usage or None,
-                model_name=options.profile_name or "local_vllm",
+                model_name=self._local_backend.loaded_model_name or options.profile_name or "local_vllm",
                 response_text=cleaned_text,
             )
             return cleaned_text

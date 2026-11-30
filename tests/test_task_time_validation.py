@@ -50,8 +50,8 @@ class FakeKnowledgeBase:
                 "check_type": "future_task_runtime_notice",
                 "violation_message": (
                     "任务计划开始时间为 {start_time}，已识别为未来排期任务。"
-                    "当前海流、浑浊度及机器人实时遥测已跳过即时强校验，"
-                    "系统将在任务执行窗口期前（运行时）再行自动核验与设备状态绑定。"
+                    "当前海流、浑浊度及机器人实时遥测将在执行时核验。"
+                    "请在计划窗口内点击“检查执行条件并下发”进行核验。"
                 ),
                 "severity": "soft",
             },
@@ -84,6 +84,16 @@ class TaskTimeValidationTest(unittest.TestCase):
         self.assertEqual(violations[0].severity, "soft")
         self.assertIn("2026-06-30 17:31:59", violations[0].message)
         self.assertIn("2026-06-30 17:38:00", violations[0].message)
+
+    def test_due_window_is_valid_at_runtime_but_past_start_warns_during_planning(self):
+        task = {"start_time": "2026-06-30T16:00:00", "end_time": "2026-06-30T20:00:00"}
+        preview = self.validator.validate_task(task, purpose="preview")
+        runtime = self.validator.validate_task(task, purpose="runtime_execution")
+        self.assertIn("C030", [v.constraint_id for v in preview.violations])
+        self.assertNotIn("C030", [v.constraint_id for v in runtime.violations])
+        legacy = self.validator.validate_task({"start_time": task["start_time"]}, purpose="runtime_execution")
+        warning = next(v for v in legacy.violations if v.constraint_id == "C030")
+        self.assertIn("Restart", warning.localized_message("en"))
 
     def test_allows_start_time_equal_to_current_time(self):
         violations = self.validator.validate({"start_time": "2026-06-30T17:38:00"})

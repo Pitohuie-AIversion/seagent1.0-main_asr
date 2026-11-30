@@ -1087,8 +1087,8 @@
               <input type="number" id="inputCatDepth" value="800" step="10" min="10" required>
             </div>
             <div class="sim-field">
-              <label for="inputCatLength" data-i18n="simCatLength">放缆长度 (m)</label>
-              <input type="number" id="inputCatLength" value="1000" step="10" min="10" required>
+              <label for="inputCatLength" data-i18n="simCatLength">海流流速 (节 / knots)</label>
+              <input type="number" id="inputCatLength" value="1.5" step="0.1" min="0" max="15" required>
             </div>
             <div class="sim-field">
               <label for="inputCatWeight" data-i18n="simCatWeight">缆线水中单重 (kg/m)</label>
@@ -1119,7 +1119,7 @@
               <input type="number" id="inputSlantRange" value="850" step="1" min="1" required>
             </div>
             <div class="sim-field">
-              <label for="inputAzimuth" data-i18n="simUsblAzimuth">方位角 (°)</label>
+              <label for="inputAzimuth" data-i18n="simUsblAzimuth">相对方位角 (°)</label>
               <input type="number" id="inputAzimuth" value="45.0" step="0.1" min="0" max="360" required>
             </div>
             <button type="submit" class="btn primary" data-i18n="simUsblBtn">反演海底目标坐标</button>
@@ -1193,7 +1193,8 @@
           <table>
             <thead>
               <tr>
-                <th scope="col" style="width:16%" data-i18n="colUnitId">设备编号 (Unit ID)</th>
+                <th scope="col" data-i18n="colUnitId">设备编号 (Unit ID)</th>
+                <th scope="col" data-i18n="colFleetSample">遥测来源与状态</th>
                 <th scope="col" style="width:14%" data-i18n="colDepth">水深 (Depth)</th>
                 <th scope="col" style="width:20%" data-i18n="colPose">位姿坐标 (X, Y, Z)</th>
                 <th scope="col" style="width:12%" data-i18n="colHeading">航向角</th>
@@ -1352,8 +1353,8 @@
             <button type="button" class="btn" id="btnPresetOpenWater" style="padding:5px 12px; font-size:12px;" data-i18n="btnPresetOpenWater">预设 2: 空旷深水区直航</button>
           </div>
 
-          <div style="display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-bottom:16px;">
-            <div style="background:var(--surface-muted); border:1px solid var(--line); border-radius:8px; padding:12px;">
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); gap:16px; margin-bottom:16px;">
+            <div style="min-width:0; background:var(--surface-muted); border:1px solid var(--line); border-radius:8px; padding:12px;">
               <div style="font-weight:600; font-size:13px; color:var(--cyan); margin-bottom:8px;" data-i18n="plannerStartTitle">起点坐标 (Start Geodetic Point)</div>
               <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px;">
                 <div><label style="font-size:11px; color:var(--muted);" data-i18n="labelLat">纬度 (Lat)</label><input type="number" step="0.0001" id="pathStartLat" value="20.8140" style="width:100%; background:var(--surface); border:1px solid var(--line); color:var(--ink); border-radius:4px; padding:4px;"></div>
@@ -1362,7 +1363,7 @@
               </div>
             </div>
 
-            <div style="background:var(--surface-muted); border:1px solid var(--line); border-radius:8px; padding:12px;">
+            <div style="min-width:0; background:var(--surface-muted); border:1px solid var(--line); border-radius:8px; padding:12px;">
               <div style="font-weight:600; font-size:13px; color:var(--green); margin-bottom:8px;" data-i18n="plannerGoalTitle">终点坐标 (Goal Geodetic Point)</div>
               <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px;">
                 <div><label style="font-size:11px; color:var(--muted);" data-i18n="labelLat">纬度 (Lat)</label><input type="number" step="0.0001" id="pathGoalLat" value="20.8160" style="width:100%; background:var(--surface); border:1px solid var(--line); color:var(--ink); border-radius:4px; padding:4px;"></div>
@@ -1372,7 +1373,7 @@
             </div>
           </div>
 
-          <div style="display:flex; align-items:center; gap:16px; margin-bottom:16px;">
+          <div style="display:flex; flex-wrap:wrap; align-items:center; gap:16px; margin-bottom:16px;">
             <div style="display:flex; align-items:center; gap:8px;">
               <label style="font-size:12px; color:var(--muted);" data-i18n="labelClearance">安全裕度 (m):</label>
               <input type="number" id="pathMinClearance" value="10.0" step="1.0" style="width:70px; background:var(--surface); border:1px solid var(--line); color:var(--ink); border-radius:4px; padding:4px;">
@@ -1398,7 +1399,7 @@
         </div>
         <div style="padding:16px;">
           <div style="display:flex; gap:12px; margin-bottom:12px;">
-            <input type="text" id="asrInputText" value="在流花油田使用柴油树控制面板进行翼阀操作" style="flex:1; background:var(--surface); border:1px solid var(--line); color:var(--ink); border-radius:6px; padding:8px 12px; font-size:13px;">
+            <input type="text" id="asrInputText" aria-label="术语示例" data-aria-i18n="asrNormInput" value="在流花油田使用柴油树控制面板进行翼阀操作" style="flex:1; background:var(--surface); border:1px solid var(--line); color:var(--ink); border-radius:6px; padding:8px 12px; font-size:13px;">
             <button type="button" class="btn primary" id="btnTestAsrNormalize" data-i18n="btnTestAsrNormalize">纠错归一化</button>
           </div>
           <div id="asrNormalizeOutput" style="font-family:monospace; font-size:12px; background:var(--surface-muted); border:1px solid var(--line); border-radius:6px; padding:12px; max-height:160px; overflow:auto;" data-i18n="asrNormInit">
@@ -1449,13 +1450,14 @@
     let renderedStatusSeq = 0;
     let isSavingGateway = false;
     let lastSuccessfulPullAt = null;
+    let fleetRequestPending = false;
 
     const text = (id, value) => { const el = document.getElementById(id); if (el) el.textContent = value ?? '--'; };
     const number = value => value === null || value === undefined || value === '' || !Number.isFinite(Number(value)) ? '--' : Number(value).toFixed(1);
     const formatTime = value => {
       if (value === null || value === undefined || value === '') return '--';
       const date = new Date(value);
-      return Number.isNaN(date.getTime()) ? '--' : date.toLocaleString(dashLang === 'en' ? 'en-US' : 'zh-CN', {hour12: false, timeZoneName: 'short'});
+      return Number.isNaN(date.getTime()) ? '--' : date.toLocaleString(dashLang === 'en' ? undefined : 'zh-CN', {hour12: false, timeZoneName: 'short'});
     };
 
     /* ========== 机器人与网关遥测渲染 ========== */
@@ -1592,7 +1594,10 @@
       if (pollTimer && nextInterval === pollIntervalMs) return;
       if (pollTimer) window.clearInterval(pollTimer);
       pollIntervalMs = nextInterval;
-      pollTimer = window.setInterval(refreshStatus, pollIntervalMs);
+      pollTimer = window.setInterval(() => {
+        refreshStatus();
+        if (document.getElementById('paneGateway')?.classList.contains('active')) loadGatewayFleet();
+      }, pollIntervalMs);
     }
 
     function renderStatus(data) {
@@ -1659,6 +1664,12 @@
     }
 
     const dashboardApi = {{ dashboard_api | tojson }};
+    const devApiPrefix = (() => {
+      const s = String(dashboardApi?.status || '');
+      const idx = s.indexOf('/api/');
+      return idx > 0 ? s.slice(0, idx) : '';
+    })();
+    const devUrl = (path) => `${devApiPrefix}${path}`;
 
     async function refreshStatus() {
       const requestSeq = ++statusRequestSeq;
@@ -1719,7 +1730,7 @@
     });
 
     refreshStatus();
-    pollTimer = window.setInterval(refreshStatus, 1000);
+    schedulePolling(1000);
     window.addEventListener('seagent-auth-change', refreshStatus);
 
     const DASH_I18N = {
@@ -1786,7 +1797,7 @@
         simCatTitle: '脐带缆悬链线动张力与漂移',
         simCatBadge: '力学计算',
         simCatDepth: '水深 (m)',
-        simCatLength: '放缆长度 (m)',
+        simCatLength: '海流流速 (节 / knots)',
         simCatWeight: '缆线水中单重 (kg/m)',
         simCatBtn: '试算悬链线张力',
         simUsblTitle: 'USBL 超短基线大地坐标反演',
@@ -1794,7 +1805,7 @@
         simUsblLat: '母船纬度 (°N)',
         simUsblLon: '母船经度 (°E)',
         simUsblRange: '声学斜距 (m)',
-        simUsblAzimuth: '方位角 (°)',
+        simUsblAzimuth: '相对方位角 (°)',
         simUsblBtn: '反演海底目标坐标',
         simArmTitle: '机械臂负载能力与包络校验',
         simArmBadge: '作业安全',
@@ -1814,6 +1825,7 @@
         fleetTelemTitle: '机队遥测聚合监控 (Fleet Telemetry Aggregation)',
         fetchingTelemetry: '正在获取遥测…',
         colUnitId: '设备编号 (Unit ID)',
+        colFleetSample: '遥测来源与状态',
         colDepth: '水深 (Depth)',
         colPose: '位姿坐标 (X, Y, Z)',
         colHeading: '航向角',
@@ -1869,6 +1881,8 @@
         plannerInitOut: '设定起终点坐标并点击“执行 3D 避障规划”。',
         asrNormTitle: 'ASR 水下工程专业术语同音纠错与语义归一化 (Domain Terminology Normalizer)',
         btnTestAsrNormalize: '纠错归一化',
+        asrNormInput: '术语示例',
+        asrNormSample: '在流花油田使用柴油树控制面板进行翼阀操作',
         asrNormInit: '输入包含语音识别同音偏差的口语指令（如“柴油树”➔“采油树”），测试上下文校正引擎。',
         gatewayDialogTitle: 'ROS 2 网关设置',
         cancelDialog: '取消',
@@ -1944,7 +1958,7 @@
         simCatTitle: 'Umbilical Catenary Tension & Drift',
         simCatBadge: 'Mechanics',
         simCatDepth: 'Depth (m)',
-        simCatLength: 'Cable Payout Length (m)',
+        simCatLength: 'Current Speed (knots)',
         simCatWeight: 'Submerged Unit Weight (kg/m)',
         simCatBtn: 'Calculate Catenary Tension',
         simUsblTitle: 'USBL Acoustic Geodetic Inversion',
@@ -1952,7 +1966,7 @@
         simUsblLat: 'Vessel Latitude (°N)',
         simUsblLon: 'Vessel Longitude (°E)',
         simUsblRange: 'Acoustic Slant Range (m)',
-        simUsblAzimuth: 'Azimuth (°)',
+        simUsblAzimuth: 'Relative Bearing (°)',
         simUsblBtn: 'Invert Subsea Coordinates',
         simArmTitle: 'Manipulator Payload & Envelope Check',
         simArmBadge: 'Op Safety',
@@ -1972,6 +1986,7 @@
         fleetTelemTitle: 'Fleet Telemetry Aggregation',
         fetchingTelemetry: 'Fetching telemetry…',
         colUnitId: 'Unit ID',
+        colFleetSample: 'Source & sample status',
         colDepth: 'Depth',
         colPose: 'Pose (X, Y, Z)',
         colHeading: 'Heading',
@@ -2027,7 +2042,9 @@
         plannerInitOut: 'Set start/goal coordinates and click "Plan 3D Detour Path".',
         asrNormTitle: 'ASR Subsea Engineering Terminology & Homophone Normalizer',
         btnTestAsrNormalize: 'Normalize',
-        asrNormInit: 'Enter a spoken command containing ASR homophone errors (e.g. "柴油树" ➔ "采油树") to test the context normalizer.',
+        asrNormInput: 'Transcript to check',
+        asrNormSample: 'Locate the ROV with U S B L.',
+        asrNormInit: 'Run the example to see “U S B L” corrected to “USBL”, the acoustic positioning system used to locate the ROV.',
         gatewayDialogTitle: 'ROS 2 Gateway Settings',
         cancelDialog: 'Cancel',
         saveGatewayButton: 'Connect & Save',
@@ -2056,6 +2073,10 @@
           el.setAttribute('aria-label', dict[key]);
         }
       });
+      const sampleInput = document.getElementById('asrInputText');
+      if (sampleInput && Object.values(DASH_I18N).some(language => language.asrNormSample === sampleInput.value)) {
+        sampleInput.value = dict.asrNormSample;
+      }
       if (typeof syncDefaultDagTemplate === 'function') syncDefaultDagTemplate();
       const backToChatEl = document.querySelector('a.nav-link[href="./"]');
       if (backToChatEl) {
@@ -2124,7 +2145,7 @@
     // 异构推理引擎拓扑加载 (Tab 2)
     async function loadBackends() {
       const container = document.getElementById('backendCardsContainer');
-      const url = dashboardApi.backends || '/api/dev/backends';
+      const url = dashboardApi.backends || devUrl('/api/dev/backends');
       if (!container) return;
       try {
         const resp = await fetch(url, {cache: 'no-store'});
@@ -2168,11 +2189,23 @@
       }
     }
 
+    const TOOL_DESC_EN = {
+      query_robot_specs: 'Query underwater robot specs: class, max operating depth, thruster power (HP), and supported payloads/tools.',
+      query_oilfield_position: 'Query standard geodetic coordinates (lat/lon) and default operating depth for target oilfields, wellheads, or assets.',
+      query_environmental_telemetry: 'Query live marine environmental telemetry: current speed (knots), temperature, sea state, and sensor health.',
+      calculate_hydrostatic_pressure: 'Calculate hydrostatic pressure (Bar/MPa) and recommended API flange pressure rating for a given depth.',
+      calculate_cable_catenary: 'Compute umbilical cable catenary horizontal drift (m) and top suspension tension (kN) under current drag.',
+      check_marine_operation_window: 'Query slack-water weather windows and marine operating advisories for a target oilfield and date.',
+      convert_usbl_acoustic_to_geodetic: 'Convert vessel USBL relative acoustic range/bearing with heading into absolute geodetic coordinates and 3D slant range.',
+      check_manipulator_payload_envelope: 'Check subsea manipulator (7-func / 5-func / light) payload capacity, reach envelope, and safety margin.',
+      check_subsea_spatial_safety: 'Validate target coordinates and depth against 4D world-model geofences, DVL blackout zones, and subsea asset envelopes.',
+    };
+
     // 工具清单与交互式试验台 (Tab 3)
     async function loadTools() {
       const container = document.getElementById('toolsListContainer');
       const counter = document.getElementById('toolsCounter');
-      const url = dashboardApi.tools || '/api/dev/tools';
+      const url = dashboardApi.tools || devUrl('/api/dev/tools');
       if (!container) return;
       try {
         const resp = await fetch(url, {cache: 'no-store'});
@@ -2185,12 +2218,13 @@
           const item = document.createElement('div');
           item.className = 'tool-item';
           const roles = (t.roles || []).map(r => `<span class="tool-tag">${r}</span>`).join('');
+          const descText = (dashLang === 'en' && TOOL_DESC_EN[t.name]) ? TOOL_DESC_EN[t.name] : (t.description || tr('暂无描述', 'No description'));
           item.innerHTML = `
             <div class="tool-item-head">
               <span class="tool-name">${t.name}</span>
               ${t.is_read_only ? `<span class="status success">${tr('只读查询', 'READ ONLY')}</span>` : `<span class="status warn">${tr('写入变更', 'MUTATION')}</span>`}
             </div>
-            <div class="tool-desc">${t.description || tr('暂无描述', 'No description')}</div>
+            <div class="tool-desc">${descText}</div>
             <div class="tool-tags">${roles}</div>
           `;
           container.appendChild(item);
@@ -2202,7 +2236,7 @@
 
     /* 工具执行通用封装 */
     async function executeToolCall(toolName, args, resultEl) {
-      const url = dashboardApi.tools_execute || '/api/dev/tools/execute';
+      const url = dashboardApi.tools_execute || devUrl('/api/dev/tools/execute');
       resultEl.className = 'sim-result show';
       resultEl.textContent = tr('正在计算中…', 'Computing…');
       try {
@@ -2263,7 +2297,69 @@
     });
 
     // 异构机器人网关驱动与遥测 (Tab 4)
+    function renderFleetTelemetry(rows, counter, empty, telemetry) {
+      const units = Object.values(telemetry);
+      const live = units.filter(t => t.source === 'device' && t.telemetry_state === 'fresh').length;
+      const simulators = units.filter(t => t.source === 'simulator' && t.telemetry_state === 'fresh').length;
+      counter.textContent = tr(`已登记 ${units.length} · 实时设备 ${live} · 在线模拟器 ${simulators}`,
+        `Registered: ${units.length} · Live devices: ${live} · Reporting simulators: ${simulators}`);
+      rows.replaceChildren();
+      empty.style.display = units.length ? 'none' : 'block';
+
+      for (const t of units) {
+        const row = document.createElement('tr');
+        const addCell = value => {
+          const cell = document.createElement('td');
+          cell.textContent = value;
+          row.appendChild(cell);
+          return cell;
+        };
+        addCell(t.unit_id);
+        const sampleCell = addCell('');
+        const simulated = t.source === 'simulator';
+        const source = simulated ? tr('模拟器', 'Simulator') : t.source === 'device' ? tr('设备', 'Device') : tr('未知来源', 'Unknown source');
+        const fresh = t.telemetry_state === 'fresh';
+        const stale = t.telemetry_state === 'stale';
+        const labels = {
+          fresh: simulated ? tr('模拟读数', 'Simulated sample') : tr('实时遥测', 'Live telemetry'),
+          stale: tr('陈旧快照', 'Stale snapshot'), offline: tr('离线', 'Offline'),
+          unavailable: tr('暂无有效样本', 'No valid sample')
+        };
+        sampleCell.textContent = `${source} · ${labels[t.telemetry_state] || labels.unavailable}`;
+        if (t.timestamp_iso) taskNote(sampleCell, formatTime(t.timestamp_iso));
+        const measured = (value, suffix = '', digits = 1) =>
+          (fresh || stale) && Number.isFinite(value) ? `${value.toFixed(digits)}${suffix}` : '—';
+        addCell(measured(t.water_depth_m, ' m'));
+        const pose = [t.pose_x, t.pose_y, t.pose_z].map(v => measured(v));
+        addCell(pose.every(v => v === '—') ? '—' : `(${pose.join(', ')})`);
+        addCell(measured(t.heading_deg, '°'));
+        addCell(measured(t.battery_pct, '%', 0));
+        addCell((fresh || stale) && t.active_task_id ? `${t.active_task_id} (${t.active_task_status || '—'})` : '—');
+        const value = t.health_status;
+        const healthy = value === 0 || value === 'HEALTHY';
+        const reported = value != null && value !== '' && value !== 'UNKNOWN';
+        let health = tr('未核实', 'Unverified');
+        let style = '';
+        if (fresh) {
+          health = reported ? (healthy ? tr('健康', 'Healthy') : String(value)) : tr('未上报', 'Not reported');
+          if (reported && t.source === 'device') style = healthy ? 'success' : 'warn';
+        }
+        taskBadge(addCell(''), health, style);
+        rows.appendChild(row);
+      }
+    }
+
     async function loadGatewayFleet() {
+      if (fleetRequestPending) return;
+      fleetRequestPending = true;
+      try {
+        await refreshGatewayFleet();
+      } finally {
+        fleetRequestPending = false;
+      }
+    }
+
+    async function refreshGatewayFleet() {
       const driversContainer = document.getElementById('gatewayDriversContainer');
       const driversCounter = document.getElementById('gatewayDriversCounter');
       const telemetryRows = document.getElementById('fleetTelemetryRows');
@@ -2272,72 +2368,48 @@
 
       if (driversContainer) {
         try {
-          const resp = await fetch('/api/dev/gateway/drivers', {cache: 'no-store'});
+          const resp = await fetch(devUrl('/api/dev/gateway/drivers'), {cache: 'no-store', signal: AbortSignal.timeout(5000)});
           const data = await resp.json();
-          if (resp.ok && data.ok) {
-            const drivers = data.drivers || [];
-            if (driversCounter) driversCounter.textContent = tr(`已注册 ${drivers.length} 个驱动`, `${drivers.length} drivers registered`);
-            driversContainer.replaceChildren();
-            drivers.forEach(d => {
-              const card = document.createElement('div');
-              card.className = `backend-card ${d.is_default ? 'primary' : ''}`;
-              card.innerHTML = `
-                <div class="backend-card-head">
-                  <div class="backend-title">
-                    <span class="state-dot ${d.is_connected ? 'good' : 'warn'}"></span>
-                    <strong>${d.unit_id}</strong>
-                    ${d.is_default ? `<span class="status active">${tr('默认', 'DEFAULT')}</span>` : ''}
-                  </div>
-                  <span class="status ${d.is_connected ? 'success' : 'warn'}">${d.status}</span>
+          if (!resp.ok || !data.ok) throw new Error(data.msg || `HTTP ${resp.status}`);
+          const drivers = data.drivers || [];
+          if (driversCounter) driversCounter.textContent = tr(`已注册 ${drivers.length} 个驱动`, `Registered drivers: ${drivers.length}`);
+          driversContainer.replaceChildren();
+          drivers.forEach(d => {
+            const card = document.createElement('div');
+            card.className = `backend-card ${d.is_default ? 'primary' : ''}`;
+            card.innerHTML = `
+              <div class="backend-card-head">
+                <div class="backend-title">
+                  <span class="state-dot ${d.is_connected ? 'good' : 'warn'}"></span>
+                  <strong>${d.unit_id}</strong>
+                  ${d.is_default ? `<span class="status active">${tr('默认', 'DEFAULT')}</span>` : ''}
                 </div>
-                <dl class="backend-body">
-                  <div class="backend-row"><dt>${tr('驱动类型', 'Driver Type')}</dt><dd>${d.driver_name}</dd></div>
-                  <div class="backend-row"><dt>${tr('连接状态', 'Connection')}</dt><dd>${d.is_connected ? tr('在线', 'ONLINE') : tr('离线', 'OFFLINE')}</dd></div>
-                  <div class="backend-row"><dt>${tr('默认路由', 'Default Route')}</dt><dd>${d.is_default ? tr('是', 'YES') : tr('否', 'NO')}</dd></div>
-                </dl>
-              `;
-              driversContainer.appendChild(card);
-            });
-          }
+                <span class="status ${d.is_connected ? 'success' : 'warn'}">${d.status}</span>
+              </div>
+              <dl class="backend-body">
+                <div class="backend-row"><dt>${tr('驱动类型', 'Driver Type')}</dt><dd>${d.driver_name}</dd></div>
+                <div class="backend-row"><dt>${tr('连接状态', 'Connection')}</dt><dd>${d.is_connected ? tr('在线', 'ONLINE') : tr('离线', 'OFFLINE')}</dd></div>
+                <div class="backend-row"><dt>${tr('默认路由', 'Default Route')}</dt><dd>${d.is_default ? tr('是', 'YES') : tr('否', 'NO')}</dd></div>
+              </dl>
+            `;
+            driversContainer.appendChild(card);
+          });
         } catch (err) {
+          if (driversCounter) driversCounter.textContent = tr('状态未知', 'Status unknown');
           if (driversContainer) driversContainer.innerHTML = `<div class="data-notice">${tr('加载网关驱动失败: ', 'Failed to load gateway drivers: ')}${err.message}</div>`;
         }
       }
 
       if (telemetryRows) {
         try {
-          const resp = await fetch('/api/dev/gateway/telemetry', {cache: 'no-store'});
+          const resp = await fetch(devUrl('/api/dev/gateway/telemetry'), {cache: 'no-store', signal: AbortSignal.timeout(5000)});
           const data = await resp.json();
-          if (resp.ok && data.ok) {
-            const telemMap = data.fleet_telemetry || {};
-            const units = Object.keys(telemMap);
-            if (telemetryCounter) telemetryCounter.textContent = tr(`${units.length} 台活跃设备`, `${units.length} active units`);
-            telemetryRows.replaceChildren();
-            if (emptyTelem) emptyTelem.style.display = units.length ? 'none' : 'block';
-
-            units.forEach(uid => {
-              const t = telemMap[uid];
-              const tr = document.createElement('tr');
-              const depthStr = typeof t.water_depth_m === 'number' ? t.water_depth_m.toFixed(1) : '--';
-              const xStr = typeof t.pose_x === 'number' ? t.pose_x.toFixed(1) : '0.0';
-              const yStr = typeof t.pose_y === 'number' ? t.pose_y.toFixed(1) : '0.0';
-              const zStr = typeof t.pose_z === 'number' ? t.pose_z.toFixed(1) : '0.0';
-              const headStr = typeof t.heading_deg === 'number' ? t.heading_deg.toFixed(1) : '0.0';
-              const batStr = typeof t.battery_pct === 'number' ? t.battery_pct.toFixed(0) : '--';
-              tr.innerHTML = `
-                <td class="mono"><strong>${t.unit_id}</strong></td>
-                <td><span style="color:var(--cyan);font-weight:600;">${depthStr} m</span></td>
-                <td class="mono">(${xStr}, ${yStr}, ${zStr})</td>
-                <td>${headStr}°</td>
-                <td>${batStr}%</td>
-                <td class="mono">${t.active_task_id || '--'} (${t.active_task_status || 'IDLE'})</td>
-                <td><span class="status ${t.health_status === 'HEALTHY' ? 'success' : 'warn'}">${t.health_status || 'UNKNOWN'}</span></td>
-              `;
-              telemetryRows.appendChild(tr);
-            });
-          }
+          if (!resp.ok || !data.ok) throw new Error(data.msg || `HTTP ${resp.status}`);
+          renderFleetTelemetry(telemetryRows, telemetryCounter, emptyTelem, data.fleet_telemetry || {});
         } catch (err) {
-          if (telemetryCounter) telemetryCounter.textContent = tr('遥测拉取异常', 'Telemetry fetch error');
+          telemetryRows.replaceChildren();
+          if (emptyTelem) emptyTelem.style.display = 'none';
+          if (telemetryCounter) telemetryCounter.textContent = tr('无法核实遥测', 'Telemetry unavailable');
         }
       }
     }
@@ -2391,14 +2463,14 @@
         resEl.textContent = tr('正在分析 DAG 拓扑并进行多机协同分配…', 'Analyzing DAG topology and computing multi-robot allocation…');
         try {
           const payload = JSON.parse(document.getElementById('inputDagJson').value);
-          const resp = await fetch('/api/dev/task-graph/validate', {
+          const resp = await fetch(devUrl('/api/dev/task-graph/validate'), {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify(payload),
           });
           const data = await resp.json();
           if (!resp.ok || !data.ok) {
-            resEl.textContent = `❌ ${tr('拓扑验证失败: ', 'DAG validation failed: ')}${data.error || 'HTTP ' + resp.status}`;
+            resEl.textContent = `❌ ${tr('拓扑验证失败: ', 'DAG validation failed: ')}${data.error || data.msg || 'HTTP ' + resp.status}`;
             return;
           }
           let formatted = tr('✅ DAG 拓扑有效，无环依赖！\n\n', '✅ Valid acyclic DAG topology!\n\n');
@@ -2441,6 +2513,18 @@
       const badgeEl = document.getElementById('orchestratorStatusBadge');
       const mermaidEl = document.getElementById('mermaidGraphPreview');
 
+      const findFaultTargetNodeId = (graph) => {
+        const raw = graph?.nodes;
+        const list = Array.isArray(raw) ? raw : (raw && typeof raw === 'object' ? Object.values(raw) : []);
+        const isTurnOrControl = (n) => {
+          const id = String(n?.node_id || '').toLowerCase();
+          const tt = String(n?.task_type || '').toLowerCase();
+          return tt.includes('valve') || id.includes('turn_valve') || id.includes('turn');
+        };
+        const hit = list.find(isTurnOrControl) || list.find((n) => String(n?.node_id || '').toLowerCase().includes('valve'));
+        return hit?.node_id || null;
+      };
+
       btnDecompose?.addEventListener('click', async () => {
         if (!resEl) return;
         resEl.removeAttribute('data-i18n');
@@ -2472,7 +2556,7 @@
               water_depth: 180.0
             }
           };
-          const resp = await fetch('/api/dev/mission/decompose', {
+          const resp = await fetch(devUrl('/api/dev/mission/decompose'), {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify({intent: intentMap[template] || {task_type: template}}),
@@ -2517,13 +2601,13 @@
             use_acoustic_comm: Boolean(checkAcoustic && checkAcoustic.checked),
           };
           if (checkFault && checkFault.checked) {
-            const valveNode = Object.keys(currentMissionGraph.nodes || {}).find(k => k.includes('valve') || k.includes('turn'));
+            const valveNode = findFaultTargetNodeId(currentMissionGraph);
             if (valveNode) {
               payload.force_fail_node_id = valveNode;
               payload.failure_reason = 'Hydraulic torque limit exceeded: valve stuck with marine growth';
             }
           }
-          const resp = await fetch('/api/dev/mission/step', {
+          const resp = await fetch(devUrl('/api/dev/mission/step'), {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify(payload),
@@ -2582,13 +2666,13 @@
             use_acoustic_comm: Boolean(checkAcoustic && checkAcoustic.checked),
           };
           if (checkFault && checkFault.checked) {
-            const valveNode = Object.keys(currentMissionGraph.nodes || {}).find(k => k.includes('valve') || k.includes('turn'));
+            const valveNode = findFaultTargetNodeId(currentMissionGraph);
             if (valveNode) {
               payload.force_fail_node_id = valveNode;
               payload.failure_reason = 'Hydraulic torque limit exceeded: valve stuck with marine growth';
             }
           }
-          const resp = await fetch('/api/dev/mission/run', {
+          const resp = await fetch(devUrl('/api/dev/mission/run'), {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify(payload),
@@ -2647,7 +2731,7 @@
         if (!spansEl) return;
         spansEl.removeAttribute('data-i18n');
         try {
-          const resp = await fetch('/api/dev/observability/spans?limit=10');
+          const resp = await fetch(devUrl('/api/dev/observability/spans?limit=10'));
           const data = await resp.json();
           if (!resp.ok || !data.ok) {
             spansEl.textContent = `❌ ${tr('拉取链路失败: ', 'Failed to fetch spans: ')}${data.msg || 'HTTP ' + resp.status}`;
@@ -2675,9 +2759,14 @@
       document.getElementById('btnClearSpans')?.addEventListener('click', async () => {
         const spansEl = document.getElementById('otelSpansList');
         try {
-          await fetch('/api/dev/observability/clear', {method: 'POST'});
+          const resp = await fetch(devUrl('/api/dev/observability/clear'), {method: 'POST'});
+          const data = await resp.json().catch(() => ({}));
           if (spansEl) {
             spansEl.removeAttribute('data-i18n');
+            if (!resp.ok || data.ok === false) {
+              spansEl.textContent = `❌ ${tr('清空追踪链路失败: ', 'Failed to clear tracing spans: ')}${data.msg || data.error || ('HTTP ' + resp.status)}`;
+              return;
+            }
             spansEl.textContent = tr('已清空内存中的 OpenTelemetry 追踪链路。', 'Cleared in-memory OpenTelemetry tracing spans.');
           }
         } catch (err) {
@@ -2699,7 +2788,7 @@
 
       async function loadSnapshot() {
         try {
-          const resp = await fetch('/api/dev/world-model/snapshot');
+          const resp = await fetch(devUrl('/api/dev/world-model/snapshot'));
           const data = await resp.json();
           if (!resp.ok || !data.ok) {
             if (snapContent) {
@@ -2718,7 +2807,11 @@
           (wm.assets || []).forEach(a => {
             out += tr(`  • [${a.asset_id}] ${a.name} (${a.asset_type}) | 包络半径: ${a.bounding_radius_m}m\n`, `  • [${a.asset_id}] ${a.name} (${a.asset_type}) | Radius: ${a.bounding_radius_m}m\n`);
             if (a.geodetic) {
-              out += tr(`    经纬度: (${a.geodetic.latitude.toFixed(4)}, ${a.geodetic.longitude.toFixed(4)}) | 深度: ${a.geodetic.depth_m}m\n`, `    Coords: (${a.geodetic.latitude.toFixed(4)}, ${a.geodetic.longitude.toFixed(4)}) | Depth: ${a.geodetic.depth_m}m\n`);
+              const rawLat = a.geodetic.lat ?? a.geodetic.latitude;
+              const rawLon = a.geodetic.lon ?? a.geodetic.longitude;
+              const latStr = Number.isFinite(Number(rawLat)) ? Number(rawLat).toFixed(4) : '--';
+              const lonStr = Number.isFinite(Number(rawLon)) ? Number(rawLon).toFixed(4) : '--';
+              out += tr(`    经纬度: (${latStr}, ${lonStr}) | 深度: ${a.geodetic.depth_m}m\n`, `    Coords: (${latStr}, ${lonStr}) | Depth: ${a.geodetic.depth_m}m\n`);
             }
           });
           out += tr(`\n▶ 空间地理围栏 (Geofences: ${wm.geofences_count || 0}):\n`, `\n▶ Spatial Geofences (${wm.geofences_count || 0}):\n`);
@@ -2787,7 +2880,7 @@
             badgePlan.textContent = tr('状态: 正在执行 3D/4D 碰撞规避航线规划...', 'Status: Planning 3D/4D collision-avoidance path...');
             badgePlan.style.color = 'var(--cyan)';
           }
-          const resp = await fetch('/api/dev/world-model/plan-path', {
+          const resp = await fetch(devUrl('/api/dev/world-model/plan-path'), {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify(payload),
@@ -2840,7 +2933,7 @@
       btnAsr?.addEventListener('click', async () => {
         try {
           const textVal = document.getElementById('asrInputText').value.trim();
-          const resp = await fetch('/api/dev/asr/normalize', {
+          const resp = await fetch(devUrl('/api/dev/asr/normalize'), {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify({text: textVal}),

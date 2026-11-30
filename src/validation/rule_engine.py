@@ -577,8 +577,17 @@ class RuleEngine:
             if start_time < grace_deadline:
                 st_str = start_time.strftime("%Y-%m-%d %H:%M:%S")
                 now_str = now.strftime("%Y-%m-%d %H:%M:%S")
-                msg_zh = c["violation_message"].replace("{start_time}", st_str).replace("{current_time}", now_str)
-                msg_en = c.get("violation_message_en", msg_zh).replace("{start_time}", st_str).replace("{current_time}", now_str)
+                if purpose == "runtime_execution":
+                    # C030 is an admission warning. A published plan is due
+                    # throughout its valid window; C031 still checks its end.
+                    end_time, _ = self.validate_time_value(task_state.get("end_time"), "end_time")
+                    if end_time is not None and start_time <= now < end_time:
+                        return None
+                    msg_zh = f"计划开始时间 {st_str} 已过。请核实执行窗口。如需重新排程，请点击“重新开始”创建新任务。"
+                    msg_en = f"The planned start time {st_str} has passed. Verify the execution window. To reschedule, select “Restart” and create a new task."
+                else:
+                    msg_zh = c["violation_message"].replace("{start_time}", st_str).replace("{current_time}", now_str)
+                    msg_en = c.get("violation_message_en", msg_zh).replace("{start_time}", st_str).replace("{current_time}", now_str)
                 return make_rule_violation(
                     c,
                     msg_zh=msg_zh,

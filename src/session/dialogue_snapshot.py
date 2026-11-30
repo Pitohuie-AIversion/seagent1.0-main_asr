@@ -419,6 +419,7 @@ class DialogueSnapshotManager:
                     candidate.ros2_dispatch = {
                         "state": "UNKNOWN",
                         "message": "历史任务缺少发送结果，请核对发送记录。",
+                        "message_en": "Dispatch outcome was not recorded for this archived task. Please verify dispatch logs.",
                         "retry_allowed": True,
                         "reason": "legacy_history",
                     }

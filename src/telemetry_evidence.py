@@ -134,9 +134,9 @@ def ground_telemetry_reply(
     cleaned = "\n".join(lines).strip()
     if deferred:
         notice = (
-            "This is a future-scheduled task; runtime environment and telemetry verification have not been performed yet and must be re-checked before the execution window. Do not infer equipment faults or guarantee equipment health from this notice."
+            "This is a future-scheduled task; runtime environment and telemetry checks are pending. During the scheduled window, select “Check conditions and dispatch” to run them. Do not infer equipment faults or guarantee equipment health from this notice."
             if norm_lang == "en"
-            else "这是未来排期任务，运行时环境与遥测核验尚未进行，需在执行窗口期前重新核验；不能据此判断设备故障或保证设备健康。"
+            else "这是未来排期任务，运行时环境与遥测核验尚未进行，请在计划窗口内点击“检查执行条件并下发”重新核验；不能据此判断设备故障或保证设备健康。"
         )
     else:
         default_unit = "selected equipment" if norm_lang == "en" else "所选设备"

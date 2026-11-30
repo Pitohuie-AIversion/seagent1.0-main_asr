@@ -673,10 +673,13 @@ def _build_constraint_state(manager: "DialogueManager", lang: str = "zh") -> dic
         all_serialized_violations = []
 
     error_obj = error_msg
-    if isinstance(error_msg, dict) and lang == "en":
+    if isinstance(error_msg, dict):
+        zh_err = error_msg.get("message_zh") or error_msg.get("message")
         en_err = error_msg.get("message_en")
-        if en_err:
-            error_obj = {**error_msg, "message": en_err}
+        if lang == "en" and en_err:
+            error_obj = {**error_msg, "message": en_err, "message_zh": zh_err}
+        elif en_err and "message_zh" not in error_msg:
+            error_obj = {**error_msg, "message_zh": zh_err}
     return {
         "source": source,
         "status": overall_status,

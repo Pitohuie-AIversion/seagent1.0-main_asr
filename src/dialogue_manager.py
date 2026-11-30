@@ -799,13 +799,7 @@ class DialogueManager:
             if not is_new_task:
                 lang = getattr(self, "_turn_lang", "zh")
                 self._switch_dialogue_mode("task_collection", source="user_input", reason="已发布任务尝试修改")
-                intent_id = self.task_state.get("intent_id") or (self._last_built_json.get("intent_id") if isinstance(self._last_built_json, dict) else None)
-                if lang == "en":
-                    intent_detail = f" (Task ID: {intent_id})" if intent_id else ""
-                    reply = f'The current task has been published and archived{intent_detail}, so its parameters cannot be modified in place. Click "Reset / New Task" to start a new task, or submit a change request.'
-                else:
-                    intent_detail = f"（任务ID: {intent_id}）" if intent_id else ""
-                    reply = f"当前任务已正式确认发布{intent_detail}并归档，无法就地修改参数。如需调整，请点击“重新开始”创建新任务，或提交工单变更申请。"
+                reply = self.commit_handler.archived_modification_reply(lang)
                 self.conversation_history.append({"role": "user", "content": user_message})
                 self.conversation_history.append({"role": "assistant", "content": reply})
                 self.emit_event(event_sink, "step", {"step": "synthesizing", "message": "正在生成已发布归档提示...", "phase": self.phase})

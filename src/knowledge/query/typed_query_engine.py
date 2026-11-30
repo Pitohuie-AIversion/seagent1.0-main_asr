@@ -531,7 +531,7 @@ class TypedQueryEngine:
                 {
                     "category": "workflow_and_persistence_rules",
                     "rules": {
-                        "soft_warning_ignore": "当系统产生软约束警告 (blocked_soft) 时，用户可通过明确回复'确认'、'忽略'、'无视'等意图将警告加入白名单并继续流程；软警告忽略不会影响任务数据一致性。",
+                        "soft_warning_ignore": "当系统提示待确认风险 (blocked_soft) 时，可修改参数，或点击或回复“确认风险并继续核验”。系统记录当前风险的确认并重新核验，发布还需另行确认。",
                         "hard_constraint_blocking": "当任务触发硬约束 (blocked_hard) 时，系统必须阻断发布。硬约束无法被'确认'或'忽略'绕过，必须修改参数直至合规后方可继续。",
                         "task_persistence_location": "任务发布后首先写入 staging 暂存文件，完成跨进程锁校验与原子重命名后持久化至系统的 final 任务目录中，绝对路径按任务类型与日流水号确定。",
                         "dialogue_phases": "系统维护 collecting（收集）、blocked_hard（硬阻断）、blocked_soft（软警告）、confirming（待确认）、done（已发布）、rejected（已拒绝）显式状态机。"

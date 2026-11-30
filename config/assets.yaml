@@ -205,6 +205,9 @@ payload_catalog:
     name: 侧扫声呐
     aliases:
       - 侧扫声纳
+      - Side Scan Sonar
+      - Side-Scan Sonar
+    selection_fallback_id: side_scan_sonar_system
     description: 利用水声发射和接收原理对海底两侧进行高分辨率声学成像的设备，主要用于大面积海底地质扫描、管缆悬空/埋设巡检及水下目标物搜寻。
     capabilities:
       - 声学成像
@@ -217,6 +220,8 @@ payload_catalog:
     name: 侧扫声呐系统
     aliases:
       - 侧扫声纳系统
+      - Side Scan Sonar System
+      - Side-Scan Sonar System
     description: 集成侧扫换能器、采集处理与定位接口的条带式海底声学成像系统，用于管缆路由巡检、海床扫测和目标物搜寻。
     capabilities:
       - 声学成像

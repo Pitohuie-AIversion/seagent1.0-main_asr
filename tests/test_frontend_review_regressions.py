@@ -34,7 +34,7 @@ def telemetry_response(status="pending_runtime_validation", state=None):
 
 @pytest.fixture
 def workspace(chromium):
-    context = chromium.new_context(reduced_motion="reduce", timezone_id="UTC")
+    context = chromium.new_context(locale="zh-CN", reduced_motion="reduce", timezone_id="UTC")
     app = IsolatedWorkspace(context.new_page())
     yield app
     context.close()

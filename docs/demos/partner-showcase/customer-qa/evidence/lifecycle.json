@@ -1,0 +1,157 @@
+{
+  "test_scope": "Fresh isolated real Flask backend, browser interactions, repository task engine, filesystem commit and history restore. ScriptedLLM supplied routing, slot candidates and generated collection text. No hardware bridge. No operations on public application data.",
+  "hardware_probe": "NVIDIA RTX PRO 6000 Blackwell Server Edition, 97887 MiB, 83846 MiB, 13405 MiB",
+  "model_probes": {
+    "8000": "connection refused",
+    "8001": "connection refused",
+    "8890": 404
+  },
+  "timeline": [
+    {
+      "action": "create",
+      "worksheet_phase": "blocked_hard",
+      "can_confirm": false,
+      "can_publish": false,
+      "read_only": false
+    },
+    {
+      "action": "correct depth 200 m",
+      "worksheet_phase": "collecting",
+      "can_confirm": false,
+      "can_publish": false,
+      "read_only": false
+    },
+    {
+      "action": "set pipeline type",
+      "worksheet_phase": "blocked_soft",
+      "can_confirm": false,
+      "can_publish": false,
+      "read_only": false
+    },
+    {
+      "action": "acknowledge future warning",
+      "worksheet_phase": "confirming",
+      "can_confirm": true,
+      "can_publish": true,
+      "read_only": false
+    },
+    {
+      "action": "publish",
+      "worksheet_phase": "done",
+      "can_confirm": false,
+      "can_publish": false,
+      "read_only": true
+    },
+    {
+      "action": "restore published history",
+      "worksheet_phase": "done",
+      "can_confirm": false,
+      "can_publish": false,
+      "read_only": true
+    }
+  ],
+  "identifiers": {
+    "worksheet_task_id": "PI-20261130-001",
+    "canonical_intent_id": "TI2026113002",
+    "archive_edit_reply": "The current task has been published and archived (Task ID: TI2026113002), so its parameters cannot be modified in place. Click \"Reset / New Task\" to create a new task, or submit a change request."
+  },
+  "archive_integrity": {
+    "original_task_file_unchanged_after_attempted_edit": true,
+    "stored_water_depth_m": 200.0,
+    "observed_water_depth_after_request_to_set_215m": 200.0
+  },
+  "artifact": {
+    "same_task_and_intent": true,
+    "worksheet_final_json_keys": [
+      "cable_type",
+      "end_point",
+      "end_time",
+      "equipment_class",
+      "equipment_family",
+      "equipment_name",
+      "equipment_type",
+      "equipment_unit_id",
+      "intent_id",
+      "internal_id",
+      "payload",
+      "start_point",
+      "start_time",
+      "support_vessel",
+      "task_id",
+      "task_type",
+      "task_type_key",
+      "water_depth"
+    ],
+    "archive_final_json_keys": [
+      "cable_type",
+      "end_point",
+      "end_time",
+      "equipment_class",
+      "equipment_family",
+      "equipment_name",
+      "equipment_type",
+      "equipment_unit_id",
+      "intent_id",
+      "internal_id",
+      "payload",
+      "start_point",
+      "start_time",
+      "support_vessel",
+      "task_id",
+      "task_type",
+      "task_type_key",
+      "water_depth"
+    ],
+    "durable_task_intent_keys": [
+      "schema_version",
+      "internal_id",
+      "task_id",
+      "intent_id",
+      "task_type",
+      "priority",
+      "time",
+      "location",
+      "task",
+      "equipment",
+      "conditions"
+    ],
+    "worksheet_start": "2026-12-01T20:00:00",
+    "durable_start": "2026-12-01T20:00:00+08:00",
+    "schema_version": 2,
+    "runtime_validation": {
+      "required": true,
+      "status": "pending_runtime_validation"
+    }
+  },
+  "initial_dispatch": {
+    "message": "任务已保存，尚未到计划开始时间；到期后请检查执行条件并下发。",
+    "retry_allowed": true,
+    "scheduled_for": "2026-12-01T20:00:00+08:00",
+    "state": "SCHEDULED"
+  },
+  "runtime_probe": {
+    "only_test_service": true,
+    "bridge_enabled": false,
+    "readonly_on_restore": true,
+    "early_check_state": "SCHEDULED",
+    "pre_window_english_message_after_click": "Task saved and awaiting scheduled start time; manually verify execution conditions and dispatch when due.",
+    "in_window_clock": "2026-12-01T20:05:00.000003+08:00",
+    "after_clock_only": "SCHEDULED",
+    "after_manual_check": {
+      "error": "Task start time 2026-12-01 20:00:00 is earlier than the current system time 2026-12-01 20:05:02, which may indicate an expired start time. Please confirm to continue or update the start time to the future.; Environment and robot state was last updated at 2026-08-21T18:03:20.554033+08:00, exceeding the 30-minute freshness window and no longer reflecting live conditions. Please refresh telemetry before continuing.; Cannot publish task: robot LROV-150-001 is currently busy.",
+      "message": "Pre-execution validation failed; task was not dispatched.",
+      "retry_allowed": true,
+      "state": "BLOCKED"
+    },
+    "http": 200
+  },
+  "evidence_screens": [
+    "01-risk-review.png",
+    "02-confirming.png",
+    "03a-dispatch-language.png",
+    "04-history-list.png",
+    "05-archived-json.png",
+    "06a-archive-rejection.png",
+    "07-runtime-after-manual-check.png"
+  ]
+}

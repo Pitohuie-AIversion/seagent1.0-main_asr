@@ -1,6 +1,7 @@
 """ASR API configuration compatibility and voice submission policy."""
 
 import io
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -75,6 +76,33 @@ def test_nested_api_config_remains_supported(tmp_path, monkeypatch):
 @pytest.mark.parametrize("data", [None, [], "invalid"])
 def test_non_mapping_config_keeps_defaults(tmp_path, monkeypatch, data):
     assert load_config(tmp_path, monkeypatch, data) == {}
+
+
+@pytest.mark.parametrize("full", [False, True])
+@pytest.mark.parametrize("use_override", [False, True])
+def test_startup_selects_asr_weights_and_device(tmp_path, monkeypatch, full, use_override):
+    import run
+
+    base_path = tmp_path / "original-checkpoint"
+    override_path = tmp_path / "larger-checkpoint"
+    (tmp_path / "asr.yaml").write_text(yaml.safe_dump({
+        "model_path": str(base_path), "device": "cpu", "language": "English",
+    }), encoding="utf-8")
+    monkeypatch.setattr(run, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(run.ASRService, "load", lambda self: None)
+    monkeypatch.setenv("SEAGENT_ASR_MODEL_PATH", "")
+    monkeypatch.setenv("SEAGENT_ASR_DEVICE", "")
+    if use_override:
+        monkeypatch.setenv("SEAGENT_ASR_MODEL_PATH", str(override_path))
+        monkeypatch.setenv("SEAGENT_ASR_DEVICE", "cuda:1")
+
+    config = run.load_asr_service(full=full).config
+
+    default_path = Path("/root/autodl-tmp/model/Qwen3-ASR-1.7B") if full else base_path
+    assert config.model_path == (override_path if use_override else default_path)
+    default_device = "cuda:0" if full else "cpu"
+    assert config.device == ("cuda:1" if use_override else default_device)
+    assert config.language == "English"
 
 
 def test_flat_false_is_returned_to_browser_as_manual_submission(tmp_path, monkeypatch):

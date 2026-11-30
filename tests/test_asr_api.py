@@ -110,6 +110,26 @@ class TestASRAPI(unittest.TestCase):
         self.assertEqual(res_data["corrected_text"], "在流花油田使用机械臂进行采油树控制面板插入。")
         self.assertTrue(res_data["normalization_changed"])
 
+    def test_english_source_transcript_skips_translation_and_preserves_corrections(self):
+        raw = "Track the ROV using U S B L."
+        self.mock_asr.transcribe_file.return_value = {
+            "text": raw, "language_hint": "English", "device": "mock",
+            "elapsed_ms": 10, "segments": [{"text": raw}],
+        }
+        response = self.client.post("/api/asr", data={
+            "audio": (io.BytesIO(b"audio"), "sample.wav"),
+            "language": "English",
+            "translate_to_chinese": "false",
+        })
+
+        self.assertEqual(response.status_code, 200)
+        self.mock_llm.chat.assert_not_called()
+        self.assertEqual(self.mock_asr.transcribe_file.call_args.kwargs["language"], "English")
+        self.assertEqual(response.json["text"], raw)
+        self.assertEqual(response.json["corrected_text"], "Track the ROV using USBL.")
+        self.assertTrue(response.json["normalization_changed"])
+        self.assertEqual(response.json["replacements"][0]["target"], "USBL")
+
     def test_asr_unavailable_returns_503_without_transcript(self):
         self.mock_asr.transcribe_file.side_effect = ASRUnavailableError(
             "ASR service is unavailable"

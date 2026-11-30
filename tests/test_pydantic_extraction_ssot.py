@@ -210,3 +210,81 @@ def test_bounded_validation_retry_stops_at_max_and_preserves_confirmed_slot_valu
     assert failing_llm.extract_json.call_count == 1 + MAX_EXTRACTION_VALIDATION_RETRIES
     assert dm.slot_store.slots["water_depth"].value == 250.0
     assert dm.slot_store.slots["water_depth"].status == "valid"
+
+
+def test_compact_model_candidates_preserve_evidence_and_nested_values():
+    from src.extraction.schemas import expand_slot_candidates
+
+    coords = {"lat": 19.8, "lon": 113}
+    mutation = {"operation": "remove", "items": ["sonar"]}
+    original = {
+        "slot_candidates": [
+            ["equipment_unit_id", "vehicle", "LROV-150-001", 0.95],
+            ["start_point", "起点", "北纬19.8、东经113", 0.91, coords],
+            ["emergency_mode", "normal mode", "normal mode", 0.9, False, "canonical_exact"],
+            ["cable_type", "管型", "未确定", 0.72, None],
+        ],
+        "list_mutations": [mutation], "time_relation": None, "unresolved": ["unknown terminal"],
+    }
+    result = expand_slot_candidates(original)
+    first, location, ordinary, pending = result["slot_candidates"]
+    assert first == {
+        "canonical_key": "equipment_unit_id", "raw_key": "vehicle", "raw_value": "LROV-150-001",
+        "normalized_value": "LROV-150-001", "confidence": 0.95,
+    }
+    assert location["raw_value"] == "北纬19.8、东经113" and location["normalized_value"] == coords
+    assert ordinary["normalized_value"] is False and ordinary["resolution_method"] == "canonical_exact"
+    assert pending["normalized_value"] is None
+    assert result["list_mutations"] == [mutation] and result["unresolved"] == ["unknown terminal"]
+    assert isinstance(original["slot_candidates"][0], list)
+
+
+def test_actual_compact_grammar_allows_short_forms_and_restricts_stage_one():
+    import json
+    xgrammar = pytest.importorskip("xgrammar")
+    grammar_testing = pytest.importorskip("xgrammar.testing")
+    from src.extraction.schemas import COMPACT_SLOT_EXTRACTION_SCHEMA, COMPACT_TASK_SELECTION_SCHEMA
+
+    def accepted(grammar, candidates):
+        record = {"slot_candidates": candidates, "list_mutations": [], "time_relation": None, "unresolved": []}
+        return grammar_testing._is_grammar_accept_string(grammar, json.dumps(record, ensure_ascii=False))
+
+    fields = xgrammar.Grammar.from_json_schema(COMPACT_SLOT_EXTRACTION_SCHEMA)
+    selector = xgrammar.Grammar.from_json_schema(COMPACT_TASK_SELECTION_SCHEMA)
+    for grammar in (fields, selector):
+        assert accepted(grammar, [["task_type_key", "作业类型", "pipeline_inspection", 0.99]])
+        assert accepted(grammar, [["task_type", "作业类型", "巡检", 0.95, "管缆巡检"]])
+        assert not accepted(grammar, [["task_type", "作业类型"]])
+        assert not accepted(grammar, [])
+    assert accepted(fields, [["water_depth", "水深", "300米", 0.9, 300]])
+    assert not accepted(selector, [["water_depth", "水深", "300米", 0.9, 300]])
+
+
+def test_compact_extraction_retries_before_candidates_reach_normalization():
+    from src.extraction.schemas import COMPACT_SLOT_EXTRACTION_SCHEMA
+
+    class ExtractorClient:
+        supports_compact_slot_candidates = True
+        is_mock = False
+
+        def __init__(self):
+            self.calls = []
+
+        def extract_json(self, messages, max_tokens, role, json_schema):
+            self.calls.append(messages)
+            assert json_schema is COMPACT_SLOT_EXTRACTION_SCHEMA
+            confidence = 1.5 if len(self.calls) == 1 else 0.95
+            return {
+                "slot_candidates": [["water_depth", "水深", "300米", confidence, 300]],
+                "list_mutations": [], "time_relation": None, "unresolved": [],
+            }
+
+    llm = ExtractorClient()
+    result = ParameterExtractor(llm).extract_updates(
+        "水深300米", {}, "pipeline_inspection", {"管缆巡检": "pipeline_inspection"},
+        [{"key": "water_depth", "description": "水深", "data_type": "float"}],
+    )
+    assert len(llm.calls) == 2
+    assert "confidence" in llm.calls[1][-1]["content"]
+    assert result["slot_candidates"][0]["normalized_value"] == 300
+    assert result["slot_candidates"][0]["raw_value"] == "300米"

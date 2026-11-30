@@ -69,7 +69,9 @@ def test_dashboard_mobile_execution_feedback_remains_visible_and_keyboard_scroll
             )
             page.set_content(rendered)
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-            for table in page.locator(".table-wrap").all():
+            feedback_tables = page.locator("#paneBridge .table-wrap")
+            pw.expect(feedback_tables).to_have_count(2)
+            for table in feedback_tables.all():
                 feedback = table.locator("th").nth(4)
                 pw.expect(feedback).to_have_text("执行反馈")
                 pw.expect(feedback).to_be_visible()

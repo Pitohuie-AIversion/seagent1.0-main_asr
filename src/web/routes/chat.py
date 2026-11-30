@@ -362,6 +362,7 @@ def _chat_result(mgr, sid, request_id, reply, ros2_dispatch, *, reply_original=N
         'missing': [miss['key'] if isinstance(miss, dict) else str(miss) for miss in mgr._last_missing],
         'task_type': mgr.task_state.get('task_type_key'), 'task_id': mgr.task_state.get('task_id'),
         'task_id_preview': mgr.task_id_preview, 'emergency': mgr.mode == 'emergency',
+        'published_task_intent': state.get_published_task_intent(mgr),
         'final_json': mgr._last_built_json if mgr.phase == 'done' else None,
         'ros2_dispatch': ros2_dispatch,
         'persistence_warning': persistence_warning,
@@ -436,7 +437,13 @@ def _process_chat_request(mgr, sid, request_id, msg, step_sink=None, confirmatio
                             process_kwargs.pop('lang', None)
             reply = mgr.process(msg, **process_kwargs)
             print_status(mgr)
-            dispatch = _persist_and_dispatch_done_transition(mgr, phase_before)
+            # DialogueManager.process restores its prior locale before returning.
+            previous_language = getattr(mgr, "_turn_lang", "zh")
+            mgr._turn_lang = lang
+            try:
+                dispatch = _persist_and_dispatch_done_transition(mgr, phase_before)
+            finally:
+                mgr._turn_lang = previous_language
 
             reply_original = None
             if lang == 'en' and isinstance(reply, str) and _CJK_RE.search(reply) and state._shared_llm is not None:
@@ -610,6 +617,7 @@ def get_session_state():
             "task_id_preview": mgr.task_id_preview,
             "emergency": mgr.mode == "emergency",
             "history": history_payload,
+            "published_task_intent": state.get_published_task_intent(mgr),
             "final_json": mgr._last_built_json if mgr.phase == "done" else None,
             "ros2_dispatch": getattr(mgr, "ros2_dispatch", None),
         })

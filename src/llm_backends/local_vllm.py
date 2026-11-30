@@ -32,6 +32,20 @@ class LocalVllmBackend(BaseLLMBackend):
         self.engine = llm_engine
         self.tokenizer = tokenizer
         self.lock = lock or threading.Lock()
+        inner_engine = getattr(llm_engine, "llm_engine", None)
+        for source in (llm_engine, inner_engine, getattr(inner_engine, "vllm_config", None)):
+            config = getattr(source, "model_config", None)
+            model = getattr(config, "model", None)
+            if isinstance(model, str) and model.strip():
+                self.loaded_model_name = model.strip()
+                break
+        else:
+            name = getattr(tokenizer, "name_or_path", None)
+            self.loaded_model_name = name.strip() if isinstance(name, str) and name.strip() else None
+
+    @property
+    def model_name(self) -> str:
+        return self.loaded_model_name or "local-engine"
 
     def generate(
         self,
@@ -112,6 +126,7 @@ class LocalVllmBackend(BaseLLMBackend):
             finish_reason="tool_calls" if tool_calls else "stop",
             raw_response=outputs,
             usage=usage_dict,
+            model_name=self.loaded_model_name,
         )
 
     @staticmethod

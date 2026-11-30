@@ -29,7 +29,13 @@ class TestRunStartupMCP(unittest.TestCase):
     def setUp(self):
         # startup also sets dispatch/ID directories; none may leak into later
         # tests, where unrelated intents must not reuse this test's records.
-        environment = patch.dict(os.environ, {"OFFLINE_MOCK": "1", "MCP_PORT": "9100"})
+        environment = patch.dict(os.environ, {
+            "OFFLINE_MOCK": "1",
+            "ENABLE_MCP": "1",
+            "MCP_HOST": "127.0.0.1",
+            "MCP_PORT": "9100",
+            "MCP_EMBEDDED_MOCK": "1",
+        })
         environment.start()
         self.addCleanup(environment.stop)
 

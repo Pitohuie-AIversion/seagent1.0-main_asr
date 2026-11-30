@@ -18,7 +18,7 @@ from src.slots.slot_store import ValidationAcknowledgement
 from src.validation.validator import Violation
 from src.extraction.coord_parser import parse_coordinate_updates
 from src.temporal.simulated_time import get_current_datetime
-from ..constants import HARD_REFUSAL_LIMIT
+from ..constants import HARD_REFUSAL_LIMIT, SOFT_WARNING_GUIDANCE
 
 logger = logging.getLogger("src.dialogue_manager")
 
@@ -129,11 +129,8 @@ class ConstraintDecisionHandler(BaseDialogueHandler):
                 reply = self.manager._handle_soft_warning_confirmation(user_message, request_id)
                 return HandlerResult.success(reply=reply)
             if self.manager._is_final_publish_confirmation(user_message):
-                reply = (
-                    "There are still active soft warnings. Please adjust the affected parameters or explicitly confirm ignoring the current soft warnings before continuing."
-                    if lang == "en"
-                    else "当前仍存在软警告。请先修改相关参数，或明确接受当前软警告后继续。"
-                )
+                status = "Soft warnings remain. " if lang == "en" else "当前仍存在软警告。"
+                reply = status + SOFT_WARNING_GUIDANCE[lang]
                 self.manager.conversation_history.append({"role": "user", "content": user_message})
                 self.manager.conversation_history.append({"role": "assistant", "content": reply})
                 return HandlerResult.success(reply=reply)
@@ -224,7 +221,7 @@ class ConstraintDecisionHandler(BaseDialogueHandler):
             reply = (
                 "Your acknowledgement of the previous soft warning has been recorded, but unacknowledged soft warnings remain. The task remains blocked and has not been published."
                 if lang == "en"
-                else "已记录可忽略软警告的确认，但仍有未确认的软警告。任务保持阻断且尚未发布。"
+                else "已记录您对先前风险的确认，重新核验后仍有待确认的软警告。任务保持阻断且尚未发布。"
             )
         elif dm.phase == "confirming":
             reply = (

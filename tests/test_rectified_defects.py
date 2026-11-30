@@ -29,6 +29,16 @@ def test_post_publish_guidance(dm):
     reply = dm.process("把水深改成200米")
     assert "已正式确认发布" in reply and "无法就地修改参数" in reply
 
+def test_archive_rejection_uses_history_task_number_and_restart_button(dm):
+    dm.phase = "done"
+    dm.task_state.update(task_id="PI-20261130-001", intent_id="TI2026113002")
+    reply = dm.process("Change the water depth to 215 meters.", lang="en")
+    assert "Task ID: PI-20261130-001" in reply
+    assert '"Restart"' in reply and "TI2026113002" not in reply
+    del dm.task_state["task_id"]
+    assert "Intent ID: TI2026113002" in dm.commit_handler.archived_modification_reply("en")
+
+
 def test_burial_sonar_payload():
     """缺陷 5: 管缆埋设包含声呐与喷冲模块时，载荷规范化包含前视声呐"""
     kb = KnowledgeBase()

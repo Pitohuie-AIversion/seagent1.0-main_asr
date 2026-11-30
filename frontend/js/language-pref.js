@@ -9,6 +9,12 @@
     return typeof lang === 'string' && lang.trim().toLowerCase().startsWith('en') ? 'en' : 'zh';
   }
 
+  function browserLanguage() {
+    const browser = typeof navigator === 'undefined' ? null : navigator;
+    const preferences = browser?.languages?.length ? browser.languages : [browser?.language];
+    return normalize(preferences.find(tag => /^(en|zh)(-|$)/i.test(tag)));
+  }
+
   function readStoredLanguage() {
     try {
       if (typeof window !== 'undefined' && window.localStorage) {
@@ -18,9 +24,9 @@
         }
       }
     } catch (_err) {
-      // Fall back to default zh language when storage is unavailable or restricted.
+      // A restricted browser can still use its own language preference.
     }
-    return 'zh';
+    return browserLanguage();
   }
 
   function writeStoredLanguage(lang) {
@@ -82,7 +88,7 @@
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
     window.addEventListener('storage', event => {
       if (!event || (event.key !== STORAGE_KEY && event.key !== null)) return;
-      const nextValue = event.key === null ? 'zh' : event.newValue;
+      const nextValue = event.newValue || browserLanguage();
       set(nextValue, { persist: false });
     });
   }

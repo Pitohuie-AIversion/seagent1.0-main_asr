@@ -446,21 +446,24 @@ button[data-icon], a[data-icon] { justify-content: center; }
 }
 @media (max-width: 760px) {
   body { height: auto; overflow: auto; }
-  .app { height: auto; min-height: 100dvh; padding: 0 12px; }
+  .app { height: 100dvh; min-height: 0; padding: 0 12px; }
   .header { margin: 10px 0 0; padding: 12px 14px; gap: 10px; min-height: auto; border-radius: 12px; }
-  .header-left { gap: 8px; flex-wrap: wrap; }
+  .header-left { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 10px; }
   .brand-mark { flex-basis: auto; height: 32px; }
-  .brand-logo-img { height: 28px; }
-  .brand-divider { height: 22px; margin: 0 2px; }
+  .brand-logo-img { height: 24px; }
+  .brand-divider { display: none; }
+  .brand-text { display: contents; }
   .brand-mark svg { width: 28px; }
   .header h1 { font-size: clamp(14px, 4.2vw, 18px); letter-spacing: 0; }
-  .header p { font-size: 12px; letter-spacing: .5px; }
+  .header p { grid-column: 1 / -1; font-size: 12px; letter-spacing: .5px; margin: 0; }
   .header-right { width: 100%; justify-content: space-between; gap: 8px; }
   .workspace-nav { gap: 12px; }
   .lang-selector select { min-height: 36px; font-size: 12px; }
   .header .theme-toggle-btn { min-height: 36px; padding: 6px 10px; font-size: 12px; }
-  .main-panel { display: flex; flex-direction: column; gap: 14px; margin: 12px 0; overflow: visible; }
-  .chat-area { flex: none; height: calc(100dvh - 160px); min-height: 500px; border-radius: 16px; }
+  .main-panel { flex: 1; display: flex; flex-direction: column; gap: 14px; margin: 12px 0; overflow: visible; }
+  /* The header can wrap differently in each language. Give the chat the
+     remaining viewport and let the worksheet follow in normal scroll order. */
+  .chat-area { flex: 0 0 100%; height: auto; min-height: 255px; border-radius: 16px; }
   .workspace-heading { padding: 13px 16px; }
   .turn-receipt>summary { padding: 10px 16px; font-size: 12px; }
   .turn-receipt-body { padding: 0 16px 12px; max-height: 170px; }
@@ -490,13 +493,21 @@ button[data-icon], a[data-icon] { justify-content: center; }
   .composer-actions { margin-left: auto; }
   .input-area button { padding: 8px 17px; }
   .jump-latest { bottom: var(--latest-offset, 205px); }
-  .sidebar { overflow: visible; padding-right: 0; scrollbar-gutter: auto; }
+  .sidebar { flex: none; overflow: visible; padding-right: 0; scrollbar-gutter: auto; }
   .task-empty-state { padding: 14px 20px 20px; }
   .empty-task-graphic { height: 100px; }
   .option-chips-bar { margin-left: 0; max-width: 100%; }
   .payload-selector-grid { grid-template-columns: 1fr; }
   .audio-waveform-wrapper { padding: 8px 14px; }
   .asr-panel { max-height: 140px; padding: 10px 14px; }
+}
+@media (max-width: 760px) and (max-height: 700px) {
+  .header p, .welcome-eyebrow { display: none; }
+  .header { padding: 8px 12px; gap: 6px; }
+  .workspace-heading { padding: 8px 12px; }
+  .messages { padding: 12px; }
+  .composer { padding: 8px; }
+  .composer-hint { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }

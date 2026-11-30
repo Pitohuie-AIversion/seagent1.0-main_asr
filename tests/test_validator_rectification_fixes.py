@@ -67,6 +67,19 @@ class TestValidatorRectificationFixes(unittest.TestCase):
         v_msg = res.violations[0].message
         self.assertIn("故障/维护状态", v_msg)
 
+    def test_runtime_unavailable_status_gives_dispatch_guidance(self):
+        unit = "OBSROV-75-001"
+        self.kb.state_info.set_status(unit, {"overall_status": "unavailable"})
+        result = self.validator.validate_task(
+            {"equipment_unit_id": unit, "task_type_key": "pipeline_inspection"},
+            purpose="runtime_execution",
+        )
+        violation = next(v for v in result.violations if v.constraint_id == "C020")
+        message = violation.localized_message("en")
+        self.assertIn(f"{unit} is unavailable", message)
+        self.assertIn("refresh telemetry", message)
+        self.assertNotIn("publish", message)
+
     def test_update_at_field_fallback(self):
         snapshot = {
             "unit_id": "CRAWLER-1600-001",

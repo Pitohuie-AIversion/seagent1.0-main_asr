@@ -125,6 +125,7 @@ def api_asr():
         }), 400
 
     language = (request.form.get("language") or _asr_api_config.get("language") or "Chinese").strip()
+    translate_to_chinese = request.form.get("translate_to_chinese", "true").strip().lower() != "false"
 
     try:
         with tempfile.TemporaryDirectory(prefix="seagent_asr_") as tmpdir:
@@ -133,7 +134,7 @@ def api_asr():
             result = state._shared_asr.transcribe_file(audio_path, language=language)
 
             raw_text = result["text"]
-            if language.lower() == "english" and raw_text.strip():
+            if language.lower() == "english" and translate_to_chinese and raw_text.strip():
                 try:
                     translated_text = _translate_text_internal(raw_text, "Chinese")
                 except Exception as translate_err:
@@ -160,11 +161,19 @@ def api_asr():
         })
     except ASRInputError as e:
         logger.info("Invalid ASR audio upload: %s request_id=%s", e, req_id)
+        err_msg = str(e)
+        if language.lower() == "english":
+            en_input_errors = {
+                "音频文件为空，请重新录音或上传有效音频。": "The audio file is empty. Please record again or upload a valid audio file.",
+                "无法解码音频，请重新录音或上传有效音频。": "Unable to decode the audio file. Please record again or upload a valid audio file.",
+                "音频中没有有效采样，请重新录音或上传有效音频。": "No valid audio samples were found. Please record again or upload a valid audio file.",
+            }
+            err_msg = en_input_errors.get(err_msg, err_msg)
         return jsonify({
             "ok": False,
             "code": 422,
             "error": "invalid_audio",
-            "msg": str(e),
+            "msg": err_msg,
             "request_id": req_id,
             "retryable": False
         }), 422
@@ -174,7 +183,11 @@ def api_asr():
             "ok": False,
             "code": 503,
             "error": "service_unavailable",
-            "msg": "语音识别服务当前不可用，请稍后重试。",
+            "msg": (
+                "Speech recognition service is currently unavailable. Please try again later."
+                if language.lower() == "english"
+                else "语音识别服务当前不可用，请稍后重试。"
+            ),
             "request_id": req_id,
             "retryable": True
         }), 503
@@ -184,7 +197,11 @@ def api_asr():
             "ok": False,
             "code": 500,
             "error": "ASRProcessingError",
-            "msg": "语音识别服务异常，请稍后重试。",
+            "msg": (
+                "Speech recognition processing error. Please try again later."
+                if language.lower() == "english"
+                else "语音识别服务异常，请稍后重试。"
+            ),
             "request_id": req_id,
             "retryable": True
         }), 500

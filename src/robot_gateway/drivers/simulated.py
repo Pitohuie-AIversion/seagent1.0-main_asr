@@ -152,7 +152,7 @@ class SimulatedRobotDriver(BaseRobotDriver):
     def poll_telemetry(self) -> StandardTelemetrySnapshot:
         return StandardTelemetrySnapshot(
             unit_id=self.unit_id,
-            timestamp_iso=datetime.now(timezone.utc).isoformat(),
+            timestamp_iso=datetime.now(timezone.utc).isoformat() if self.is_connected() else "",
             pose_x=self.x,
             pose_y=self.y,
             pose_z=self.z,

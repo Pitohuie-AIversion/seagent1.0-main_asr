@@ -57,6 +57,12 @@ _PAIR_RE = re.compile(
     rf"(?:[（(]\s*({_VALUE})\s*(?:{_SEP_STRICT}|\s+)\s*({_VALUE})\s*[）)]|"
     rf"({_VALUE}){_SEP_STRICT}({_VALUE}))"
 )
+_GROUPED_NUMBER = r"(?<![\d.])[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?(?!\d)"
+_GROUPED_MEASUREMENT = re.compile(
+    rf"(?:\bdepth|水深)\s*(?:(?:is|of|to|at)\s+|[=:：为是]\s*)?{_GROUPED_NUMBER}"
+    rf"|{_GROUPED_NUMBER}(?=\s*(?:(?:feet|foot|ft|met(?:er|re)s?|km|m)\b|英尺|千米|米))",
+    re.IGNORECASE,
+)
 _LAT_LON_RE = re.compile(
     rf"(?:纬度|北纬|lat(?:itude)?)\s*[:：=为是]?\s*({_VALUE})\s*度?"
     rf".{{0,30}}?"
@@ -69,6 +75,7 @@ _LON_LAT_RE = re.compile(
     rf"(?:纬度|北纬|lat(?:itude)?)\s*[:：=为是]?\s*({_VALUE})",
     re.IGNORECASE,
 )
+_COORD_PATTERNS = (_HEMISPHERE_LAT_LON_RE, _HEMISPHERE_LON_LAT_RE, _LAT_LON_RE, _LON_LAT_RE, _PAIR_RE)
 
 _CN_DIGITS = {
     "零": 0,
@@ -107,7 +114,7 @@ def parse_coord_value(value: Any) -> dict[str, float] | None:
     if not isinstance(value, str):
         return None
 
-    text = value.strip()
+    text = _GROUPED_MEASUREMENT.sub(" ", value).strip()
     if not text:
         return None
 
@@ -232,7 +239,7 @@ def _coordinate_clauses(sentence: str) -> list[str]:
     """Split comma clauses without splitting a latitude/longitude pair."""
     matches = sorted(
         (match.start(), match.end())
-        for pattern in (_LAT_LON_RE, _LON_LAT_RE, _PAIR_RE)
+        for pattern in _COORD_PATTERNS
         for match in pattern.finditer(sentence)
     )
     spans: list[tuple[int, int]] = []
@@ -274,7 +281,7 @@ def _normalize_hemisphere_coord(
 def _has_invalid_coordinate(text: str) -> bool:
     """Inspect literal pairs too, since range-invalid pairs are not extracted."""
     seen: list[tuple[int, int]] = []
-    for pattern in (_HEMISPHERE_LAT_LON_RE, _HEMISPHERE_LON_LAT_RE, _LAT_LON_RE, _LON_LAT_RE, _PAIR_RE):
+    for pattern in _COORD_PATTERNS:
         for match in pattern.finditer(text):
             if any(start < match.end() and match.start() < end for start, end in seen):
                 continue
@@ -316,6 +323,9 @@ def _coordinate_update_evidence(
 ) -> tuple[dict[str, dict[str, float]], set[str]]:
     if not text or not fields:
         return {}, set()
+    # A depth such as "1,000 feet" is a single quantity, even when it
+    # appears in the same sentence as a comma-delimited coordinate.
+    text = _GROUPED_MEASUREMENT.sub(" ", text)
     if task_edits_are_paused(text):
         return {}, set(fields)
     # Match the whole object clause: "起点坐标不变" protects only the
@@ -457,10 +467,17 @@ def _find_anchors(text: str, fields) -> list[tuple[str, int, int]]:
     if not aliases_to_fields:
         return []
     pattern = "|".join(re.escape(alias) for alias in sorted(aliases_to_fields, key=len, reverse=True))
-    return [
+    anchors = [
         (aliases_to_fields[match.group().lower()], match.start(), match.end())
         for match in re.finditer(pattern, text, re.IGNORECASE)
     ]
+    # "Start at" and "end at" can also introduce clock times. Bind these
+    # verbs only when the text immediately after them is a coordinate.
+    for match in re.finditer(r"\b(start|end|finish)\s+at\b\s*", text, re.IGNORECASE):
+        field = "start_point" if match[1].lower() == "start" else "end_point"
+        if field in fields and any(regex.match(text, match.end()) for regex in _COORD_PATTERNS):
+            anchors.append((field, match.start(), match.end()))
+    return sorted(anchors, key=lambda anchor: anchor[1])
 
 
 def _extract_first_coord(text: str) -> dict[str, float] | None:

@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from src.constants import FIELD_LABELS
+from src.constants import FIELD_LABELS, SOFT_WARNING_GUIDANCE
 from src.extraction import coord_parser
 from .field_grounder import FACT_FIELD_ALIASES, ground_blocked_publish_instructions
 
@@ -390,11 +390,8 @@ def build_authoritative_receipt(
             else "任务尚未发布，请先修正上述硬约束问题。"
         )
     elif has_soft or str(context.get("type", "")).startswith("soft"):
-        parts.append(
-            'The task has not been published yet and soft warnings remain. Review the side panel to adjust parameters, or reply "Ignore soft warnings" to acknowledge them and continue.'
-            if norm_lang == "en"
-            else "任务尚未发布，仍有软警告待处理。请查看右侧看板后修改相关参数；如接受这些软警告，可明确回复“忽略软警告”后继续。"
-        )
+        status = "The task has not been published yet and soft warnings remain. " if norm_lang == "en" else "任务尚未发布，仍有软警告待处理。"
+        parts.append(status + SOFT_WARNING_GUIDANCE[norm_lang])
     elif missing_fields is not None and not labels:
         if unresolved:
             parts.append(
@@ -427,9 +424,8 @@ def compose_final_reply(
     if blocked_hard and "请先修正上述硬约束问题，再继续校验；当前不能确认发布。" in scrubbed:
         parts = ["任务尚未发布。" if part == "任务尚未发布，请先修正上述硬约束问题。" else part
                  for part in parts]
-    elif blocked_soft and "如接受这些软警告，请先明确回复“忽略软警告”，待系统重新校验后再确认发布。" in scrubbed:
-        parts = ["任务尚未发布，仍有软警告待处理。请查看右侧看板。" if part.startswith("任务尚未发布，仍有软警告待处理。") else part
-                 for part in parts]
+    elif blocked_soft and SOFT_WARNING_GUIDANCE[norm_lang] in scrubbed:
+        parts = [part.removesuffix(SOFT_WARNING_GUIDANCE[norm_lang]).rstrip() for part in parts]
 
     deduped_parts = [part for part in parts if part not in scrubbed]
 

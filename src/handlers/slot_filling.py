@@ -18,6 +18,7 @@ import re
 import uuid
 from typing import Any, List, Optional
 
+from src.constants import get_field_label, translate_value_label
 from .base import BaseDialogueHandler, DialogueContext, HandlerResult
 from .equipment import EquipmentCascadeResolver
 from .lifecycle import TaskTransitionManager
@@ -207,10 +208,10 @@ class SlotFillingHandler(BaseDialogueHandler):
                     request_id,
                 )
             reply = (
-                "No soft warnings are currently pending acknowledgement; no override was recorded. "
+                "No soft warnings are currently pending acknowledgement; no risk acknowledgement was recorded. "
                 "The task state and saved parameters remain unchanged."
                 if lang == "en"
-                else "当前没有等待确认的软警告，未执行忽略操作。任务状态和已填写参数均未改变。"
+                else "当前没有等待确认的软警告，未记录新的风险确认。任务状态和已填写参数均未改变。"
             )
             manager.conversation_history.append({"role": "user", "content": user_message})
             manager.conversation_history.append({"role": "assistant", "content": reply})
@@ -353,6 +354,18 @@ class SlotFillingHandler(BaseDialogueHandler):
             )
             if early_reply is not None:
                 return early_reply
+            task_key = turn_ctx["task_type_key"]
+            event_sink = ctx.metadata.get("event_sink")
+            if task_key and event_sink:
+                template = self.kb.get_task_schema(task_key)
+                name = template.get("display_name") or task_key
+                message = f"正在按「{name}」的要求核对作业参数…"
+                if self.manager._turn_lang == "en":
+                    label = translate_value_label(name, "en")
+                    if re.search(r"[\u3400-\u9fff]", label):
+                        label = task_key.replace("_", " ")
+                    message = f"Checking the parameters for {label}…"
+                self.manager.emit_event(event_sink, "step", {"step": "checking_task_parameters", "message": message})
 
         # Stage 2: 参数抽取管道与默认坐标填充
         early_pipeline_reply, pipeline_res = self._execute_parameter_pipeline_and_defaults(
@@ -378,6 +391,7 @@ class SlotFillingHandler(BaseDialogueHandler):
             turn_ctx=turn_ctx,
             pipeline_res=pipeline_res,
             eval_ctx=eval_ctx,
+            receipt_only=getattr(plan, "receipt_only", False) is True,
         )
 
     def _prepare_slot_filling_turn(self, ctx: DialogueContext) -> dict:
@@ -846,12 +860,25 @@ class SlotFillingHandler(BaseDialogueHandler):
             "curr_task_type_key": curr_task_type_key,
         }
 
+    @staticmethod
+    def _collection_question(missing: list[dict], lang: str) -> str:
+        """Ask for the next required field using its current legal choices."""
+        field = missing[0]
+        label = get_field_label(field["key"], lang) if lang == "en" else field.get("label") or field["key"]
+        choices = [translate_value_label(str(value), lang) for value in field.get("allowed_values") or []]
+        if choices:
+            if lang == "en":
+                return f"Please choose {label} from the following options: " + ", ".join(choices) + "."
+            return f"请选择{label}：" + "、".join(choices) + "。"
+        return f"Please provide {label}." if lang == "en" else f"请补充{label}。"
+
     def _evaluate_and_generate_reply(
         self,
         ctx: DialogueContext,
         turn_ctx: dict,
         pipeline_res: Any,
         eval_ctx: dict,
+        receipt_only: bool = False,
     ) -> str:
         manager = self.manager
         user_message = turn_ctx["user_message"]
@@ -895,10 +922,6 @@ class SlotFillingHandler(BaseDialogueHandler):
                 reason="constraints_resolved_and_required_slots_complete",
             )
 
-        knowledge_context = manager.kb.get_context_for_state(
-            manager.task_state,
-            include_runtime_state=not constraint_context.get("runtime_validation_deferred", False),
-        )
         accepted_updates = self.get_committed_turn_updates(
             merged_updates,
             state_before_turn,
@@ -929,25 +952,35 @@ class SlotFillingHandler(BaseDialogueHandler):
             ])
             return reply
 
-        messages = build_responder_messages(
-            task_state=manager.task_state,
-            built_json=built,
-            missing_fields=missing,
-            mode=manager.mode,
-            phase=manager.phase,
-            knowledge_context=knowledge_context,
-            constraint_context=constraint_context,
-            conversation_history=manager.conversation_history,
-            latest_user_message=user_message,
-            ROV2type=manager.kb.ROV2type,
-            support_task=manager.kb.get_supported_task(),
-            slot_snapshot=manager.slot_store.get_slot_snapshot(),
-            accepted_updates=accepted_updates,
-            unresolved_inputs=turn_unresolved,
-            lang=lang,
-        )
-        reply = manager._safe_llm_chat(messages, temperature=0.7, max_tokens=1500, role=ModelRole.TASK_RESPONDER)
-        reply = manager._safe_llm_filter_reply(reply, role=ModelRole.FILTER_REPLY)
+        # A plain collection turn already has a committed delta and a schema-backed
+        # next question. Mixed requests and all blocked or ambiguous turns keep the responder.
+        if (receipt_only and manager.phase == "collecting" and accepted_updates and missing
+                and not turn_unresolved and constraint_context.get("type") == "none"):
+            reply = self._collection_question(missing, lang)
+        else:
+            knowledge_context = manager.kb.get_context_for_state(
+                manager.task_state,
+                include_runtime_state=not constraint_context.get("runtime_validation_deferred", False),
+            )
+            messages = build_responder_messages(
+                task_state=manager.task_state,
+                built_json=built,
+                missing_fields=missing,
+                mode=manager.mode,
+                phase=manager.phase,
+                knowledge_context=knowledge_context,
+                constraint_context=constraint_context,
+                conversation_history=manager.conversation_history,
+                latest_user_message=user_message,
+                ROV2type=manager.kb.ROV2type,
+                support_task=manager.kb.get_supported_task(),
+                slot_snapshot=manager.slot_store.get_slot_snapshot(),
+                accepted_updates=accepted_updates,
+                unresolved_inputs=turn_unresolved,
+                lang=lang,
+            )
+            reply = manager._safe_llm_chat(messages, temperature=0.7, max_tokens=1500, role=ModelRole.TASK_RESPONDER)
+            reply = manager._safe_llm_filter_reply(reply, role=ModelRole.FILTER_REPLY)
         reply = self.ground_write_reply(
             reply,
             accepted_updates=accepted_updates,

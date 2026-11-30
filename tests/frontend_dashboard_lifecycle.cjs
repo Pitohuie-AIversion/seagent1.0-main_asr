@@ -78,3 +78,30 @@ assert.equal(nodes.get('depthValue').textContent,'120.5');
 assert.equal(vm.runInContext("formatTime('not-a-timestamp')",context),'--');
 assert.equal(vm.runInContext("number('')",context),'--');
 console.log('dashboard lifecycle rendering passed');
+
+// The fleet does not present simulator, stale or disconnected readings as current hardware telemetry.
+vm.runInContext(html.slice(html.indexOf('    function renderFleetTelemetry('), html.indexOf('    async function loadGatewayFleet(')), context);
+context.fleet = {
+  offline: {unit_id: 'sim-off', source: 'simulator', telemetry_state: 'offline', timestamp_iso: '', water_depth_m: 120, health_status: 'HEALTHY'},
+  stale: {unit_id: 'old', source: 'device', telemetry_state: 'stale', timestamp_iso: '2025-01-23T08:28:14Z', water_depth_m: 22, health_status: 'HEALTHY'},
+  fresh: {unit_id: 'ros', source: 'device', telemetry_state: 'fresh', water_depth_m: 0, health_status: 0},
+  sim: {unit_id: 'sim-on', source: 'simulator', telemetry_state: 'fresh', health_status: 'HEALTHY'},
+  unknown: {unit_id: 'no-health', source: 'device', telemetry_state: 'fresh', health_status: null},
+  missing: {unit_id: 'missing', source: 'device', telemetry_state: 'unavailable', water_depth_m: 0, health_status: 'HEALTHY'},
+};
+vm.runInContext("dashLang='en';renderFleetTelemetry(document.getElementById('fleet'),document.getElementById('count'),document.getElementById('empty'),fleet)",context);
+assert.equal(nodes.get('count').textContent,'Registered: 6 · Live devices: 2 · Reporting simulators: 1');
+const [offline,stale,live,sim,unknown,missing]=nodes.get('fleet').children.map(r=>r.children);
+assert.equal(offline[1].textContent,'Simulator · Offline');
+assert.equal(offline[2].textContent,'—');
+assert.equal(offline[7].children[0].textContent,'Unverified');
+assert.equal(stale[1].textContent,'Device · Stale snapshot');
+assert.equal(stale[2].textContent,'22.0 m');
+assert.equal(stale[7].children[0].textContent,'Unverified');
+assert.equal(live[2].textContent,'0.0 m');
+assert.equal(live[7].children[0].className,'status success');
+assert.equal(sim[1].textContent,'Simulator · Simulated sample');
+assert.ok(!sim[7].children[0].className.includes('success'));
+assert.equal(unknown[7].children[0].textContent,'Not reported');
+assert.ok(!unknown[7].children[0].className.includes('success'));
+assert.equal(missing[2].textContent,'—');

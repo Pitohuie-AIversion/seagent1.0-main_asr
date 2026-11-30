@@ -30,6 +30,7 @@ from .routing import (
     is_off_topic_output,
 )
 from src.session.intent_router import IntentRouteResult
+from src.knowledge.query.fleet_unit_inventory import fleet_unit_inventory_answer
 from src.temporal.time_context import is_standalone_time_query, get_time_context
 from src.slots.visible_selection_provenance import parse_ordinal_reference
 from ..knowledge_retriever import format_seabed_type
@@ -187,10 +188,15 @@ class ConversationRouterHandler(BaseDialogueHandler):
         initial_rov_candidates = copy.deepcopy(self._pending_rov_candidates)
 
         query_intent = route.query_intent
+        plan = route.interaction_plan
+        inventory_answer = (
+            fleet_unit_inventory_answer(user_message, self.kb, self.task_state, plan, lang=lang)
+            if plan and plan.operation == "READ" else None
+        )
 
         # 0. 优先检测基于上一轮可见选项列表的序号提问指代 (如: "介绍下第一种", "第2个水深多少")
         ordinal_ref = parse_ordinal_reference(user_message)
-        if ordinal_ref and self._last_visible_catalog_items:
+        if inventory_answer is None and ordinal_ref and self._last_visible_catalog_items:
             idx = ordinal_ref.position
             target_item = None
             if 1 <= idx <= len(self._last_visible_catalog_items):
@@ -236,7 +242,6 @@ class ConversationRouterHandler(BaseDialogueHandler):
                 self.conversation_history.append({"role": "assistant", "content": reply})
                 return reply
 
-        plan = route.interaction_plan if route else None
         is_payload_query = query_intent == "TOOL_QUERY" or bool(plan and plan.subject_type == "payload")
         is_targeted_device_query = bool(
             plan
@@ -246,23 +251,20 @@ class ConversationRouterHandler(BaseDialogueHandler):
             )
         )
 
-        time_preview = (
+        grounded_answer = inventory_answer or (
             build_hypothetical_time_reply(user_message, self.task_state)
             if plan and plan.operation == "READ" else None
         )
-        structure_answer = (
-            answer_task_structure_query(user_message, build_task_structure_evidence(
+        if grounded_answer is None and plan and plan.operation == "READ":
+            grounded_answer = answer_task_structure_query(user_message, build_task_structure_evidence(
                 self.kb.task_schemas, self.mode, self.task_state.get("task_type_key"),
-            )) if plan and plan.operation == "READ" and time_preview is None else None
-        )
+            ))
         task_fit_answer = (
             self.grounded_catalog.build_grounded_task_fit_answer(user_message, route)
-            if time_preview is None and structure_answer is None else None
+            if grounded_answer is None else None
         )
-        if time_preview is not None:
-            reply = time_preview
-        elif structure_answer is not None:
-            reply = structure_answer
+        if grounded_answer is not None:
+            reply = grounded_answer
         elif (
             plan and plan.source_policy == "session_state"
             and plan.relation in ("status", "filled_fields", "missing_fields")

@@ -1,0 +1,147 @@
+{
+  "UK prose": {
+    "prompt": "Please draft a subsea oil and gas pipeline inspection for 1 December 2026, from 10:00 to 12:00 UTC. Use LROV-150-001 with side-scan sonar and support vessel HYSY 681. Start at 19.80 N, 113.00 E and finish at 20.00 N, 113.00 E. The surveyed water depth is 1,000 feet.",
+    "phase": "blocked_soft",
+    "slots": {
+      "start_time": {
+        "value": "2026-11-30T10:00:00",
+        "raw_value": "1 December 2026, 10:00 UTC",
+        "status": "valid",
+        "source": "user_input"
+      },
+      "end_time": {
+        "value": "2026-11-30T12:00:00",
+        "raw_value": "1 December 2026, 12:00 UTC",
+        "status": "valid",
+        "source": "user_input"
+      },
+      "start_point": {
+        "value": {
+          "lat": 1.0,
+          "lon": 0.0
+        },
+        "raw_value": "Please draft a subsea oil and gas pipeline inspection for 1 December 2026, from 10:00 to 12:00 UTC. Use LROV-150-001 with side-scan sonar and support vessel HYSY 681. Start at 19.80 N, 113.00 E and finish at 20.00 N, 113.00 E. The surveyed water depth is 1,000 feet.",
+        "status": "valid",
+        "source": "user_input"
+      },
+      "end_point": {
+        "value": {
+          "lat": 20.0,
+          "lon": 113.0
+        },
+        "raw_value": "20.00 N, 113.00 E",
+        "status": "valid",
+        "source": "user_input"
+      },
+      "water_depth": {
+        "value": 304.8,
+        "raw_value": "1,000 feet",
+        "status": "valid",
+        "source": "user_input"
+      },
+      "equipment_unit_id": {
+        "value": "LROV-150-001",
+        "raw_value": "LROV-150-001",
+        "status": "valid",
+        "source": "user_input"
+      }
+    }
+  },
+  "UTC control": {
+    "prompt": "Create a pipeline inspection for LROV-150-001 on 1 December 2026, starting at 10:00 UTC and ending at 12:00 UTC. Water depth is 304.8 m.",
+    "phase": "collecting",
+    "slots": {
+      "start_time": {
+        "value": "2026-11-30T10:00:00",
+        "raw_value": "1 December 2026, starting at 10:00 UTC",
+        "status": "valid",
+        "source": "user_input"
+      },
+      "end_time": {
+        "value": "2026-11-30T12:00:00",
+        "raw_value": "ending at 12:00 UTC",
+        "status": "valid",
+        "source": "user_input"
+      },
+      "start_point": {
+        "value": null,
+        "raw_value": null,
+        "status": "missing",
+        "source": "user_input"
+      },
+      "end_point": {
+        "value": null,
+        "raw_value": null,
+        "status": "missing",
+        "source": "user_input"
+      },
+      "water_depth": {
+        "value": 304.8,
+        "raw_value": "304.8 m",
+        "status": "valid",
+        "source": "user_input"
+      },
+      "equipment_unit_id": {
+        "value": "LROV-150-001",
+        "raw_value": "LROV-150-001",
+        "status": "valid",
+        "source": "user_input"
+      }
+    }
+  },
+  "ISO Z": {
+    "prompt": "Draft a subsea oil and gas pipeline inspection using LROV-150-001 and side-scan sonar on HYSY 681. Work window: 2026-12-01T10:00:00Z to 2026-12-01T12:00:00Z. Surveyed water depth: 1000 ft. Route: 19.8 N, 113.0 E to 20.0 N, 113.0 E.",
+    "phase": "collecting",
+    "slots": {},
+    "error": "InternalServerError / Retryable",
+    "server_trace": "time_range_engine.py:440, end_dt <= start_dt, TypeError: can't compare offset-naive and offset-aware datetimes"
+  },
+  "Shanghai and metres": {
+    "prompt": "Create a subsea oil and gas pipeline inspection task for tomorrow from 6 PM to 8 PM Shanghai time. Use LROV-150-001, Side Scan Sonar, and support vessel HYSY 681. Set the start at 19.8 N, 113.0 E, the end at 20.0 N, 113.0 E, and the water depth to 304.8 meters.",
+    "phase": "blocked_soft",
+    "slots": {
+      "start_time": {
+        "value": "2026-12-01T18:00:00",
+        "raw_value": "tomorrow from 6 PM",
+        "status": "valid",
+        "source": "user_input"
+      },
+      "end_time": {
+        "value": "2026-12-01T20:00:00",
+        "raw_value": "tomorrow to 8 PM",
+        "status": "valid",
+        "source": "user_input"
+      },
+      "start_point": {
+        "value": {
+          "lat": 19.8,
+          "lon": 113.0
+        },
+        "raw_value": "19.8 N, 113.0 E",
+        "status": "valid",
+        "source": "user_input"
+      },
+      "end_point": {
+        "value": {
+          "lat": 20.0,
+          "lon": 113.0
+        },
+        "raw_value": "20.0 N, 113.0 E",
+        "status": "valid",
+        "source": "user_input"
+      },
+      "water_depth": {
+        "value": 304.8,
+        "raw_value": "304.8 meters",
+        "status": "valid",
+        "source": "user_input"
+      },
+      "equipment_unit_id": {
+        "value": "LROV-150-001",
+        "raw_value": "LROV-150-001",
+        "status": "valid",
+        "source": "user_input"
+      }
+    }
+  }
+}

@@ -52,6 +52,21 @@ def sanitize_user_facing_json(data: dict) -> dict:
 class TaskCommitHandler(BaseDialogueHandler):
     """任务确认与持久化提交生命周期处理器"""
 
+    def archived_modification_reply(self, lang: str) -> str:
+        """Identify the archived task using the same number as the worksheet."""
+        artifact = self.manager.final_result or {}
+        task_id = artifact.get("task_id") or self.manager.task_state.get("task_id")
+        intent_id = artifact.get("intent_id") or self.manager.task_state.get("intent_id")
+        if lang == "en":
+            identifier = f" (Intent ID: {intent_id})" if intent_id else ""
+            if task_id:
+                identifier = f" (Task ID: {task_id})"
+            return f'The task has been published and archived{identifier}. Its parameters are read-only. Click "Restart" to create a new task.'
+        identifier = f"（意图编号：{intent_id}）" if intent_id else ""
+        if task_id:
+            identifier = f"（任务编号：{task_id}）"
+        return f"当前任务已正式确认发布{identifier}并归档，无法就地修改参数。请点击“重新开始”创建新任务。"
+
     def can_handle(self, ctx: DialogueContext) -> bool:
         """
         判断是否处于提交相关阶段：
@@ -131,17 +146,7 @@ class TaskCommitHandler(BaseDialogueHandler):
                     source="user_modification",
                     reason="已发布任务原地修改拒绝",
                 )
-                intent_id = self.manager.task_state.get("intent_id") or (
-                    self.manager._last_built_json.get("intent_id")
-                    if isinstance(self.manager._last_built_json, dict)
-                    else None
-                )
-                if lang == "en":
-                    intent_detail = f" (Task ID: {intent_id})" if intent_id else ""
-                    reply = f'The current task has been published and archived{intent_detail}, so its parameters cannot be modified in place. Click "Reset / New Task" to create a new task, or submit a change request.'
-                else:
-                    intent_detail = f"（任务ID: {intent_id}）" if intent_id else ""
-                    reply = f"当前任务已正式确认发布{intent_detail}并归档，无法就地修改参数。如需调整，请点击“重新开始”创建新任务，或提交工单变更申请。"
+                reply = self.archived_modification_reply(lang)
                 self.manager.conversation_history.append({"role": "user", "content": user_message})
                 self.manager.conversation_history.append({"role": "assistant", "content": reply})
                 return HandlerResult.success(reply=reply)
@@ -467,23 +472,23 @@ class TaskCommitHandler(BaseDialogueHandler):
         if lang == "en":
             if operation_error:
                 reply = (f"Task plan generated and archived (not yet dispatched). {operation_error}\n"
-                         f"{json.dumps(user_facing_built, ensure_ascii=False, indent=2)}")
+                         f"Archived worksheet fields:\n{json.dumps(user_facing_built, ensure_ascii=False, indent=2)}")
             elif dm.task_start_now:
                 reply = (f"✅ All required information collected; task archived. Check the Task dispatch card for execution verification and dispatch status.\n"
-                         f"{json.dumps(user_facing_built, ensure_ascii=False, indent=2)}")
+                         f"Archived worksheet fields:\n{json.dumps(user_facing_built, ensure_ascii=False, indent=2)}")
             else:
                 reply = (f"✅ All required information collected; scheduled as a future-planned task in the task pool. Verify execution conditions before dispatching at runtime.\n"
-                         f"{json.dumps(user_facing_built, ensure_ascii=False, indent=2)}")
+                         f"Archived worksheet fields:\n{json.dumps(user_facing_built, ensure_ascii=False, indent=2)}")
         else:
             if operation_error:
                 reply = (f"任务计划已生成并归档，尚未下发。{operation_error}\n"
-                         f"{json.dumps(user_facing_built, ensure_ascii=False, indent=2)}")
+                         f"归档工作单字段：\n{json.dumps(user_facing_built, ensure_ascii=False, indent=2)}")
             elif dm.task_start_now:
                 reply = (f"✅ 信息收集完成，任务已生成并归档；执行检查与下发结果请查看任务发送状态。\n"
-                         f"{json.dumps(user_facing_built, ensure_ascii=False, indent=2)}")
+                         f"归档工作单字段：\n{json.dumps(user_facing_built, ensure_ascii=False, indent=2)}")
             else:
                 reply = (f"✅ 信息收集完成，当前为【未来规划任务】，已加入计划池；到期后请检查执行条件并下发。\n"
-                         f"{json.dumps(user_facing_built, ensure_ascii=False, indent=2)}")
+                         f"归档工作单字段：\n{json.dumps(user_facing_built, ensure_ascii=False, indent=2)}")
         dm.conversation_history.append({"role": "user", "content": user_message})
         dm.conversation_history.append({"role": "assistant", "content": reply})
         return reply

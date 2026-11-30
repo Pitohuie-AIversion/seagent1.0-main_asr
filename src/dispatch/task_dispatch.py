@@ -246,9 +246,9 @@ def _dispatch_completed_task_locked_impl(manager: Any, bridge: Any) -> dict:
             return _result(
                 manager,
                 "BLOCKED",
-                "The scheduled task end time has passed; please create a new task."
+                "The execution window has ended. Select “Restart” to create a task with a new schedule."
                 if lang == "en"
-                else "任务的计划结束时间已过，请创建新任务。",
+                else "任务执行窗口已结束。请点击“重新开始”，新建任务并重新排程。",
                 retry_allowed=False,
             )
 
@@ -266,7 +266,7 @@ def _dispatch_completed_task_locked_impl(manager: Any, bridge: Any) -> dict:
             )
         validation, hard, unacknowledged = runtime_validation_review(manager)
         violations = validation.violations or []
-        sep = "; " if lang == "en" else "；"
+        sep = " " if lang == "en" else "；"
         def _vmsg(v: Any) -> str:
             if lang == "en" and hasattr(v, "localized_message"):
                 return str(v.localized_message("en") or v.message)

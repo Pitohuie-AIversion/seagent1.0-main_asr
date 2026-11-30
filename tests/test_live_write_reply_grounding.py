@@ -123,13 +123,13 @@ def test_live_blocked_phase_claim_and_repeated_instructions_yield_one_correct_st
         assert result.count("请先修正上述硬约束问题") == 1
         assert "忽略软警告" not in result
     else:
-        assert result.count("忽略软警告") == 1
+        assert result.count("确认风险并继续核验") == 1
 
 
 def test_multiple_existing_warning_instructions_are_deduplicated():
     step = "如接受这些软警告，请先明确回复“忽略软警告”，待系统重新校验后再确认发布。"
     result = ground(f"*{step}**\n{step}", missing=[], constraints={"type": "soft"})
-    assert result.count("忽略软警告") == 1
+    assert result.count("确认风险并继续核验") == 1
     assert "*" not in result
     assert not re.search(r"(?m)^\s*\*+\s*$", result)
 
@@ -203,7 +203,7 @@ def test_complete_live_final_reply_keeps_task_summary_without_stale_health_or_fa
     assert "总体状态：可用" not in result and "| **水声通信** | 正常" not in result
     assert "状态/数值" not in result
     assert "无法确认" in result and "任务尚未发布" in result
-    assert result.count("忽略软警告") == 1
+    assert result.count("确认风险并继续核验") == 1
     assert "*如接受" not in result
 
 
@@ -343,7 +343,8 @@ def test_live_warning_choice_block_leaves_one_authoritative_instruction_without_
     assert "注：当前所有必填字段" not in result
     assert "支持船“海洋石油681”已确认录入任务。" in result
     assert "遥测数据已过期" in result and "任务尚未发布" in result
-    assert len(re.findall(r"忽略(?:上述|这些)?软(?:性)?(?:约束)?警告", result)) == 1
+    assert not re.search(r"忽略(?:上述|这些)?软(?:性)?(?:约束)?警告", result)
+    assert result.count("确认风险并继续核验") == 1
 
 
 @pytest.mark.parametrize("choice", [
@@ -362,7 +363,7 @@ def test_warning_choice_synonyms_cannot_duplicate_or_weaken_the_authoritative_ga
     if severity == "hard":
         assert "忽略" not in result and "请先修正上述硬约束问题" in result
     else:
-        assert result.count("忽略软警告") == 1
+        assert result.count("确认风险并继续核验") == 1
 
 
 @pytest.mark.parametrize("prose", [
@@ -384,3 +385,39 @@ def test_warning_choice_cleanup_only_removes_its_adjacent_heading():
     assert unrelated in result
     assert result.count("操作意向") == 1
     assert "任务执行窗口期前再次核验" not in result
+
+@pytest.mark.parametrize(("lang", "model_text", "keep", "expected", "legacy"), [
+    ("zh", "水深已记录。请回复“忽略软警告”继续。", "水深已记录", "确认风险并继续核验", "忽略软警告"),
+    ("en", 'Coordinates recorded at 19.8 N. Please reply "Ignore soft warnings" to continue.',
+     "19.8 N.", "Acknowledge risk and continue checks", "Ignore soft warnings"),
+])
+def test_generated_legacy_risk_instruction_agrees_with_the_visible_action(lang, model_text, keep, expected, legacy):
+    result = WriteReplyGrounder.ground_write_reply(
+        model_text, accepted_updates={"water_depth": 200}, task_state={"water_depth": 200},
+        missing_fields=[], unresolved_inputs=[], constraint_context={"type": "soft"}, lang=lang,
+    )
+    assert keep in result and result.count(expected) == 1
+    location = '任务工作单中的“待确认风险”' if lang == "zh" else '“Risk to review” in the task worksheet'
+    assert result.count(location) == 1
+    assert legacy not in result
+
+
+def test_generated_english_hard_block_does_not_offer_warning_acknowledgement():
+    result = WriteReplyGrounder.ground_write_reply(
+        'Check your depth. Reply "ignore warnings" to continue.', accepted_updates={"water_depth": 4000},
+        missing_fields=[], unresolved_inputs=[], constraint_context={"type": "hard"}, lang="en",
+    )
+    assert "Check your depth." in result and "resolve the hard constraint" in result
+    assert "ignore warnings" not in result.lower() and "Acknowledge risk" not in result
+
+
+@pytest.mark.parametrize("lang", ["zh", "en"])
+def test_model_using_exact_warning_guidance_yields_one_instruction(lang):
+    from src.constants import SOFT_WARNING_GUIDANCE
+
+    result = WriteReplyGrounder.ground_write_reply(
+        SOFT_WARNING_GUIDANCE[lang], accepted_updates={"water_depth": 200}, task_state={"water_depth": 200},
+        missing_fields=[], unresolved_inputs=[], constraint_context={"type": "soft"}, lang=lang,
+    )
+    assert result.count("待确认风险" if lang == "zh" else "Risk to review") == 1
+    assert result.count(SOFT_WARNING_GUIDANCE[lang]) == 1

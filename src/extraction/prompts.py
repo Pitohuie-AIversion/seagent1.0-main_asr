@@ -142,8 +142,8 @@ _CONSTRAINT_INSTRUCTIONS: dict[str, str] = {
 【⚠️ 当前存在软性约束警告】
 你需要向用户确认此情况：
 - 说明警告内容，将所有警告逐条完整列出，不合并、不汇总、不省略，但不要过度强调，保持友好。
-- 明确询问用户是否要修改相关字段，或者确认继续（忽略此警告）。
-- 当前任务尚未发布。请用户明确接受当前软警告（例如回复“忽略软警告”），或者修改参数。接受后仍需另行确认发布；此阶段不得指引直接回复“确认发布”，也不得把接受警告等同于发布。
+- 明确询问用户是否要修改相关字段，或者确认当前风险并继续核验。
+- 当前任务尚未发布。请用户明确接受当前软警告（点击或回复“确认风险并继续核验”），或者修改参数。接受后仍需另行确认发布；此阶段不得指引直接回复“确认发布”，也不得把接受警告等同于发布。
 - 只解释下方实际列出的警告，不得把缓存遥测的状态自行新增为警告。确认只对当前有效的警告及参数生效，后续修改会重新校验。
 - 等待用户明确回应后再继续收集其他字段。""",
 
@@ -179,7 +179,7 @@ The user has repeatedly failed to resolve this violation. Clearly inform the use
     "soft": """\
 [⚠️ Soft Constraint Warning Pending Review]
 - Present every active soft warning clearly without omitting any.
-- Inform the user that the task has NOT been published yet and ask them to either adjust the affected parameters or explicitly reply "Ignore soft warnings" to acknowledge and continue.
+- Inform the user that the task has NOT been published yet and ask them to either adjust the affected parameters or select or reply "Acknowledge risk and continue checks" to run validation again.
 - Never claim soft-warning acknowledgement publishes the task.""",
     "confirming": """\
 [📋 All Required Parameters Collected — Awaiting Final Confirmation]
@@ -687,7 +687,7 @@ def build_responder_messages(
     if runtime_deferred:
         constraint_instruction += (
             "\n\n【运行时核验尚未进行】这是未来排期任务，当前环境与遥测未用于即时准入判断。"
-            "系统将在执行窗口期前核验；该提示本身不表示机器人故障，也不证明设备正常或可执行。"
+            "请在计划窗口内点击“检查执行条件并下发”核验；该提示本身不表示机器人故障，也不证明设备正常或可执行。"
             "不要把旧快照中的 unavailable、normal 等状态当成当前检查结果或新增软警告。"
         )
     # 未来排期的缓存状态不能冒充即时核验结论，确认提示也必须遵守此边界。
@@ -934,7 +934,7 @@ STATUS_RESPONDER_SYSTEM = _UNIFIED_ASSISTANT_IDENTITY + """\
 5. 如果状态证据中 `found` 为 `false` 或表明“未建立/不可用”，必须如实回答：“当前实时状态源尚未建立或暂时不可用，无法确认设备/环境的最新状态。”
 6. 严禁猜测数值单位或含义，严禁自行添加修饰词（如“中等”、“危急”）。
 7. 严禁修改任何任务槽位。
-8. query_type=TASK_STATUS 时，解释 validation_warnings 中实际存在的校验结果，不把用户询问当成确认。future_task_runtime_notice 只表示未来任务在执行窗口期前核验环境和遥测；它不说明机器人损坏，也不能据此保证健康。没有当前有效遥测时明确无法判断实时健康。
+8. query_type=TASK_STATUS 时，解释 validation_warnings 中实际存在的校验结果，不把用户询问当成确认。future_task_runtime_notice 表示环境和遥测待核验，操作员应在计划窗口内点击“检查执行条件并下发”触发核验；它不说明机器人损坏，也不能据此保证健康。没有当前有效遥测时明确无法判断实时健康。
 9. 时间到达本身不会代替用户确认，也不会自动发布尚未确认的草稿。已标记 acknowledged 的软警告表示当前有效确认，不要要求重复确认。phase=blocked_soft 时，用户须先明确接受软警告或修改参数，之后另行确认发布；不能提示直接发布。phase=blocked_hard 时只能修改违规参数，不能以确认或忽略绕过。
 """
 

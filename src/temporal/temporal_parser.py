@@ -17,6 +17,8 @@ from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from .parsers.english_window import english_window_points, find_english_windows, local_wall_time
+from .context.simulated_time import get_business_timezone
 from .duration_parser import (
     is_keep_duration_expression, parse_duration_evidence, parse_duration_spec,
 )
@@ -189,7 +191,7 @@ class TemporalParser:
         if value is None:
             return None
         if isinstance(value, datetime):
-            return value
+            return local_wall_time(value, get_business_timezone())
         if isinstance(value, dict):
             value = value.get("value") or value.get("normalized_value")
             if value is None:
@@ -203,7 +205,7 @@ class TemporalParser:
         if text.endswith("Z"):
             text = text[:-1] + "+00:00"
         try:
-            return datetime.fromisoformat(text)
+            return local_wall_time(datetime.fromisoformat(text), get_business_timezone())
         except ValueError:
             return None
 
@@ -261,6 +263,9 @@ class TemporalParser:
         text: str, start: int, end: int, *, allow_withdrawal: bool = False,
     ) -> bool:
         """Bind history and dependent questions to the time statement they qualify."""
+        prefix = re.split(r"[.!?;\n]", text[:start])[-1]
+        if re.search(r"\b(?:if|previous(?:ly)?|hypothetical|instead of|do not|don't|not from)\b", prefix, re.I):
+            return True
         boundaries = "，,。；;！!？?\n"
         clause_start = max((text.rfind(mark, 0, start) for mark in boundaries), default=-1) + 1
         clause_end = min((pos for mark in boundaries
@@ -418,6 +423,8 @@ class TemporalParser:
 
         raw = str(start_cand.get("raw_value") or "").strip()
         normalized = start_cand.get("normalized_value")
+        if start_cand.get("resolution_method") == "explicit_english_window":
+            return normalized
         if re.search(r"(?:小时|钟头|分钟|分|秒)[^，,。；;\n]*后", raw):
             # Model-normalized ISO values may contain the old truncated-offset
             # result. Recompute from the full relative evidence before deriving
@@ -638,6 +645,24 @@ class TemporalParser:
 
         by_key: dict[str, list[dict]] = {}
         rejected_keys: set[str] = set()
+        for match, incomplete in find_english_windows(user_message):
+            if TemporalParser._nonassertive_time_context(user_message, match.start(), match.end()):
+                continue
+            if incomplete:
+                rejected_keys.update(("start_time", "end_time"))
+                continue
+            try:
+                points = english_window_points(match['start'], match['end'], get_business_timezone())
+            except ValueError:
+                rejected_keys.update(("start_time", "end_time"))
+                continue
+            if points:
+                for field, raw, point in zip(("start_time", "end_time"), match.group("start", "end"), points):
+                    by_key.setdefault(field, []).append({
+                        "canonical_key": field, "raw_key": field, "raw_value": raw,
+                        "normalized_value": point.isoformat(timespec="seconds"), "confidence": 1.0,
+                        "resolution_method": "explicit_english_window",
+                    })
         for statement in TemporalParser._explicit_time_statements(user_message):
             if statement["kind"] not in ("endpoint", "invalid_endpoint"):
                 continue
@@ -1028,7 +1053,7 @@ class TemporalParser:
         if start_cand and start_cand.get("resolution_method") == "time_endpoint_shifted":
             start_text = start_cand["normalized_value"]
         if end_cand and end_cand.get("resolution_method") in (
-            "time_endpoint_shifted", "end_time_unchanged", "explicit_time_field",
+            "time_endpoint_shifted", "end_time_unchanged", "explicit_time_field", "explicit_english_window",
         ):
             end_text = end_cand["normalized_value"]
         if has_relation and end_cand is not None and end_text is None:

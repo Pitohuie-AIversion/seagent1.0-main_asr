@@ -523,7 +523,7 @@ def test_actual_state_and_constraint_explanations_replace_stale_history_claims()
         constraint_context={'type':'soft','violations':[SimpleNamespace(severity='soft',constraint_id='C032',message='未来排期需在执行前校验环境与遥测。')]})
     assert '已移除' not in reply and '13:00' not in reply and '所有设备正常' not in reply
     assert '12:00' in reply and TORQUE in reply
-    assert '不一致' in reply and '右侧' in reply
+    assert '不一致' in reply and '任务工作单中的“待确认风险”' in reply
     assert 'C032' not in reply and '执行前校验环境与遥测' not in reply
     assert '尚未发布' in reply
 

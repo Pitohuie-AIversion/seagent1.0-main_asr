@@ -30,7 +30,10 @@ from src.temporal.duration_parser import (
 from src.llm_client import LLMClient
 from .model_profile import ModelRole, _is_unsupported_role_keyword_error, get_feature_flag
 from .normalizer import FieldNormalizer
-from .schemas import TASK_SELECTION_JSON_SCHEMA, validate_extraction_payload
+from .schemas import (
+    COMPACT_SLOT_EXTRACTION_SCHEMA, COMPACT_TASK_SELECTION_SCHEMA, TASK_SELECTION_JSON_SCHEMA,
+    expand_slot_candidates, validate_extraction_payload,
+)
 from src.temporal.relative_time_parser import parse_relative_datetime, parse_time_range
 from src.temporal.temporal_parser import TemporalParser
 
@@ -51,27 +54,7 @@ EXTRACTION_TASK = """\
 - 如果无法识别到支持的任务字段，严禁猜测候选；仅当用户明确提出了不支持的具体任务时才将任务描述写入 unresolved，严禁在 unresolved 中输出规则说明或思考过程。
 
 【输出格式】
-{{
-  "slot_candidates": [
-    {{
-      "raw_key": "作业类型",
-      "canonical_key": "task_type",
-      "raw_value": "巡检",
-      "normalized_value": "管缆巡检",
-      "confidence": 0.95
-    }},
-    {{
-      "raw_key": "作业类型标识",
-      "canonical_key": "task_type_key",
-      "raw_value": "巡检",
-      "normalized_value": "pipeline_inspection",
-      "confidence": 0.95
-    }}
-  ],
-  "list_mutations": [],
-  "time_relation": null,
-  "unresolved": []
-}}
+{output_example}
 
 【提取规则】
 1. 对于任务类型：
@@ -101,27 +84,7 @@ EXTRACTION_SYSTEM = """\
 - 【严禁在 unresolved 中输出元解释或推理】unresolved 严格仅用于记录用户实际提出、但系统不支持或无法识别的业务需求（例如不支持的任务类型、超出极限的深度等）；严禁在 unresolved 中填写任何规则引用（如“根据规则X”）、元解释说明（如“用户输入为确认”、“未包含参数修改”、“slot_candidates 应为空”）或思考过程。如果无法识别到任何有效变更，unresolved 必须保持为空列表 []。
 
 【输出格式】
-{{
-  "slot_candidates": [
-    {{
-      "raw_key": "管缆类型",
-      "canonical_key": "cable_type",
-      "raw_value": "海底油气管道",
-      "normalized_value": "海底油气管道",
-      "confidence": 0.95
-    }},
-    {{
-      "raw_key": "水深",
-      "canonical_key": "water_depth",
-      "raw_value": "大约三百米",
-      "normalized_value": "300",
-      "confidence": 0.95
-    }}
-  ],
-  "list_mutations": [],
-  "time_relation": null,
-  "unresolved": []
-}}
+{output_example}
 
 【提取规则】
 1. 只抽取用户当前已明确表达的参数；如果用户未提及某字段，绝不要在 slot_candidates 中输出该字段。
@@ -161,6 +124,25 @@ ROV设备可根据以下关联信息进行辅助推导：
 字段规范定义（包含类型、合法值列表、别名映射与证据线索）：
 {required}
 """
+
+
+def _candidate_example(selecting_task: bool, compact: bool) -> str:
+    rows = (
+        [["task_type", "作业类型", "巡检", 0.95, "管缆巡检"],
+         ["task_type_key", "作业类型标识", "巡检", 0.95, "pipeline_inspection"]]
+        if selecting_task else
+        [["cable_type", "管缆类型", "海底油气管道", 0.95],
+         ["water_depth", "水深", "大约三百米", 0.95, 300]]
+    )
+    payload = {"slot_candidates": rows, "list_mutations": [], "time_relation": None, "unresolved": []}
+    if not compact:
+        return json.dumps(expand_slot_candidates(payload), ensure_ascii=False)
+    return (
+        "返回紧凑的单行 JSON。slot_candidates 每项依次为 [canonical_key, raw_key, raw_value, confidence]。"
+        "raw_key 和 raw_value 保留用户原意。规范值不同于原值时，第五项填 normalized_value；"
+        "相同则省略第五项。其余字段按原有对象格式填写。示例：\n"
+        + json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    )
 
 
 def _build_task_type_rules(task_type_map: dict[str, str]) -> str:
@@ -210,7 +192,7 @@ class ParameterExtractor:
         schema_kwargs: dict[str, Any],
     ) -> Any:
         try:
-            return self.llm.extract_json(
+            result = self.llm.extract_json(
                 messages,
                 max_tokens=FULL_TURN_EXTRACTION_MAX_TOKENS,
                 role=ModelRole.EXTRACTOR,
@@ -219,11 +201,15 @@ class ParameterExtractor:
         except TypeError as exc:
             if not _is_unsupported_role_keyword_error(exc):
                 raise
-            return self.llm.extract_json(
+            result = self.llm.extract_json(
                 messages,
                 max_tokens=FULL_TURN_EXTRACTION_MAX_TOKENS,
                 **schema_kwargs,
             )
+        schema = schema_kwargs.get("json_schema")
+        if schema is COMPACT_SLOT_EXTRACTION_SCHEMA or schema is COMPACT_TASK_SELECTION_SCHEMA:
+            return expand_slot_candidates(result)
+        return result
 
     def _extract_with_validation_retry(
         self,
@@ -299,19 +285,26 @@ class ParameterExtractor:
                 task_type_map or {},
             )
 
+        compact = (
+            getattr(self.llm, "supports_compact_slot_candidates", False) is True
+            and not getattr(self.llm, "is_mock", False)
+        )
+        output_example = _candidate_example(task_type_key is None, compact)
         if task_type_key is None:
             system_prompt = EXTRACTION_TASK.format(
+                output_example=output_example,
                 task_type_rules=task_type_rules,
             )
         else:
             required_json = (
-                json.dumps(extraction_required, ensure_ascii=False, indent=2)
+                json.dumps(extraction_required, ensure_ascii=False, separators=(",", ":"))
                 if extraction_required
                 else "[]"
             )
             system_prompt = EXTRACTION_SYSTEM.format(
+                output_example=output_example,
                 today=today_str,
-                current_state=json.dumps(known, ensure_ascii=False, indent=2),
+                current_state=json.dumps(known, ensure_ascii=False, separators=(",", ":")),
                 task_type_rules=task_type_rules,
                 required=required_json,
                 ROV2type=ROV2type,
@@ -350,7 +343,11 @@ class ParameterExtractor:
             result = fast_result
         else:
             schema_kwargs = {}
-            if task_type_key is None:
+            if compact:
+                schema_kwargs["json_schema"] = (
+                    COMPACT_TASK_SELECTION_SCHEMA if task_type_key is None else COMPACT_SLOT_EXTRACTION_SCHEMA
+                )
+            elif task_type_key is None:
                 # Legacy clients may not expose a schema argument. Preserve their
                 # calling convention; production LLMClient supports constrained JSON.
                 try:

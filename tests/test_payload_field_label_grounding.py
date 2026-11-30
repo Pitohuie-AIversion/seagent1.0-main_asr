@@ -168,3 +168,46 @@ def test_pending_payload_remains_missing_without_invalid_tool_error(dialogue):
     assert dm.slot_store.slots["payload"].status == "missing"
     assert not dm.slot_store.slots["payload"].validation_error
     assert "载荷操作失败" not in reply
+
+
+def test_side_scan_shorthand_uses_equipment_selected_in_same_english_turn(dialogue):
+    dm, llm = dialogue
+    llm.queue_extraction(extraction_result(
+        slot_candidate("task_type_key", "pipeline_inspection"),
+        slot_candidate("task_type", "管缆巡检"),
+    ))
+    llm.queue_extraction(extraction_result(
+        slot_candidate("equipment_unit_id", "LROV-150-001"),
+        slot_candidate("payload", ["侧扫声呐"], raw_value="Side Scan Sonar"),
+    ))
+    dm.process("Create a pipeline inspection task. Use LROV-150-001, Side Scan Sonar, "
+               "and support vessel HYSY 681.", lang="en")
+    assert dm.task_state["equipment_unit_id"] == "LROV-150-001"
+    assert dm.task_state["payload"] == ["侧扫声呐系统"]
+
+    llm.queue_extraction(extraction_result(list_mutations=[{
+        "field": "payload", "operation": "remove", "items": ["Side Scan Sonar"], "target_items": [],
+        "raw_text": "Remove Side Scan Sonar.", "confidence": 1.0, "source": "user_input",
+    }]))
+    dm.process("Remove Side Scan Sonar.", lang="en")
+    assert not dm.task_state.get("payload")
+
+
+@pytest.mark.parametrize("terms,allowed,expected", [
+    (["Side Scan Sonar"], ["侧扫声呐系统"], ["侧扫声呐系统"]),
+    (["Side Scan Sonar"], ["侧扫声呐系统（可选）"], ["侧扫声呐系统（可选）"]),
+    (["侧扫声纳"], ["侧扫声呐系统"], ["侧扫声呐系统"]),
+    (["Side Scan Sonar", "Side-Scan Sonar System"], ["侧扫声呐系统", "侧扫声呐"], ["侧扫声呐", "侧扫声呐系统"]),
+    (["Side-Scan Sonar System"], ["侧扫声呐"], None),
+    (["Side Scan Sonar"], ["机械扫描声呐"], None),
+])
+def test_side_scan_selection_honors_exact_catalog_items_and_legal_scope(terms, allowed, expected):
+    from src.slots.slot_store import SlotStore
+    store = SlotStore(KnowledgeBase())
+    slots = {}
+    result = store.apply_list_mutation(
+        slots, {"field": "payload", "operation": "set", "items": terms},
+        required_schema=[{"key": "payload", "allowed_values": allowed}],
+    )
+    assert result["success"] is (expected is not None)
+    assert slots["payload"].value == expected

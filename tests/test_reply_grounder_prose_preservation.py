@@ -414,7 +414,7 @@ def test_blocked_task_corrects_publish_instructions_without_breaking_list(severi
         assert "请先修正上述硬约束问题" in result
         assert "忽略软警告" not in result
     else:
-        assert "请先明确回复“忽略软警告”" in result
+        assert "确认风险并继续核验" in result
     assert "任务尚未发布" in result
 
 
@@ -461,7 +461,7 @@ def test_blocked_warning_cannot_claim_acceptance_or_entering_confirmation(as_unr
     )
     assert "已确认接受" not in result
     assert "进入发布确认阶段" not in result
-    assert "忽略软警告" in result and "任务尚未发布" in result
+    assert "确认风险并继续核验" in result and "任务尚未发布" in result
     if as_unresolved:
         assert "设备型号需要确认" in result
 
@@ -485,7 +485,7 @@ def test_real_named_warning_claims_cannot_advance_blocked_task(prose, as_unresol
     )
     for false_claim in ('已记录您确认', '已接受忽略', '不再阻塞', '软警告已解除', '最终发布确认阶段', '是否正式'):
         assert false_claim not in result
-    assert '任务尚未发布' in result and '忽略软警告' in result
+    assert '任务尚未发布' in result and '确认风险并继续核验' in result
 
 
 @pytest.mark.parametrize('prose', REAL_BLOCKED_ACKNOWLEDGEMENTS[:3])

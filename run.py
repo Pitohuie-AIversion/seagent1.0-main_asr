@@ -40,13 +40,8 @@ from src.asr.asr_service import ASRConfig, ASRService
 os.environ["TRANSFORMERS_OFFLINE"] = "1"
 os.environ["HF_HUB_OFFLINE"] = "1"
 os.environ["HF_ENDPOINT"] = "https://hf-mirror.com"
-os.environ.setdefault("VLLM_WORKER_MULTIPROC_METHOD", "fork")
 
-LOCAL_MODEL_PATH = (
-    os.environ.get("LOCAL_MODEL_PATH")
-    or os.environ.get("SEAGENT_MODEL_DIR")
-    or "/root/autodl-tmp/model/Qwen3.5-9B"
-)
+MODEL_DIR = Path("/root/autodl-tmp/model")
 PORT = int(os.environ.get("PORT", "8890"))
 
 # ====================== 配置路径（与你的代码一致）======================
@@ -100,21 +95,22 @@ def check_port_available(port: int, host: str = "0.0.0.0") -> None:
 
 
 
-def load_asr_service() -> ASRService:
+def load_asr_service(*, full: bool = False) -> ASRService:
     cfg_path = CONFIG_DIR / "asr.yaml"
     cfg = {}
     if cfg_path.exists():
         with open(cfg_path, "r", encoding="utf-8") as f:
             cfg = yaml.safe_load(f) or {}
 
-    raw_model_path = Path(cfg.get("model_path", "model/Qwen3-ASR-0.6B"))
+    default_path = MODEL_DIR / "Qwen3-ASR-1.7B" if full else cfg.get("model_path", "model/Qwen3-ASR-0.6B")
+    raw_model_path = Path(os.getenv("SEAGENT_ASR_MODEL_PATH", "").strip() or default_path)
     if not raw_model_path.is_absolute():
         raw_model_path = Path(__file__).parent / raw_model_path
 
     asr = ASRService(
         ASRConfig(
             model_path=raw_model_path,
-            device=cfg.get("device", "auto"),
+            device=os.getenv("SEAGENT_ASR_DEVICE", "").strip() or ("cuda:0" if full else cfg.get("device", "auto")),
             language=cfg.get("language", "Chinese"),
             max_new_tokens=int(cfg.get("max_new_tokens", 256)),
             max_inference_batch_size=int(cfg.get("max_inference_batch_size", 1)),
@@ -124,13 +120,15 @@ def load_asr_service() -> ASRService:
     return asr
 
 
-def startup():
+def startup(*, full: bool = False):
     # 启动模拟计时器（默认使用系统时间）
     sim_time = get_simulated_time()
     sim_time.start()
     print("⏱️ 模拟时间模块已启动，当前时间:", sim_time.get_current_time().strftime("%Y-%m-%d %H:%M:%S"))
 
     if os.environ.get("OFFLINE_MOCK") == "1" or os.environ.get("SEAGENT_OFFLINE_MOCK") == "1":
+        if full:
+            raise RuntimeError("--full requires real model and ASR services; unset the offline mock flags.")
         print("🛠️ OFFLINE_MOCK 模式开启，跳过 vLLM 和 ASR 模型物理加载！")
         kb = KnowledgeBase()
         llm_client = LLMClient(None, None)
@@ -146,25 +144,29 @@ def startup():
         print("✅ Mock models loaded successfully (Dry Run Mode)")
         return
 
+    os.environ.setdefault("VLLM_WORKER_MULTIPROC_METHOD", "spawn" if full else "fork")
     # 延迟导入：仅在全量启动时引入 vllm/torch，避免 mock 模式崩溃
     import torch
     from vllm import LLM
     from transformers import AutoTokenizer
 
-    print("Loading tokenizer...")
+    model_path = os.getenv("LOCAL_MODEL_PATH") or os.getenv("SEAGENT_MODEL_DIR") or str(
+        MODEL_DIR / ("Qwen3.8-27B" if full else "Qwen3.5-9B")
+    )
+    print(f"Loading tokenizer from {model_path}...")
     tok = AutoTokenizer.from_pretrained(
-        LOCAL_MODEL_PATH,
+        model_path,
         trust_remote_code=True,
         local_files_only=True,
     )
 
     print("Loading vLLM model...")
     vllm_gpu_util = float(os.getenv("VLLM_GPU_MEMORY_UTILIZATION", "0.80"))
-    vllm_max_seqs = int(os.getenv("VLLM_MAX_NUM_SEQS", "64"))
-    vllm_max_model_len = int(os.getenv("VLLM_MAX_MODEL_LEN", "16384"))
+    vllm_max_seqs = int(os.getenv("VLLM_MAX_NUM_SEQS", "4" if full else "64"))
+    vllm_max_model_len = int(os.getenv("VLLM_MAX_MODEL_LEN", "65536" if full else "16384"))
     vllm_dtype = os.getenv("VLLM_DTYPE", "bfloat16")
     llm_engine = LLM(
-        model=LOCAL_MODEL_PATH,
+        model=model_path,
         trust_remote_code=True,
         dtype=vllm_dtype,
         gpu_memory_utilization=vllm_gpu_util,
@@ -176,23 +178,27 @@ def startup():
     print("Loading knowledge base...")
     kb = KnowledgeBase()
 
-    llm_client = LLMClient(llm_engine, tok)
+    llm_client = LLMClient(llm_engine, tok, local_only=full)
     manager = DialogueManager(llm_client, kb)
     web_backend.init_manager(manager)
 
     # 预热后端核心 JSON Schema 与基本推理
-    _warmup_llm_client(llm_client)
+    _warmup_llm_client(llm_client, required=full)
 
     #增加asr模块260611
     print("Loading ASR model...")
     try:
-        asr_service = load_asr_service()
+        asr_service = load_asr_service(full=full)
         web_backend.init_asr_service(asr_service)
         if asr_service.is_degraded:
+            if full:
+                raise RuntimeError(f"Required ASR model unavailable: {asr_service.config.model_path}")
             print("⚠️ ASR model unavailable; ASR requests will fail closed")
         else:
-            print(f"ASR model loaded successfully on {asr_service.device}")
+            print(f"ASR model loaded successfully on {asr_service.device}: {asr_service.config.model_path} ({asr_service.dtype})")
     except Exception as exc:
+        if full:
+            raise
         print(f"⚠️ ASR initialization failed ({exc}); ASR requests will return unavailable")
         web_backend.init_asr_service(None)
 
@@ -200,7 +206,7 @@ def startup():
     print("✅ Model loaded successfully")
 
 
-def _warmup_llm_client(llm_client: LLMClient) -> None:
+def _warmup_llm_client(llm_client: LLMClient, *, required: bool = False) -> None:
     """在对外提供 HTTP 服务之前，预热 JSON Schema FSM 编译与核心 Token 缓存"""
     if llm_client.is_mock:
         return
@@ -212,6 +218,8 @@ def _warmup_llm_client(llm_client: LLMClient) -> None:
         elapsed = time.time() - start_t
         print(f"⚡ LLM 预热完成，耗时 {elapsed:.2f} 秒")
     except Exception as exc:
+        if required:
+            raise
         print(f"⚠️ LLM 预热跳过: {exc}")
 
 
@@ -288,6 +296,6 @@ def _init_mcp_service_if_requested(kb, is_mock: bool = False):
 
 if __name__ == "__main__":
     check_port_available(PORT)
-    startup()
+    startup(full="--full" in sys.argv[1:])
     print(f"🌐 Server running at http://localhost:{PORT}")
     app.run(host="0.0.0.0", port=PORT, debug=False, threaded=True)

@@ -16,6 +16,7 @@ from .interaction_plan import (
     validate_interaction_plan,
 )
 from src.llm_client import LLMClient
+from src.knowledge.query.fleet_unit_inventory import match_unit_inventory_question
 from src.exceptions import ContextBudgetError
 from src.extraction.model_profile import ModelRole, _is_unsupported_role_keyword_error
 from src.types import (  # noqa: F401  (re-export backwards compat)
@@ -42,6 +43,8 @@ operation 只能是：
 - CONTROL：请求停止、暂停、终止或取消运行控制；
 - CLARIFY：上下文仍不足以安全判断。
 
+receipt_only 只描述如何回复，不授权写入。纯粹填报、修改参数或创建草稿，仅需告知实际保存结果和待补字段时为 true。
+同一轮另外要求解释原因、比较、推荐、评估可行性、风险、详细方案或其他答复时为 false；不确定或非 WRITE 也为 false。
 以最新一条用户输入决定本轮动作；历史里“先不要确认/只解释”的限制不覆盖用户本轮明确接受警告的新决定。
 不要依赖固定句式。需要理解省略、指代、对上一轮建议的接受、任务中途闲聊，以及
 同一句中的问答和修改。已有任务或 expected_slots 不代表本轮一定要写入；反过来，
@@ -66,6 +69,9 @@ READ、TASK_STATUS、source_policy=session_state，依据 active_warnings 解释
 例如“摄像机到底保存了没有，先解释不要改配置”是在核对会话中的载荷，不是在
 询问摄像机的实时运行状态。只有设备健康、在线情况、实际运行读数或现场环境
 才使用 DEVICE_STATUS/ENVIRONMENT_QUERY 和 realtime_state。
+询问机队或某一型号登记了几台实机、有哪些机号、是否还有其他编号，使用 READ、
+DEVICE_CAPABILITY、relation=unit_inventory、source_policy=project_kb。subject_text
+保留用户明确点名的型号或机队范围。追问某个机号是否存在不代表选择该机执行任务。
 
 必须输出 operation 和 warning_action（明确接受当前软警告时为 acknowledge，否则为 null）。
 其余字段是可选的语义增强信息；代码会从 operation 推导 dialogue_mode 和 needs_clarification。推荐、项目
@@ -77,7 +83,7 @@ READ、TASK_STATUS、source_policy=session_state，依据 active_warnings 解释
   "query_intent": "TASK_STATUS|TOOL_QUERY|DEVICE_CAPABILITY|DEVICE_STATUS|ENVIRONMENT_QUERY|KNOWLEDGE_QA|GENERAL_CHAT|CLARIFICATION|null",
   "subject_type": "general_concept|system_rule|task|device|device_class|device_family|payload|environment|realtime_state|unknown",
   "subject_text": "string|null",
-  "relation": "definition|describe|list|compare|supports|belongs_to|capabilities|limitations|status|missing_fields|filled_fields|procedure|recommend|unknown",
+  "relation": "definition|describe|list|compare|supports|belongs_to|capabilities|limitations|status|missing_fields|filled_fields|procedure|recommend|unit_inventory|unknown",
   "source_policy": "project_kb|session_state|realtime_state|general_domain|hybrid|none",
   "needs_clarification": false,
   "clarification_reason": "string|null",
@@ -103,7 +109,7 @@ pending_action=confirm 或 reject；其他轮次必须为 null。候选选择写
 当 phase=blocked_soft 且用户明确表示理解并接受当前软警告时，使用 WRITE 并设置
 warning_action=acknowledge；这不是紧急控制指令，此时 dialogue_mode 必须为
 task_collection，emergency_action 必须为 null，pending_action 必须为 null。
-“忽略软警告”“接受风险后继续”绝不能解释成 stop、pause、abort 或 cancel。
+“确认风险并继续核验”、英文“Acknowledge risk and continue checks”及旧说法“忽略软警告”“接受风险后继续”绝不能解释成 stop、pause、abort 或 cancel。
 例如 blocked_soft 下“忽略当前全部软警告”的关键字段必须是：
 {"operation":"WRITE","dialogue_mode":"task_collection",
  "emergency_action":null,"pending_action":null,"warning_action":"acknowledge"}。
@@ -113,7 +119,7 @@ warning_action=null，先按普通 WRITE 抽取并校验修改；因为参数变
 其确认指纹失效。只有用户本轮唯一任务副作用是接受当前已展示的软警告时，才设置
 warning_action=acknowledge。
 active_warnings 给出本轮实际待处理的校验提示（含名称、说明和严重程度）。用户可以
-用提示名称、编号或“刚才的提醒”等指代接受软警告，不必照抄“忽略软警告”。
+用提示名称、编号或“刚才的提醒”等指代接受软警告，不必照抄“确认风险并继续核验”。
 例如仅有“未来任务环境与遥测延后校验提示”时，“确认忽略未来任务环境与遥测延后
 校验提示，继续”是在接受这条提示，WRITE、warning_action=acknowledge；没有修改
 开始时间、环境数据或遥测字段。相反，“这条提示是什么意思，能忽略吗？”是 READ
@@ -341,6 +347,15 @@ class IntentRouter:
         plan = validate_interaction_plan(candidate)
         logger.info("[TURN_PLAN] phase=%s operation=%s warning_action=%s reason=%s",
                     phase, plan.operation, plan.warning_action, plan.reason_code)
+
+        # A catalog question can name a known alias and refer to a prior selection.
+        if plan.operation == "READ" and (
+            plan.relation == "unit_inventory" or (
+                plan.query_intent in {"DEVICE_CAPABILITY", "DEVICE_STATUS"}
+                and match_unit_inventory_question(user_message)
+            )
+        ):
+            return plan.to_intent_route_result()
 
         # 针对明确包含设备选择/使用意图（如“我要选择金牛座”、“选择金牛座001”）
         # 或短输入精确命中当前待填候选别名的口语修正，防止误判为 READ/CLARIFY。

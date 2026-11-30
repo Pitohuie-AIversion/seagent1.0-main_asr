@@ -3,6 +3,7 @@ import pytest
 
 from src.extraction.coord_parser import (
     coordinate_update_issues,
+    parse_coord_value,
     parse_coordinate_updates,
     protected_coordinate_fields,
 )
@@ -11,6 +12,34 @@ from src.extraction.coord_parser import (
 FIELDS = {"start_point", "end_point"}
 START = {"lat": 20.0, "lon": 115.0}
 END = {"lat": 21.0, "lon": 116.0}
+
+
+@pytest.mark.parametrize("route", [
+    "Start at 19.80 N, 113.00 E and finish at 20.00 N, 113.00 E.",
+    "Finish at 20.00 N, 113.00 E and start at 19.80 N, 113.00 E.",
+    "Start point: 113.00 E, 19.80 N; end point: 113.00 E, 20.00 N.",
+])
+@pytest.mark.parametrize("depth_first", [False, True])
+def test_english_route_coordinates_are_independent_of_grouped_depth(route, depth_first):
+    depth = "The surveyed water depth is 1,000 feet."
+    message = " ".join((depth, route) if depth_first else (route, depth))
+    assert parse_coordinate_updates(message, FIELDS) == {
+        "start_point": {"lat": 19.8, "lon": 113.0}, "end_point": {"lat": 20.0, "lon": 113.0},
+    }
+    assert coordinate_update_issues(message, FIELDS) == []
+
+
+@pytest.mark.parametrize("measurement", ["1,000 feet", "2,500.5 meters", "水深1,000米", "water depth: 1,000"])
+def test_grouped_measurement_does_not_create_coordinates(measurement):
+    assert parse_coordinate_updates(measurement, FIELDS) == {}
+    assert parse_coord_value(measurement) is None
+    assert parse_coordinate_updates(measurement, FIELDS, proposed_updates={"start_point": START}) == {"start_point": START}
+
+
+def test_clock_time_anchor_keeps_an_unlabelled_positional_route():
+    assert parse_coordinate_updates("Start at 10:00 UTC. Route: 20 N, 115 E to 21 N, 116 E.", FIELDS) == {
+        "start_point": START, "end_point": END,
+    }
 
 
 @pytest.mark.parametrize("message", [

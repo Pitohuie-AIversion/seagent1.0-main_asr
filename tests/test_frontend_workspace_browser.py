@@ -10,6 +10,7 @@ import json
 import mimetypes
 import os
 from pathlib import Path
+import re
 import shutil
 from urllib.parse import urlparse
 
@@ -200,7 +201,7 @@ def chromium():
 
 @pytest.fixture
 def workspace(chromium):
-    context = chromium.new_context(reduced_motion="reduce")
+    context = chromium.new_context(locale="zh-CN", reduced_motion="reduce")
     app = IsolatedWorkspace(context.new_page())
     yield app
     context.close()
@@ -225,7 +226,7 @@ def test_titles_empty_state_and_locale_preserve_existing_identity(workspace):
     pw.expect(page.locator(".welcome-layout [data-example]").first).to_contain_text(
         "What is the maximum operating depth"
     )
-    pw.expect(page).to_have_title(DOCUMENT_TITLE)
+    pw.expect(page).to_have_title(re.compile(r"Underwater.*Decision System", re.I))
 
     page.locator("#langSelect").select_option("zh")
     pw.expect(page.locator("#ui-title")).to_have_text("水下多智能体任务决策系统")
@@ -251,6 +252,73 @@ def test_examples_only_fill_composer_and_shift_enter_preserves_newlines(workspac
     composer.press("KeyA")
     pw.expect(composer).to_have_value("第一行\na")
     assert not workspace.messages
+
+
+@pytest.mark.parametrize("width,height,locale", [(390, 844, "en-GB"), (320, 568, "en-US")])
+def test_new_english_mobile_user_can_see_and_use_composer(chromium, width, height, locale):
+    context = chromium.new_context(
+        viewport={"width": width, "height": height}, locale=locale, is_mobile=True, has_touch=True,
+    )
+    try:
+        page = context.new_page()
+        app = IsolatedWorkspace(page)
+        page.goto(ORIGIN, wait_until="domcontentloaded")
+        pw.expect(page.locator("#langSelect")).to_have_value("en")
+        pw.expect(page.locator("#sendBtn")).to_have_text("Send")
+        pw.expect(page.locator(".welcome-layout")).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth === innerWidth && scrollY === 0")
+        assert page.locator("#messages").bounding_box()["height"] >= 125
+        for selector in ("#langSelect", "#messageInput", "#sendBtn", "#voiceBtn"):
+            assert page.locator(selector).evaluate("""el => {
+                const r = el.getBoundingClientRect();
+                return r.top >= 0 && r.bottom <= innerHeight &&
+                  el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+            }"""), selector
+        page.locator("#messageInput").fill("What can you help me with?")
+        page.locator("#sendBtn").tap()
+        pw.expect(page.locator("#messages")).to_contain_text("Capability query answered.")
+        assert len(app.messages) == 1
+        page.locator("#langSelect").select_option("zh")
+        page.reload(wait_until="domcontentloaded")
+        pw.expect(page.locator("#sendBtn")).to_have_text("发送")
+        assert not app.errors
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize(("lang", "label"), [("zh", "确认风险并继续核验"), ("en", "Acknowledge risk and continue checks")])
+def test_warning_button_sends_exactly_its_displayed_action(workspace, lang, label):
+    workspace.open()
+    page = workspace.page
+    page.locator("#langSelect").select_option(lang)
+    pending = response_fixture(task=True, phase="blocked_soft", can_ignore_soft_warning=True)
+    pending["ui_state"]["constraint_state"]["soft_warnings"] = [
+        {"constraint_id":"C032", "severity":"soft", "message":"Future task", "related_fields":["start_time"]}
+    ]
+    workspace.state(pending)
+    button = page.locator("#constraintsCard [data-constraint-action=ignore]")
+    pw.expect(button).to_have_text(label)
+    with page.expect_request("**/api/chat/stream") as sent:
+        button.click()
+    assert sent.value.post_data_json["message"] == label
+
+
+def test_archived_result_shows_published_artifact_or_labels_old_worksheet(workspace):
+    workspace.open()
+    page = workspace.page
+    page.locator("#langSelect").select_option("en")
+    data = response_fixture(task=True, phase="done", read_only=True)
+    data["ros2_dispatch"] = {"state": "SCHEDULED", "message": "任务已保存，尚未到计划开始时间。"}
+    data["final_json"] = {"water_depth": 200}
+    artifact = {"schema_version": 2, "location": {"water_depth_m": 200}}
+    workspace.state({**data, "published_task_intent": artifact})
+    pw.expect(page.locator("#title-finaljson")).to_have_text("Final Task JSON")
+    assert json.loads(page.locator("#finalJson").text_content()) == artifact
+    pw.expect(page.locator("#dispatchStatus")).to_contain_text("manually check")
+    pw.expect(page.locator("#dispatchDetail")).to_have_text("")
+    workspace.state(data)
+    pw.expect(page.locator("#title-finaljson")).to_have_text("Archived worksheet JSON")
+    assert json.loads(page.locator("#finalJson").text_content()) == data["final_json"]
 
 
 def test_read_only_question_hides_welcome_without_creating_task(workspace):
@@ -454,6 +522,32 @@ def test_knowledge_query_preserves_existing_task_context(workspace):
     pw.expect(page.locator("#taskEmptyState")).to_be_hidden()
     pw.expect(page.locator("#collectedFields")).to_have_text(before, use_inner_text=True)
     assert len(workspace.messages) == 1
+
+
+def test_english_voice_requests_source_transcript_and_waits_for_send(workspace):
+    page = workspace.page
+    install_audio_stub(page)
+    workspace.open()
+    page.locator("#langSelect").select_option("en")
+    page.locator("#voiceBtn").click()
+    page.evaluate("""() => window.testAudioProcessor.onaudioprocess({
+        inputBuffer: {getChannelData: () => new Float32Array([0.1, -0.1])}
+    })""")
+    with page.expect_request("**/api/asr"):
+        page.locator("#voiceBtn").click()
+    route, = workspace.pending_asr
+    form = route.request.post_data_buffer
+    assert b'name="language"\r\n\r\nEnglish\r\n' in form
+    assert b'name="translate_to_chinese"\r\n\r\nfalse\r\n' in form
+
+    text = "Set the water depth to 200 meters."
+    route.fulfill(json={
+        "code": 200, "text": text, "corrected_text": text, "direct_to_llm": True,
+        "normalization_changed": False, "warnings": [], "replacements": [],
+    })
+    pw.expect(page.locator("#messageInput")).to_have_value(text)
+    pw.expect(page.locator("#asrPanel")).to_contain_text("confirm/edit")
+    assert not workspace.messages
 
 
 def test_asr_transcription_cancel_stays_visible_and_ignores_late_result(workspace):

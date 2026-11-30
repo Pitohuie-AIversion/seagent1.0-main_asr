@@ -40,6 +40,12 @@ _translation_cache: dict[str, str] = {}
 _translation_cache_lock = threading.Lock()
 
 
+def get_published_task_intent(manager: DialogueManager) -> dict | None:
+    """Return only this session's committed or validated restored artifact."""
+    artifact = getattr(manager, "final_result", None)
+    return artifact if manager.phase == "done" and isinstance(artifact, dict) and artifact else None
+
+
 def init_manager(dialogue_manager: Any) -> None:
     """在启动时由 run.py 调用，注入完整的 DialogueManager 实例，
     并从中提取只读的 llm 和 kb 供所有会话复用。
@@ -119,7 +125,7 @@ def print_status(manager: DialogueManager) -> None:
         print("│  （无缺失，所有必填字段已收集 ✓）")
 
     if status["whitelisted_soft"]:
-        print("├─ 已忽略的 Soft 警告 " + "─" * 37)
+        print("├─ 已确认风险的 Soft 警告 " + "─" * 37)
         for cid in status["whitelisted_soft"]:
             print(f"│  ~ [{cid}]")
 

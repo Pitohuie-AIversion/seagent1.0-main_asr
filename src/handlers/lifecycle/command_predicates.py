@@ -132,7 +132,9 @@ def is_confirmation_only(message: str) -> bool:
 
 
 def is_ignore_warning(message: str) -> bool:
-    """仅识别明确具有忽略/无视软警告语义的独立控制指令。"""
+    """Recognize a standalone acknowledgement; a question leaves the risk pending."""
+    if "?" in message or "？" in message:
+        return False
     text = re.sub(r"[\s，,。.!！?？、；;：:]+", "", message).lower()
     negated = ["不忽略", "不要忽略", "不能忽略", "别忽略", "不无视", "不要无视", "不是忽略", "不接受", "不要接受", "不能接受"]
     if any(neg in text for neg in negated):
@@ -141,6 +143,7 @@ def is_ignore_warning(message: str) -> bool:
         return False
 
     base_cmds = {
+        "确认风险并继续核验",
         "忽略警告",
         "忽略警告继续",
         "忽略软警告",
@@ -169,6 +172,9 @@ def is_ignore_warning(message: str) -> bool:
         "ignoresoftwarnings",
         "acceptrisk",
         "accepttherisk",
+        "acknowledgeriskandcontinuechecks",
+        "acknowledgetheriskandcontinuechecks",
+        "acknowledgerisk&continuechecks",
         "acknowledgerisk",
         "acknowledgerisks",
     }:

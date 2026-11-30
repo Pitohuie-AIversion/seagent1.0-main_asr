@@ -190,6 +190,9 @@ def api_history_load():
         with state._sessions_lock:
             state._sessions_manager[new_sid] = mgr
         ui_state = build_frontend_ui_state(mgr, lang=lang)
+        dispatch_payload = getattr(mgr, "ros2_dispatch", None)
+        if en and isinstance(dispatch_payload, dict) and dispatch_payload.get("message_en"):
+            dispatch_payload = {**dispatch_payload, "message": dispatch_payload["message_en"]}
         return jsonify({
             "code": 200,
             "session_id": new_sid,
@@ -198,8 +201,9 @@ def api_history_load():
             "conversation_history": _localize_history(mgr.conversation_history, lang),
             # ui_state: 统一前端状态契约（Issue #31）
             "ui_state": ui_state,
-            "ros2_dispatch": getattr(mgr, "ros2_dispatch", None),
+            "ros2_dispatch": dispatch_payload,
             # compat fields: 旧字段保留兼容，前端新逻辑应使用 ui_state
+            "published_task_intent": state.get_published_task_intent(mgr),
             "built_json": mgr._last_built_json,
             "missing": [miss["key"] for miss in mgr._last_missing],
             "task_type": mgr.task_state.get("task_type_key"),
