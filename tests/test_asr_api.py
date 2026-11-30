@@ -2,52 +2,53 @@
 tests/test_asr_api.py - Unit test for the ASR API route and translation gateway
 """
 
-import sys
 import io
+import tempfile
+import unittest
+from pathlib import Path
 from unittest.mock import MagicMock
 
-# Mock deep learning modules before importing web_backend which imports src modules
-sys.modules['vllm'] = MagicMock()
-sys.modules['vllm.SamplingParams'] = MagicMock()
-sys.modules['transformers'] = MagicMock()
-
-import unittest
 from flask import json
 import web_backend
 from src.asr.asr_service import ASRUnavailableError
 
 class TestASRAPI(unittest.TestCase):
     def setUp(self):
+        old_testing = web_backend.app.testing
         web_backend.app.testing = True
+        self.addCleanup(setattr, web_backend.app, "testing", old_testing)
         self.client = web_backend.app.test_client()
 
         # Mock translation cache file to use a temporary one
-        import tempfile
-        from pathlib import Path
         self.test_cache_dir = tempfile.TemporaryDirectory()
-        self.old_cache_file = web_backend._translation_cache_file
+        self.addCleanup(self.test_cache_dir.cleanup)
+        old_cache_file = web_backend._translation_cache_file
         web_backend._translation_cache_file = Path(self.test_cache_dir.name) / "test_cache.json"
+        self.addCleanup(setattr, web_backend, "_translation_cache_file", old_cache_file)
 
-        # Clear translation cache before each test
+        # Clear translation cache before each test and restore afterwards
         with web_backend._translation_cache_lock:
+            old_cache = dict(web_backend._translation_cache)
             web_backend._translation_cache.clear()
+        self.addCleanup(self._restore_translation_cache, old_cache)
 
         # Mock LLM Client for Translation
         self.mock_llm = MagicMock()
         self.mock_llm.chat.return_value = "在流花油田使用机械臂进行采油树控制面板插入。"
-        self.old_llm = web_backend._shared_llm
+        old_llm = web_backend._shared_llm
         web_backend._shared_llm = self.mock_llm
+        self.addCleanup(setattr, web_backend, "_shared_llm", old_llm)
 
         # Mock ASR Service
         self.mock_asr = MagicMock()
-        self.old_asr = web_backend._shared_asr
+        old_asr = web_backend._shared_asr
         web_backend._shared_asr = self.mock_asr
+        self.addCleanup(setattr, web_backend, "_shared_asr", old_asr)
 
-    def tearDown(self):
-        web_backend._shared_llm = self.old_llm
-        web_backend._shared_asr = self.old_asr
-        web_backend._translation_cache_file = self.old_cache_file
-        self.test_cache_dir.cleanup()
+    def _restore_translation_cache(self, old_cache):
+        with web_backend._translation_cache_lock:
+            web_backend._translation_cache.clear()
+            web_backend._translation_cache.update(old_cache)
 
     def test_asr_chinese_success(self):
         # Transcribe result mock for Chinese

@@ -82,6 +82,20 @@ def is_final_publish_confirmation(message: str) -> bool:
     }
     if text in base_cmds:
         return True
+    if text in {
+        "confirmpublication",
+        "confirmpublish",
+        "confirmfinalpublish",
+        "confirmfinalpublication",
+        "finalpublish",
+        "confirmandpublish",
+        "publishtask",
+        "publishthetask",
+        "confirmsubmission",
+        "submittask",
+        "confirmdispatch",
+    }:
+        return True
     if len(text) <= 12 and re.fullmatch(
         r"(?:确认|最终|正式|直接|现在|立刻|立即)*(?:确认)*(?:发布|提交|下发)(?:任务|当前任务|该任务)?",
         text,
@@ -147,6 +161,18 @@ def is_ignore_warning(message: str) -> bool:
     }
     if text in base_cmds:
         return True
+    if text in {
+        "ignorewarning",
+        "ignorewarnings",
+        "ignorethewarning",
+        "ignoresoftwarning",
+        "ignoresoftwarnings",
+        "acceptrisk",
+        "accepttherisk",
+        "acknowledgerisk",
+        "acknowledgerisks",
+    }:
+        return True
 
     pattern = r"^(?:忽略|无视|接受|跳过)(?:(?!修改|更改|调整|取消|放弃).)*?(?:软警告|警告|软约束|风险|提示)(?:并)?(?:继续|确认|确认任务|继续确认|继续确认任务|发布|进入发布|直接发布|去发布|进行发布|继续发布|确认发布|并继续|并确认|并发布|继续执行|提交|下一步)?$"
     if re.match(pattern, text):
@@ -172,6 +198,18 @@ def is_user_cancelled(message: str) -> bool:
     if any(neg in message for neg in negated_cancel):
         return False
 
+    normalized = re.sub(r"[\s，,。.!！?？、；;：:]+", "", message).lower()
+    if normalized in {
+        "cancel",
+        "canceltask",
+        "cancelthetask",
+        "cancelthistask",
+        "abort",
+        "aborttask",
+        "abandontask",
+    }:
+        return True
+
     if any(mod_kw in message for mod_kw in ["修改", "参数", "设置", "载荷", "水深", "支持船", "管缆", "油田", "设备", "工具"]) and "任务" not in message:
         return False
     keywords = [
@@ -184,6 +222,8 @@ def is_user_cancelled(message: str) -> bool:
 
 def is_user_requested_modification(message: str) -> bool:
     """判断用户是否明确要求覆盖已经录入的参数。"""
+    if re.match(r"^\s*(?:modify|change)\b", message, re.I):
+        return True
     keywords = (
         "修改",
         "改成",

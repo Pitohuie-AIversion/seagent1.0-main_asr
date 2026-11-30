@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import inspect
+import logging
 import re
 from copy import deepcopy
 from datetime import datetime
@@ -26,28 +27,17 @@ from src.temporal.duration_parser import (
     parse_chinese_number,
     parse_duration_spec,
 )
-from src.llm_client import LLMClient, SLOT_EXTRACTION_JSON_SCHEMA, complete_extraction_schema_branches
+from src.llm_client import LLMClient
 from .model_profile import ModelRole, _is_unsupported_role_keyword_error, get_feature_flag
 from .normalizer import FieldNormalizer
+from .schemas import TASK_SELECTION_JSON_SCHEMA, validate_extraction_payload
 from src.temporal.relative_time_parser import parse_relative_datetime, parse_time_range
 from src.temporal.temporal_parser import TemporalParser
 
-FULL_TURN_EXTRACTION_MAX_TOKENS = 1600
+logger = logging.getLogger(__name__)
 
-# Stage one chooses a task. Parameter candidates belong to stage two, where
-# their schema and the current date are available. Constrain generation rather
-# than silently dropping an otherwise nonempty model result after inference.
-TASK_SELECTION_JSON_SCHEMA = deepcopy(SLOT_EXTRACTION_JSON_SCHEMA)
-TASK_SELECTION_JSON_SCHEMA["properties"]["slot_candidates"]["items"]["properties"]["canonical_key"] = {
-    "type": "string", "enum": ["task_type", "task_type_key", "emergency_mode"],
-}
-TASK_SELECTION_JSON_SCHEMA["properties"]["list_mutations"] = {"type": "array", "maxItems": 0}
-TASK_SELECTION_JSON_SCHEMA["properties"]["time_relation"] = {"type": "null"}
-TASK_SELECTION_JSON_SCHEMA["anyOf"] = [
-    {"properties": {"slot_candidates": {"minItems": 1}}, "required": ["slot_candidates"]},
-    {"properties": {"unresolved": {"minItems": 1}}, "required": ["unresolved"]},
-]
-TASK_SELECTION_JSON_SCHEMA = complete_extraction_schema_branches(TASK_SELECTION_JSON_SCHEMA)
+FULL_TURN_EXTRACTION_MAX_TOKENS = 1600
+MAX_EXTRACTION_VALIDATION_RETRIES = 2
 
 EXTRACTION_TASK = """\
 你是一个严格的任务参数候选抽取器。
@@ -204,10 +194,81 @@ def _load_payload_catalog() -> dict:
 class ParameterExtractor:
     """水下任务参数抽取器主门面调度器"""
 
-    def __init__(self, llm: LLMClient):
+    def __init__(
+        self,
+        llm: LLMClient,
+        max_validation_retries: int = MAX_EXTRACTION_VALIDATION_RETRIES,
+    ):
         self.llm = llm
+        self.max_validation_retries = max(0, int(max_validation_retries))
         self.temporal_parser = TemporalParser(llm)
         self.candidate_resolver = CandidateResolver(llm)
+
+    def _invoke_extract_json(
+        self,
+        messages: list[dict],
+        schema_kwargs: dict[str, Any],
+    ) -> Any:
+        try:
+            return self.llm.extract_json(
+                messages,
+                max_tokens=FULL_TURN_EXTRACTION_MAX_TOKENS,
+                role=ModelRole.EXTRACTOR,
+                **schema_kwargs,
+            )
+        except TypeError as exc:
+            if not _is_unsupported_role_keyword_error(exc):
+                raise
+            return self.llm.extract_json(
+                messages,
+                max_tokens=FULL_TURN_EXTRACTION_MAX_TOKENS,
+                **schema_kwargs,
+            )
+
+    def _extract_with_validation_retry(
+        self,
+        messages: list[dict],
+        *,
+        task_type_key: str | None,
+        schema_kwargs: dict[str, Any],
+    ) -> Any:
+        """Run bounded Instructor-style validation feedback retries without touching SlotStore."""
+        result = self._invoke_extract_json(messages, schema_kwargs)
+        if getattr(self.llm, "is_mock", False) or self.max_validation_retries <= 0:
+            return result
+
+        retry_messages = [dict(m) for m in messages]
+        for attempt in range(self.max_validation_retries):
+            is_valid, feedback = validate_extraction_payload(
+                result,
+                task_type_key=task_type_key,
+            )
+            if is_valid:
+                return result
+
+            logger.warning(
+                "[ParameterExtractor] Extraction schema validation failed (attempt %d/%d, task_type_key=%s): %s",
+                attempt + 1,
+                self.max_validation_retries,
+                task_type_key,
+                feedback,
+            )
+            bad_repr = "null" if result is None else json.dumps(result, ensure_ascii=False, default=str)
+            retry_messages.append({"role": "assistant", "content": bad_repr})
+            retry_messages.append(
+                {
+                    "role": "user",
+                    "content": (
+                        "上一次输出的 JSON 未通过结构校验，请仅输出修正后的合法 JSON object，不要添加任何解释。\n"
+                        f"校验错误详情：\n{feedback}"
+                    ),
+                }
+            )
+            try:
+                result = self._invoke_extract_json(retry_messages, schema_kwargs)
+            except StopIteration:
+                break
+        return result
 
     # ──────────────────────────────────────────────────────────────────────────
     # 主抽取调度方法
@@ -301,21 +362,11 @@ class ParameterExtractor:
                 ):
                     schema_kwargs["json_schema"] = TASK_SELECTION_JSON_SCHEMA
 
-            try:
-                result = self.llm.extract_json(
-                    messages,
-                    max_tokens=FULL_TURN_EXTRACTION_MAX_TOKENS,
-                    role=ModelRole.EXTRACTOR,
-                    **schema_kwargs,
-                )
-            except TypeError as exc:
-                if not _is_unsupported_role_keyword_error(exc):
-                    raise
-                result = self.llm.extract_json(
-                    messages,
-                    max_tokens=FULL_TURN_EXTRACTION_MAX_TOKENS,
-                    **schema_kwargs,
-                )
+            result = self._extract_with_validation_retry(
+                messages,
+                task_type_key=task_type_key,
+                schema_kwargs=schema_kwargs,
+            )
 
         if not isinstance(result, dict):
             result = {}

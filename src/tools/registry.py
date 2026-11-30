@@ -159,26 +159,33 @@ class ToolRegistry:
 
     def execute(self, name: str, arguments: dict[str, Any] | str) -> dict[str, Any]:
         """执行指定工具并统一返回 dict 结果，异常时 fail-closed 返回错误信息。"""
-        tool = self.get_tool(name)
-        if tool is None:
-            return {"status": "error", "message": f"未找到指定工具: '{name}'"}
+        from src.observability import trace_mcp_call
 
-        if isinstance(arguments, str):
+        with trace_mcp_call("tools/call", tool_name=name) as span:
+            tool = self.get_tool(name)
+            if tool is None:
+                span.set_attribute("mcp.tool.status", "error")
+                return {"status": "error", "message": f"未找到指定工具: '{name}'"}
+
+            if isinstance(arguments, str):
+                try:
+                    kwargs = json.loads(arguments) if arguments.strip() else {}
+                except Exception as exc:
+                    span.set_attribute("mcp.tool.status", "error")
+                    return {"status": "error", "message": f"工具 '{name}' 参数 JSON 解析失败: {exc}"}
+            elif isinstance(arguments, dict):
+                kwargs = arguments
+            else:
+                kwargs = {}
+
             try:
-                kwargs = json.loads(arguments) if arguments.strip() else {}
+                raw_result = tool.function(**kwargs)
+                span.set_attribute("mcp.tool.status", "success")
+                return {"status": "success", "result": raw_result}
             except Exception as exc:
-                return {"status": "error", "message": f"工具 '{name}' 参数 JSON 解析失败: {exc}"}
-        elif isinstance(arguments, dict):
-            kwargs = arguments
-        else:
-            kwargs = {}
-
-        try:
-            raw_result = tool.function(**kwargs)
-            return {"status": "success", "result": raw_result}
-        except Exception as exc:
-            logger.warning("[ToolRegistry] Tool execution failed for '%s': %s", name, exc)
-            return {"status": "error", "message": f"工具 '{name}' 执行异常: {exc}"}
+                span.set_attribute("mcp.tool.status", "error")
+                logger.warning("[ToolRegistry] Tool execution failed for '%s': %s", name, exc)
+                return {"status": "error", "message": f"工具 '{name}' 执行异常: {exc}"}
 
 
 def tool(

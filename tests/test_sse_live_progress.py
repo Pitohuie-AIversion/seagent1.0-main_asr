@@ -265,3 +265,131 @@ def test_thread_start_failure_releases_capacity(app, monkeypatch):
     recovery = _start(app, lambda sink: (_result(), 200, []))
     assert "event: result" in recovery.get_data(as_text=True)
     recovery.close()
+
+
+def test_english_stream_localizes_queued_and_pretranslates_reply(app, monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    for mod in ("vllm", "vllm.SamplingParams", "transformers"):
+        sys.modules.setdefault(mod, MagicMock())
+
+    import src.web.routes.chat as chat_routes
+    import src.web.state as web_state
+
+    # 1. Queued SSE step uses English when lang="en"
+    stream_resp = streaming.start_chat_stream(
+        lambda sink: ({"code": 200, "reply": "All set.", "ui_state": {}, "request_id": "en-req"}, 200, []),
+        app=app, session_id="en-session", request_id="en-req", lang="en",
+    )
+    raw = stream_resp.get_data(as_text=True)
+    stream_resp.close()
+    assert "Request received, waiting to process." in raw
+    assert "请求已接收" not in raw
+
+    # 2. _process_chat_request localizes step messages and pre-translates Chinese reply safely
+    class FakeMgr:
+        def __init__(self):
+            self._session_lock = threading.RLock()
+            self.phase = "collecting"
+            self.mode = "normal"
+            self.task_state = {"task_type_key": "pipeline_inspection"}
+            self._last_built_json = {}
+            self._last_missing = []
+            self.task_id_preview = "PI-1"
+            self._last_tool_traces = []
+            self.llm = None
+            self.mcp_bridge = None
+            self.received_langs = []
+
+        def process(self, msg, *, request_id=None, event_sink=None, lang="zh"):
+            self.received_langs.append(lang)
+            if event_sink:
+                event_sink("step", {"step": "guard_check", "message": "正在审查请求合法性与全局门禁..."})
+                event_sink("step", {"step": "intent_routed", "message": "意图已收敛为: task_collection", "dialogue_mode": "task_collection"})
+                event_sink("step", {"step": "slot_filling", "message": "正在抽取并归一化作业参数..."})
+                event_sink("step", {"step": "synthesizing", "message": "正在组织知识库检索反馈..."})
+            return "收到，任务类型为管缆巡检。"
+
+    translate_calls = []
+    fake_llm = SimpleNamespace(
+        chat=lambda *a, **kw: (translate_calls.append(1) or "Received, task type is Pipeline Inspection.")
+    )
+    mgr = FakeMgr()
+    monkeypatch.setattr(web_state, "_sessions_manager", {"en-session": mgr})
+    monkeypatch.setattr(web_state, "_shared_llm", fake_llm)
+    monkeypatch.setattr(chat_routes, "_persist_and_dispatch_done_transition", lambda m, p: None)
+    monkeypatch.setattr(chat_routes, "print_status", lambda m: None)
+    monkeypatch.setattr(chat_routes, "build_frontend_ui_state", lambda m: {"phase": "collecting", "slots": []})
+    monkeypatch.setattr(
+        chat_routes,
+        "_get_backend_symbol",
+        lambda name, fallback: (
+            (lambda m: {"phase": "collecting", "slots": []})
+            if name == "build_frontend_ui_state"
+            else ((lambda m, p: None) if name == "_persist_and_dispatch_done_transition" else fallback)
+        ),
+    )
+
+    steps = []
+    payload, status, _ = chat_routes._process_chat_request(
+        mgr, "en-session", "req-en-1", "pipeline inspection",
+        step_sink=lambda et, d: steps.append((et, d)),
+        lang="en",
+    )
+    assert status == 200
+    assert mgr.received_langs == ["en"]
+    assert payload["reply"] == "Received, task type is Pipeline Inspection."
+    assert "reply_original" not in payload
+    step_msgs = [d["message"] for _, d in steps]
+    assert "Reviewing request and safety gates..." in step_msgs
+    assert "Intent routed: Task collection" in step_msgs
+    assert "Extracting and normalizing task parameters..." in step_msgs
+    assert "Retrieving knowledge base evidence..." in step_msgs
+    assert "Preparing English response..." in step_msgs
+    assert all(not any("\u4e00" <= ch <= "\u9fff" for ch in m) for m in step_msgs)
+
+    # 2b. Native English reply from DialogueManager skips server-side fallback translation completely
+    class NativeEnMgr(FakeMgr):
+        def process(self, msg, *, request_id=None, event_sink=None, lang="zh"):
+            self.received_langs.append(lang)
+            assert lang == "en"
+            return "Received. Your task type is confirmed as Pipeline Inspection."
+
+    translate_calls.clear()
+    native_mgr = NativeEnMgr()
+    monkeypatch.setattr(web_state, "_sessions_manager", {"en-native": native_mgr})
+    native_steps = []
+    native_payload, native_status, _ = chat_routes._process_chat_request(
+        native_mgr, "en-native", "req-en-native", "pipeline inspection",
+        step_sink=lambda et, d: native_steps.append((et, d)),
+        lang="en",
+    )
+    assert native_status == 200
+    assert native_payload["reply"] == "Received. Your task type is confirmed as Pipeline Inspection."
+    assert "reply_original" not in native_payload
+    assert translate_calls == []
+    assert all(d.get("step") != "translating" for _, d in native_steps)
+
+    # 3. Server translation failure falls back cleanly to original Chinese reply without erroring
+    def failing_llm(*a, **kw):
+        raise RuntimeError("translate outage")
+
+    monkeypatch.setattr(web_state, "_shared_llm", SimpleNamespace(chat=failing_llm))
+    with web_state._translation_cache_lock:
+        web_state._translation_cache.pop("English:收到，水深已设为 200 米。", None)
+
+    class FailReplyMgr(FakeMgr):
+        def process(self, msg, *, request_id=None, event_sink=None):
+            return "收到，水深已设为 200 米。"
+
+    fail_mgr = FailReplyMgr()
+    monkeypatch.setattr(web_state, "_sessions_manager", {"en-session-fail": fail_mgr})
+    payload2, status2, _ = chat_routes._process_chat_request(
+        fail_mgr, "en-session-fail", "req-en-2", "depth 200m",
+        lang="en",
+    )
+    assert status2 == 200
+    assert payload2["reply"] == "收到，水深已设为 200 米。"
+    assert "reply_original" not in payload2

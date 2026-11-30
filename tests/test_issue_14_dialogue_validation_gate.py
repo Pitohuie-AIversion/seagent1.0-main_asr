@@ -15,21 +15,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 import src.dispatch.id_sequence as _id_sequence
-from src.llm_client import LLMClient
-from src.knowledge_retriever import KnowledgeBase
-from src.dialogue_manager import DialogueManager
 from src.slots.slot_store import SlotStore, SnapshotValidationError, ValidationAcknowledgement
 from src.validation.validator import ValidationResult
 from src.temporal.simulated_time import get_current_datetime
-
-
-def _make_dm(tmp_dir: Path) -> DialogueManager:
-    state_file = tmp_dir / "state.yaml"
-    shutil.copy("config/state.yaml", state_file)
-    kb = KnowledgeBase()
-    kb.state_info.state_file = state_file
-    llm = LLMClient(None, None)
-    return DialogueManager(llm, kb)
+from tests.interaction_plan_support import make_isolated_dm as _make_dm
 
 
 class TestDialogueValidationGate(unittest.TestCase):

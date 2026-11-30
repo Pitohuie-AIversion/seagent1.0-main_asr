@@ -79,10 +79,8 @@ class AtomicPublishTransactionTest(unittest.TestCase):
                 json.dump(intent, f)
 
             with patch("src.dispatch.task_intent_builder.get_task_dir", return_value=task_dir):
-                try:
+                with self.assertRaises(IntentIdConflict):
                     self.builder.publish_staging(staging_file, intent)
-                except Exception:
-                    pass
 
             with open(final_file, "r", encoding="utf-8") as f:
                 current_content = json.load(f)

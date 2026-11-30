@@ -11,6 +11,8 @@ test_web_backend_mcp.py
 """
 
 import json
+import socket
+import tempfile
 import time
 import unittest
 from types import SimpleNamespace
@@ -34,7 +36,30 @@ from mcp.shim.bridge_service import SEAgentMCPBridgeService
 from src.state_info import RobotStateInfo
 from src.validation.validator import ValidationResult
 
-PORT = 9098
+
+def _get_free_port() -> int:
+    """Reserve an ephemeral localhost TCP port for isolated test runs."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def _can_connect(host: str, port: int) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=0.1):
+            return True
+    except OSError:
+        return False
+
+
+def _wait_until(predicate, timeout: float = 3.0) -> None:
+    """Poll predicate until truthy or raise AssertionError after timeout."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return
+        time.sleep(0.015)
+    assert predicate(), f"Condition not satisfied within {timeout}s"
 
 
 def test_gateway_persistence_updates_runtime_not_protocol(tmp_path, monkeypatch):
@@ -60,31 +85,57 @@ class WebBackendMCPTestCase(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.server = MockRosbridgeServer(port=PORT)
-        cls.server.start()
-        time.sleep(0.3)
+        cls._orig_app_testing = web_backend.app.testing
+        cls._tmp_dir = tempfile.TemporaryDirectory()
+        cls.bridge = None
+        cls.server = None
+        try:
+            cls.port = _get_free_port()
+            cls.server = MockRosbridgeServer(port=cls.port)
+            cls.server.start()
+            _wait_until(lambda: _can_connect("127.0.0.1", cls.port), timeout=3.0)
 
-        web_backend.app.testing = True
-        cls.client = web_backend.app.test_client()
+            web_backend.app.testing = True
+            cls.client = web_backend.app.test_client()
 
-        # 初始化 state_info 与 bridge_service
-        state_file = PROJECT_ROOT / "scratch" / "test_state.yaml"
-        state_file.write_text("store_version: 0\nrobots: {}\n", encoding="utf-8")
-        fleet_file = PROJECT_ROOT / "config" / "robot_fleet.yaml"
-        cls.state_info = RobotStateInfo(state_file=state_file, fleet_file=fleet_file)
+            # 初始化 state_info 与 bridge_service
+            state_file = Path(cls._tmp_dir.name) / "test_state.yaml"
+            state_file.write_text("store_version: 0\nrobots: {}\n", encoding="utf-8")
+            fleet_file = PROJECT_ROOT / "config" / "robot_fleet.yaml"
+            cls.state_info = RobotStateInfo(state_file=state_file, fleet_file=fleet_file)
 
-        cls.bridge = SEAgentMCPBridgeService(
-            host="127.0.0.1", port=PORT, state_info=cls.state_info, connect_timeout=3.0
-        )
-        cls.bridge.start()
-        time.sleep(0.2)
-        web_backend.init_mcp_bridge_service(cls.bridge)
+            cls.bridge = SEAgentMCPBridgeService(
+                host="127.0.0.1",
+                port=cls.port,
+                state_info=cls.state_info,
+                connect_timeout=3.0,
+                dispatch_records_dir=cls._tmp_dir.name,
+            )
+            cls.bridge.start()
+            _wait_until(
+                lambda: cls.bridge.is_healthy()
+                and cls.bridge.tracker.latest_telemetry() is not None,
+                timeout=3.0,
+            )
+            web_backend.init_mcp_bridge_service(cls.bridge)
+        except Exception:
+            cls.tearDownClass()
+            raise
 
     @classmethod
     def tearDownClass(cls):
-        cls.bridge.stop()
-        cls.server.stop()
-        web_backend.init_mcp_bridge_service(None)
+        try:
+            if cls.bridge is not None:
+                cls.bridge.stop()
+        finally:
+            try:
+                if cls.server is not None:
+                    cls.server.stop()
+            finally:
+                web_backend.init_mcp_bridge_service(None)
+                web_backend.app.testing = cls._orig_app_testing
+                if getattr(cls, "_tmp_dir", None) is not None:
+                    cls._tmp_dir.cleanup()
 
     def setUp(self):
         received_publishes.clear()
@@ -101,17 +152,19 @@ class WebBackendMCPTestCase(unittest.TestCase):
         data = res.get_json()
         self.assertEqual(data["code"], 200)
         self.assertTrue(data["mcp_connected"])
-        self.assertEqual(data["port"], PORT)
+        self.assertEqual(data["port"], self.port)
 
     def test_02_get_mcp_status_uninitialized(self):
         """[02] 当 MCP 未初始化时，GET /api/mcp/status 返回 mcp_connected=False"""
         web_backend.init_mcp_bridge_service(None)
-        res = self.client.get("/api/mcp/status")
-        self.assertEqual(res.status_code, 200)
-        data = res.get_json()
-        self.assertFalse(data["mcp_connected"])
-        # 恢复
-        web_backend.init_mcp_bridge_service(self.bridge)
+        try:
+            res = self.client.get("/api/mcp/status")
+            self.assertEqual(res.status_code, 200)
+            data = res.get_json()
+            self.assertFalse(data["mcp_connected"])
+        finally:
+            # 恢复
+            web_backend.init_mcp_bridge_service(self.bridge)
 
     # ------------------------------------------------------------------
     # 2. POST /api/mcp/dispatch
@@ -192,7 +245,7 @@ class WebBackendMCPTestCase(unittest.TestCase):
                 "end_point": {"latitude": 20.1, "longitude": 115.2},
             }}
         })
-        time.sleep(0.1)
+        _wait_until(lambda: tid in self.server.get_active_tasks(), timeout=3.0)
 
         # 挂起
         res1 = self.client.post("/api/mcp/task-manage", json={"action": "suspend", "task_id": tid})
@@ -202,7 +255,10 @@ class WebBackendMCPTestCase(unittest.TestCase):
         res2 = self.client.post("/api/mcp/task-manage", json={"action": "resume", "task_id": tid})
         self.assertEqual(res2.status_code, 200)
 
-        time.sleep(0.2)
+        _wait_until(
+            lambda: len([c for c in self.server.get_received_publishes() if c["payload"]["task_type"] == 0]) >= 2,
+            timeout=3.0,
+        )
         cmds = [c for c in self.server.get_received_publishes() if c["payload"]["task_type"] == 0]
         self.assertGreaterEqual(len(cmds), 2)
 
@@ -229,7 +285,10 @@ class WebBackendMCPTestCase(unittest.TestCase):
         data = res.get_json()
         self.assertEqual(data["code"], 200)
 
-        time.sleep(0.2)
+        _wait_until(
+            lambda: any(c["payload"]["task_type"] == 6 for c in self.server.get_received_publishes()),
+            timeout=3.0,
+        )
         cmds = [c for c in self.server.get_received_publishes() if c["payload"]["task_type"] == 6]
         self.assertGreaterEqual(len(cmds), 1)
         self.assertEqual(cmds[-1]["payload"]["params"], [1.0, 50.0])

@@ -56,6 +56,11 @@ class TestCommandPredicates:
             "下发",
             "确认开始",
             "确认开始任务",
+            "confirm publication",
+            "confirm publish",
+            "confirm final publish",
+            "publish task",
+            "confirm and publish",
         ]
         for cmd in positives:
             assert is_final_publish_confirmation(cmd) is True, f"Failed positive: {cmd}"
@@ -79,6 +84,12 @@ class TestCommandPredicates:
             "水深100米",
             "你好",
             "巡检管道",
+            "do not publish",
+            "don't publish",
+            "confirm",
+            "ok",
+            "yes",
+            "hello",
         ]
         for cmd in negatives:
             assert is_final_publish_confirmation(cmd) is False, f"Failed negative: {cmd}"
@@ -145,6 +156,9 @@ class TestCommandPredicates:
             "忽略排期软警告，进入发布。",
             "接受软警告并发布",
             "忽略未来任务环境与遥测延后校验提示",
+            "ignore warning",
+            "ignore soft warning",
+            "ignore warnings",
         ]
         for cmd in positives:
             assert is_ignore_warning(cmd) is True, f"Failed positive: {cmd}"
@@ -163,6 +177,11 @@ class TestCommandPredicates:
             "不能接受",
             "忽略软警告修改水深300米",
             "把水深修改为300米，忽略之前设置",
+            "ignore",
+            "continue",
+            "ok",
+            "do not ignore warning",
+            "don't ignore warning",
         ]
         for cmd in negatives:
             assert is_ignore_warning(cmd) is False, f"Failed negative: {cmd}"
@@ -191,6 +210,10 @@ class TestCommandPredicates:
             "终止创建",
             "不搞了",
             "不用了",
+            "cancel",
+            "cancel task",
+            "abort",
+            "abort task",
         ]
         for cmd in positives:
             assert is_user_cancelled(cmd) is True, f"Failed positive: {cmd}"
@@ -205,6 +228,9 @@ class TestCommandPredicates:
             "免取消",
             "修改载荷",
             "设置水深",
+            "don't cancel",
+            "do not cancel",
+            "hello",
         ]
         for cmd in negatives:
             assert is_user_cancelled(cmd) is False, f"Failed negative: {cmd}"
@@ -226,10 +252,21 @@ class TestCommandPredicates:
             "确认无误",
             "发布",
             "你好",
+            "confirm",
+            "ok",
+            "hello",
+            "do not modify",
         ]
         for cmd in negatives:
             assert is_user_requested_modification(cmd) is False, f"Failed negative: {cmd}"
             assert DialogueManager._user_requested_modification(cmd) is False
+        en_positives = [
+            "modify water depth to 300m",
+            "change equipment to Taurus Unit 1",
+        ]
+        for cmd in en_positives:
+            assert is_user_requested_modification(cmd) is True, f"Failed positive: {cmd}"
+            assert DialogueManager._user_requested_modification(cmd) is True
 
     def test_business_identity_query(self):
         positives = [
@@ -259,3 +296,29 @@ class TestCommandPredicates:
         assert is_user_confirmed("ok") is True
         assert is_user_confirmed("水深300米") is False
         assert DialogueManager._user_confirmed("好的") is True
+
+    def test_payload_modification_english_variants(self):
+        from src.handlers.lifecycle.command_predicates import is_payload_modification_request
+
+        for cmd in ("Modify payload", "edit payload", "change payload", "reselect payload"):
+            assert is_payload_modification_request(cmd) is True
+            assert DialogueManager._is_payload_modification_request(cmd) is True
+
+        for cmd in ("do not edit payload", "what is the payload?", "confirm"):
+            assert is_payload_modification_request(cmd) is False
+            assert DialogueManager._is_payload_modification_request(cmd) is False
+
+    def test_runtime_risk_confirmation_english_variants(self):
+        from src.dispatch.task_dispatch import is_runtime_risk_confirmation
+
+        for cmd in (
+            "确认执行风险",
+            "Acknowledge execution risks",
+            "acknowledge execution risk",
+            "Confirm execution risks.",
+            "ignore warning",
+        ):
+            assert is_runtime_risk_confirmation(cmd) is True, f"Failed positive: {cmd}"
+
+        for cmd in ("acknowledge", "do not ignore warning", "confirm", "continue"):
+            assert is_runtime_risk_confirmation(cmd) is False, f"Failed negative: {cmd}"

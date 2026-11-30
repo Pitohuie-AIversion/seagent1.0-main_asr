@@ -87,10 +87,15 @@ class TaskCommitHandler(BaseDialogueHandler):
         phase = self.manager.phase
         user_message = ctx.user_message
         request_id = ctx.request_id
+        lang = getattr(self.manager, "_turn_lang", "zh")
 
         if (getattr(self.manager, "_pending_published_intent", None) is not None
                 and not self.manager._is_final_publish_confirmation(user_message)):
-            reply = "任务文件已生成且发布结果待核对，暂不能修改参数。请回复‘确认发布’核对原任务，或重新开始创建新任务。"
+            reply = (
+                'A task artifact has already been generated and its publication status is pending verification; parameters cannot be changed right now. Reply "Confirm publish" to verify the existing task, or reset to start a new task.'
+                if lang == "en"
+                else "任务文件已生成且发布结果待核对，暂不能修改参数。请回复‘确认发布’核对原任务，或重新开始创建新任务。"
+            )
             self.manager.conversation_history.extend([
                 {"role": "user", "content": user_message}, {"role": "assistant", "content": reply}
             ])
@@ -109,8 +114,12 @@ class TaskCommitHandler(BaseDialogueHandler):
                     reason="已发布任务重复确认",
                 )
                 intent_id = self.manager.task_state.get("intent_id") or self.manager._last_built_json.get("intent_id")
-                intent_detail = f"（intent_id: {intent_id}）" if intent_id else ""
-                reply = f"任务已发布成功{intent_detail}，无需重复发布。"
+                if lang == "en":
+                    intent_detail = f" (intent_id: {intent_id})" if intent_id else ""
+                    reply = f"The task has already been published{intent_detail}; duplicate publication is not needed."
+                else:
+                    intent_detail = f"（intent_id: {intent_id}）" if intent_id else ""
+                    reply = f"任务已发布成功{intent_detail}，无需重复发布。"
                 self.manager.conversation_history.append({"role": "user", "content": user_message})
                 self.manager.conversation_history.append({"role": "assistant", "content": reply})
                 return HandlerResult.success(reply=reply)
@@ -127,8 +136,12 @@ class TaskCommitHandler(BaseDialogueHandler):
                     if isinstance(self.manager._last_built_json, dict)
                     else None
                 )
-                intent_detail = f"（任务ID: {intent_id}）" if intent_id else ""
-                reply = f"当前任务已正式确认发布{intent_detail}并归档，无法就地修改参数。如需调整，请点击“重新开始”创建新任务，或提交工单变更申请。"
+                if lang == "en":
+                    intent_detail = f" (Task ID: {intent_id})" if intent_id else ""
+                    reply = f'The current task has been published and archived{intent_detail}, so its parameters cannot be modified in place. Click "Reset / New Task" to create a new task, or submit a change request.'
+                else:
+                    intent_detail = f"（任务ID: {intent_id}）" if intent_id else ""
+                    reply = f"当前任务已正式确认发布{intent_detail}并归档，无法就地修改参数。如需调整，请点击“重新开始”创建新任务，或提交工单变更申请。"
                 self.manager.conversation_history.append({"role": "user", "content": user_message})
                 self.manager.conversation_history.append({"role": "assistant", "content": reply})
                 return HandlerResult.success(reply=reply)
@@ -139,7 +152,11 @@ class TaskCommitHandler(BaseDialogueHandler):
                 reply = self.manager._handle_final_publish_confirmation(user_message, request_id)
                 return HandlerResult.success(reply=reply)
             elif self.manager._is_confirmation_only(user_message):
-                reply = "当前任务尚未发布。如确认无误，请回复‘确认发布’；如需调整，可直接说明要修改的参数。"
+                reply = (
+                    'The task has NOT been published yet. If everything looks right, please reply "Confirm publish"; otherwise tell me which parameters to update.'
+                    if lang == "en"
+                    else "当前任务尚未发布。如确认无误，请回复‘确认发布’；如需调整，可直接说明要修改的参数。"
+                )
                 self.manager.conversation_history.append({"role": "user", "content": user_message})
                 self.manager.conversation_history.append({"role": "assistant", "content": reply})
                 return HandlerResult.success(reply=reply)
@@ -153,8 +170,13 @@ class TaskCommitHandler(BaseDialogueHandler):
         不重新调用 extractor，不修改 SlotStore。
         """
         dm = self.manager
+        lang = getattr(dm, "_turn_lang", "zh")
         if dm.phase != "confirming":
-            reply = "当前没有处于等待确认状态的任务。"
+            reply = (
+                "No task is currently awaiting publication confirmation."
+                if lang == "en"
+                else "当前没有处于等待确认状态的任务。"
+            )
             dm.conversation_history.append({"role": "user", "content": user_message})
             dm.conversation_history.append({"role": "assistant", "content": reply})
             return reply
@@ -173,7 +195,10 @@ class TaskCommitHandler(BaseDialogueHandler):
                     raise IntentIdConflict("当前任务参数与待核对的正式文件不一致")
                 ti_builder.recover_committed(pending)
             except Exception as exc:
-                reply = f"任务文件的发布结果仍待核对，未重复创建或下发任务：{exc}"
+                if lang == "en":
+                    reply = f"Task file publication status is still pending verification; no duplicate task was created or dispatched: {exc}"
+                else:
+                    reply = f"任务文件的发布结果仍待核对，未重复创建或下发任务：{exc}"
                 dm.conversation_history.extend([
                     {"role": "user", "content": user_message}, {"role": "assistant", "content": reply}
                 ])
@@ -209,7 +234,14 @@ class TaskCommitHandler(BaseDialogueHandler):
                 # 离线、忙碌、状态缺失/损坏等真实不可用性仍按硬阻断处理。
                 if runtime_res.get("reason_code") != "STATE_EXPIRED":
                     dm._transition_phase("blocked_hard", reason="runtime_equipment_unavailable")
-                reply = runtime_res.get("message") or f"无法发布任务：机器人 {unit_id} 当前不可用。"
+                if lang == "en":
+                    reply = runtime_res.get("message_en") or (
+                        f"Cannot publish task: robot {unit_id} telemetry has expired and cannot verify current readiness; please refresh telemetry and retry."
+                        if runtime_res.get("reason_code") == "STATE_EXPIRED"
+                        else f"Cannot publish task: robot {unit_id} is currently unavailable ({runtime_res.get('reason_code') or 'UNAVAILABLE'})."
+                    )
+                else:
+                    reply = runtime_res.get("message") or f"无法发布任务：机器人 {unit_id} 当前不可用。"
                 dm.conversation_history.append({"role": "user", "content": user_message})
                 dm.conversation_history.append({"role": "assistant", "content": reply})
                 return reply
@@ -234,16 +266,29 @@ class TaskCommitHandler(BaseDialogueHandler):
                 hard_violations = [v for v in all_violations if v.severity == "hard"]
                 dm._blocking_violations = hard_violations
                 if hard_violations:
-                    reply = "\n".join(v.message for v in hard_violations)
+                    reply = "\n".join(
+                        v.localized_message("en") if (lang == "en" and hasattr(v, "localized_message")) else v.message
+                        for v in hard_violations
+                    )
                 else:
-                    reply = val_res.error.get("message") if (val_res and val_res.error) else "当前任务参数包含硬性约束冲突，无法发布。"
+                    if lang == "en":
+                        reply = (val_res.error.get("message_en") or val_res.error.get("message")) if (val_res and val_res.error) else "Task parameters violate hard constraints and cannot be published."
+                    else:
+                        reply = val_res.error.get("message") if (val_res and val_res.error) else "当前任务参数包含硬性约束冲突，无法发布。"
             elif unwhitelisted_soft:
                 dm._transition_phase("blocked_soft", reason="publish_soft_warning_detected")
                 dm._blocking_violations = unwhitelisted_soft
-                reply = "\n".join(v.message for v in unwhitelisted_soft)
+                reply = "\n".join(
+                    v.localized_message("en") if (lang == "en" and hasattr(v, "localized_message")) else v.message
+                    for v in unwhitelisted_soft
+                )
             else:
                 dm._transition_phase("collecting", reason="publish_slots_missing")
-                reply = "当前任务参数不满足发布条件，请补充或修正参数。"
+                reply = (
+                    "Task parameters do not yet satisfy publication requirements; please provide or update missing fields."
+                    if lang == "en"
+                    else "当前任务参数不满足发布条件，请补充或修正参数。"
+                )
             dm.conversation_history.append({"role": "user", "content": user_message})
             dm.conversation_history.append({"role": "assistant", "content": reply})
             return reply
@@ -252,7 +297,11 @@ class TaskCommitHandler(BaseDialogueHandler):
         intent_id = cand_built.get("intent_id") or cand_state.get("intent_id")
         intent_slot = dm.slot_store.slots.get("intent_id")
         if not intent_id or not intent_slot or intent_slot.status != "valid" or not validate_intent_id(intent_slot.value):
-            reply = "当前任务缺少唯一任务标识(intent_id)，无法完成确认发布。"
+            reply = (
+                "Current task is missing a valid unique identifier (intent_id) and cannot be confirmed for publication."
+                if lang == "en"
+                else "当前任务缺少唯一任务标识(intent_id)，无法完成确认发布。"
+            )
             dm.conversation_history.append({"role": "user", "content": user_message})
             dm.conversation_history.append({"role": "assistant", "content": reply})
             return reply
@@ -343,7 +392,10 @@ class TaskCommitHandler(BaseDialogueHandler):
             # Restoring the draft here would make every later retry conflict.
             dm._pending_published_intent = copy.deepcopy(exc.intent)
             dm.final_result = None
-            reply = "任务文件已生成，但持久化结果尚待核对，暂未下发。请再次回复‘确认发布’以核对原任务文件。"
+            if lang == "en":
+                reply = 'The task file was generated, but persistence verification is still pending and the task has not been dispatched yet. Please reply "Confirm publish" again to verify the original task file.'
+            else:
+                reply = "任务文件已生成，但持久化结果尚待核对，暂未下发。请再次回复‘确认发布’以核对原任务文件。"
             dm.conversation_history.extend([
                 {"role": "user", "content": user_message}, {"role": "assistant", "content": reply}
             ])
@@ -397,6 +449,7 @@ class TaskCommitHandler(BaseDialogueHandler):
     def _complete_publication(self, artifact: dict, user_message: str) -> str:
         """Finish durable publication; dispatch is a separate application step."""
         dm = self.manager
+        lang = getattr(dm, "_turn_lang", "zh")
         dm._transition_phase("done", reason="publish_success")
         dm.task_state = dm.slot_store.get_task_state()
         dm._last_built_json = dm.slot_store.get_built_json()
@@ -411,15 +464,26 @@ class TaskCommitHandler(BaseDialogueHandler):
             validate_valve_operation(artifact)
         except ProtocolValidationError as exc:
             operation_error = str(exc)
-        if operation_error:
-            reply = (f"任务计划已生成并归档，尚未下发。{operation_error}\n"
-                     f"{json.dumps(user_facing_built, ensure_ascii=False, indent=2)}")
-        elif dm.task_start_now:
-            reply = (f"✅ 信息收集完成，任务已生成并归档；执行检查与下发结果请查看任务发送状态。\n"
-                     f"{json.dumps(user_facing_built, ensure_ascii=False, indent=2)}")
+        if lang == "en":
+            if operation_error:
+                reply = (f"Task plan generated and archived (not yet dispatched). {operation_error}\n"
+                         f"{json.dumps(user_facing_built, ensure_ascii=False, indent=2)}")
+            elif dm.task_start_now:
+                reply = (f"✅ All required information collected; task archived. Check the Task dispatch card for execution verification and dispatch status.\n"
+                         f"{json.dumps(user_facing_built, ensure_ascii=False, indent=2)}")
+            else:
+                reply = (f"✅ All required information collected; scheduled as a future-planned task in the task pool. Verify execution conditions before dispatching at runtime.\n"
+                         f"{json.dumps(user_facing_built, ensure_ascii=False, indent=2)}")
         else:
-            reply = (f"✅ 信息收集完成，当前为【未来规划任务】，已加入计划池；到期后请检查执行条件并下发。\n"
-                     f"{json.dumps(user_facing_built, ensure_ascii=False, indent=2)}")
+            if operation_error:
+                reply = (f"任务计划已生成并归档，尚未下发。{operation_error}\n"
+                         f"{json.dumps(user_facing_built, ensure_ascii=False, indent=2)}")
+            elif dm.task_start_now:
+                reply = (f"✅ 信息收集完成，任务已生成并归档；执行检查与下发结果请查看任务发送状态。\n"
+                         f"{json.dumps(user_facing_built, ensure_ascii=False, indent=2)}")
+            else:
+                reply = (f"✅ 信息收集完成，当前为【未来规划任务】，已加入计划池；到期后请检查执行条件并下发。\n"
+                         f"{json.dumps(user_facing_built, ensure_ascii=False, indent=2)}")
         dm.conversation_history.append({"role": "user", "content": user_message})
         dm.conversation_history.append({"role": "assistant", "content": reply})
         return reply

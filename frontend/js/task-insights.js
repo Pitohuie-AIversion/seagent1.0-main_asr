@@ -185,6 +185,25 @@
     });
   }
 
+  function localizeIssue(issue) {
+    if (!issue) return '';
+    if (typeof issue === 'string') return issue;
+    if (callbacks.localizeViolation) {
+      const localized = callbacks.localizeViolation(issue, lang);
+      if (localized && (localized.message || localized.name)) {
+        return localized.message || localized.name;
+      }
+    }
+    return issue?.message_localized?.[lang]
+      || (lang === 'zh' ? issue?.message : '')
+      || issue?.constraint_name_localized?.[lang]
+      || issue?.message
+      || issue?.constraint_name
+      || issue?.constraint_id
+      || issue?.code
+      || '';
+  }
+
   function nextStep(ui) {
     if (['done', 'rejected'].includes(ui.phase)) return { text: t()[ui.phase], tone: 'neutral' };
     if (ui.read_only) return { text: t().readOnly, tone: 'neutral' };
@@ -195,7 +214,7 @@
       const issue = Array.isArray(issues) ? issues[0] : null;
       return {
         text: t()[ui.phase], tone: ui.phase === 'blocked_hard' ? 'danger' : 'warning',
-        detail: typeof issue === 'string' ? issue : issue?.message || issue?.constraint_name,
+        detail: localizeIssue(issue) || undefined,
         target: issue ? 'constraintsCard' : null, action: t().inspectWarnings,
       };
     }
@@ -227,10 +246,11 @@
 
   function describe(slot) {
     if (!slot) return t().removed;
+    const sep = lang === 'zh' ? '：' : ': ';
     const parts = [status(slot)];
-    if (['invalid', 'unresolved'].includes(slot.status) && present(slot.raw_value)) parts.push(`${t().input}：${plain(slot.raw_value)}`);
-    if (present(slot.value)) parts.push(`${slot.status === 'valid' ? '' : t().retained + '：'}${value(slot)}`);
-    if (slot.status !== 'valid' && present(slot.candidate_value)) parts.push(`${t().proposal}：${value(slot, true)}`);
+    if (['invalid', 'unresolved'].includes(slot.status) && present(slot.raw_value)) parts.push(`${t().input}${sep}${plain(slot.raw_value)}`);
+    if (present(slot.value)) parts.push(`${slot.status === 'valid' ? '' : t().retained + sep}${value(slot)}`);
+    if (slot.status !== 'valid' && present(slot.candidate_value)) parts.push(`${t().proposal}${sep}${value(slot, true)}`);
     return parts.join(' · ');
   }
 
@@ -323,7 +343,7 @@
       review.append(node('strong', '', t().accepted));
       const risks = node('ul');
       cs.ignored_soft_warnings.forEach(risk => risks.append(node('li', '',
-        typeof risk === 'string' ? risk : risk.message || risk.constraint_name || risk.constraint_id || risk.code || t().unknown)));
+        localizeIssue(risk) || t().unknown)));
       review.append(risks);
     }
   }

@@ -310,7 +310,10 @@ def ground_field_assertions(reply: str, visible: dict, task_state: dict) -> str:
         if saved is None or saved == "":
             return False
         candidate = re.split(r"[（(]", value, maxsplit=1)[0].rstrip("，,；;。 ")
-        if compact(candidate) == compact(coord_parser.format_slot_display_value(key, saved)):
+        if compact(candidate) in {
+            compact(coord_parser.format_slot_display_value(key, saved)),
+            compact(coord_parser.format_slot_display_value(key, saved, lang="en")),
+        }:
             return True
         if key in coord_parser.COORD_FIELDS:
             parsed = coord_parser.parse_coord_value(value)
@@ -485,13 +488,22 @@ def ground_payload_assertions(reply: str, visible: dict, task_state: dict) -> st
 
 
 def ground_blocked_publish_instructions(reply: str, *, hard: bool,
-                                         include_guidance: bool = True) -> str:
+                                         include_guidance: bool = True,
+                                         lang: str = "zh") -> str:
     """Replace bypass instructions with the required action, retaining list numbering."""
-    next_step = (
-        "请先修正上述硬约束问题，再继续校验；当前不能确认发布。"
-        if hard else
-        "如接受这些软警告，请先明确回复“忽略软警告”，待系统重新校验后再确认发布。"
-    )
+    norm_lang = "en" if str(lang or "zh").lower().startswith("en") else "zh"
+    if norm_lang == "en":
+        next_step = (
+            "Please resolve the hard constraint issues above before re-validating; publication cannot be confirmed yet."
+            if hard else
+            'If you accept these soft warnings, reply "Ignore soft warnings" first and confirm publication after re-validation.'
+        )
+    else:
+        next_step = (
+            "请先修正上述硬约束问题，再继续校验；当前不能确认发布。"
+            if hard else
+            "如接受这些软警告，请先明确回复“忽略软警告”，待系统重新校验后再确认发布。"
+        )
     guidance_emitted = False
     warning_choice_rows: set[int] = set()
 

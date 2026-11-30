@@ -50,17 +50,19 @@ src/
 │   ├── telemetry_gate.py      # 机器人实时遥测、电量、传感器安全门禁
 │   └── task_request_guard.py  # 任务请求有效性防御闸门
 │
-├── dispatch/                  # 任务意图构建、适配器与发布派发域
+├── dispatch/                  # 任务意图构建、适配器与发布派发域 [生产主链路]
 │   ├── task_intent_builder.py # TaskIntent 构建、staging/final/quarantine 原子发布与文件锁
+│   ├── storage/               # atomic_task_storage.py (含 quarantine_artifact)、id_sequence.py、result_paths.py (含 get_quarantine_dir)
 │   ├── task_dispatch.py       # 任务派发投递与归档
 │   ├── task_capability_adapter.py # 机器人能力匹配与载荷适配器
-│   ├── id_sequence.py         # 任务编号生成与持久化序列管理
-│   ├── result_paths.py        # 持久化文件与产物路径管理
+│   ├── id_sequence.py         # 任务编号生成与持久化序列管理（兼容垫片）
+│   ├── result_paths.py        # 持久化文件与产物路径管理（兼容垫片）
 │   ├── catalog_resolver.py    # 字段候选目录、别名与 allowed_values_ref 解析
 │   └── output_builder.py      # 按 output_schema 构建任务 JSON、计算缺失字段
 │
-├── extraction/                # NLU、抽取与规范化域
-│   ├── extractor.py           # LLM 槽位抽取、Few-shot 示例解析与纠错
+├── extraction/                # NLU、抽取与规范化域 [生产主链路]
+│   ├── schemas.py             # Pydantic v2 单一真实源契约、xgrammar 编译与有界校验
+│   ├── extractor.py           # LLM 槽位抽取、有界校验自修复重试与纠错
 │   ├── normalizer.py          # 字段值语义规范化
 │   ├── coord_parser.py        # 经纬度/坐标多格式解析
 │   ├── prompts.py             # 核心 Prompt 模板与元规则定义
@@ -85,40 +87,41 @@ src/
 ├── utils/                     # 通用工具函数集合
 ├── web/                       # Flask 蓝图 (Blueprint) 路由与 SSE 服务端点
 │
-├── task_graph/                # 有向无环图 (DAG) 任务拓扑与多机协同分配域
+├── task_graph/                # [Dev 原型] 有向无环图 (DAG) 任务拓扑与多机协同分配域
 │   ├── node.py                # TaskNode 原子子任务节点与状态模型
 │   ├── graph.py               # TaskGraph DAG 拓扑计算与 Kahn 算法分层
 │   └── allocator.py           # TaskGraphAllocator 基于能力与水深的多机分配
 │
-├── world_model/               # 水下 4D 世界模型与空间安全防御域
+├── world_model/               # [Dev 原型] 水下 4D 世界模型与空间安全防御域
 │   ├── models.py              # 三维空间点、资产孪生与 3D 地理围栏模型
 │   ├── spatial_safety.py      # SpatialSafetyEngine 空间安全与物理间隙引擎
 │   └── world_model.py         # SubseaWorldModel 单例与设施资产状态管理
 │
-├── robot_gateway/             # 机器人抽象层 (RAL) 与统一驱动网关域
-│   ├── base.py                # BaseRobotDriver 统一硬件抽象接口
-│   ├── simulated_driver.py    # SimulatedRobotDriver 本地高保真仿真驱动
-│   ├── ros2_driver.py         # ROS2RobotDriver 真实 ROS 2 / Bridge MCP 驱动
+├── robot_gateway/             # [Dev 原型] 机器人抽象层 (RAL) 与统一驱动网关域（默认禁用）
+│   ├── driver.py              # BaseRobotDriver 统一硬件抽象接口
+│   ├── drivers/simulated.py   # SimulatedRobotDriver 本地高保真仿真驱动
+│   ├── drivers/ros2.py        # ROS2BridgeDriver ROS 2 / Bridge MCP 驱动
 │   └── gateway.py             # RobotGateway 异构机群路由与统一遥测聚合
 │
-├── weak_comm/                 # 水下微弱声学通信与容灾传输域
+├── weak_comm/                 # [Dev 原型] 水下微弱声学通信与容灾传输域
 │   ├── codec.py               # 32 字节定长二进制协议编码与解码器
 │   ├── crc16.py               # CRC-16-CCITT 帧完整性校验
 │   ├── arq.py                 # AcousticARQSession 滑动窗口自适应重传
 │   ├── store_and_forward.py   # 离线事务队列与断网差量重连同步
 │   └── channel_simulator.py   # 水声高丢包率与随机误码信道模拟器
 │
-├── replanning/                # 执行反馈驱动的动态重规划与容灾域
+├── replanning/                # [Dev 原型] 执行反馈驱动的动态重规划与容灾域
 │   ├── models.py              # 重规划触发器、动作与自愈恢复方案模型
 │   └── engine.py              # DynamicReplanningEngine 故障诊断与 DAG 节点自适应注入
 │
-├── orchestration/             # 水下任务全流程编排与闭环执行域
+├── orchestration/             # [Dev 原型] 水下任务全流程编排与黑匣子回放域
 │   ├── decomposer.py          # MissionDecomposer 复合任务意图自动解耦
 │   ├── orchestrator.py        # MissionOrchestrator 4D预检、拓扑推进与自愈执行
+│   ├── flight_recorder.py     # FlightRecorder 与 MissionReplayer（默认仓库外路径）
 │   └── models.py              # MissionState 与 SubtaskExecutionRecord 审计模型
 │
-├── observability/             # 可观测性与分布式链路追踪域
-│   └── tracer.py              # OpenTelemetry 追踪封装、内存缓冲与上下文管理器
+├── observability/             # 可观测性与分布式链路追踪域 [生产主链路+Dev导出]
+│   └── tracer.py              # OpenTelemetry 追踪封装（gen_ai.*/mcp.* 语义约定与默认脱敏）
 │
 ├── llm_backends/              # 多后端大模型推理引擎域 (vLLM / Mock / API)
 ├── tools/                     # 水下 ROV 物理作业工具注册表与实现

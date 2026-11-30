@@ -124,11 +124,16 @@ class ConstraintDecisionHandler(BaseDialogueHandler):
 
         # 2. 软约束阻断态下的忽略与确认
         if phase == "blocked_soft":
+            lang = getattr(self.manager, "_turn_lang", "zh")
             if self.manager._is_ignore_warning(user_message):
                 reply = self.manager._handle_soft_warning_confirmation(user_message, request_id)
                 return HandlerResult.success(reply=reply)
             if self.manager._is_final_publish_confirmation(user_message):
-                reply = "当前仍存在软警告。请先修改相关参数，或明确接受当前软警告后继续。"
+                reply = (
+                    "There are still active soft warnings. Please adjust the affected parameters or explicitly confirm ignoring the current soft warnings before continuing."
+                    if lang == "en"
+                    else "当前仍存在软警告。请先修改相关参数，或明确接受当前软警告后继续。"
+                )
                 self.manager.conversation_history.append({"role": "user", "content": user_message})
                 self.manager.conversation_history.append({"role": "assistant", "content": reply})
                 return HandlerResult.success(reply=reply)
@@ -208,34 +213,51 @@ class ConstraintDecisionHandler(BaseDialogueHandler):
             else:
                 dm._transition_phase("collecting", reason="task_type_missing")
 
+        lang = getattr(dm, "_turn_lang", "zh")
         if remaining_hard:
             reply = (
-                "未能继续：重新校验发现硬约束，软警告确认不能绕过硬约束。"
-                "任务尚未发布，请先修改相关参数。"
+                "Cannot proceed: re-validation found hard constraints, and acknowledging soft warnings cannot bypass hard constraints. The task has not been published yet; please revise the affected parameters first."
+                if lang == "en"
+                else "未能继续：重新校验发现硬约束，软警告确认不能绕过硬约束。任务尚未发布，请先修改相关参数。"
             )
         elif remaining_soft:
             reply = (
-                "已记录可忽略软警告的确认，但仍有未确认的软警告。"
-                "任务保持阻断且尚未发布。"
+                "Your acknowledgement of the previous soft warning has been recorded, but unacknowledged soft warnings remain. The task remains blocked and has not been published."
+                if lang == "en"
+                else "已记录可忽略软警告的确认，但仍有未确认的软警告。任务保持阻断且尚未发布。"
             )
         elif dm.phase == "confirming":
             reply = (
-                "已记录您对当前软警告的确认。任务尚未发布；"
-                "所有必填字段已完整，如确认无误，请回复“确认发布”。"
+                "Your acknowledgement of the current soft warnings has been recorded. The task has not been published yet; all required fields are complete—if everything looks right, reply \"confirm publish\"."
+                if lang == "en"
+                else "已记录您对当前软警告的确认。任务尚未发布；所有必填字段已完整，如确认无误，请回复“确认发布”。"
             )
         else:
-            labels = [
-                item.get("label") or item.get("key")
-                for item in dm._last_missing
-                if isinstance(item, dict) and (item.get("label") or item.get("key"))
-            ]
-            missing_text = "、".join(labels)
-            suffix = (
-                f"请继续补充：{missing_text}。"
-                if missing_text
-                else "请继续补充任务信息。"
-            )
-            reply = f"已记录您对当前软警告的确认。任务尚未发布；{suffix}"
+            from src.constants import get_field_label
+            labels = []
+            for item in dm._last_missing:
+                if not isinstance(item, dict):
+                    continue
+                k = item.get("key")
+                lbl = get_field_label(k, lang) if (lang == "en" and k) else (item.get("label") or k)
+                if lbl:
+                    labels.append(str(lbl))
+            if lang == "en":
+                missing_text = ", ".join(labels)
+                suffix = (
+                    f"Please provide: {missing_text}."
+                    if missing_text
+                    else "Please continue providing the task details."
+                )
+                reply = f"Your acknowledgement of the current soft warnings has been recorded. The task has not been published yet; {suffix}"
+            else:
+                missing_text = "、".join(labels)
+                suffix = (
+                    f"请继续补充：{missing_text}。"
+                    if missing_text
+                    else "请继续补充任务信息。"
+                )
+                reply = f"已记录您对当前软警告的确认。任务尚未发布；{suffix}"
 
         dm.conversation_history.append({"role": "user", "content": user_message})
         dm.conversation_history.append({"role": "assistant", "content": reply})
@@ -248,6 +270,7 @@ class ConstraintDecisionHandler(BaseDialogueHandler):
 
         dm = self.manager
         previous = getattr(dm, "ros2_dispatch", None) or {}
+        lang = getattr(dm, "_turn_lang", "zh")
         bridge = getattr(dm, "mcp_bridge", None)
         reader = getattr(bridge, "get_dispatch_record", None)
         try:
@@ -260,7 +283,12 @@ class ConstraintDecisionHandler(BaseDialogueHandler):
         except Exception as exc:
             # An unreadable transport record is not evidence of non-delivery.
             if previous.get("state") not in {"SENT", "UNKNOWN"}:
-                set_dispatch_result(dm, "UNKNOWN", "任务发送记录暂时无法核验，请核对机器人任务记录。",
+                unknown_msg = (
+                    "Task dispatch records cannot be verified right now; please check the robot task log."
+                    if lang == "en"
+                    else "任务发送记录暂时无法核验，请核对机器人任务记录。"
+                )
+                set_dispatch_result(dm, "UNKNOWN", unknown_msg,
                                     error=str(exc), retry_allowed=False)
 
         state = (getattr(dm, "ros2_dispatch", None) or {}).get("state")
@@ -268,8 +296,16 @@ class ConstraintDecisionHandler(BaseDialogueHandler):
             return None
         dm.runtime_execution_review = None
         if state == "SENT":
-            return "任务已有 ROS 2 发送记录，等待机器人遥测确认；风险确认不会重新下发任务。"
-        return "任务发送结果尚未确认，请核对机器人任务记录；本轮不会确认执行前风险或重复发送。"
+            return (
+                "A ROS 2 dispatch record already exists for this task; awaiting robot telemetry confirmation. Risk acknowledgement will not re-dispatch the task."
+                if lang == "en"
+                else "任务已有 ROS 2 发送记录，等待机器人遥测确认；风险确认不会重新下发任务。"
+            )
+        return (
+            "Task dispatch outcome is not yet confirmed; please verify the robot task log. This turn will not accept pre-execution risks or re-dispatch."
+            if lang == "en"
+            else "任务发送结果尚未确认，请核对机器人任务记录；本轮不会确认执行前风险或重复发送。"
+        )
 
     def acknowledge_runtime_warning(self, user_message: str) -> str:
         """Accept only the execution evidence the user was actually shown."""
@@ -277,6 +313,7 @@ class ConstraintDecisionHandler(BaseDialogueHandler):
         from src.dispatch.execution_state import intent_execution_guard, read_execution_control
 
         dm = self.manager
+        lang = getattr(dm, "_turn_lang", "zh")
         previous = getattr(dm, "runtime_execution_review", None)
         previous_token = previous.get("review_token") if isinstance(previous, dict) else None
         with intent_execution_guard(dm.final_result) as path:
@@ -288,24 +325,45 @@ class ConstraintDecisionHandler(BaseDialogueHandler):
                     reason="runtime_review_control_reconciled",
                 )
                 dm.runtime_execution_review = None
-                message = request.get("message") or "当前任务已停止或暂停下发。"
+                message = request.get("message") or (
+                    "The current task has been stopped or paused from dispatch."
+                    if lang == "en"
+                    else "当前任务已停止或暂停下发。"
+                )
                 dm.ros2_dispatch = {
                     "state": "BLOCKED", "reason": "execution_control",
                     "message": message,
                     "retry_allowed": request.get("outcome") == "not_sent_paused",
                 }
-                reply = message + "风险确认不会解除取消或暂停。"
+                suffix = (
+                    " Risk acknowledgement does not clear cancellation or pause."
+                    if lang == "en"
+                    else "风险确认不会解除取消或暂停。"
+                )
+                reply = message + suffix
             elif (delivery_reply := self._existing_runtime_delivery_reply()) is not None:
                 reply = delivery_reply
             else:
                 validation, hard, unacknowledged = runtime_validation_review(dm)
                 review = dm.runtime_execution_review
                 if hard:
-                    reply = "执行前校验存在硬约束，不能通过确认风险解除。任务保持归档，尚未下发。"
+                    reply = (
+                        "Pre-execution validation detected hard constraints that cannot be bypassed by acknowledging risk. The task remains archived and has not been dispatched."
+                        if lang == "en"
+                        else "执行前校验存在硬约束，不能通过确认风险解除。任务保持归档，尚未下发。"
+                    )
                 elif not review:
-                    reply = "当前执行条件没有待确认的软警告。任务保持归档，请检查执行条件并下发。"
+                    reply = (
+                        "There are no pending soft warnings under current execution conditions. The task remains archived; please verify execution conditions before dispatching."
+                        if lang == "en"
+                        else "当前执行条件没有待确认的软警告。任务保持归档，请检查执行条件并下发。"
+                    )
                 elif previous_token != review["review_token"]:
-                    reply = "执行条件已变化，请先核对最新告警，再回复“确认执行风险”。本轮没有接受新条件。"
+                    reply = (
+                        "Execution conditions have changed. Please review the latest warnings before replying \"Confirm execution risk\". The new conditions were not accepted in this turn."
+                        if lang == "en"
+                        else "执行条件已变化，请先核对最新告警，再回复“确认执行风险”。本轮没有接受新条件。"
+                    )
                 else:
                     snapshot = validation.state_snapshot or {}
                     for violation in unacknowledged:
@@ -323,7 +381,11 @@ class ConstraintDecisionHandler(BaseDialogueHandler):
                         if ack not in dm.slot_store.validation_acknowledgements:
                             dm.slot_store.validation_acknowledgements.append(ack)
                     review["status"] = "acknowledged"
-                    reply = "已确认当前执行风险，归档任务参数保持不变。请点击“重新检查并下发”；本轮尚未发送任务。"
+                    reply = (
+                        "Current execution risks acknowledged; archived task parameters remain unchanged. Please click \"Re-check & Dispatch\"—the task has not been sent in this turn."
+                        if lang == "en"
+                        else "已确认当前执行风险，归档任务参数保持不变。请点击“重新检查并下发”；本轮尚未发送任务。"
+                    )
                 dm.ros2_dispatch = {
                     "state": "BLOCKED" if (hard or (review and review["status"] == "pending")) else "NOT_SENT",
                     "reason": "runtime_hard_constraint" if hard else "runtime_review",
@@ -351,9 +413,14 @@ class ConstraintDecisionHandler(BaseDialogueHandler):
                 if v.severity == "hard"
             ]
 
-        reply = "硬性约束不能通过确认或忽略警告绕过。请先修正以下问题后再发布任务。"
+        lang = getattr(dm, "_turn_lang", "zh")
+        reply = (
+            "Hard constraints cannot be bypassed by confirming or ignoring warnings. Please resolve the following issues before publishing the task."
+            if lang == "en"
+            else "硬性约束不能通过确认或忽略警告绕过。请先修正以下问题后再发布任务。"
+        )
         if violations:
-            reply = f"{reply}\n\n{dm.validator.format_violations(violations)}"
+            reply = f"{reply}\n\n{dm.validator.format_violations(violations, lang=lang)}"
             dm._blocking_violations = violations
 
         dm.conversation_history.append({"role": "user", "content": user_message})
@@ -427,6 +494,8 @@ class ConstraintDecisionHandler(BaseDialogueHandler):
                                 severity=issue.severity,
                                 message=issue.message,
                                 related_fields=list(issue.related_fields),
+                                constraint_name_localized=dict(getattr(issue, "constraint_name_localized", {}) or {}),
+                                message_localized=dict(getattr(issue, "message_localized", {}) or {}),
                             )
                         )
                 return merged
@@ -440,6 +509,14 @@ class ConstraintDecisionHandler(BaseDialogueHandler):
                     severity="hard",
                     message=f"油田上下文计算失败，安全熔断: {exc}",
                     related_fields=["oilfield_name"],
+                    constraint_name_localized={
+                        "zh": "油田上下文计算异常",
+                        "en": "Oilfield Context Evaluation Failure",
+                    },
+                    message_localized={
+                        "zh": f"油田上下文计算失败，安全熔断: {exc}",
+                        "en": f"Oilfield context evaluation failed; safety trip activated: {exc}",
+                    },
                 )
             )
             return merged
@@ -835,11 +912,18 @@ class ConstraintDecisionHandler(BaseDialogueHandler):
 
         norm_reply = _normalize(reply_str)
 
+        lang = getattr(self.manager, "_turn_lang", "zh")
         missing = []
         for violation in violations:
-            msg = getattr(violation, "message", "") or ""
+            if hasattr(violation, "localized_message"):
+                msg = violation.localized_message(lang) or getattr(violation, "message", "") or ""
+            else:
+                msg = getattr(violation, "message", "") or ""
             cid = getattr(violation, "id", "") or getattr(violation, "constraint_id", "") or ""
-            name = getattr(violation, "name", "") or getattr(violation, "constraint_name", "") or ""
+            if hasattr(violation, "localized_name"):
+                name = violation.localized_name(lang) or getattr(violation, "constraint_name", "") or ""
+            else:
+                name = getattr(violation, "name", "") or getattr(violation, "constraint_name", "") or ""
 
             # 1. 严格包含
             if msg and str(msg) in reply_str:
@@ -857,7 +941,7 @@ class ConstraintDecisionHandler(BaseDialogueHandler):
         if not missing:
             return reply
 
-        details = self.validator.format_violations(missing)
+        details = self.validator.format_violations(missing, lang=lang)
         if isinstance(reply, str):
             return f"{reply.rstrip()}\n\n{details}" if reply.strip() else details
         return f"{reply}\n\n{details}"

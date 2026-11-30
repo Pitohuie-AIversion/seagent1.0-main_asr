@@ -16,20 +16,51 @@ OFF_TOPIC_REJECT_TEMPLATE = (
     "（3）任务状态查询与发布管理 三类场景。请描述您的水下作业需求，或提出以上三类范围内的问题。"
 )
 
+OFF_TOPIC_REJECT_TEMPLATE_EN = (
+    "Sorry, this system is focused on three scenarios: "
+    "(1) subsea equipment capability and status queries, "
+    "(2) subsea task creation and admission validation, and "
+    "(3) task status queries and publication management. "
+    "Please describe your subsea operational needs or ask a question within these scopes."
+)
+
 PUBLIC_IDENTITY_REPLY = """\
 您好，SEAgent 水下多智能体任务决策系统已就绪。
 
 系统提供以下两类核心交互能力，并将根据您的输入自动识别需求并进入相应处理流程：
 
 1. 知识与状态查询
-用于查询机器人能力与设备参数、载荷与工具信息、任务流程、系统功能及相关状态信息。查询过程为只读模式，不会创建、修改或发布任务。
-示例：“金牛座一号机的最大作业水深是多少？”
+   用于查询机器人能力与设备参数、载荷与工具信息、任务流程、系统功能及相关状态信息。查询过程为只读模式，不会创建、修改或发布任务。
+   示例：“金牛座一号机的最大作业水深是多少？”
 
 2. 任务创建与准入
-根据作业需求收集任务目标、时间、位置、环境条件、执行机器人及载荷配置等关键信息，并进行任务完整性与约束校验。满足准入条件后，系统将生成待确认任务，经您确认后方可发布。
-示例：“执行海底油气管道巡检，起点115.2°E 20.1°N，水深300米，使用观察级深海机器人。”
+   根据作业需求收集任务目标、时间、位置、环境条件、执行机器人及载荷配置等关键信息，并进行任务完整性与约束校验。满足准入条件后，系统将生成待确认任务，经您确认后方可发布。
+   示例：“执行海底油气管道巡检，起点115.2°E 20.1°N，水深300米，使用观察级深海机器人。”
 
 请直接描述您的作业需求，或提出需要查询的问题。"""
+
+PUBLIC_IDENTITY_REPLY_EN = """\
+Hello, the SEAgent Underwater Multi-Robot Decision System is ready.
+
+The system provides two core capabilities and automatically routes your request accordingly:
+
+1. Knowledge & Status Queries
+   Query robot capabilities and specifications, payloads and tools, task workflows, system features, and live telemetry status. Queries are read-only and do not create, modify, or publish tasks.
+   Example: "What is the maximum operating depth of Taurus Unit 1?"
+
+2. Task Creation & Admission Validation
+   Collect key mission parameters—task type, schedule window, coordinates, environmental conditions, assigned robot, and payload configuration—and perform completeness and safety constraint validation before confirmation and publication.
+   Example: "Conduct an inspection of a subsea oil and gas pipeline starting at 115.2°E, 20.1°N, water depth 300 m, using an observation-class deep-sea robot."
+
+Please describe your operational requirements or ask any question."""
+
+_ENGLISH_OUTPUT_RULE = """
+[STRICT OUTPUT LANGUAGE & FORMATTING REQUIREMENT — ENGLISH MODE]
+- Write your ENTIRE response strictly in natural, professional English.
+- Never output Chinese prose, greetings, field names, or status notices, regardless of any Chinese text appearing in earlier conversation history or background references.
+- Preserve exact canonical IDs verbatim (e.g., `PI-20261127-001`, `CRAWLER-1600-001`, `OBSROV-75-001`, `DSV-Oceanic`).
+- When listing numbered items with sub-bullets or notes, use sequential numbers (`1.`, `2.`, `3.`) and indent sub-bullets by 4 spaces (`    - ...`) so list numbering never resets to `1.`.
+"""
 
 _UNIFIED_ASSISTANT_IDENTITY = """\
 【统一身份与核心能力】
@@ -125,6 +156,38 @@ _CONSTRAINT_INSTRUCTIONS: dict[str, str] = {
 4. 明确告知用户：如需调整参数可直接说明修改内容，或回复“取消”放弃任务。
 5. 【严禁】自行假设用户已经确认发布，绝对不能将任务描述为“已发布”、“已提交”或“已生成执行方案”。
 6. 即使用户发送了“好的/可以/确认”等通用语气词，也必须提示任务尚未发布，需明确发送“确认发布”才能下发。""",
+}
+
+_CONSTRAINT_INSTRUCTIONS_EN: dict[str, str] = {
+    "none": "",
+    "hard": """\
+[⛔ Hard Constraint Violation — Task Blocked]
+Clearly inform the user that current parameters violate mandatory constraints and the task cannot be published in this state.
+- List every violation clearly with the affected field/parameter and exact reason.
+- Guide the user to modify the violating parameter(s); do not ask for unrelated fields.""",
+    "hard_final_warning": """\
+[⛔ Hard Constraint Violation — Final Warning]
+The user has repeatedly failed to resolve this violation. Clearly inform the user:
+- This is the final warning; failing to fix the violation next turn will reject and reset the task.
+- Restate the violating constraint and fields that must be corrected.""",
+    "hard_rejected": """\
+[⛔ Task Rejected Due to Unresolved Hard Violations]
+1. Inform the user that the task was rejected after repeated refusal to resolve mandatory constraints.
+2. Specify the blocking constraint(s).
+3. Inform the user that the session will reset and compliant parameters are required to restart.
+4. End the reply with: ```json\nnull\n```""",
+    "soft": """\
+[⚠️ Soft Constraint Warning Pending Review]
+- Present every active soft warning clearly without omitting any.
+- Inform the user that the task has NOT been published yet and ask them to either adjust the affected parameters or explicitly reply "Ignore soft warnings" to acknowledge and continue.
+- Never claim soft-warning acknowledgement publishes the task.""",
+    "confirming": """\
+[📋 All Required Parameters Collected — Awaiting Final Confirmation]
+Present a concise summary of the collected task parameters and explicitly state:
+1. "The task has NOT been published yet."
+2. "If everything looks right, please reply 'Confirm publish'."
+3. Mention that the user may adjust parameters directly or reply "Cancel" to discard the task.
+4. Never claim the task is already published or dispatched before explicit confirmation.""",
 }
 
 
@@ -247,7 +310,7 @@ RESPONDER_SYSTEM = _UNIFIED_ASSISTANT_IDENTITY + """\
 """
 
 
-def _format_state_snapshot_summary(state_snapshot: dict | None) -> str:
+def _format_state_snapshot_summary(state_snapshot: dict | None, lang: str = "zh") -> str:
     """格式化机器人及环境 State 动态遥测状态校核摘要。"""
     if not state_snapshot or not isinstance(state_snapshot, dict):
         return ""
@@ -255,19 +318,26 @@ def _format_state_snapshot_summary(state_snapshot: dict | None) -> str:
     if not state_data or not isinstance(state_data, dict):
         return ""
 
-    unit_id = state_snapshot.get("unit_id") or state_snapshot.get("status_ref") or "未知设备"
-    freshness = assess_telemetry_freshness(state_snapshot)
+    norm_lang = "en" if str(lang or "zh").lower().startswith("en") else "zh"
+    unit_id = state_snapshot.get("unit_id") or state_snapshot.get("status_ref") or ("Unknown Unit" if norm_lang == "en" else "未知设备")
+    freshness = assess_telemetry_freshness(state_snapshot, lang=norm_lang)
     if not freshness["usable"]:
-        return "【设备遥测状态】\n" + format_telemetry_unavailable(
-            unit_id, state_snapshot, freshness=freshness,
+        prefix = "[Robot Telemetry State]\n" if norm_lang == "en" else "【设备遥测状态】\n"
+        return prefix + format_telemetry_unavailable(
+            unit_id, state_snapshot, freshness=freshness, lang=norm_lang,
         )
     overall = state_data.get("overall_status", "unknown")
     is_online = state_data.get("is_online")
     is_busy = state_data.get("is_busy")
 
-    online_str = "在线" if is_online is True else ("离线" if is_online is False else "未知")
-    busy_str = "忙碌" if is_busy is True else ("空闲" if is_busy is False else "未知")
-    overall_disp = f"{format_telemetry_value(overall)}（{online_str} / {busy_str}）"
+    if norm_lang == "en":
+        online_str = "Online" if is_online is True else ("Offline" if is_online is False else "Unknown")
+        busy_str = "Busy" if is_busy is True else ("Idle" if is_busy is False else "Unknown")
+        overall_disp = f"{format_telemetry_value(overall, lang='en')} ({online_str} / {busy_str})"
+    else:
+        online_str = "在线" if is_online is True else ("离线" if is_online is False else "未知")
+        busy_str = "忙碌" if is_busy is True else ("空闲" if is_busy is False else "未知")
+        overall_disp = f"{format_telemetry_value(overall)}（{online_str} / {busy_str}）"
 
     vel = (
         state_data.get("water_current_velocity")
@@ -284,53 +354,85 @@ def _format_state_snapshot_summary(state_snapshot: dict | None) -> str:
 
     env_parts = []
     if vel is not None:
-        env_parts.append(f"海流速度 {vel} m/s")
+        env_parts.append(f"Current velocity {vel} m/s" if norm_lang == "en" else f"海流速度 {vel} m/s")
     if turb is not None:
-        env_parts.append(f"水体浑浊度 {turb}")
+        env_parts.append(f"Water turbidity {turb}" if norm_lang == "en" else f"水体浑浊度 {turb}")
     if obstacle is not None:
-        env_parts.append(f"障碍物密度 {format_telemetry_value(obstacle)}")
+        env_parts.append(
+            f"Obstacle density {format_telemetry_value(obstacle, lang='en')}"
+            if norm_lang == "en"
+            else f"障碍物密度 {format_telemetry_value(obstacle)}"
+        )
     if support is not None:
-        env_parts.append(f"母船支援 {format_telemetry_value(support)}")
-    env_str = " | ".join(env_parts) if env_parts else "暂无环境指标"
+        env_parts.append(
+            f"Mothership support {format_telemetry_value(support, lang='en')}"
+            if norm_lang == "en"
+            else f"母船支援 {format_telemetry_value(support)}"
+        )
+    env_str = " | ".join(env_parts) if env_parts else ("No environment telemetry available" if norm_lang == "en" else "暂无环境指标")
 
     thruster = state_data.get("thruster_status") or "unknown"
     depth_keeping = state_data.get("depth_keeping_status") or "unknown"
     vision = state_data.get("vision_status") or "unknown"
     sonar = state_data.get("sonar_status") or "unknown"
 
-    subsys_parts = [
-        f"推进器 {format_telemetry_value(thruster)}",
-        f"定深能力 {format_telemetry_value(depth_keeping)}",
-        f"视觉系统 {format_telemetry_value(vision)}",
-        f"声呐系统 {format_telemetry_value(sonar)}",
-    ]
-    arm = state_data.get("arm_status")
-    if arm:
-        subsys_parts.append(f"机械臂 {format_telemetry_value(arm)}")
-    end_eff = state_data.get("end_effector_status")
-    if end_eff:
-        subsys_parts.append(f"末端工具 {format_telemetry_value(end_eff)}")
-    acoustic = state_data.get("acoustic_comms_status")
-    if acoustic:
-        subsys_parts.append(f"水声通信 {format_telemetry_value(acoustic)}")
-    tether = state_data.get("tether_connection_status")
-    if tether:
-        subsys_parts.append(f"脐带缆 {format_telemetry_value(tether)}")
+    if norm_lang == "en":
+        subsys_parts = [
+            f"Thruster {format_telemetry_value(thruster, lang='en')}",
+            f"Depth keeping {format_telemetry_value(depth_keeping, lang='en')}",
+            f"Vision {format_telemetry_value(vision, lang='en')}",
+            f"Sonar {format_telemetry_value(sonar, lang='en')}",
+        ]
+        if state_data.get("arm_status"):
+            subsys_parts.append(f"Manipulator {format_telemetry_value(state_data.get('arm_status'), lang='en')}")
+        if state_data.get("end_effector_status"):
+            subsys_parts.append(f"End effector {format_telemetry_value(state_data.get('end_effector_status'), lang='en')}")
+        if state_data.get("acoustic_comms_status"):
+            subsys_parts.append(f"Acoustic comms {format_telemetry_value(state_data.get('acoustic_comms_status'), lang='en')}")
+        if state_data.get("tether_connection_status"):
+            subsys_parts.append(f"Tether {format_telemetry_value(state_data.get('tether_connection_status'), lang='en')}")
+    else:
+        subsys_parts = [
+            f"推进器 {format_telemetry_value(thruster)}",
+            f"定深能力 {format_telemetry_value(depth_keeping)}",
+            f"视觉系统 {format_telemetry_value(vision)}",
+            f"声呐系统 {format_telemetry_value(sonar)}",
+        ]
+        arm = state_data.get("arm_status")
+        if arm:
+            subsys_parts.append(f"机械臂 {format_telemetry_value(arm)}")
+        end_eff = state_data.get("end_effector_status")
+        if end_eff:
+            subsys_parts.append(f"末端工具 {format_telemetry_value(end_eff)}")
+        acoustic = state_data.get("acoustic_comms_status")
+        if acoustic:
+            subsys_parts.append(f"水声通信 {format_telemetry_value(acoustic)}")
+        tether = state_data.get("tether_connection_status")
+        if tether:
+            subsys_parts.append(f"脐带缆 {format_telemetry_value(tether)}")
     subsys_str = " | ".join(subsys_parts)
     updated_at = (
         state_data.get("updated_at")
         or state_data.get("update_timestamp")
         or state_data.get("update_at")
         or state_snapshot.get("updated_at")
-        or "未知"
+        or ("Unknown" if norm_lang == "en" else "未知")
     )
     version_val = (
         state_data.get("version")
         if state_data.get("version") is not None
         else state_snapshot.get("state_version")
     )
+    if norm_lang == "en":
+        version_str = f" (state version: {version_val})" if version_val is not None else ""
+        return (
+            "[Selected Robot & Environment Live State Summary]\n"
+            f"  - Selected robot unit: {unit_id} (overall status: {overall_disp})\n"
+            f"  - Live hydrological/environment telemetry: {env_str}\n"
+            f"  - Subsystem health: {subsys_str}\n"
+            f"  - Telemetry snapshot updated at: {updated_at}{version_str}".strip()
+        )
     version_str = f"（状态版本号: {version_val}）" if version_val is not None else ""
-
     return (
         "【📡 所选机器人及作业环境 State 动态状态校核摘要】\n"
         f"  - 所选机器人编号：{unit_id}（总体状态: {overall_disp}）\n"
@@ -355,9 +457,12 @@ def build_responder_messages(
     accepted_updates: dict | None = None,
     unresolved_inputs: list[str] | None = None,
     slot_snapshot: dict = None,
+    lang: str = "zh",
 ) -> list[dict]:
+    norm_lang = "en" if str(lang or "zh").lower().startswith("en") else "zh"
+    from src.constants import get_field_label, translate_value_label
     now = get_current_datetime()
-    today_str = now.strftime("%Y年%m月%d日（%A）")
+    today_str = now.strftime("%Y-%m-%d (%A)") if norm_lang == "en" else now.strftime("%Y年%m月%d日（%A）")
 
     # ── 已收集字段（展示规范化后的结果，清洗内部调试字段）────────────────
     display_built = {
@@ -376,7 +481,7 @@ def build_responder_messages(
 
     def _fmt_coord(val: object) -> str | None:
         """将 {'lat': x, 'lon': y} 或坐标对象/JSON字符串转为用户友好的经纬度描述，非坐标对象返回 None。"""
-        return coord_parser.format_coord_display(val)
+        return coord_parser.format_coord_display(val, lang=norm_lang)
 
     # 坐标字段格式化：start_point / end_point / oilfield_coordinates 等包含 {lat, lon} 的字段
     for _coord_key in list(display_built.keys()):
@@ -384,7 +489,22 @@ def build_responder_messages(
         if _fmt is not None:
             display_built[_coord_key] = _fmt
 
-    filled_json = json.dumps(display_built, ensure_ascii=False, indent=2) if display_built else "（暂无）"
+    if norm_lang == "en" and display_built:
+        localized_built = {}
+        for _k, _v in display_built.items():
+            if isinstance(_v, list):
+                localized_built[_k] = [translate_value_label(str(item), "en") for item in _v]
+            elif isinstance(_v, str) and not _k.endswith("_id"):
+                localized_built[_k] = translate_value_label(_v, "en")
+            else:
+                localized_built[_k] = _v
+        filled_json = json.dumps(localized_built, ensure_ascii=False, indent=2)
+    else:
+        filled_json = (
+            json.dumps(display_built, ensure_ascii=False, indent=2)
+            if display_built
+            else ("None" if norm_lang == "en" else "（暂无）")
+        )
 
     equipment_class = built_json.get("equipment_class") or task_state.get("equipment_class")
     equipment_family = built_json.get("equipment_family") or task_state.get("equipment_family")
@@ -395,34 +515,58 @@ def build_responder_messages(
     if missing_fields:
         count = len(missing_fields)
         ask_count = min(count, 3)
-        missing_lines = [
-            f"  （当前真实待收集字段列表共 {count} 项，已按 json task schemas 顺序排列。"
-            f"本轮请严格按顺序提取前 {ask_count} 个缺失字段进行追问，并在开场准确说明“还需要您确认以下 {ask_count} 个关键参数”"
-            f"（若只剩 {ask_count} 个，则只询问这 {ask_count} 点，严禁为了凑数编造多余的伪选项！）："
-        ]
+        if norm_lang == "en":
+            missing_lines = [
+                f"  ({count} required field(s) currently missing in schema order. "
+                f"Ask ONLY for the first {ask_count} field(s) in order, opening with: "
+                f'"To proceed with planning, I still need the following {ask_count} key parameter(s):" '
+                f"and format the numbered list sequentially 1..{ask_count} with 4-space indented sub-bullets `    - ...`):"
+            ]
+        else:
+            missing_lines = [
+                f"  （当前真实待收集字段列表共 {count} 项，已按 json task schemas 顺序排列。"
+                f"本轮请严格按顺序提取前 {ask_count} 个缺失字段进行追问，并在开场准确说明“还需要您确认以下 {ask_count} 个关键参数”"
+                f"（若只剩 {ask_count} 个，则只询问这 {ask_count} 点，严禁为了凑数编造多余的伪选项！）："
+            ]
         for idx, m in enumerate(missing_fields, start=1):
-            is_payload_field = m.get("key") == "payload"
-            display_label = "载荷" if is_payload_field else m["label"]
-            line = f"  {idx}. {display_label}"
-            if m.get("type") == "coord":
-                line += "  ← 示例：北纬19.8度，东经113.5度；纬度范围 -90 至 90，经度范围 -180 至 180，东经为 0 至 180。"
-            allowed = m.get("allowed_values", [])
-            if is_payload_field:
-                line += (
-                    "  ← 【卡片强约束】当前缺失字段是“载荷”。"
-                    "前端区域已自动唤醒弹出交互式【前端载荷卡片】。"
-                    "绝不可在自然语言文本回复中打印、罗列、展开或枚举任何载荷候选项清单！"
-                    "只需提醒用户：请根据前端载荷卡片进行筛选。"
-                )
-            elif allowed:
-                allowed_fmt = " / ".join(str(x) for x in allowed)
-                line += (
-                    f"  ← 必须从以下选项中选择，并在回复中以清晰样式原样展示候选词、不得改写：{allowed_fmt}"
-                )
+            mkey = m.get("key", "")
+            is_payload_field = mkey == "payload"
+            if norm_lang == "en":
+                display_label = "Payload" if is_payload_field else get_field_label(mkey, "en")
+                line = f"  {idx}. {display_label}"
+                if m.get("type") == "coord":
+                    line += "  <- Example: 19.8°N, 113.5°E (latitude -90..90, longitude -180..180)"
+                allowed = m.get("allowed_values", [])
+                if is_payload_field:
+                    line += (
+                        "  <- [Card Constraint] The interactive frontend Payload card is open. "
+                        "Do NOT enumerate payload option lists in prose; simply ask the user to select via the Payload card."
+                    )
+                elif allowed:
+                    allowed_fmt = " / ".join(translate_value_label(str(x), "en") for x in allowed)
+                    line += f"  <- Allowed options (present clearly as indented sub-bullets `    - ...`): {allowed_fmt}"
+            else:
+                display_label = "载荷" if is_payload_field else m["label"]
+                line = f"  {idx}. {display_label}"
+                if m.get("type") == "coord":
+                    line += "  ← 示例：北纬19.8度，东经113.5度；纬度范围 -90 至 90，经度范围 -180 至 180，东经为 0 至 180。"
+                allowed = m.get("allowed_values", [])
+                if is_payload_field:
+                    line += (
+                        "  ← 【卡片强约束】当前缺失字段是“载荷”。"
+                        "前端区域已自动唤醒弹出交互式【前端载荷卡片】。"
+                        "绝不可在自然语言文本回复中打印、罗列、展开或枚举任何载荷候选项清单！"
+                        "只需提醒用户：请根据前端载荷卡片进行筛选。"
+                    )
+                elif allowed:
+                    allowed_fmt = " / ".join(str(x) for x in allowed)
+                    line += (
+                        f"  ← 必须从以下选项中选择，并在回复中以清晰样式原样展示候选词、不得改写：{allowed_fmt}"
+                    )
             missing_lines.append(line)
         missing_desc = "\n".join(missing_lines)
     else:
-        missing_desc = "  （无，所有必填字段已收集 ✓）"
+        missing_desc = "  (None — all required fields collected)" if norm_lang == "en" else "  （无，所有必填字段已收集 ✓）"
 
     missing_keys = {m.get("key") for m in missing_fields}
     field_dependency_instruction = ""
@@ -477,27 +621,43 @@ def build_responder_messages(
 
     # ── 约束指令 ─────────────────────────────────────────────────────────────
     ctx_type = constraint_context.get("type", "none")
+    inst_map = _CONSTRAINT_INSTRUCTIONS_EN if norm_lang == "en" else _CONSTRAINT_INSTRUCTIONS
     if ctx_type == "none" and phase == "confirming":
-        constraint_instruction = _CONSTRAINT_INSTRUCTIONS.get("confirming", "")
+        constraint_instruction = inst_map.get("confirming", "")
     else:
-        constraint_instruction = _CONSTRAINT_INSTRUCTIONS.get(ctx_type, "")
+        constraint_instruction = inst_map.get(ctx_type, "")
     violations = constraint_context.get("violations", [])
-    state_freshness = assess_telemetry_freshness(constraint_context.get("state_snapshot"), now=now)
+    state_freshness = assess_telemetry_freshness(constraint_context.get("state_snapshot"), now=now, lang=norm_lang)
     if violations and constraint_instruction:
         lines = []
         for v in violations:
             tag = "⛔" if v.severity == "hard" else "⚠️"
-            historical = (
-                "（历史快照触发的校验提示，不能断言当前海况或健康；仍须处理）"
-                if not state_freshness["usable"] and getattr(v, "check_type", "") in {
-                    "mothership_support", "obstacle_dense", "turbidity", "current_velocity",
-                    "state_confidence", "overall_status", "survival_status", "thruster_status",
-                    "depth_keeping_status", "sonar_status", "vision_status", "arm_status",
-                    "end_effector_status", "acoustic_comms_status", "tether_connection_status",
-                } else ""
-            )
-            lines.append(f"{tag} 作业规范：{v.constraint_name}{historical}\n   {v.message}")
-        constraint_instruction += "\n\n【当前违规详情】\n" + "\n\n".join(lines)
+            if norm_lang == "en":
+                historical = (
+                    " (triggered by a historical snapshot; does not assert current sea state or health, but must still be handled)"
+                    if not state_freshness["usable"] and getattr(v, "check_type", "") in {
+                        "mothership_support", "obstacle_dense", "turbidity", "current_velocity",
+                        "state_confidence", "overall_status", "survival_status", "thruster_status",
+                        "depth_keeping_status", "sonar_status", "vision_status", "arm_status",
+                        "end_effector_status", "acoustic_comms_status", "tether_connection_status",
+                    } else ""
+                )
+                cname = v.localized_name("en") if hasattr(v, "localized_name") else v.constraint_name
+                cmsg = v.localized_message("en") if hasattr(v, "localized_message") else v.message
+                lines.append(f"{tag} Constraint: {cname}{historical}\n   {cmsg}")
+            else:
+                historical = (
+                    "（历史快照触发的校验提示，不能断言当前海况或健康；仍须处理）"
+                    if not state_freshness["usable"] and getattr(v, "check_type", "") in {
+                        "mothership_support", "obstacle_dense", "turbidity", "current_velocity",
+                        "state_confidence", "overall_status", "survival_status", "thruster_status",
+                        "depth_keeping_status", "sonar_status", "vision_status", "arm_status",
+                        "end_effector_status", "acoustic_comms_status", "tether_connection_status",
+                    } else ""
+                )
+                lines.append(f"{tag} 作业规范：{v.constraint_name}{historical}\n   {v.message}")
+        header = "\n\n[Active Violations]\n" if norm_lang == "en" else "\n\n【当前违规详情】\n"
+        constraint_instruction += header + "\n\n".join(lines)
 
     kb_alts = constraint_context.get("kb_alternatives") or []
     if kb_alts:
@@ -533,7 +693,7 @@ def build_responder_messages(
     # 未来排期的缓存状态不能冒充即时核验结论，确认提示也必须遵守此边界。
     elif not missing_fields or phase in ("confirming", "blocked_soft", "blocked_hard"):
         state_snap = constraint_context.get("state_snapshot")
-        state_summary = _format_state_snapshot_summary(state_snap)
+        state_summary = _format_state_snapshot_summary(state_snap, lang=norm_lang)
         if state_summary:
             if not state_freshness["usable"]:
                 constraint_instruction += (
@@ -561,27 +721,43 @@ def build_responder_messages(
                     "\n\n" + state_summary + "\n注意：在向用户展示任务确认信息、核验结果或说明阻断原因时，必须向用户清晰汇报上述机器人的实时 State 动态状态校核结论与相关环境遥测参数。"
                 )
 
-    phase_label = {
-        "collecting":   "信息收集中",
-        "blocked_hard": "⛔ 硬性违规待处理",
-        "blocked_soft": "⚠️ 软性警告待确认",
-        "confirming":   "等待用户确认",
-        "done":         "已完成",
-        "rejected":     "已拒绝",
-    }.get(phase, phase)
+    if norm_lang == "en":
+        phase_label = {
+            "collecting":   "Collecting parameters",
+            "blocked_hard": "⛔ Hard constraint violation (correction required)",
+            "blocked_soft": "⚠️ Soft warning pending review",
+            "confirming":   "Awaiting publication confirmation (tell user to reply 'Confirm publish')",
+            "done":         "Archived / Done",
+            "rejected":     "Rejected",
+        }.get(phase, phase)
+        mode_str = "Emergency mode" if mode == "emergency" else "Normal mode"
+        support_disp = [translate_value_label(str(x), "en") for x in (support_task or [])]
+        task_disp = translate_value_label(str(task_state.get("task_type") or "(Not set)"), "en")
+    else:
+        phase_label = {
+            "collecting":   "信息收集中",
+            "blocked_hard": "⛔ 硬性违规待处理",
+            "blocked_soft": "⚠️ 软性警告待确认",
+            "confirming":   "等待用户确认",
+            "done":         "已完成",
+            "rejected":     "已拒绝",
+        }.get(phase, phase)
+        mode_str = "紧急模式" if mode == "emergency" else "正常模式"
+        support_disp = support_task
+        task_disp = task_state.get("task_type", "(未确定)")
 
     system_content = RESPONDER_SYSTEM.format(
         today                  = today_str,
         filled_json            = filled_json,
         missing_fields_desc    = missing_desc,
-        mode                   = "紧急模式" if mode == "emergency" else "正常模式",
+        mode                   = mode_str,
         phase                  = phase_label,
         field_dependency_instruction = field_dependency_instruction,
         constraint_instruction = constraint_instruction,
         knowledge_context      = knowledge_context,
         ROV2type               = ROV2type,
-        support_task           = support_task,
-        task_type              = task_state.get("task_type", "(未确定)"),
+        support_task           = support_disp,
+        task_type              = task_disp,
     )
 
     if slot_snapshot:
@@ -590,11 +766,19 @@ def build_responder_messages(
             st = info.get("status")
             if st in ("candidate", "invalid", "conflict"):
                 status_lines.append(
-                    f"  - 槽位 [{k}] 状态: {st} | 当前值: {info.get('value')} | 候选值: {info.get('candidate_value')} | 错误: {info.get('validation_error')}"
+                    f"  - Slot [{k}] status: {st} | current: {info.get('value')} | candidate: {info.get('candidate_value')} | error: {info.get('validation_error')}"
+                    if norm_lang == "en"
+                    else f"  - 槽位 [{k}] 状态: {st} | 当前值: {info.get('value')} | 候选值: {info.get('candidate_value')} | 错误: {info.get('validation_error')}"
                 )
         if status_lines:
             status_desc = "\n".join(status_lines)
-            system_content += f"\n\n【槽位状态 Snapshot Notice】:\n{status_desc}\n注意：以上状态为 candidate/invalid/conflict 的槽位未算作有效事实，严禁描述为已完成。"
+            if norm_lang == "en":
+                system_content += f"\n\n[Slot State Snapshot Notice]:\n{status_desc}\nSlots with candidate/invalid/conflict status are not committed facts and must not be described as confirmed."
+            else:
+                system_content += f"\n\n【槽位状态 Snapshot Notice】:\n{status_desc}\n注意：以上状态为 candidate/invalid/conflict 的槽位未算作有效事实，严禁描述为已完成。"
+
+    if norm_lang == "en":
+        system_content += _ENGLISH_OUTPUT_RULE
 
     recent_history = conversation_history[-16:] if len(conversation_history) > 16 else conversation_history
     turn_message = latest_user_message
@@ -605,7 +789,12 @@ def build_responder_messages(
         display_accepted = {}
         for _k, _v in (accepted_updates or {}).items():
             _f = _fmt_coord(_v)
-            display_accepted[_k] = _f if _f is not None else _v
+            if _f is not None:
+                display_accepted[_k] = _f
+            elif norm_lang == "en" and isinstance(_v, str) and not _k.endswith("_id"):
+                display_accepted[_k] = translate_value_label(_v, "en")
+            else:
+                display_accepted[_k] = _v
         accepted_json = json.dumps(
             display_accepted,
             ensure_ascii=False,
@@ -616,16 +805,27 @@ def build_responder_messages(
             ensure_ascii=False,
             indent=2,
         )
-        turn_message = (
-            "【用户本轮原始请求】\n"
-            f"{latest_user_message}\n\n"
-            "【本轮后端处理结果】\n"
-            f"已提交字段更新：\n{accepted_json}\n"
-            f"未解析内容：\n{unresolved_json}\n"
-            "只有上面非空的已提交字段才可描述为本轮已设置或已修改；"
-            "若为空，必须明确说明本轮未写入任何字段。"
-        )
-    clean_history = _sanitize_history_for_task_responder(conversation_history)
+        if norm_lang == "en":
+            turn_message = (
+                "[User Request This Turn]\n"
+                f"{latest_user_message}\n\n"
+                "[Backend Commit Result This Turn]\n"
+                f"Committed field updates:\n{accepted_json}\n"
+                f"Unresolved items:\n{unresolved_json}\n"
+                "Respond in English only. Only the non-empty committed fields above may be described as set or updated; "
+                "if empty, explicitly state that no task fields were modified this turn."
+            )
+        else:
+            turn_message = (
+                "【用户本轮原始请求】\n"
+                f"{latest_user_message}\n\n"
+                "【本轮后端处理结果】\n"
+                f"已提交字段更新：\n{accepted_json}\n"
+                f"未解析内容：\n{unresolved_json}\n"
+                "只有上面非空的已提交字段才可描述为本轮已设置或已修改；"
+                "若为空，必须明确说明本轮未写入任何字段。"
+            )
+    clean_history = _sanitize_history_for_task_responder(conversation_history, lang=norm_lang)
     recent_history = clean_history[-8:] if len(clean_history) > 8 else clean_history
     return [
         {"role": "system", "content": system_content},
@@ -634,7 +834,7 @@ def build_responder_messages(
     ]
 
 
-def _sanitize_history_for_task_responder(conversation_history: list[dict]) -> list[dict]:
+def _sanitize_history_for_task_responder(conversation_history: list[dict], lang: str = "zh") -> list[dict]:
     """清洗任务模式下发送给 LLM 的历史对话，替换旧的槽位总结，防止 LLM 抄写旧槽位数值。"""
     sanitized = []
     for msg in conversation_history:
@@ -643,9 +843,13 @@ def _sanitize_history_for_task_responder(conversation_history: list[dict]) -> li
         role = msg.get("role")
         content = msg.get("content", "")
         if role == "assistant" and isinstance(content, str):
-            if any(kw in content for kw in ("已记录：", "已确认：", "已提取字段", "已完成收集")):
+            if any(kw in content for kw in ("已记录：", "已确认：", "已提取字段", "已完成收集", "Recorded:", "Currently saved:")):
                 msg_copy = dict(msg)
-                msg_copy["content"] = "[系统提示：此处为历史轮次的任务槽位总结，最新槽位事实请统一参照系统提示【已确认任务事实】与【当前已提取任务字段】]"
+                msg_copy["content"] = (
+                    "[System note: historical task slot summary omitted; rely strictly on the current system state snapshot.]"
+                    if lang == "en"
+                    else "[系统提示：此处为历史轮次的任务槽位总结，最新槽位事实请统一参照系统提示【已确认任务事实】与【当前已提取任务字段】]"
+                )
                 sanitized.append(msg_copy)
                 continue
         sanitized.append(msg)
@@ -753,10 +957,19 @@ def build_general_chat_messages(
     conversation_history: list[dict],
     latest_user_message: str,
     task_structure_evidence: dict | None = None,
+    lang: str = "zh",
 ) -> list[dict]:
+    norm_lang = "en" if str(lang or "zh").lower().startswith("en") else "zh"
+    sys_content = GENERAL_CHAT_RESPONDER_SYSTEM + _task_structure_context(task_structure_evidence)
+    if norm_lang == "en":
+        sys_content += (
+            _ENGLISH_OUTPUT_RULE
+            + f"\nIf the request is off-topic, output ONLY this exact rejection template:\n{OFF_TOPIC_REJECT_TEMPLATE_EN}\n"
+            + f"\nIf asking about system identity/capabilities, respond in English based on:\n{PUBLIC_IDENTITY_REPLY_EN}\n"
+        )
     recent_history = conversation_history[-16:] if len(conversation_history) > 16 else conversation_history
     return [
-        {"role": "system", "content": GENERAL_CHAT_RESPONDER_SYSTEM + _task_structure_context(task_structure_evidence)},
+        {"role": "system", "content": sys_content},
         *recent_history,
         {"role": "user", "content": latest_user_message},
     ]
@@ -768,7 +981,9 @@ def build_knowledge_responder_messages(
     latest_user_message: str,
     task_state: dict | None = None,
     task_structure_evidence: dict | None = None,
+    lang: str = "zh",
 ) -> list[dict]:
+    norm_lang = "en" if str(lang or "zh").lower().startswith("en") else "zh"
     kb_json_str = json.dumps(kb_evidence, ensure_ascii=False, indent=2)
     sys_content = KNOWLEDGE_RESPONDER_SYSTEM.format(kb_evidence_json=kb_json_str)
     sys_content += _task_structure_context(task_structure_evidence)
@@ -779,9 +994,12 @@ def build_knowledge_responder_messages(
         }
         if clean_state:
             sys_content += (
-                "\n\n【当前任务已确认事实（只读参考，严禁与之矛盾）】\n"
-                + json.dumps(clean_state, ensure_ascii=False, indent=2)
-            )
+                "\n\n[Confirmed Task Facts (read-only reference, do not contradict)]\n"
+                if norm_lang == "en"
+                else "\n\n【当前任务已确认事实（只读参考，严禁与之矛盾）】\n"
+            ) + json.dumps(clean_state, ensure_ascii=False, indent=2)
+    if norm_lang == "en":
+        sys_content += _ENGLISH_OUTPUT_RULE
     recent_history = conversation_history[-8:] if len(conversation_history) > 8 else conversation_history
     return [
         {"role": "system", "content": sys_content},
@@ -793,7 +1011,7 @@ def build_knowledge_responder_messages(
 
 
 
-def _sanitize_history_for_status_qa(conversation_history: list[dict]) -> list[dict]:
+def _sanitize_history_for_status_qa(conversation_history: list[dict], lang: str = "zh") -> list[dict]:
     """清洗发送给状态问答 LLM 的历史对话，防止旧的状态汇报文本干扰 LLM 对最新证据的感知。"""
     sanitized = []
     for msg in conversation_history:
@@ -802,9 +1020,13 @@ def _sanitize_history_for_status_qa(conversation_history: list[dict]) -> list[di
         role = msg.get("role")
         content = msg.get("content", "")
         if role == "assistant" and isinstance(content, str):
-            if any(kw in content for kw in ("【设备实时状态汇报】", "设备实时状态汇报", "📡 设备实时状态汇报", "【实时状态汇报】", "当前权威状态汇报", "实时状态汇报")):
+            if any(kw in content for kw in ("【设备实时状态汇报】", "设备实时状态汇报", "📡 设备实时状态汇报", "【实时状态汇报】", "当前权威状态汇报", "实时状态汇报", "Real-Time Equipment Status")):
                 msg_copy = dict(msg)
-                msg_copy["content"] = "[系统提示：此处为历史轮次的设备状态汇报，最新设备遥测请参见【权威状态证据】]"
+                msg_copy["content"] = (
+                    "[System note: historical equipment status report omitted; use the current Authoritative Status Evidence.]"
+                    if lang == "en"
+                    else "[系统提示：此处为历史轮次的设备状态汇报，最新设备遥测请参见【权威状态证据】]"
+                )
                 sanitized.append(msg_copy)
                 continue
         sanitized.append(msg)
@@ -815,13 +1037,22 @@ def build_status_responder_messages(
     status_evidence: dict,
     conversation_history: list[dict],
     latest_user_message: str,
+    lang: str = "zh",
 ) -> list[dict]:
+    norm_lang = "en" if str(lang or "zh").lower().startswith("en") else "zh"
     status_json_str = json.dumps(status_evidence, ensure_ascii=False, indent=2)
-    sys_content = (
-        STATUS_RESPONDER_SYSTEM.format(status_evidence_json=status_json_str)
-        + "\n\n【⚠️ 必须严格遵守】：对话历史中可能包含旧的遥测数据与旧回答，必须完全忽略历史数据，100% 以当前【权威状态证据】中的最新数据与版本号为准！"
-    )
-    clean_history = _sanitize_history_for_status_qa(conversation_history)
+    if norm_lang == "en":
+        sys_content = (
+            STATUS_RESPONDER_SYSTEM.format(status_evidence_json=status_json_str)
+            + "\n\n[CRITICAL]: Ignore any older telemetry numbers or replies in conversation history; rely 100% on the current Authoritative Status Evidence."
+            + _ENGLISH_OUTPUT_RULE
+        )
+    else:
+        sys_content = (
+            STATUS_RESPONDER_SYSTEM.format(status_evidence_json=status_json_str)
+            + "\n\n【⚠️ 必须严格遵守】：对话历史中可能包含旧的遥测数据与旧回答，必须完全忽略历史数据，100% 以当前【权威状态证据】中的最新数据与版本号为准！"
+        )
+    clean_history = _sanitize_history_for_status_qa(conversation_history, lang=norm_lang)
     recent_history = clean_history[-8:] if len(clean_history) > 8 else clean_history
     return [
         {"role": "system", "content": sys_content},

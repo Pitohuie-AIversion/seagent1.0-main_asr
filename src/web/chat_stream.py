@@ -39,6 +39,7 @@ def start_chat_stream(
     app: Flask,
     session_id: str,
     request_id: str,
+    lang: str = "zh",
 ) -> Response:
     """Start one bounded worker, then stream progress and its committed result.
 
@@ -47,9 +48,10 @@ def start_chat_stream(
     facts and slot/warning events wait for successful result serialization.
     Closing the HTTP stream stops observation, not an accepted transaction.
     """
+    is_en = str(lang or "zh").strip().lower().startswith("en")
     capacity = _STREAM_WORKERS
     if not capacity.acquire(blocking=False):
-        raise StreamCapacityError("流式请求繁忙，请稍后重试。")
+        raise StreamCapacityError("Too many concurrent requests, please retry shortly." if is_en else "流式请求繁忙，请稍后重试。")
 
     progress: queue.Queue[str | None] = queue.Queue(maxsize=_STREAM_PROGRESS_LIMIT)
     completed = threading.Event()
@@ -92,7 +94,7 @@ def start_chat_stream(
                 result=_frame("error", {
                     "code": 500,
                     "error": "InternalServerError",
-                    "msg": "服务器内部错误，请稍后重试。",
+                    "msg": "Internal server error, please try again later." if is_en else "服务器内部错误，请稍后重试。",
                     "request_id": request_id,
                     "retryable": True,
                 }),
@@ -122,7 +124,9 @@ def start_chat_stream(
                 "status": "connected", "session_id": session_id, "request_id": request_id,
             })
             yield _frame("step", {
-                "step": "queued", "message": "请求已接收，正在等待处理。", "request_id": request_id,
+                "step": "queued",
+                "message": "Request received, waiting to process." if is_en else "请求已接收，正在等待处理。",
+                "request_id": request_id,
             })
             while not completed.is_set() or not progress.empty():
                 try:

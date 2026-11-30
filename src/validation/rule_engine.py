@@ -65,20 +65,36 @@ class RuleEngine:
             try:
                 f_val = float(val)
             except (ValueError, TypeError):
-                return None, {"code": "INVALID_WATER_DEPTH", "message": f"水深 (water_depth='{val}') 格式非法，无法解析为数字。"}
+                return None, {
+                    "code": "INVALID_WATER_DEPTH",
+                    "message": f"水深 (water_depth='{val}') 格式非法，无法解析为数字。",
+                    "message_en": f"Water depth (water_depth='{val}') is invalid and cannot be parsed as a number.",
+                }
             if math.isnan(f_val) or math.isinf(f_val):
-                return None, {"code": "INVALID_WATER_DEPTH", "message": f"水深 (water_depth='{val}') 不能为 NaN 或 Inf。"}
+                return None, {
+                    "code": "INVALID_WATER_DEPTH",
+                    "message": f"水深 (water_depth='{val}') 不能为 NaN 或 Inf。",
+                    "message_en": f"Water depth (water_depth='{val}') cannot be NaN or Inf.",
+                }
             if f_val <= 0:
-                return None, {"code": "INVALID_WATER_DEPTH", "message": f"水深 (water_depth={f_val}) 必须为大于 0 的正数。"}
+                return None, {
+                    "code": "INVALID_WATER_DEPTH",
+                    "message": f"水深 (water_depth={f_val}) 必须为大于 0 的正数。",
+                    "message_en": f"Water depth (water_depth={f_val}) must be a positive number greater than 0.",
+                }
             return f_val, None
-        return None, {"code": "INVALID_WATER_DEPTH", "message": f"水深 (water_depth) 类型非法: {type(val).__name__}"}
+        return None, {
+            "code": "INVALID_WATER_DEPTH",
+            "message": f"水深 (water_depth) 类型非法: {type(val).__name__}",
+            "message_en": f"Water depth (water_depth) has an invalid type: {type(val).__name__}.",
+        }
 
     @staticmethod
     def validate_time_value(val: Any, field_name: str) -> tuple[datetime | None, dict | None]:
         if val is None or (isinstance(val, str) and val.strip() == ""):
             return None, None
         if isinstance(val, bool):
-            return None, {"code": "MALFORMED_TIME_FORMAT", "message": f"{field_name} 不能为布尔值。"}
+            return None, {"code": "MALFORMED_TIME_FORMAT", "message": f"{field_name} 不能为布尔值。", "message_en": f"Field '{field_name}' cannot be a boolean value."}
         dt = None
         if isinstance(val, datetime):
             dt = val
@@ -102,7 +118,7 @@ class RuleEngine:
                     except ValueError:
                         pass
         if dt is None:
-            return None, {"code": "MALFORMED_TIME_FORMAT", "message": f"{field_name} 格式非法 ('{val}')，无法解析为标准时间戳。"}
+            return None, {"code": "MALFORMED_TIME_FORMAT", "message": f"{field_name} 格式非法 ('{val}')，无法解析为标准时间戳。", "message_en": f"Field '{field_name}' has an invalid format ('{val}'); cannot be parsed as a timestamp."}
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=ZoneInfo("Asia/Shanghai"))
         else:
@@ -445,6 +461,7 @@ class RuleEngine:
             return {
                 "code": "ROBOT_FEASIBILITY_CHECK_FAILED",
                 "message": "机器人载荷可行性校验器返回了非法结构。",
+                "message_en": "Robot payload feasibility check returned an invalid structure.",
             }
         if eligible:
             return None
@@ -452,6 +469,10 @@ class RuleEngine:
             "code": "ROBOT_SELECTION_NOT_FEASIBLE",
             "message": (
                 f"已选机器人型号 '{variant_id}' 不支持当前载荷要求："
+                + "; ".join(str(reason) for reason in reasons)
+            ),
+            "message_en": (
+                f"Selected robot model '{variant_id}' does not support the requested payload requirements: "
                 + "; ".join(str(reason) for reason in reasons)
             ),
             "details": {
@@ -477,47 +498,73 @@ class RuleEngine:
         purpose: str = "publish",
     ) -> Violation | None:
         """执行单一静态规则核验"""
-        from .validator import Violation, _CHECK_FIELDS
+        from .validator import _CHECK_FIELDS, make_rule_violation
 
         rel_fields = _CHECK_FIELDS.get(check, [])
 
         if check == "robot_category" and rov:
             task_type = task_state.get("task_type_key")
             if not self.kb.robot_matches_task(rov, task_type):
-                return Violation(
-                    c["id"], c["name"], c["violation_message"].strip(),
-                    c["severity"], rel_fields, check_type=check
+                return make_rule_violation(
+                    c,
+                    msg_zh=c["violation_message"],
+                    msg_en=c.get("violation_message_en"),
+                    related_fields=rel_fields,
+                    check_type=check,
                 )
 
         elif check == "depth_vs_rov_limit" and rov:
             if water_depth is not None:
                 depth_val, depth_err = self.validate_water_depth_value(water_depth)
                 if depth_err:
-                    return Violation(
-                        c["id"], c["name"], depth_err["message"], "hard",
-                        rel_fields, check_type=check, observed_value=water_depth
+                    return make_rule_violation(
+                        c,
+                        msg_zh=depth_err["message"],
+                        msg_en=depth_err.get("message_en") or f"Invalid water_depth value ({water_depth}).",
+                        severity="hard",
+                        related_fields=rel_fields,
+                        check_type=check,
+                        observed_value=water_depth,
                     )
                 max_depth, max_depth_err = self.validate_max_depth_m_value(
                     rov.get("max_depth_m"), rov_name=str(rov.get("full_name") or rov.get("display_name") or "ROV")
                 )
                 if max_depth_err:
-                    return Violation(
-                        c["id"], c["name"], max_depth_err["message"], "hard",
-                        rel_fields, check_type=check, observed_value=rov.get("max_depth_m")
+                    return make_rule_violation(
+                        c,
+                        msg_zh=max_depth_err["message"],
+                        msg_en=max_depth_err.get("message_en") or f"Invalid ROV max_depth_m configuration ({rov.get('max_depth_m')}).",
+                        severity="hard",
+                        related_fields=rel_fields,
+                        check_type=check,
+                        observed_value=rov.get("max_depth_m"),
                     )
                 if depth_val is not None and max_depth is not None and depth_val > max_depth:
-                    msg = c["violation_message"].replace("{rov_max_depth}", str(max_depth))
-                    return Violation(
-                        c["id"], c["name"], msg.strip(), c["severity"],
-                        rel_fields, check_type=check, observed_value=depth_val, threshold=max_depth
+                    msg_zh = c["violation_message"].replace("{rov_max_depth}", str(max_depth))
+                    msg_en = (
+                        c.get("violation_message_en", msg_zh).replace("{rov_max_depth}", str(max_depth))
+                    )
+                    return make_rule_violation(
+                        c,
+                        msg_zh=msg_zh,
+                        msg_en=msg_en,
+                        related_fields=rel_fields,
+                        check_type=check,
+                        observed_value=depth_val,
+                        threshold=max_depth,
                     )
 
         elif check == "start_time_not_in_past":
             start_time, st_err = self.validate_time_value(task_state.get("start_time"), "start_time")
             if st_err:
-                return Violation(
-                    c["id"], c["name"], st_err["message"], "hard",
-                    rel_fields, check_type=check, observed_value=task_state.get("start_time")
+                return make_rule_violation(
+                    c,
+                    msg_zh=st_err["message"],
+                    msg_en=f"Invalid start_time format ('{task_state.get('start_time')}').",
+                    severity="hard",
+                    related_fields=rel_fields,
+                    check_type=check,
+                    observed_value=task_state.get("start_time"),
                 )
             if start_time is None:
                 return None
@@ -528,14 +575,17 @@ class RuleEngine:
                 now = now.astimezone(ZoneInfo("Asia/Shanghai"))
             grace_deadline = now - timedelta(minutes=START_TIME_PAST_GRACE_MINUTES)
             if start_time < grace_deadline:
-                msg = (
-                    c["violation_message"]
-                    .replace("{start_time}", start_time.strftime("%Y-%m-%d %H:%M:%S"))
-                    .replace("{current_time}", now.strftime("%Y-%m-%d %H:%M:%S"))
-                )
-                return Violation(
-                    c["id"], c["name"], msg.strip(), c["severity"],
-                    rel_fields, check_type=check, observed_value=start_time.isoformat()
+                st_str = start_time.strftime("%Y-%m-%d %H:%M:%S")
+                now_str = now.strftime("%Y-%m-%d %H:%M:%S")
+                msg_zh = c["violation_message"].replace("{start_time}", st_str).replace("{current_time}", now_str)
+                msg_en = c.get("violation_message_en", msg_zh).replace("{start_time}", st_str).replace("{current_time}", now_str)
+                return make_rule_violation(
+                    c,
+                    msg_zh=msg_zh,
+                    msg_en=msg_en,
+                    related_fields=rel_fields,
+                    check_type=check,
+                    observed_value=start_time.isoformat(),
                 )
 
         elif check == "end_time_after_start_time":
@@ -546,25 +596,38 @@ class RuleEngine:
             start_time, st_err = self.validate_time_value(raw_st, "start_time")
             end_time, et_err = self.validate_time_value(raw_et, "end_time")
             if st_err:
-                return Violation(
-                    c["id"], c["name"], st_err["message"], "hard",
-                    rel_fields, check_type=check, observed_value=task_state.get("start_time")
+                return make_rule_violation(
+                    c,
+                    msg_zh=st_err["message"],
+                    msg_en=f"Invalid start_time format ('{raw_st}').",
+                    severity="hard",
+                    related_fields=rel_fields,
+                    check_type=check,
+                    observed_value=raw_st,
                 )
             if et_err:
-                return Violation(
-                    c["id"], c["name"], et_err["message"], "hard",
-                    rel_fields, check_type=check, observed_value=task_state.get("end_time")
+                return make_rule_violation(
+                    c,
+                    msg_zh=et_err["message"],
+                    msg_en=f"Invalid end_time format ('{raw_et}').",
+                    severity="hard",
+                    related_fields=rel_fields,
+                    check_type=check,
+                    observed_value=raw_et,
                 )
             if start_time is None or end_time is None or end_time > start_time:
                 return None
-            msg = (
-                c["violation_message"]
-                .replace("{start_time}", start_time.strftime("%Y-%m-%d %H:%M:%S"))
-                .replace("{end_time}", end_time.strftime("%Y-%m-%d %H:%M:%S"))
-            )
-            return Violation(
-                c["id"], c["name"], msg.strip(), c["severity"],
-                rel_fields, check_type=check, observed_value=end_time.isoformat()
+            st_str = start_time.strftime("%Y-%m-%d %H:%M:%S")
+            et_str = end_time.strftime("%Y-%m-%d %H:%M:%S")
+            msg_zh = c["violation_message"].replace("{start_time}", st_str).replace("{end_time}", et_str)
+            msg_en = c.get("violation_message_en", msg_zh).replace("{start_time}", st_str).replace("{end_time}", et_str)
+            return make_rule_violation(
+                c,
+                msg_zh=msg_zh,
+                msg_en=msg_en,
+                related_fields=rel_fields,
+                check_type=check,
+                observed_value=end_time.isoformat(),
             )
 
         elif check == "future_task_runtime_notice":
@@ -579,22 +642,30 @@ class RuleEngine:
             else:
                 now = now.astimezone(ZoneInfo("Asia/Shanghai"))
             if (start_time - now).total_seconds() > 0 and not is_task_start_now:
-                msg = (
-                    c["violation_message"]
-                    .replace("{start_time}", start_time.strftime("%Y-%m-%d %H:%M:%S"))
-                )
-                return Violation(
-                    c["id"], c["name"], msg.strip(), c["severity"],
-                    rel_fields, check_type=check, observed_value=start_time.isoformat()
+                st_str = start_time.strftime("%Y-%m-%d %H:%M:%S")
+                msg_zh = c["violation_message"].replace("{start_time}", st_str)
+                msg_en = c.get("violation_message_en", msg_zh).replace("{start_time}", st_str)
+                return make_rule_violation(
+                    c,
+                    msg_zh=msg_zh,
+                    msg_en=msg_en,
+                    related_fields=rel_fields,
+                    check_type=check,
+                    observed_value=start_time.isoformat(),
                 )
 
         elif check == "vessel_availability" and vessel_id:
             vessel = self.kb.get_vessel(vessel_id)
             if vessel and not vessel.get("available", True):
-                msg = c["violation_message"].replace("{vessel_id}", vessel_id)
-                return Violation(
-                    c["id"], c["name"], msg.strip(), c["severity"],
-                    rel_fields, check_type=check, observed_value=vessel_id
+                msg_zh = c["violation_message"].replace("{vessel_id}", vessel_id)
+                msg_en = c.get("violation_message_en", msg_zh).replace("{vessel_id}", vessel_id)
+                return make_rule_violation(
+                    c,
+                    msg_zh=msg_zh,
+                    msg_en=msg_en,
+                    related_fields=rel_fields,
+                    check_type=check,
+                    observed_value=vessel_id,
                 )
 
         return None

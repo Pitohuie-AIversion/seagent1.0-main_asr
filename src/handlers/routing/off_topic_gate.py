@@ -13,7 +13,7 @@ import logging
 import re
 from typing import Optional
 
-from src.extraction.prompts import OFF_TOPIC_REJECT_TEMPLATE
+from src.extraction.prompts import OFF_TOPIC_REJECT_TEMPLATE, OFF_TOPIC_REJECT_TEMPLATE_EN
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +26,8 @@ _OFF_TOPIC_BLACKLIST_RE = re.compile(
     r"星座|算命|运势|塔罗|占卜|生辰八字|面相|手相|"
     r"编程作业|C\+\+作业|Python作业|写代码|帮我写|代写代码|作业题|"
     r"闲聊|陪聊|打发时间|聊天|说说话|逗我|"
-    r"早安|晚安|节日祝福|生日快乐|拜年",
+    r"早安|晚安|节日祝福|生日快乐|拜年|"
+    r"\b(?:write\s+a\s+poem|tell\s+me\s+a\s+joke|recipe|weather\s+(?:today|forecast)|horoscope|stock\s+trading|write\s+(?:a\s+)?(?:python|c\+\+|java)\s+(?:script|program|code))\b",
     re.IGNORECASE,
 )
 
@@ -47,7 +48,8 @@ _STRONG_DOMAIN_WHITELIST_RE = re.compile(
     r"天鹰座|金牛座|御夫座|奇点|双子座|凤凰座|"
     r"一号机|二号机|三号机|001号|002号|003号|"
     r"起始点坐标|结束点坐标|起点|终点|"
-    r"管缆|巡检任务|作业任务|管缆巡检|阀门操作|采油树|CT任务|PI任务",
+    r"管缆|巡检任务|作业任务|管缆巡检|阀门操作|采油树|CT任务|PI任务|"
+    r"\b(?:subsea|underwater|offshore|seabed|pipeline|cable|inspection|burial|valve|oilfield|gasfield|wellhead|depth|payload|sonar|manipulator|vessel|mothership|telemetry|turbidity|current|robot|task|warning|publish|coordinate|taurus|aquila|phoenix)\b",
     re.IGNORECASE,
 )
 
@@ -80,7 +82,7 @@ _OFF_TOPIC_OUTPUT_BLACKLIST_RE = re.compile(
 )
 
 
-def check_off_topic_gate(user_message: str) -> Optional[str]:
+def check_off_topic_gate(user_message: str, *, lang: str = "zh") -> Optional[str]:
     """L1 确定性离题正则门控（0 token，不进 LLM）。
     返回 None 表示放行，返回 str 表示直接返回拒绝模板。"""
     if not user_message:
@@ -98,7 +100,7 @@ def check_off_topic_gate(user_message: str) -> Optional[str]:
                 strong_white_hit,
                 msg[:120],
             )
-            return OFF_TOPIC_REJECT_TEMPLATE
+            return OFF_TOPIC_REJECT_TEMPLATE_EN if lang == "en" else OFF_TOPIC_REJECT_TEMPLATE
     return None
 
 

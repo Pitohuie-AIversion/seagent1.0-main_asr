@@ -192,7 +192,7 @@ class FieldNormalizer:
         text = unicodedata.normalize("NFKC", str(raw)).strip()
         # 当前 number 字段主要是距离/水深，允许常见米制单位但不接受夹杂文本。
         match = re.fullmatch(
-            r"([-+]?(?:\d+(?:\.\d*)?|\.\d+))(?:\s*(?:m|米|公尺))?",
+            r"([-+]?(?:\d+(?:\.\d*)?|\.\d+))(?:\s*(?:meters?|metres?|m|米|公尺))?",
             text,
             flags=re.IGNORECASE,
         )
@@ -244,13 +244,21 @@ class FieldNormalizer:
             if self._match_key(v) == raw_key:
                 return v
 
+        from src.constants import canonicalize_english_value
+        canonical_en = canonicalize_english_value(normalized_text)
+        if canonical_en:
+            en_key = self._match_key(canonical_en)
+            for v in allowed:
+                if self._match_key(v) == en_key:
+                    return v
+
         # 不使用模型猜测标准值。无法确定性匹配时交由上层标记为无效。
         return None
 
     def _normalize_list(self, raw: str | list, allowed: list[str]) -> list | None:
         if isinstance(raw, str):
             matched = self._match_key(raw)
-            if any(kw in matched for kw in ("全选", "全部", "所有", "全配置", "全都要")) and not any(neg in matched for neg in ("不", "取消", "清空", "除去")):
+            if any(kw in matched for kw in ("全选", "全部", "所有", "全配置", "全都要", "selectall", "alloftheabove")) and not any(neg in matched for neg in ("不", "取消", "清空", "除去")):
                 return list(allowed) if allowed else None
 
         # 将原始值统一为列表
@@ -309,7 +317,7 @@ class FieldNormalizer:
             if not cleaned_item:
                 continue
             matched_item = self._match_key(cleaned_item)
-            if any(kw in matched_item for kw in ("全选", "全部", "所有", "全配置", "全都要")) and not any(neg in matched_item for neg in ("不", "取消", "清空", "除去")):
+            if any(kw in matched_item for kw in ("全选", "全部", "所有", "全配置", "全都要", "selectall", "alloftheabove")) and not any(neg in matched_item for neg in ("不", "取消", "清空", "除去")):
                 return list(allowed) if allowed else None
             mapped = self._normalize_string(cleaned_item, allowed)
             if mapped is None:

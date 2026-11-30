@@ -115,10 +115,15 @@ class PayloadMutationManager(BaseDialogueHandler):
     def handle(self, ctx: DialogueContext) -> HandlerResult:
         if self.is_editor_cancel_request(ctx.user_message):
             manager = self.manager
+            lang = getattr(manager, "_turn_lang", "zh")
             manager.editing_slot = None
             if manager.slot_store.version == self.__dict__.get("_opening_version"):
                 manager._transition_phase(self._opening_phase, reason="payload_edit_cancelled")
-            reply = "已取消载荷修改，保留原有配置。"
+            reply = (
+                "Payload modification cancelled; existing configuration retained."
+                if lang == "en"
+                else "已取消载荷修改，保留原有配置。"
+            )
             manager.conversation_history.extend([
                 {"role": "user", "content": ctx.user_message},
                 {"role": "assistant", "content": reply},
@@ -132,9 +137,9 @@ class PayloadMutationManager(BaseDialogueHandler):
 
     def is_editor_cancel_request(self, user_message: str) -> bool:
         return getattr(self.manager, "editing_slot", None) == "payload" and (
-            (user_message or "").strip().lower().rstrip("。.!！") in {
+            (user_message or "").strip().lower().rstrip(".。!！") in {
                 "取消载荷修改", "取消修改载荷", "放弃载荷修改", "取消修改", "放弃修改",
-                "cancel payload modification",
+                "cancel payload modification", "cancel changes",
             }
         )
 
@@ -144,7 +149,10 @@ class PayloadMutationManager(BaseDialogueHandler):
         msg = (user_message or "").strip().lower()
         if any(_CLEAR_PAYLOAD.fullmatch(part.strip()) for part in re.split(r"[，,。；;！!]", msg)):
             return False  # Explicit values use the ordinary validated write transaction.
-        if msg.rstrip(".!！") == "modify payload":
+        if msg.rstrip(".!！?？") in {
+            "modify payload", "modify payloads", "edit payload", "change payload",
+            "reselect payload", "reset payload",
+        }:
             return True
         if any(neg in msg for neg in ["取消", "放弃", "不要", "不修改", "不用"]):
             return False
@@ -212,7 +220,11 @@ class PayloadMutationManager(BaseDialogueHandler):
                 req_fields = manager.builder.get_required(task_type_slot.value, manager.mode, manager.slot_store.get_task_state())
                 manager._last_missing = manager.slot_store.get_missing_slots(req_fields)
 
-            reply = "已为您重新调出载荷配置卡片，原有配置保持不变。请选择载荷后点击“确认配置”提交，或点击“取消修改”保留原配置。"
+            reply = (
+                "Payload configuration card reopened with your existing selection preserved. Select payloads and confirm to apply, or cancel to keep the current configuration."
+                if getattr(manager, "_turn_lang", "zh") == "en"
+                else "已为您重新调出载荷配置卡片，原有配置保持不变。请选择载荷后点击“确认配置”提交，或点击“取消修改”保留原配置。"
+            )
             manager.conversation_history.append({"role": "user", "content": user_message})
             manager.conversation_history.append({"role": "assistant", "content": reply})
             return reply
@@ -241,12 +253,14 @@ class PayloadMutationManager(BaseDialogueHandler):
         # A card confirmation explicitly supplies the complete selection. Keep
         # it deterministic while still using the normal validation transaction.
         selection = re.fullmatch(
-            r"确认选择(?:携带工具|载荷|payload|Payloads?|Tools?)\s*[:：]\s*(.+)",
+            r"(?:确认选择|Confirm(?:\s+selection\s+of)?)\s*(?:携带工具|载荷|payloads?|tools?)\s*[:：]\s*(.+)",
             (user_message or "").strip(),
             flags=re.IGNORECASE,
         )
         if selection and not paused and getattr(self.manager, "editing_slot", None) == "payload":
-            items = [item.strip() for item in re.split(r"[、,，\n]+", selection.group(1)) if item.strip()]
+            from src.constants import canonicalize_english_value
+            raw_items = [item.strip() for item in re.split(r"[、,，\n]+", selection.group(1)) if item.strip()]
+            items = [canonicalize_english_value(item) or item for item in raw_items]
             extraction_res["slot_candidates"] = [
                 candidate for candidate in extraction_res.get("slot_candidates", [])
                 if not isinstance(candidate, dict) or candidate.get("canonical_key") != "payload"

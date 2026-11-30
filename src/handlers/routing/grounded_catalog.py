@@ -27,6 +27,7 @@ from src.extraction.extractor import ParameterExtractor
 from src.constants import (
     FIELD_LABELS as CORE_FIELD_LABELS,
     RECOMMENDATION_FIELD_BY_SUBJECT,
+    VALUE_LABELS_EN,
 )
 
 logger = logging.getLogger(__name__)
@@ -452,6 +453,7 @@ class GroundedCatalogHandler(BaseDialogueHandler):
 
     def build_grounded_single_task_introduction(self, task_type_key: str) -> str:
         """依据 task_schemas 配置生成单个任务类型的权威介绍。"""
+        lang = getattr(self.manager, "_turn_lang", "zh")
         templates = self.kb.task_schemas.get("task_templates", {})
         tv = templates.get(task_type_key, {})
         name = tv.get("display_name") or tv.get("name") or task_type_key
@@ -461,6 +463,16 @@ class GroundedCatalogHandler(BaseDialogueHandler):
         for cid in allowed_classes:
             c_info = self.kb.get_robot_classes().get(cid, {})
             cn_classes.append(c_info.get("full_name") or cid)
+        if lang == "en":
+            en_name = VALUE_LABELS_EN.get(task_type_key) or VALUE_LABELS_EN.get(name) or name
+            en_classes = [VALUE_LABELS_EN.get(c, c) for c in cn_classes]
+            class_str = f"Compatible equipment: {' / '.join(en_classes)}." if en_classes else ""
+            desc_en = tv.get("description_en") or ""
+            body = f"{desc_en.rstrip('.')} {class_str}".strip()
+            return (
+                f"**{en_name}**: {body}\n\n"
+                f'To start planning this task, reply "Start this task" or directly provide operational parameters (such as water depth, oilfield area, or robot).'
+            )
         class_str = f"，适用装备：{' / '.join(cn_classes)}" if cn_classes else ""
         desc_clean = desc.rstrip("。")
         return (
@@ -472,8 +484,26 @@ class GroundedCatalogHandler(BaseDialogueHandler):
 
     def build_grounded_fleet_introduction(self) -> str:
         """依据 robot_fleet 配置返回真实水下机器人与作业装备阵列介绍。"""
+        lang = getattr(self.manager, "_turn_lang", "zh")
         classes = self.kb.get_robot_classes()
         families = self.kb.robot_fleet.get("robot_families", {})
+        if lang == "en":
+            lines = ["The system currently supports the following underwater robot and equipment classes:"]
+            visible_items = []
+            for idx, (cid, cinfo) in enumerate(classes.items(), start=1):
+                c_name = cinfo.get("full_name", cid)
+                c_en = VALUE_LABELS_EN.get(c_name, c_name)
+                visible_items.append({"index": idx, "name": c_name, "type": "device_class", "key": cid})
+                f_names = [
+                    VALUE_LABELS_EN.get(f.get("full_name"), f.get("full_name"))
+                    for f in families.values()
+                    if f.get("robot_class") == cid and f.get("full_name")
+                ]
+                f_str = f"Includes {', '.join(f_names)}." if f_names else ""
+                lines.append(f"{idx}. **{c_en}**: {f_str}".strip())
+            self._last_visible_catalog_items = visible_items
+            lines.append("\nYou can specify a robot class or model series directly, or let the system recommend equipment based on water depth and mission requirements.")
+            return "\n".join(lines)
         lines = ["本系统当前支持以下水下机器人与作业装备阵列："]
         visible_items = []
         for idx, (cid, cinfo) in enumerate(classes.items(), start=1):
@@ -496,7 +526,26 @@ class GroundedCatalogHandler(BaseDialogueHandler):
 
     def build_grounded_task_catalog_introduction(self) -> str:
         """依据 task_schemas 配置返回真实水下作业任务类型清单。"""
+        lang = getattr(self.manager, "_turn_lang", "zh")
         templates = self.kb.task_schemas.get("task_templates", {})
+        if lang == "en":
+            lines = ["The system currently supports the following underwater task types:"]
+            visible_items = []
+            for idx, (tk, tv) in enumerate(templates.items(), start=1):
+                name = tv.get("display_name") or tv.get("name") or tk
+                en_name = VALUE_LABELS_EN.get(tk) or VALUE_LABELS_EN.get(name) or name
+                visible_items.append({"index": idx, "name": name, "type": "task_type", "key": tk})
+                allowed_classes = tv.get("allowed_robot_classes") or tv.get("allowed_equipment_classes") or []
+                en_classes = []
+                for cid in allowed_classes:
+                    c_info = self.kb.get_robot_classes().get(cid, {})
+                    c_full = c_info.get("full_name") or cid
+                    en_classes.append(VALUE_LABELS_EN.get(c_full, c_full))
+                class_str = f"Compatible equipment: {' / '.join(en_classes)}." if en_classes else ""
+                lines.append(f"{idx}. **{en_name}**: {class_str}".strip())
+            self._last_visible_catalog_items = visible_items
+            lines.append('\nEnter a task request (for example: "Schedule a pipeline inspection task") and the system will guide parameter collection, validation, and publication.')
+            return "\n".join(lines)
         lines = ["本系统当前支持以下水下作业任务类型："]
         visible_items = []
         for idx, (tk, tv) in enumerate(templates.items(), start=1):
@@ -519,12 +568,24 @@ class GroundedCatalogHandler(BaseDialogueHandler):
 
     def build_grounded_tool_catalog_introduction(self) -> str:
         """依据 robot_fleet 配置返回真实水下载荷、工具与传感器清单。"""
+        lang = getattr(self.manager, "_turn_lang", "zh")
         payloads = self.kb.robot_fleet.get("onboard_payloads", {})
         categories: dict[str, list[str]] = {}
         for pk, pv in payloads.items():
             cat = pv.get("category") or "通用载荷"
             name = pv.get("name") or pk
             categories.setdefault(cat, []).append(name)
+        if lang == "en":
+            lines = ["The system currently supports the following underwater payloads, tools, and sensors:"]
+            visible_items = []
+            for idx, (cat, items) in enumerate(categories.items(), start=1):
+                visible_items.append({"index": idx, "name": cat, "type": "tool_category", "key": cat, "items": items})
+                en_cat = VALUE_LABELS_EN.get(cat, cat)
+                en_items = [VALUE_LABELS_EN.get(it, it) for it in items]
+                lines.append(f"{idx}. **{en_cat}**: {', '.join(en_items)}")
+            self._last_visible_catalog_items = visible_items
+            lines.append("\nDuring task planning, you can attach or remove specific payloads as needed.")
+            return "\n".join(lines)
         lines = ["本系统当前支持以下水下载荷、工具与传感器配置："]
         visible_items = []
         for idx, (cat, items) in enumerate(categories.items(), start=1):
@@ -538,7 +599,22 @@ class GroundedCatalogHandler(BaseDialogueHandler):
 
     def build_grounded_oilfield_catalog_introduction(self) -> str:
         """依据 environment_info 配置返回收录的水下油气田清单。"""
+        lang = getattr(self.manager, "_turn_lang", "zh")
         oil_fields = self.kb.environment.get("oil_fields", [])
+        if lang == "en":
+            lines = ["Recorded offshore oil and gas fields in the knowledge base include:"]
+            visible_items = []
+            for idx, of in enumerate(oil_fields, start=1):
+                name = of.get("name") or "Unnamed Oilfield"
+                en_name = VALUE_LABELS_EN.get(name, name)
+                visible_items.append({"index": idx, "name": name, "type": "environment", "key": of.get("id")})
+                depth = of.get("water_depth")
+                max_d = of.get("maximum_reference_water_depth")
+                seabed_raw = of.get("seabed_type") or "unknown"
+                lines.append(f"{idx}. **{en_name}**: reference depth {depth} m, verified limit {max_d} m, seabed: {seabed_raw}.")
+            self._last_visible_catalog_items = visible_items
+            lines.append("\nThe system automatically validates robot depth ratings and seabed bearing pressure against the selected oilfield.")
+            return "\n".join(lines)
         lines = ["本系统知识库目前收录的水下油气田与作业海域包括："]
         visible_items = []
         for idx, of in enumerate(oil_fields, start=1):
@@ -557,10 +633,23 @@ class GroundedCatalogHandler(BaseDialogueHandler):
 
     def build_grounded_rule_catalog_introduction(self) -> str:
         """List configured rules without inventing thresholds or enforcement."""
+        lang = getattr(self.manager, "_turn_lang", "zh")
         rules = [rule for rule in self.kb.constraints
                  if isinstance(rule, dict) and rule.get("enabled", True)]
         if not rules:
+            if lang == "en":
+                return "No active admission rules are currently configured in the knowledge base."
             return "当前知识库未提供已启用的准入规则目录。"
+        if lang == "en":
+            lines = ["Active admission rules configured in the system (actual triggering depends on task parameters, schedule, and telemetry):"]
+            for severity, label in (("hard", "Hard constraints (must be resolved; cannot be bypassed)"),
+                                    ("soft", "Soft warnings (require explicit acknowledgement or parameter edits)")):
+                entries = [rule for rule in rules if rule.get("severity") == severity]
+                if entries:
+                    lines.append("\n" + label + ":")
+                    lines.extend(f"- [{rule.get('id', '')}] {rule.get('name_en') or rule.get('name', 'Unnamed rule')}" for rule in entries)
+            lines.append("\nExact thresholds are evaluated against robot specifications and telemetry; this catalog does not indicate current task validation.")
+            return "\n".join(lines)
         lines = ["以下为当前配置中已启用的准入规则；实际触发取决于任务参数、执行时间和设备状态。"]
         for severity, label in (("hard", "硬约束：违规时必须修正，不能确认绕过"),
                                 ("soft", "软警告：需明确接受提示或修改参数后继续")):
@@ -785,11 +874,13 @@ class GroundedCatalogHandler(BaseDialogueHandler):
             "note": "本轮未创建或修改任务，仅为只读信息展示",
         }
 
+        lang = getattr(self.manager, "_turn_lang", "zh")
         messages = build_knowledge_responder_messages(
             kb_evidence,
             self.conversation_history,
             user_message,
             task_state=self.task_state,
+            lang=lang,
         )
         reply = self._call_safe_llm_chat(
             messages,
@@ -801,6 +892,17 @@ class GroundedCatalogHandler(BaseDialogueHandler):
                 reply,
                 role=ModelRole.FILTER_REPLY,
             )
+
+        if lang == "en":
+            from src.constants import translate_value_label
+            lines = ["Based on project configuration:"]
+            for item in results:
+                class_name = translate_value_label(str(item["full_name"]), "en")
+                supported_tasks = [translate_value_label(str(t), "en") for t in item["supported_tasks"]]
+                rendered = ", ".join(supported_tasks) if supported_tasks else "No configured applicable tasks"
+                lines.append(f"- [{class_name}]: {rendered}.")
+            lines.append("The above reflects configured applicability rules in the knowledge base; no task was created or modified this turn.")
+            return "\n".join(lines)
 
         lines = ["依据项目配置："]
         for item in results:

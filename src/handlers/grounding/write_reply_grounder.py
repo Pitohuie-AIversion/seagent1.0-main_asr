@@ -113,19 +113,20 @@ class WriteReplyGrounder:
     def task_state(self) -> Any:
         return getattr(self.manager, "task_state", None)
 
-    def get_committed_update_display_values(self, accepted_updates: dict) -> dict:
+    def get_committed_update_display_values(self, accepted_updates: dict, lang: str = "zh") -> dict:
         """从领域配置生成写入回执的展示值，不改变 SlotStore 标准值。"""
         manager = self.manager
+        norm_lang = "en" if str(lang or "zh").lower().startswith("en") else "zh"
+        from src.constants import translate_value_label
         display = {}
         for k, v in (accepted_updates or {}).items():
             if k == "equipment_class" and v is not None:
                 class_config = manager.kb.get_robot_classes().get(str(v), {}) if (manager and manager.kb) else {}
-                display["equipment_class"] = class_config.get(
-                    "full_name",
-                    v,
-                )
+                raw_name = class_config.get("full_name", v)
+                display["equipment_class"] = translate_value_label(str(raw_name), lang=norm_lang) if norm_lang == "en" else raw_name
             else:
-                display[k] = coord_parser.format_slot_display_value(k, v)
+                formatted = coord_parser.format_slot_display_value(k, v, lang=norm_lang)
+                display[k] = translate_value_label(formatted, lang=norm_lang) if (norm_lang == "en" and isinstance(formatted, str)) else formatted
         return display
 
     def get_payload_configuration(self) -> dict | None:
@@ -202,6 +203,7 @@ class WriteReplyGrounder:
         payload_configuration: dict | None,
         has_hard: bool,
         has_soft: bool,
+        lang: str = "zh",
     ) -> str:
         """对模型自然语言回复进行事实接地与断言对齐。"""
         cleaned_reply = cls._remove_write_off_topic_template(
@@ -218,12 +220,16 @@ class WriteReplyGrounder:
             cleaned_reply,
             visible, task_state or {},
         )
-        scrubbed = ground_telemetry_reply(scrubbed, context, task_state=task_state)
+        scrubbed = ground_telemetry_reply(scrubbed, context, task_state=task_state, lang=lang)
 
         blocked_hard = has_hard or str(context.get("type", "")).startswith("hard")
         blocked_soft = has_soft or str(context.get("type", "")).startswith("soft")
         if blocked_hard or blocked_soft:
-            scrubbed = cls._ground_blocked_publish_instructions(scrubbed, hard=blocked_hard)
+            import inspect
+            if "lang" in inspect.signature(cls._ground_blocked_publish_instructions).parameters:
+                scrubbed = cls._ground_blocked_publish_instructions(scrubbed, hard=blocked_hard, lang=lang)
+            else:
+                scrubbed = cls._ground_blocked_publish_instructions(scrubbed, hard=blocked_hard)
             if blocked_soft and not blocked_hard:
                 scrubbed = re.sub(r"任务尚未发布，仍有软警告待处理[。.]", "", scrubbed)
         return scrubbed
@@ -241,6 +247,7 @@ class WriteReplyGrounder:
         task_state: dict | None = None,
         constraint_context: dict | None = None,
         payload_configuration: dict | None = None,
+        lang: str = "zh",
     ) -> str:
         """Render a grounded WRITE response combining conversational prose with factual receipts.
 
@@ -250,12 +257,25 @@ class WriteReplyGrounder:
         3. Objective receipts (accepted, unresolved, retained, constraints, missing) serve as the ground truth;
         4. When model prose is empty or purely false, safely degrades to deterministic receipt.
         """
+        norm_lang = "en" if str(lang or "zh").lower().startswith("en") else "zh"
         if isinstance(self_or_reply, str):
             actual_model_reply = self_or_reply
         else:
             actual_model_reply = model_reply if isinstance(model_reply, str) else ""
 
         # 1. 构建权威客观回执
+        receipt_kwargs = dict(
+            accepted_updates=accepted_updates,
+            unresolved_inputs=unresolved_inputs,
+            missing_fields=missing_fields,
+            display_updates=display_updates,
+            task_state=task_state,
+            constraint_context=constraint_context,
+            actual_model_reply=actual_model_reply,
+        )
+        import inspect
+        if "lang" in inspect.signature(cls._build_authoritative_receipt).parameters:
+            receipt_kwargs["lang"] = norm_lang
         (
             receipt,
             parts,
@@ -265,15 +285,7 @@ class WriteReplyGrounder:
             has_soft,
             labels,
             violations,
-        ) = cls._build_authoritative_receipt(
-            accepted_updates=accepted_updates,
-            unresolved_inputs=unresolved_inputs,
-            missing_fields=missing_fields,
-            display_updates=display_updates,
-            task_state=task_state,
-            constraint_context=constraint_context,
-            actual_model_reply=actual_model_reply,
-        )
+        ) = cls._build_authoritative_receipt(**receipt_kwargs)
 
         if (visible.get("payload") == [] or (not visible and not task_state)
                 or not actual_model_reply or not str(actual_model_reply).strip()):
@@ -290,11 +302,11 @@ class WriteReplyGrounder:
             payload_configuration=payload_configuration,
             has_hard=has_hard,
             has_soft=has_soft,
+            lang=norm_lang,
         )
 
         # 3. 越权声明、幻觉与语法排版清洗
-        scrubbed = cls._clean_hallucinations_and_syntax(
-            scrubbed,
+        clean_kwargs = dict(
             actual_model_reply=actual_model_reply,
             visible=visible,
             task_state=task_state,
@@ -302,14 +314,19 @@ class WriteReplyGrounder:
             labels=labels,
             missing_fields=missing_fields,
         )
+        if "lang" in inspect.signature(cls._clean_hallucinations_and_syntax).parameters:
+            clean_kwargs["lang"] = norm_lang
+        scrubbed = cls._clean_hallucinations_and_syntax(scrubbed, **clean_kwargs)
 
         # 4. 融合自然语言与权威回执
         blocked_hard = has_hard or str(context.get("type", "")).startswith("hard")
         blocked_soft = has_soft or str(context.get("type", "")).startswith("soft")
+        compose_kwargs = dict(blocked_hard=blocked_hard, blocked_soft=blocked_soft)
+        if "lang" in inspect.signature(cls._compose_final_reply).parameters:
+            compose_kwargs["lang"] = norm_lang
         return cls._compose_final_reply(
             scrubbed,
             parts,
             receipt,
-            blocked_hard=blocked_hard,
-            blocked_soft=blocked_soft,
+            **compose_kwargs,
         )

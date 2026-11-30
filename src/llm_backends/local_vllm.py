@@ -93,11 +93,25 @@ class LocalVllmBackend(BaseLLMBackend):
         if tools and "<tool_call>" in text:
             tool_calls = self._extract_text_tool_calls(text)
 
+        usage_dict: dict[str, int] | None = None
+        prompt_token_ids = getattr(outputs[0], "prompt_token_ids", None)
+        out_token_ids = getattr(outputs[0].outputs[0], "token_ids", None)
+        extracted_usage: dict[str, int] = {}
+        if isinstance(prompt_token_ids, (list, tuple)):
+            extracted_usage["input_tokens"] = len(prompt_token_ids)
+        if isinstance(out_token_ids, (list, tuple)):
+            extracted_usage["output_tokens"] = len(out_token_ids)
+        if "input_tokens" in extracted_usage and "output_tokens" in extracted_usage:
+            extracted_usage["total_tokens"] = extracted_usage["input_tokens"] + extracted_usage["output_tokens"]
+        if extracted_usage:
+            usage_dict = extracted_usage
+
         return LLMResponse(
             text=text,
             tool_calls=tool_calls,
             finish_reason="tool_calls" if tool_calls else "stop",
             raw_response=outputs,
+            usage=usage_dict,
         )
 
     @staticmethod

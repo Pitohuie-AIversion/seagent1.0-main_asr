@@ -420,8 +420,11 @@ class DialogueManager:
         user_message: str,
         request_id: str = "req_default",
         event_sink: Optional[Callable[[str, dict], None]] = None,
+        lang: str = "zh",
     ) -> str:
         with self._session_lock:
+            prev_turn_lang = getattr(self, "_turn_lang", "zh")
+            self._turn_lang = "en" if str(lang or "zh").lower().startswith("en") else "zh"
             request_snapshot = copy.deepcopy(self.slot_store.export_snapshot())
             request_task_state = copy.deepcopy(self.task_state)
             request_built_json = copy.deepcopy(self._last_built_json)
@@ -486,6 +489,8 @@ class DialogueManager:
                         f"Request failed ({exc}) and request rollback failed: {rb_exc}"
                     ) from exc
                 raise
+            finally:
+                self._turn_lang = prev_turn_lang
 
     def _run_session_state_shadow_check(
         self,
@@ -574,7 +579,11 @@ class DialogueManager:
             return self._handle_final_publish_confirmation(user_message, request_id)
         else:
             # 非 confirming/blocked_soft 阶段出现确认指令 → 澄清
-            reply = "当前没有待确认的任务。请先创建或补充任务参数。"
+            reply = (
+                "There is no task awaiting confirmation right now. Please create a task or provide task parameters first."
+                if getattr(self, "_turn_lang", "zh") == "en"
+                else "当前没有待确认的任务。请先创建或补充任务参数。"
+            )
             self.conversation_history.append({"role": "user", "content": user_message})
             self.conversation_history.append({"role": "assistant", "content": reply})
             return reply
@@ -738,10 +747,15 @@ class DialogueManager:
         # An explicit turn-wide pause outranks model-proposed parameter writes,
         # including pending selections; emergency controls were handled above.
         if task_edits_are_paused(user_message):
+            lang = getattr(self, "_turn_lang", "zh")
             return self.slot_handler.reply_write_without_candidates(
                 user_message=user_message,
                 request_id=request_id,
-                turn_unresolved=["本轮明确要求只讨论或暂不修改，未修改任何任务参数。"],
+                turn_unresolved=[
+                    "Only discussion or edit pause was requested this turn; no task parameters were modified."
+                    if lang == "en"
+                    else "本轮明确要求只讨论或暂不修改，未修改任何任务参数。"
+                ],
                 task_type_key=self.task_state.get("task_type_key"),
                 refresh_constraints=False,
             )
@@ -781,12 +795,17 @@ class DialogueManager:
             return pending_reply
 
         if self.phase == "done":
-            is_new_task = any(kw in user_message for kw in ["重新", "新任务", "创建", "新建", "重置"]) or any(user_message.startswith(kw) for kw in ["安排", "派", "我想做", "开始做"])
+            is_new_task = any(kw in user_message for kw in ["重新", "新任务", "创建", "新建", "重置"]) or any(user_message.startswith(kw) for kw in ["安排", "派", "我想做", "开始做"]) or bool(re.search(r"\b(?:new\s+task|restart|start\s+over|create\s+(?:a\s+)?(?:new\s+)?task)\b", user_message, re.I))
             if not is_new_task:
+                lang = getattr(self, "_turn_lang", "zh")
                 self._switch_dialogue_mode("task_collection", source="user_input", reason="已发布任务尝试修改")
                 intent_id = self.task_state.get("intent_id") or (self._last_built_json.get("intent_id") if isinstance(self._last_built_json, dict) else None)
-                intent_detail = f"（任务ID: {intent_id}）" if intent_id else ""
-                reply = f"当前任务已正式确认发布{intent_detail}并归档，无法就地修改参数。如需调整，请点击“重新开始”创建新任务，或提交工单变更申请。"
+                if lang == "en":
+                    intent_detail = f" (Task ID: {intent_id})" if intent_id else ""
+                    reply = f'The current task has been published and archived{intent_detail}, so its parameters cannot be modified in place. Click "Reset / New Task" to start a new task, or submit a change request.'
+                else:
+                    intent_detail = f"（任务ID: {intent_id}）" if intent_id else ""
+                    reply = f"当前任务已正式确认发布{intent_detail}并归档，无法就地修改参数。如需调整，请点击“重新开始”创建新任务，或提交工单变更申请。"
                 self.conversation_history.append({"role": "user", "content": user_message})
                 self.conversation_history.append({"role": "assistant", "content": reply})
                 self.emit_event(event_sink, "step", {"step": "synthesizing", "message": "正在生成已发布归档提示...", "phase": self.phase})
@@ -797,7 +816,7 @@ class DialogueManager:
             self.kb.get_all_task_type_values(),
         )
         if compound_request.should_block:
-            reply = compound_request.build_reply()
+            reply = compound_request.build_reply(lang=getattr(self, "_turn_lang", "zh"))
             self.conversation_history.append({"role": "user", "content": user_message})
             self.conversation_history.append({"role": "assistant", "content": reply})
             self.emit_event(event_sink, "step", {"step": "synthesizing", "message": "正在生成复合任务提示...", "phase": self.phase})
@@ -835,7 +854,11 @@ class DialogueManager:
             self.emit_event(event_sink, "warning", {
                 "phase": self.phase,
                 "can_ignore": self.phase == "blocked_soft",
-                "message": "检测到环境与作业安全风险限制",
+                "message": (
+                    "Safety & environmental risk constraint detected"
+                    if getattr(self, "_turn_lang", "zh") == "en"
+                    else "检测到环境与作业安全风险限制"
+                ),
             })
         self.emit_event(event_sink, "step", {"step": "synthesizing", "message": "正在组织任务反馈与状态卡片...", "phase": self.phase})
         return reply

@@ -22,6 +22,7 @@ _CJK_RE = re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf]")
 TRANSLATION_CHUNK_SIZE = 2000
 TRANSLATION_MAX_INPUT_CHARS = 20000
 TRANSLATION_MAX_TOKENS = 4096
+TRANSLATION_CACHE_MAX_ENTRIES = 2000
 TRANSLATION_CACHE_FILE = get_result_dir(create=True) / "translation_cache.json"
 _translation_cache_file = TRANSLATION_CACHE_FILE
 _translation_cache_lock = state._translation_cache_lock
@@ -34,6 +35,13 @@ def _use_cache() -> bool:
     if backend is not None and hasattr(backend, "TRANSLATION_USE_CACHE"):
         return getattr(backend, "TRANSLATION_USE_CACHE")
     return TRANSLATION_USE_CACHE
+
+
+def _max_cache_entries() -> int:
+    backend = sys.modules.get("web_backend")
+    if backend is not None and hasattr(backend, "TRANSLATION_CACHE_MAX_ENTRIES"):
+        return max(1, int(getattr(backend, "TRANSLATION_CACHE_MAX_ENTRIES")))
+    return max(1, int(TRANSLATION_CACHE_MAX_ENTRIES))
 
 
 def _get_cache_key(text: str, target_lang: str) -> str:
@@ -148,7 +156,9 @@ def _translate_text_internal(text: str, target_lang: str) -> str:
     if _use_cache():
         with _translation_cache_lock:
             if cache_key in _translation_cache:
-                return _translation_cache[cache_key]
+                cached = _translation_cache.pop(cache_key)
+                _translation_cache[cache_key] = cached
+                return cached
 
     # 输入长度硬限制
     if len(text) > TRANSLATION_MAX_INPUT_CHARS:
@@ -194,7 +204,12 @@ def _translate_text_internal(text: str, target_lang: str) -> str:
         return text
 
     if _use_cache():
+        max_entries = _max_cache_entries()
         with _translation_cache_lock:
+            _translation_cache.pop(cache_key, None)
+            while len(_translation_cache) >= max_entries:
+                oldest_key = next(iter(_translation_cache))
+                _translation_cache.pop(oldest_key, None)
             _translation_cache[cache_key] = translated
 
     return translated

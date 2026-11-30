@@ -139,9 +139,9 @@ class SlotFillingHandler(BaseDialogueHandler):
             task_state,
         )
 
-    def get_committed_update_display_values(self, accepted_updates: dict) -> dict:
+    def get_committed_update_display_values(self, accepted_updates: dict, lang: str = "zh") -> dict:
         """从领域配置生成写入回执的展示值，不改变 SlotStore 标准值。"""
-        return self.reply_grounder.get_committed_update_display_values(accepted_updates)
+        return self.reply_grounder.get_committed_update_display_values(accepted_updates, lang=lang)
 
     def get_committed_turn_updates(
         self,
@@ -166,6 +166,7 @@ class SlotFillingHandler(BaseDialogueHandler):
         task_state: dict | None = None,
         constraint_context: dict | None = None,
         payload_configuration: dict | None = None,
+        lang: str = "zh",
     ) -> str:
         """在 LLM 自然语言回复后追加事实锚点摘要，防止回复内容与实际写入状态不一致。"""
         return WriteReplyGrounder.ground_write_reply(
@@ -178,6 +179,7 @@ class SlotFillingHandler(BaseDialogueHandler):
             task_state=task_state,
             constraint_context=constraint_context,
             payload_configuration=payload_configuration,
+            lang=lang,
         )
 
 
@@ -192,6 +194,7 @@ class SlotFillingHandler(BaseDialogueHandler):
     ) -> str:
         """依据事务结果回复，优先通过 LLM 依据处理事实向用户解释原因并引导。"""
         manager = self.manager
+        lang = getattr(manager, "_turn_lang", "zh")
         if has_acknowledge_action:
             manager._switch_dialogue_mode(
                 "task_collection",
@@ -204,8 +207,10 @@ class SlotFillingHandler(BaseDialogueHandler):
                     request_id,
                 )
             reply = (
-                "当前没有等待确认的软警告，未执行忽略操作。"
-                "任务状态和已填写参数均未改变。"
+                "No soft warnings are currently pending acknowledgement; no override was recorded. "
+                "The task state and saved parameters remain unchanged."
+                if lang == "en"
+                else "当前没有等待确认的软警告，未执行忽略操作。任务状态和已填写参数均未改变。"
             )
             manager.conversation_history.append({"role": "user", "content": user_message})
             manager.conversation_history.append({"role": "assistant", "content": reply})
@@ -213,7 +218,11 @@ class SlotFillingHandler(BaseDialogueHandler):
 
         unresolved = list(turn_unresolved or [])
         if not unresolved:
-            unresolved.append("模型没有返回可验证的任务字段候选")
+            unresolved.append(
+                "No verifiable task parameter updates were detected in the request."
+                if lang == "en"
+                else "模型没有返回可验证的任务字段候选"
+            )
 
         req_fields = manager.builder.get_required(task_type_key, manager.mode, manager.slot_store.get_task_state()) if task_type_key else []
         missing = manager.slot_store.get_missing_slots(req_fields) if task_type_key else []
@@ -253,6 +262,7 @@ class SlotFillingHandler(BaseDialogueHandler):
             slot_snapshot=manager.slot_store.get_slot_snapshot(),
             accepted_updates={},
             unresolved_inputs=unresolved,
+            lang=lang,
         )
         model_reply = manager._safe_llm_chat(
             messages,
@@ -264,12 +274,22 @@ class SlotFillingHandler(BaseDialogueHandler):
         if task_type_key and (not model_reply or not model_reply.strip() or (len(model_reply.strip()) <= 30 and "已就绪" in model_reply and manager.phase == "collecting" and not manager.task_state.get("start_time"))):
             tv = manager.kb.task_schemas.get("task_templates", {}).get(task_type_key, {})
             task_name = tv.get("display_name") or tv.get("name") or task_type_key
-            if manager.phase in ("blocked_hard", "blocked_soft"):
-                model_reply = f"当前任务【{task_name}】存在约束限制，请根据提示调整作业参数。"
-            elif manager.phase == "confirming":
-                model_reply = f"当前任务【{task_name}】参数已齐备，请核对是否确认发布。"
+            if lang == "en":
+                from src.constants import translate_value_label
+                task_name_en = translate_value_label(str(task_name), "en")
+                if manager.phase in ("blocked_hard", "blocked_soft"):
+                    model_reply = f"The current task ({task_name_en}) has constraint issues; please adjust the affected parameters accordingly."
+                elif manager.phase == "confirming":
+                    model_reply = f"All required parameters for [{task_name_en}] are complete. Please review and confirm publication."
+                else:
+                    model_reply = f"Started task planning for [{task_name_en}]. Please provide mission parameters such as cable/task details, location coordinates, and assigned robot."
             else:
-                model_reply = f"已为您开启【{task_name}】任务规划。请提供具体作业参数（如管缆类型、作业区域与执行机器人）。"
+                if manager.phase in ("blocked_hard", "blocked_soft"):
+                    model_reply = f"当前任务【{task_name}】存在约束限制，请根据提示调整作业参数。"
+                elif manager.phase == "confirming":
+                    model_reply = f"当前任务【{task_name}】参数已齐备，请核对是否确认发布。"
+                else:
+                    model_reply = f"已为您开启【{task_name}】任务规划。请提供具体作业参数（如管缆类型、作业区域与执行机器人）。"
 
         reply = self.ground_write_reply(
             model_reply,
@@ -279,10 +299,16 @@ class SlotFillingHandler(BaseDialogueHandler):
             task_state=manager.task_state,
             constraint_context=constraint_context,
             payload_configuration=self.reply_grounder.get_payload_configuration(),
+            lang=lang,
         )
         if task_type_key is None:
             supported = manager.kb.get_all_task_type_values()
-            if (
+            if lang == "en":
+                from src.constants import translate_value_label
+                supported_en = [translate_value_label(str(st), "en") for st in supported]
+                if supported_en and "supported task types" not in reply.lower() and not any(st in reply for st in supported_en):
+                    reply += " Supported task types: " + ", ".join(supported_en) + "."
+            elif (
                 supported
                 and "当前支持的任务类型" not in reply
                 and not any(st in reply for st in supported)
@@ -878,19 +904,24 @@ class SlotFillingHandler(BaseDialogueHandler):
             state_before_turn,
         )
 
+        lang = getattr(manager, "_turn_lang", "zh")
         payload_mutation_failed = getattr(pipeline_res, "payload_mutation_failed", False)
         mutation_failure_result = getattr(pipeline_res, "mutation_failure_result", None)
         if payload_mutation_failed and mutation_failure_result:
-            error = mutation_failure_result.get("error") or "载荷修改操作失败。"
+            error = mutation_failure_result.get("error") or (
+                "Payload modification failed." if lang == "en" else "载荷修改操作失败。"
+            )
+            prefix = "Payload update failed: " if lang == "en" else "载荷操作失败："
             reply = self.ground_write_reply(
                 "",
                 accepted_updates=accepted_updates,
-                unresolved_inputs=[*turn_unresolved, f"载荷操作失败：{error}"],
+                unresolved_inputs=[*turn_unresolved, f"{prefix}{error}"],
                 missing_fields=missing,
-                display_updates=self.get_committed_update_display_values(accepted_updates),
+                display_updates=self.get_committed_update_display_values(accepted_updates, lang=lang),
                 task_state=manager.task_state,
                 constraint_context=constraint_context,
                 payload_configuration=self.reply_grounder.get_payload_configuration(),
+                lang=lang,
             )
             manager.conversation_history.extend([
                 {"role": "user", "content": user_message},
@@ -913,6 +944,7 @@ class SlotFillingHandler(BaseDialogueHandler):
             slot_snapshot=manager.slot_store.get_slot_snapshot(),
             accepted_updates=accepted_updates,
             unresolved_inputs=turn_unresolved,
+            lang=lang,
         )
         reply = manager._safe_llm_chat(messages, temperature=0.7, max_tokens=1500, role=ModelRole.TASK_RESPONDER)
         reply = manager._safe_llm_filter_reply(reply, role=ModelRole.FILTER_REPLY)
@@ -921,10 +953,11 @@ class SlotFillingHandler(BaseDialogueHandler):
             accepted_updates=accepted_updates,
             unresolved_inputs=turn_unresolved,
             missing_fields=missing,
-            display_updates=self.get_committed_update_display_values(accepted_updates),
+            display_updates=self.get_committed_update_display_values(accepted_updates, lang=lang),
             task_state=manager.task_state,
             constraint_context=constraint_context,
             payload_configuration=self.reply_grounder.get_payload_configuration(),
+            lang=lang,
         )
         reply = manager._ensure_constraint_details(reply, constraint_context)
 

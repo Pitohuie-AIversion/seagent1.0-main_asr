@@ -16,24 +16,9 @@ from unittest.mock import patch
 from src.dialogue_manager import DialogueManager
 from src.exceptions import IntentIdConflict, TaskPersistenceError
 from src.knowledge_retriever import KnowledgeBase
-from src.llm_client import LLMClient
 from src.slots.slot_store import Slot
 from src.dispatch.task_intent_builder import TaskIntentBuilder, TaskPublishLock
-
-
-class DummyLLM(LLMClient):
-    def __init__(self, default_reply="默认LLM回复"):
-        self.llm = None
-        self.default_reply = default_reply
-
-    def chat(self, messages, temperature=0.7, max_tokens=800, **kwargs):
-        return self.default_reply
-
-    def generate(self, messages, temperature=0.7, max_tokens=800, **kwargs):
-        return self.chat(messages, temperature, max_tokens)
-
-    def filter_reply(self, text):
-        return text
+from tests.interaction_plan_support import DummyLLM
 
 
 def _mp_lock_holder_create_staging(tmp_dir_str, hold_event, ready_event):

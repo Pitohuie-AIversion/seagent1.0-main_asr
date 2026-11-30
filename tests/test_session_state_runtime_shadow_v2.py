@@ -12,7 +12,8 @@ Verifies the 15 required runtime shadow criteria + strict log privacy sanitizati
  6. Post-execution request -> Shadow returns PARITY.
  7. Post-snapshot restore -> Shadow returns PARITY.
  8. Post-reset -> Shadow returns PARITY.
- 9. Manually constructed invalid Legacy state -> Shadow records STRICT_REJECTED, main business succeeds, memory unmodified.
+ 9. Manually constructed invalid Legacy state -> Shadow records STRICT_REJECTED, main business succeeds,
+    memory unmodified.
 10. Manually constructed projection mismatch -> MISMATCH recorded.
 11. Shadow comparator exception -> main business completes successfully (fail-safe).
 12. request_id appears in Shadow audit metadata.
@@ -32,8 +33,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from src.dialogue_manager import DialogueManager
-from src.knowledge_retriever import KnowledgeBase
 from src.extraction.model_profile import is_session_state_v2_enabled
+from src.knowledge_retriever import KnowledgeBase
 from src.session.session_state_shadow import compare_session_state_shadow
 from src.slots.slot_store import Slot
 from src.validation.validator import ValidationResult
@@ -110,22 +111,35 @@ def _queue_pipeline_write(dm: DialogueManager, *, water_depth: float = 300.0) ->
     )
 
 
-def _helper_setup_published_task(dm: DialogueManager, task_dir: Path, intent_id: str = "TI202608100001"):
+def _seed_valid_pipeline_slots(dm: DialogueManager, intent_id: str = "TI202608100001") -> None:
     schema = dm.builder.get_schema("pipeline_inspection", dm.mode)
     dm.slot_store.init_task_slots(schema)
     slots = dm.slot_store.clone_slots()
     slots["task_type"] = Slot("task_type", value="管缆巡检", status="valid", value_type="string")
-    slots["task_type_key"] = Slot("task_type_key", value="pipeline_inspection", status="valid", value_type="string")
+    slots["task_type_key"] = Slot(
+        "task_type_key", value="pipeline_inspection", status="valid", value_type="string"
+    )
     slots["water_depth"] = Slot("water_depth", value=300.0, status="valid", value_type="number")
     slots["location"] = Slot("location", value="A区", status="valid", value_type="string")
     slots["intent_id"] = Slot("intent_id", value=intent_id, status="valid", value_type="string")
-    slots["internal_id"] = Slot("internal_id", value="00000000-0000-4000-8000-000000000001", status="valid", value_type="string")
+    slots["internal_id"] = Slot(
+        "internal_id",
+        value="00000000-0000-4000-8000-000000000001",
+        status="valid",
+        value_type="string",
+    )
     slots["task_id"] = Slot("task_id", value="PI-20260810-001", status="valid", value_type="string")
     slots["equipment_class"] = Slot("equipment_class", value="观察级ROV", status="valid", value_type="string")
     slots["equipment_type"] = Slot("equipment_type", value="观察级深海机器人", status="valid", value_type="string")
-    slots["equipment_unit_id"] = Slot("equipment_unit_id", value="OBSROV-75-001", status="valid", value_type="string")
+    slots["equipment_unit_id"] = Slot(
+        "equipment_unit_id", value="OBSROV-75-001", status="valid", value_type="string"
+    )
     dm.slot_store.commit_transaction(slots, [])
     dm.task_state = dm.slot_store.get_task_state()
+
+
+def _helper_setup_published_task(dm: DialogueManager, task_dir: Path, intent_id: str = "TI202608100001"):
+    _seed_valid_pipeline_slots(dm, intent_id=intent_id)
 
     task_data = {
         "schema_version": 2,
@@ -233,21 +247,7 @@ class TestSessionStateRuntimeShadowV2(unittest.TestCase):
         task_dir.mkdir(parents=True, exist_ok=True)
         with patch("src.dialogue_manager.is_shadow_compare_enabled", return_value=True), \
              patch("src.dispatch.task_intent_builder.get_task_dir", return_value=task_dir):
-            schema = dm.builder.get_schema("pipeline_inspection", dm.mode)
-            dm.slot_store.init_task_slots(schema)
-            slots = dm.slot_store.clone_slots()
-            slots["task_type"] = Slot("task_type", value="管缆巡检", status="valid", value_type="string")
-            slots["task_type_key"] = Slot("task_type_key", value="pipeline_inspection", status="valid", value_type="string")
-            slots["water_depth"] = Slot("water_depth", value=300.0, status="valid", value_type="number")
-            slots["location"] = Slot("location", value="A区", status="valid", value_type="string")
-            slots["intent_id"] = Slot("intent_id", value="TI202608100001", status="valid", value_type="string")
-            slots["internal_id"] = Slot("internal_id", value="00000000-0000-4000-8000-000000000001", status="valid", value_type="string")
-            slots["task_id"] = Slot("task_id", value="PI-20260810-001", status="valid", value_type="string")
-            slots["equipment_class"] = Slot("equipment_class", value="观察级ROV", status="valid", value_type="string")
-            slots["equipment_type"] = Slot("equipment_type", value="观察级深海机器人", status="valid", value_type="string")
-            slots["equipment_unit_id"] = Slot("equipment_unit_id", value="OBSROV-75-001", status="valid", value_type="string")
-            dm.slot_store.commit_transaction(slots, [])
-            dm.task_state = dm.slot_store.get_task_state()
+            _seed_valid_pipeline_slots(dm, intent_id="TI202608100001")
             dm.phase = "confirming"
 
             mock_val_res = ValidationResult(
@@ -300,9 +300,19 @@ class TestSessionStateRuntimeShadowV2(unittest.TestCase):
             "slot_store": {
                 "version": 1,
                 "slots": {
-                    "intent_id": {"slot_name": "intent_id", "value": "TI202608100001", "status": "valid", "value_type": "string"},
+                    "intent_id": {
+                        "slot_name": "intent_id",
+                        "value": "TI202608100001",
+                        "status": "valid",
+                        "value_type": "string",
+                    },
                     "task_type": {"slot_name": "task_type", "value": "管缆巡检", "status": "valid", "value_type": "string"},
-                    "water_depth": {"slot_name": "water_depth", "value": 300.0, "status": "valid", "value_type": "number"},
+                    "water_depth": {
+                        "slot_name": "water_depth",
+                        "value": 300.0,
+                        "status": "valid",
+                        "value_type": "number",
+                    },
                 },
                 "unresolved": [],
             },
@@ -323,7 +333,8 @@ class TestSessionStateRuntimeShadowV2(unittest.TestCase):
             res = compare_session_state_shadow(dm.export_snapshot(), checkpoint="reset")
             self.assertEqual(res.classification, "PARITY")
 
-    # 9. Manually constructed invalid Legacy state -> Shadow records STRICT_REJECTED, main business succeeds, memory unmodified.
+    # 9. Manually constructed invalid Legacy state -> Shadow records STRICT_REJECTED,
+    #    main business succeeds, memory unmodified.
     def test_09_invalid_legacy_state_shadow_records_strict_rejected_without_exception(self):
         dm = _make_dm(self.tmp_path / "t09")
         dm.phase = "invalid_phase_xyz"
@@ -334,7 +345,11 @@ class TestSessionStateRuntimeShadowV2(unittest.TestCase):
             self.assertTrue(isinstance(reply, str) and len(reply) > 0)
             self.assertEqual(dm.phase, "invalid_phase_xyz")
 
-            warn_calls = [str(call) for call in mock_warn.call_args_list if "[SESSION_STATE_SHADOW_STRICT_REJECTED]" in str(call)]
+            warn_calls = [
+                str(call)
+                for call in mock_warn.call_args_list
+                if "[SESSION_STATE_SHADOW_STRICT_REJECTED]" in str(call)
+            ]
             self.assertTrue(len(warn_calls) > 0, f"Expected STRICT_REJECTED warning, got {mock_warn.call_args_list}")
 
     # 10. Manually constructed projection mismatch -> MISMATCH recorded.
@@ -364,7 +379,10 @@ class TestSessionStateRuntimeShadowV2(unittest.TestCase):
     def test_11_shadow_comparator_exception_fail_safe(self):
         dm = _make_dm(self.tmp_path / "t11")
         with patch("src.dialogue_manager.should_run_session_state_shadow", return_value=True), \
-             patch("src.dialogue_manager.compare_session_state_shadow", side_effect=RuntimeError("Simulated shadow crash")), \
+             patch(
+                 "src.dialogue_manager.compare_session_state_shadow",
+                 side_effect=RuntimeError("Simulated shadow crash"),
+             ), \
              patch("src.dialogue_manager.logger.warning") as mock_warn:
             reply = _process_scripted_read(dm, "什么是DVL？", request_id="req_t11")
             self.assertTrue(isinstance(reply, str) and len(reply) > 0)
@@ -377,7 +395,11 @@ class TestSessionStateRuntimeShadowV2(unittest.TestCase):
         with patch("src.dialogue_manager.should_run_session_state_shadow", return_value=True), \
              patch("src.dialogue_manager.logger.info") as mock_info:
             _process_scripted_read(dm, "什么是DVL？", request_id="req_audit_999")
-            info_calls = [str(call) for call in mock_info.call_args_list if "[SESSION_STATE_SHADOW_PARITY]" in str(call)]
+            info_calls = [
+                str(call)
+                for call in mock_info.call_args_list
+                if "[SESSION_STATE_SHADOW_PARITY]" in str(call)
+            ]
             self.assertTrue(len(info_calls) > 0)
             self.assertIn("req_audit_999", info_calls[0])
 
@@ -432,7 +454,11 @@ class TestSessionStateRuntimeShadowV2(unittest.TestCase):
 
             dm._run_session_state_shadow_check(checkpoint="process", request_id="req_priv_01")
 
-            rendered_calls = [call.args[0] % call.args[1:] for call in mock_warn.call_args_list if "[SESSION_STATE_SHADOW_MISMATCH]" in call.args[0]]
+            rendered_calls = [
+                call.args[0] % call.args[1:]
+                for call in mock_warn.call_args_list
+                if "[SESSION_STATE_SHADOW_MISMATCH]" in call.args[0]
+            ]
             self.assertTrue(len(rendered_calls) > 0, "Expected MISMATCH warning log")
             log_str = rendered_calls[0]
 
@@ -459,7 +485,11 @@ class TestSessionStateRuntimeShadowV2(unittest.TestCase):
 
             dm._run_session_state_shadow_check(checkpoint="process", request_id="req_priv_02")
 
-            rendered_calls = [call.args[0] % call.args[1:] for call in mock_warn.call_args_list if "[SESSION_STATE_SHADOW_ERROR]" in call.args[0]]
+            rendered_calls = [
+                call.args[0] % call.args[1:]
+                for call in mock_warn.call_args_list
+                if "[SESSION_STATE_SHADOW_ERROR]" in call.args[0]
+            ]
             self.assertTrue(len(rendered_calls) > 0, "Expected ERROR warning log")
             log_str = rendered_calls[0]
 

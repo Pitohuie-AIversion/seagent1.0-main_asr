@@ -17,6 +17,7 @@ import json
 import logging
 import uuid
 from typing import TYPE_CHECKING, Any
+from src.constants import FIELD_LABELS_EN, translate_value_label
 from src.extraction import coord_parser
 from src.telemetry_evidence import assess_telemetry_freshness
 
@@ -57,7 +58,7 @@ def get_confirmation_token(manager: "DialogueManager") -> str:
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
-def confirmation_conflict(manager: "DialogueManager", supplied_token: Any) -> dict | None:
+def confirmation_conflict(manager: "DialogueManager", supplied_token: Any, lang: str = "zh") -> dict | None:
     """Check under the session lock, before publication or execution changes."""
     expected = get_confirmation_token(manager)
     if isinstance(supplied_token, str):
@@ -66,13 +67,18 @@ def confirmation_conflict(manager: "DialogueManager", supplied_token: Any) -> di
                 return None
         except UnicodeEncodeError:
             pass
+    msg = (
+        "Task or execution conditions have changed. Please review the current summary and confirm again."
+        if lang == "en"
+        else "任务或执行条件已更新，请核对当前摘要后重新确认。"
+    )
     return {
         "ok": False, "code": 409, "error": "ConfirmationStale",
-        "msg": "任务或执行条件已更新，请核对当前摘要后重新确认。",
+        "msg": msg,
         "session_id": manager.session_id, "retryable": False,
         "done": getattr(manager, "phase", None) == "done",
         "ros2_dispatch": copy.deepcopy(getattr(manager, "ros2_dispatch", None)),
-        "ui_state": build_frontend_ui_state(manager),
+        "ui_state": build_frontend_ui_state(manager, lang=lang),
     }
 
 
@@ -177,6 +183,7 @@ def _compute_workflow_phase(phase: str) -> str:
 def _build_slots(
     manager: "DialogueManager",
     slot_snapshot: dict[str, Any] | None = None,
+    lang: str = "zh",
 ) -> list:
     """
     将 builder.get_schema() 与 slot_store.get_slot_snapshot() 合并。
@@ -236,11 +243,16 @@ def _build_slots(
 
         label_raw = field_def.get("label", key)
         if isinstance(label_raw, str):
-            label = {"zh": label_raw, "en": label_raw}
+            label = {"zh": label_raw, "en": FIELD_LABELS_EN.get(key, label_raw)}
         elif isinstance(label_raw, dict):
-            label = label_raw
+            zh_label = str(label_raw.get("zh") or key)
+            en_label = str(label_raw.get("en") or FIELD_LABELS_EN.get(key, zh_label))
+            if en_label == zh_label and key in FIELD_LABELS_EN:
+                en_label = FIELD_LABELS_EN[key]
+            label = {"zh": zh_label, "en": en_label}
         else:
-            label = {"zh": str(label_raw), "en": str(label_raw)}
+            label_str = str(label_raw)
+            label = {"zh": label_str, "en": FIELD_LABELS_EN.get(key, label_str)}
 
         allowed_values = []
         if resolver is not None:
@@ -258,8 +270,12 @@ def _build_slots(
 
         slot_val = slot_data.get("value")
         display_val = slot_data.get("display_value")
-        if display_val is None and slot_val is not None:
-            display_val = coord_parser.format_slot_display_value(key, slot_val)
+        if lang == "en" and slot_val is not None:
+            display_val = coord_parser.format_slot_display_value(key, slot_val, lang=lang)
+            if isinstance(display_val, str):
+                display_val = translate_value_label(display_val, lang=lang)
+        elif display_val is None and slot_val is not None:
+            display_val = coord_parser.format_slot_display_value(key, slot_val, lang=lang)
 
         slot_entry = {
             "key": key,
@@ -299,7 +315,7 @@ def _build_slots(
 # 约束状态 (P1-2 修复：使用 Issue #14 权威 ValidationResult)
 # ─────────────────────────────────────────────────────────────────────────────
 
-def _serialize_violation(v: Any) -> dict[str, Any] | None:
+def _serialize_violation(v: Any, lang: str = "zh") -> dict[str, Any] | None:
     """序列化 Violation 结构，保留完整上下文（check_type, observed_value, threshold 等）。"""
     try:
         if isinstance(v, dict):
@@ -316,17 +332,56 @@ def _serialize_violation(v: Any) -> dict[str, Any] | None:
                 "check_type": getattr(v, "check_type", ""),
                 "observed_value": getattr(v, "observed_value", None),
                 "threshold": getattr(v, "threshold", None),
+                "constraint_name_localized": getattr(v, "constraint_name_localized", None),
+                "message_localized": getattr(v, "message_localized", None),
             }
 
         related_fields = list(raw.get("related_fields") or [])
         code = str(raw.get("code") or raw.get("constraint_id") or "")
         field = str(raw.get("field") or (related_fields[0] if related_fields else ""))
+        base_name = str(raw.get("constraint_name") or "")
+        base_msg = str(raw.get("message") or "")
+        name_loc = raw.get("constraint_name_localized")
+        msg_loc = raw.get("message_localized")
+        norm_lang = "en" if str(lang or "zh").lower().startswith("en") else "zh"
 
-        return {
+        name_loc_out = (
+            {str(k): str(val) for k, val in name_loc.items() if val}
+            if isinstance(name_loc, dict)
+            else ({"zh": base_name} if base_name else {})
+        )
+        msg_loc_out = (
+            {str(k): str(val) for k, val in msg_loc.items() if val}
+            if isinstance(msg_loc, dict)
+            else ({"zh": base_msg} if base_msg else {})
+        )
+
+        # Fallback for serialized dicts/violations created before bilingual fields existed
+        if (not name_loc_out.get("en") or not msg_loc_out.get("en")) and code:
+            try:
+                from src.validation.validator import make_rule_violation
+                # Only enrich known rule definitions when raw fields are empty or match ZH rule text
+                rule_probe = None
+                if code == "C032" or str(raw.get("check_type") or "") == "future_task_runtime_notice":
+                    rule_probe = {
+                        "id": "C032",
+                        "name": "未来任务状态提示",
+                        "name_en": "Future Task Runtime Notice",
+                    }
+                if rule_probe is not None and not name_loc_out.get("en"):
+                    name_loc_out.setdefault("zh", base_name or rule_probe["name"])
+                    name_loc_out["en"] = rule_probe["name_en"]
+            except Exception:
+                pass
+
+        resolved_name = name_loc_out.get(norm_lang) or base_name
+        resolved_msg = msg_loc_out.get(norm_lang) or base_msg
+
+        out = {
             "code": code,
             "constraint_id": str(raw.get("constraint_id") or code),
-            "constraint_name": str(raw.get("constraint_name") or ""),
-            "message": str(raw.get("message") or ""),
+            "constraint_name": resolved_name,
+            "message": resolved_msg,
             "severity": str(raw.get("severity") or "warning"),
             "field": field,
             "related_fields": related_fields,
@@ -334,6 +389,11 @@ def _serialize_violation(v: Any) -> dict[str, Any] | None:
             "observed_value": raw.get("observed_value"),
             "threshold": raw.get("threshold"),
         }
+        if name_loc_out:
+            out["constraint_name_localized"] = name_loc_out
+        if msg_loc_out:
+            out["message_localized"] = msg_loc_out
+        return out
     except Exception:
         return None
 
@@ -420,7 +480,7 @@ def _state_snapshot_matches_current_unit(
     return True
 
 
-def _build_constraint_state(manager: "DialogueManager") -> dict:
+def _build_constraint_state(manager: "DialogueManager", lang: str = "zh") -> dict:
     """
     构建约束状态。
     P1-2 修复 & 五、六要求：优先使用 ValidationResult 权威结构，严禁 OR 匹配过宽识别 acknowledgement。
@@ -474,7 +534,7 @@ def _build_constraint_state(manager: "DialogueManager") -> dict:
                 error_msg = getattr(val_result, "error", None)
 
             for v in raw_violations:
-                v_dict = _serialize_violation(v)
+                v_dict = _serialize_violation(v, lang=lang)
                 if v_dict is None:
                     continue
                 all_serialized_violations.append(v_dict)
@@ -551,7 +611,7 @@ def _build_constraint_state(manager: "DialogueManager") -> dict:
         try:
             violations = list(manager._blocking_violations or [])
             for v in violations:
-                v_dict = _serialize_violation(v)
+                v_dict = _serialize_violation(v, lang=lang)
                 if v_dict is None:
                     continue
                 all_serialized_violations.append(v_dict)
@@ -612,6 +672,11 @@ def _build_constraint_state(manager: "DialogueManager") -> dict:
         legacy_acknowledgements = []
         all_serialized_violations = []
 
+    error_obj = error_msg
+    if isinstance(error_msg, dict) and lang == "en":
+        en_err = error_msg.get("message_en")
+        if en_err:
+            error_obj = {**error_msg, "message": en_err}
     return {
         "source": source,
         "status": overall_status,
@@ -622,7 +687,7 @@ def _build_constraint_state(manager: "DialogueManager") -> dict:
         "validation_fingerprint": validation_fingerprint,
         "state_snapshot": state_snapshot,
         # A valid/acknowledged planning result does not make an old snapshot live.
-        "telemetry_freshness": assess_telemetry_freshness(state_snapshot),
+        "telemetry_freshness": assess_telemetry_freshness(state_snapshot, lang=lang),
         "runtime_validation_deferred": any(
             item.get("check_type") == "future_task_runtime_notice"
             for item in all_serialized_violations
@@ -632,7 +697,7 @@ def _build_constraint_state(manager: "DialogueManager") -> dict:
         "soft_warnings": soft_warnings,
         "ignored_soft_warnings": ignored_soft_warnings,
         "legacy_acknowledgements": legacy_acknowledgements,
-        "error": error_msg,
+        "error": error_obj,
     }
 
 
@@ -640,7 +705,7 @@ def _build_constraint_state(manager: "DialogueManager") -> dict:
 # 主入口
 # ─────────────────────────────────────────────────────────────────────────────
 
-def _build_frontend_ui_state_locked(manager: "DialogueManager") -> dict:
+def _build_frontend_ui_state_locked(manager: "DialogueManager", lang: str = "zh") -> dict:
     """
     从 DialogueManager 当前状态构建统一 ui_state 字典。
     """
@@ -671,8 +736,8 @@ def _build_frontend_ui_state_locked(manager: "DialogueManager") -> dict:
         except Exception as exc:
             logger.warning("build_frontend_ui_state: get_slot_snapshot 失败: %s", exc)
 
-        slots = _build_slots(manager, slot_snapshot=slot_snapshot)
-        constraint_state = _build_constraint_state(manager)
+        slots = _build_slots(manager, slot_snapshot=slot_snapshot, lang=lang)
+        constraint_state = _build_constraint_state(manager, lang=lang)
         actions = _compute_actions(phase, dialogue_mode)
         read_only = _compute_read_only(phase, dialogue_mode)
         runtime_review = copy.deepcopy(getattr(manager, "runtime_execution_review", None))
@@ -745,7 +810,7 @@ def _build_frontend_ui_state_locked(manager: "DialogueManager") -> dict:
         }
 
 
-def build_frontend_ui_state(manager: "DialogueManager") -> dict:
+def build_frontend_ui_state(manager: "DialogueManager", lang: str = "zh") -> dict:
     """Build a coherent UI snapshot under the manager's per-session lock."""
     try:
         manager_lock = getattr(manager, "_session_lock", None)
@@ -755,6 +820,6 @@ def build_frontend_ui_state(manager: "DialogueManager") -> dict:
             else nullcontext()
         )
         with lock_context:
-            return _build_frontend_ui_state_locked(manager)
+            return _build_frontend_ui_state_locked(manager, lang=lang)
     except Exception:
-        return _build_frontend_ui_state_locked(manager)
+        return _build_frontend_ui_state_locked(manager, lang=lang)

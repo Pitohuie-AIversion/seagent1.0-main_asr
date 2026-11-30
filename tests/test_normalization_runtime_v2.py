@@ -14,26 +14,20 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 from src.dialogue_manager import DialogueManager
+from src.extraction.model_profile import is_normalization_contract_v2_enabled
+from src.extraction.normalizer import FieldNormalizer
 from src.session.intent_router import IntentRouteResult
-from src.extraction.model_profile import (
-    ModelProfileConfigError,
-    is_normalization_contract_v2_enabled,
-    is_task_patch_v2_enabled,
-)
 from src.slots.normalization_contract import (
     NORMALIZATION_RUNTIME_PASSTHROUGH_KEYS,
     NormalizationApplyPlan,
     NormalizationContractError,
-    NormalizedSlotApply,
     NormalizedTaskPatch,
     SlotNormalizationOutcome,
-    normalize_task_patch,
     normalized_task_patch_to_apply_plan,
     validate_normalization_runtime_flags,
 )
-from src.extraction.normalizer import FieldNormalizer
-from src.slots.slot_store import Slot, SlotStore
-from src.slots.task_patch import ListMutationPatch, SlotPatch, TaskPatch
+from src.slots.slot_store import Slot
+from src.slots.task_patch import ListMutationPatch, SlotPatch
 from tests.interaction_plan_support import (
     ScriptedLLM,
     extraction_result,
@@ -433,7 +427,11 @@ class TestRuntimeV2Integration(unittest.TestCase):
 
         real_fn_normalize = FieldNormalizer().normalize
 
-        with patch.object(self.dm.normalizer, "normalize_updates_with_failures", wraps=self.dm.normalizer.normalize_updates_with_failures) as spy_legacy_norm, \
+        with patch.object(
+            self.dm.normalizer,
+            "normalize_updates_with_failures",
+            wraps=self.dm.normalizer.normalize_updates_with_failures,
+        ) as spy_legacy_norm, \
              patch.object(FieldNormalizer, "normalize", side_effect=real_fn_normalize) as spy_normalize, \
              patch("src.dialogue_manager.is_task_patch_v2_enabled", return_value=True), \
              patch("src.dialogue_manager.is_normalization_contract_v2_enabled", return_value=True):
@@ -468,7 +466,11 @@ class TestRuntimeV2Integration(unittest.TestCase):
         }
         self.dm.extractor.extract_updates = MagicMock(return_value=extraction_res)
 
-        with patch.object(DialogueManager, "_handle_task_type_update_in_transaction", wraps=self.dm._handle_task_type_update_in_transaction) as spy_tt, \
+        with patch.object(
+            DialogueManager,
+            "_handle_task_type_update_in_transaction",
+            wraps=self.dm._handle_task_type_update_in_transaction,
+        ) as spy_tt, \
              patch("src.dialogue_manager.is_task_patch_v2_enabled", return_value=True), \
              patch("src.dialogue_manager.is_normalization_contract_v2_enabled", return_value=True):
             self.dm.process("执行管缆巡检")
@@ -537,7 +539,11 @@ class TestRuntimeV2Integration(unittest.TestCase):
         }
         self.dm.extractor.extract_updates = MagicMock(return_value=extraction_res)
 
-        with patch.object(DialogueManager, "_handle_task_type_update_in_transaction", wraps=self.dm._handle_task_type_update_in_transaction) as spy_tt, \
+        with patch.object(
+            DialogueManager,
+            "_handle_task_type_update_in_transaction",
+            wraps=self.dm._handle_task_type_update_in_transaction,
+        ) as spy_tt, \
              patch("src.dialogue_manager.is_task_patch_v2_enabled", return_value=True), \
              patch("src.dialogue_manager.is_normalization_contract_v2_enabled", return_value=True):
             self.dm.process("修改为管缆巡检作业")
@@ -591,12 +597,19 @@ class TestRuntimeV2Integration(unittest.TestCase):
             )
             dm.extractor.extract_updates = MagicMock(return_value=extraction_res)
 
-            with patch.object(DialogueManager, "_handle_task_type_update_in_transaction", wraps=dm._handle_task_type_update_in_transaction) as spy_tt, \
+            with patch.object(
+                DialogueManager,
+                "_handle_task_type_update_in_transaction",
+                wraps=dm._handle_task_type_update_in_transaction,
+            ) as spy_tt, \
                  patch("src.dialogue_manager.is_task_patch_v2_enabled", return_value=flag_v2), \
                  patch("src.dialogue_manager.is_normalization_contract_v2_enabled", return_value=flag_norm):
                 dm.process("改成采油树控制面板插入")
                 if mode_name == "V2":
-                    self.assertTrue(spy_tt.called, "V2 mode must actually call _handle_task_type_update_in_transaction to trigger category lock")
+                    self.assertTrue(
+                        spy_tt.called,
+                        "V2 mode must actually call _handle_task_type_update_in_transaction to trigger category lock",
+                    )
 
             snapshots[mode_name] = get_effect_snapshot(dm, ["task_type", "task_type_key", "task_id"])
 
@@ -940,7 +953,6 @@ class TestRuntimeV2Integration(unittest.TestCase):
 
     def test_all_tools_natural_language_phrases_select_all_allowed(self):
         """测试'携带全部工具'/'带上全部工具'/'选择所有载荷'等自然口语，可精确触发全选所有候选。"""
-        from src.extraction.normalizer import FieldNormalizer
         normalizer = FieldNormalizer()
         allowed = ["高清水下摄像机", "LED水下照明灯", "前视声呐", "成像声呐", "TSS管缆跟踪传感器"]
 
@@ -1595,7 +1607,11 @@ class TestRuntimeV2Integration(unittest.TestCase):
         }
         self.dm.extractor.extract_updates = MagicMock(return_value=extraction_res)
 
-        with patch.object(DialogueManager, "_handle_equipment_updates_in_transaction", wraps=self.dm._handle_equipment_updates_in_transaction) as spy_eq, \
+        with patch.object(
+            DialogueManager,
+            "_handle_equipment_updates_in_transaction",
+            wraps=self.dm._handle_equipment_updates_in_transaction,
+        ) as spy_eq, \
              patch("src.dialogue_manager.is_task_patch_v2_enabled", return_value=True), \
              patch("src.dialogue_manager.is_normalization_contract_v2_enabled", return_value=True):
 
@@ -1654,7 +1670,13 @@ class TestRuntimeV2Integration(unittest.TestCase):
             "unresolved": [],
         }
 
-        oil_keys = ["oilfield_name", "oilfield_entity_id", "raw_oilfield_name", "pending_oilfield_name", "pending_oilfield_candidates"]
+        oil_keys = [
+            "oilfield_name",
+            "oilfield_entity_id",
+            "raw_oilfield_name",
+            "pending_oilfield_name",
+            "pending_oilfield_candidates",
+        ]
         snapshots = {}
         for mode_name, flag_v2, flag_norm in [
             ("Legacy", False, False),
@@ -1691,7 +1713,13 @@ class TestRuntimeV2Integration(unittest.TestCase):
             "unresolved": [],
         }
 
-        oil_keys = ["oilfield_name", "oilfield_entity_id", "raw_oilfield_name", "pending_oilfield_name", "pending_oilfield_candidates"]
+        oil_keys = [
+            "oilfield_name",
+            "oilfield_entity_id",
+            "raw_oilfield_name",
+            "pending_oilfield_name",
+            "pending_oilfield_candidates",
+        ]
         snapshots = {}
         for mode_name, flag_v2, flag_norm in [
             ("Legacy", False, False),
@@ -1709,7 +1737,13 @@ class TestRuntimeV2Integration(unittest.TestCase):
             ttk_slot = dm.slot_store.slots["task_type_key"]
             tt_slot = dm.slot_store.slots["task_type"]
             dm.slot_store.commit_transaction(
-                {"task_type_key": ttk_slot, "task_type": tt_slot, "oilfield_name": of_slot, "oilfield_entity_id": eid_slot}, []
+                {
+                    "task_type_key": ttk_slot,
+                    "task_type": tt_slot,
+                    "oilfield_name": of_slot,
+                    "oilfield_entity_id": eid_slot,
+                },
+                [],
             )
 
             dm.extractor.extract_updates = MagicMock(return_value=extraction_res)
@@ -1781,7 +1815,11 @@ class TestRuntimeV2Integration(unittest.TestCase):
         }
         self.dm.extractor.extract_updates = MagicMock(return_value=extraction_res)
 
-        with patch.object(DialogueManager, "_apply_updates_in_transaction", wraps=self.dm._apply_updates_in_transaction) as spy_apply, \
+        with patch.object(
+            DialogueManager,
+            "_apply_updates_in_transaction",
+            wraps=self.dm._apply_updates_in_transaction,
+        ) as spy_apply, \
              patch("src.dialogue_manager.is_task_patch_v2_enabled", return_value=True), \
              patch("src.dialogue_manager.is_normalization_contract_v2_enabled", return_value=True):
             self.dm.process("作业在气田")
@@ -1839,7 +1877,9 @@ class TestRuntimeV2Integration(unittest.TestCase):
             st_slot.status = "valid"
             ttk_slot = dm.slot_store.slots["task_type_key"]
             tt_slot = dm.slot_store.slots["task_type"]
-            dm.slot_store.commit_transaction({"task_type": tt_slot, "task_type_key": ttk_slot, "start_time": st_slot}, [])
+            dm.slot_store.commit_transaction(
+                {"task_type": tt_slot, "task_type_key": ttk_slot, "start_time": st_slot}, []
+            )
 
             res = {"slot_candidates": res_candidates, "list_mutations": [], "unresolved": []}
             dm.extractor.extract_updates = MagicMock(return_value=res)
@@ -1920,7 +1960,9 @@ class TestRuntimeV2Integration(unittest.TestCase):
             sp_slot.status = "valid"
             ttk_slot = dm.slot_store.slots["task_type_key"]
             tt_slot = dm.slot_store.slots["task_type"]
-            dm.slot_store.commit_transaction({"task_type": tt_slot, "task_type_key": ttk_slot, "start_point": sp_slot}, [])
+            dm.slot_store.commit_transaction(
+                {"task_type": tt_slot, "task_type_key": ttk_slot, "start_point": sp_slot}, []
+            )
 
             res = {"slot_candidates": res_candidates, "list_mutations": [], "unresolved": []}
             dm.extractor.extract_updates = MagicMock(return_value=res)
@@ -1998,7 +2040,9 @@ class TestRuntimeV2Integration(unittest.TestCase):
             sv_slot.status = "valid"
             ttk_slot = dm.slot_store.slots["task_type_key"]
             tt_slot = dm.slot_store.slots["task_type"]
-            dm.slot_store.commit_transaction({"task_type": tt_slot, "task_type_key": ttk_slot, "support_vessel": sv_slot}, [])
+            dm.slot_store.commit_transaction(
+                {"task_type": tt_slot, "task_type_key": ttk_slot, "support_vessel": sv_slot}, []
+            )
 
             res = {"slot_candidates": res_candidates, "list_mutations": [], "unresolved": []}
             dm.extractor.extract_updates = MagicMock(return_value=res)
@@ -2157,7 +2201,15 @@ class TestRuntimeV2Integration(unittest.TestCase):
         eq_slot.source = "user_input"
         ttk_slot = dm.slot_store.slots["task_type_key"]
         tt_slot = dm.slot_store.slots["task_type"]
-        dm.slot_store.commit_transaction({"task_type": tt_slot, "task_type_key": ttk_slot, "water_depth": wd_slot, "equipment_type": eq_slot}, [])
+        dm.slot_store.commit_transaction(
+            {
+                "task_type": tt_slot,
+                "task_type_key": ttk_slot,
+                "water_depth": wd_slot,
+                "equipment_type": eq_slot,
+            },
+            [],
+        )
 
         res = {
             "slot_candidates": [

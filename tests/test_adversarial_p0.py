@@ -10,7 +10,6 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import sys
-from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
@@ -19,31 +18,9 @@ if str(PROJECT_ROOT) not in sys.path:
 from src.dialogue_manager import DialogueManager
 from src.session.intent_router import IntentRouteResult
 from src.knowledge_retriever import KnowledgeBase
-from src.llm_client import LLMClient
 from src.exceptions import TaskPersistenceError
-from tests.interaction_plan_support import make_plan
+from tests.interaction_plan_support import DummyLLM, make_plan
 from tests.test_slot_consistency import seed_complete_valid_pipeline_task
-
-
-class DummyLLM(LLMClient):
-    def __init__(self, default_reply: str = "默认LLM测试回复"):
-        self.llm = None
-        self.default_reply = default_reply
-        self.plans = []
-
-    def classify_interaction(self, messages, max_tokens=480, role=None):
-        if not self.plans:
-            raise AssertionError("测试必须显式提供 TurnPlan")
-        return self.plans.pop(0)
-
-    def chat(self, messages: list[dict], temperature: float = 0.7, max_tokens: int = 800) -> str:
-        return self.default_reply
-
-    def generate(self, messages: list[dict], temperature: float = 0.7, max_tokens: int = 800) -> str:
-        return self.chat(messages, temperature, max_tokens)
-
-    def filter_reply(self, text: str) -> str:
-        return text
 
 
 class AdversarialP0SecurityTest(unittest.TestCase):

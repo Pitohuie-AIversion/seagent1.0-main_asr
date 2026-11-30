@@ -19,18 +19,18 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
 
 from src.dialogue_manager import DialogueManager
+from src.extraction.model_profile import is_session_state_v2_enabled
 from src.knowledge_retriever import KnowledgeBase
 from src.llm_client import LLMClient
-from src.extraction.model_profile import is_session_state_v2_enabled, is_shadow_compare_enabled
 from src.session.session_state_shadow import (
     get_shadow_metrics_snapshot,
     reset_shadow_metrics,
     should_run_session_state_shadow,
 )
-from web_backend import get_or_create_manager, _sessions_manager, _sessions_lock
+from web_backend import _sessions_lock, _sessions_manager, get_or_create_manager
 
 
 def _make_dm(tmp_dir: Path, session_id: str | None = None) -> DialogueManager:
@@ -43,7 +43,12 @@ def _make_dm(tmp_dir: Path, session_id: str | None = None) -> DialogueManager:
     return DialogueManager(llm, kb, session_id=session_id)
 
 
-def _write_features_yaml(path: Path, shadow_enabled: bool = True, percentage: int = 0, allow_ids: list[str] | None = None):
+def _write_features_yaml(
+    path: Path,
+    shadow_enabled: bool = True,
+    percentage: int = 0,
+    allow_ids: list[str] | None = None,
+):
     if allow_ids is None:
         allow_ids = []
     content = f"""features:

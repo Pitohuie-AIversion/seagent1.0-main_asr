@@ -177,5 +177,23 @@ class TestFrontendIntegrity(unittest.TestCase):
         self.assertIn("isDisabledNoArm", self.js_content, "Missing isDisabledNoArm check in frontend/js/index.js!")
         self.assertIn("本型号无机械臂", self.js_content, "Missing '本型号无机械臂' text in frontend/js/index.js!")
 
+    def test_language_pref_include_order(self):
+        """Verify language-pref.js is loaded before theme-toggle.js on both pages and dashLangSelect exists."""
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[1]
+        index_html = (root / "frontend" / "index.html").read_text(encoding="utf-8")
+        dash_html = (root / "frontend" / "ros2_dashboard.html").read_text(encoding="utf-8")
+        pref_js = (root / "frontend" / "js" / "language-pref.js").read_text(encoding="utf-8")
+
+        for name, html in (("index.html", index_html), ("ros2_dashboard.html", dash_html)):
+            pref_idx = html.find("language-pref.js")
+            theme_idx = html.find("theme-toggle.js")
+            self.assertNotEqual(pref_idx, -1, f"Missing language-pref.js in {name}")
+            self.assertNotEqual(theme_idx, -1, f"Missing theme-toggle.js in {name}")
+            self.assertLess(pref_idx, theme_idx, f"language-pref.js must be loaded before theme-toggle.js in {name}")
+
+        self.assertIn('id="dashLangSelect"', dash_html)
+        self.assertIn("SEAgentLanguage", pref_js)
+
 if __name__ == "__main__":
     unittest.main()

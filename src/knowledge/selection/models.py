@@ -66,10 +66,26 @@ SEABED_TYPE_CN = {
 }
 
 
-def format_seabed_type(raw_seabed: object) -> str:
+SEABED_TYPE_EN = {
+    "soft": "Soft Mud Seabed",
+    "hard": "Hard Seabed",
+    "sandy": "Sandy Seabed",
+    "mixed": "Mixed Seabed",
+    "mud": "Soft Mud Seabed",
+    "silt": "Silty Seabed",
+    "rock": "Rocky Seabed",
+    "soft_to_medium": "Soft-to-Medium Seabed",
+    "unknown": "Unknown Seabed",
+}
+
+
+def format_seabed_type(raw_seabed: object, lang: str = "zh") -> str:
+    norm_lang = "en" if str(lang or "zh").lower().startswith("en") else "zh"
     if not raw_seabed:
-        return "未知海床"
+        return "Unknown Seabed" if norm_lang == "en" else "未知海床"
     val = str(raw_seabed).strip().lower()
+    if norm_lang == "en":
+        return SEABED_TYPE_EN.get(val, str(raw_seabed))
     return SEABED_TYPE_CN.get(val, str(raw_seabed))
 
 
@@ -101,10 +117,41 @@ TELEMETRY_VALUE_CN = {
 }
 
 
-def format_telemetry_value(raw_val: object) -> str:
+TELEMETRY_VALUE_EN = {
+    "available": "Available",
+    "offline": "Offline",
+    "online": "Online",
+    "busy": "Busy",
+    "idle": "Idle",
+    "fault": "Fault",
+    "abnormal": "Abnormal",
+    "normal": "Normal",
+    "high": "High",
+    "medium": "Medium",
+    "low": "Low",
+    "strong": "Strong",
+    "weak": "Weak",
+    "none": "None",
+    "maintenance": "Maintenance",
+    "soft": "Soft Mud Seabed",
+    "hard": "Hard Seabed",
+    "sandy": "Sandy Seabed",
+    "mixed": "Mixed Seabed",
+    "mud": "Soft Mud Seabed",
+    "silt": "Silty Seabed",
+    "rock": "Rocky Seabed",
+    "soft_to_medium": "Soft-to-Medium Seabed",
+    "unknown": "Unknown",
+}
+
+
+def format_telemetry_value(raw_val: object, lang: str = "zh") -> str:
+    norm_lang = "en" if str(lang or "zh").lower().startswith("en") else "zh"
     if raw_val is None:
-        return "未知"
+        return "Unknown" if norm_lang == "en" else "未知"
     val_str = str(raw_val).strip()
+    if norm_lang == "en":
+        return TELEMETRY_VALUE_EN.get(val_str.lower(), val_str)
     return TELEMETRY_VALUE_CN.get(val_str.lower(), val_str)
 
 

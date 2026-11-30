@@ -46,9 +46,21 @@ class Violation:
     check_type: str = ""
     observed_value: Any = None
     threshold: Any = None
+    constraint_name_localized: dict[str, str] | None = None
+    message_localized: dict[str, str] | None = None
+
+    def localized_name(self, lang: str = "zh") -> str:
+        if isinstance(self.constraint_name_localized, dict):
+            return str(self.constraint_name_localized.get(lang) or self.constraint_name_localized.get("zh") or self.constraint_name)
+        return self.constraint_name
+
+    def localized_message(self, lang: str = "zh") -> str:
+        if isinstance(self.message_localized, dict):
+            return str(self.message_localized.get(lang) or self.message_localized.get("zh") or self.message)
+        return self.message
 
     def to_dict(self) -> dict:
-        return {
+        data = {
             "constraint_id": self.constraint_id,
             "constraint_name": self.constraint_name,
             "message": self.message,
@@ -58,11 +70,18 @@ class Violation:
             "observed_value": copy.deepcopy(self.observed_value),
             "threshold": copy.deepcopy(self.threshold),
         }
+        if isinstance(self.constraint_name_localized, dict):
+            data["constraint_name_localized"] = copy.deepcopy(self.constraint_name_localized)
+        if isinstance(self.message_localized, dict):
+            data["message_localized"] = copy.deepcopy(self.message_localized)
+        return data
 
     @classmethod
     def from_dict(cls, data: dict) -> "Violation":
         if not isinstance(data, dict):
             raise TypeError("Violation data must be a dictionary")
+        name_loc = data.get("constraint_name_localized")
+        msg_loc = data.get("message_localized")
         return cls(
             constraint_id=str(data.get("constraint_id", "")),
             constraint_name=str(data.get("constraint_name", "")),
@@ -72,7 +91,40 @@ class Violation:
             check_type=str(data.get("check_type", "")),
             observed_value=copy.deepcopy(data.get("observed_value")),
             threshold=copy.deepcopy(data.get("threshold")),
+            constraint_name_localized=copy.deepcopy(name_loc) if isinstance(name_loc, dict) else None,
+            message_localized=copy.deepcopy(msg_loc) if isinstance(msg_loc, dict) else None,
         )
+
+
+def make_rule_violation(
+    c: dict,
+    *,
+    msg_zh: str,
+    msg_en: str | None = None,
+    severity: str | None = None,
+    related_fields: list[str] | None = None,
+    check_type: str = "",
+    observed_value: Any = None,
+    threshold: Any = None,
+    name_en_override: str | None = None,
+) -> Violation:
+    """Construct a Violation preserving Chinese defaults while attaching bilingual maps."""
+    name_zh = str(c.get("name") or "")
+    name_en = str(name_en_override or c.get("name_en") or name_zh)
+    clean_zh = str(msg_zh or "").strip()
+    clean_en = str(msg_en if msg_en is not None else (c.get("violation_message_en") or clean_zh)).strip()
+    return Violation(
+        constraint_id=str(c.get("id") or ""),
+        constraint_name=name_zh,
+        message=clean_zh,
+        severity=str(severity or c.get("severity") or "warning"),
+        related_fields=list(related_fields or []),
+        check_type=str(check_type or c.get("check_type") or ""),
+        observed_value=observed_value,
+        threshold=threshold,
+        constraint_name_localized={"zh": name_zh, "en": name_en},
+        message_localized={"zh": clean_zh, "en": clean_en},
+    )
 
 
 @dataclass
@@ -373,18 +425,30 @@ class TaskValidator:
                     "NO_FEASIBLE_ROBOT_CANDIDATE",
                     "ROBOT_FEASIBILITY_CHECK_FAILED",
                 }
+                err_name_zh = (
+                    "机器人载荷可行性校验失败"
+                    if payload_feasibility_error
+                    else (
+                        "机器人候选可行性校验失败"
+                        if feasibility_error
+                        else "单机状态校验失败"
+                    )
+                )
+                err_name_en = (
+                    "Robot payload feasibility validation failed"
+                    if payload_feasibility_error
+                    else (
+                        "Robot candidate feasibility validation failed"
+                        if feasibility_error
+                        else "Robot unit status validation failed"
+                    )
+                )
+                err_msg_zh = error_dict.get("message", "机器人选择校验错误")
+                err_msg_en = error_dict.get("message_en") or err_msg_zh
                 err_violation = Violation(
                     constraint_id=code,
-                    constraint_name=(
-                        "机器人载荷可行性校验失败"
-                        if payload_feasibility_error
-                        else (
-                            "机器人候选可行性校验失败"
-                            if feasibility_error
-                            else "单机状态校验失败"
-                        )
-                    ),
-                    message=error_dict.get("message", "机器人选择校验错误"),
+                    constraint_name=err_name_zh,
+                    message=err_msg_zh,
                     severity="hard",
                     related_fields=(
                         ["payload", "equipment_type", "equipment_unit_id"]
@@ -402,6 +466,8 @@ class TaskValidator:
                         )
                     ),
                     check_type="validation_error",
+                    constraint_name_localized={"zh": err_name_zh, "en": err_name_en},
+                    message_localized={"zh": err_msg_zh, "en": err_msg_en},
                 )
                 violations.append(err_violation)
 
@@ -453,13 +519,19 @@ class TaskValidator:
             )
 
         except Exception as e:
-            err_dict = {"code": "VALIDATOR_EXCEPTION", "message": f"校验流程内部发生未捕获异常: {e}"}
+            err_dict = {
+                "code": "VALIDATOR_EXCEPTION",
+                "message": f"校验流程内部发生未捕获异常: {e}",
+                "message_en": f"Unhandled internal exception during validation: {e}",
+            }
             err_v = Violation(
                 constraint_id="VALIDATOR_EXCEPTION",
                 constraint_name="校验服务异常",
                 message=err_dict["message"],
                 severity="hard",
                 check_type="validation_error",
+                constraint_name_localized={"zh": "校验服务异常", "en": "Validation service exception"},
+                message_localized={"zh": err_dict["message"], "en": err_dict["message_en"]},
             )
             fp = _compute_fingerprint(task_version, None, None, [err_v], err_dict)
             return ValidationResult(
@@ -529,13 +601,17 @@ class TaskValidator:
             )
         if error_dict is not None:
             code = error_dict.get("code") if (error_dict and error_dict.get("code")) else "VAL_ERR"
+            err_msg_zh = error_dict.get("message", "单机校验错误")
+            err_msg_en = error_dict.get("message_en") or err_msg_zh
             err_v = Violation(
                 constraint_id=code,
                 constraint_name="单机状态校验失败",
-                message=error_dict.get("message", "单机校验错误"),
+                message=err_msg_zh,
                 severity="hard",
                 related_fields=["equipment_unit_id"],
                 check_type="validation_error",
+                constraint_name_localized={"zh": "单机状态校验失败", "en": "Robot unit status validation failed"},
+                message_localized={"zh": err_msg_zh, "en": err_msg_en},
             )
             return [err_v]
         return self._run_checks(task_state, trigger_fields=changed_fields, state_snapshot=snapshot, purpose=purpose)
@@ -543,16 +619,26 @@ class TaskValidator:
     def has_hard_violations(self, violations: list[Violation]) -> bool:
         return any(v.severity == "hard" for v in violations)
 
-    def format_violations(self, violations: list[Violation]) -> str:
+    def format_violations(self, violations: list[Violation], lang: str = "zh") -> str:
         if not violations:
             return ""
         lines = []
         for v in violations:
-            if v.check_type == "validation_error":
-                tag = "⛔ 系统校验错误" if v.constraint_id == "VALIDATOR_EXCEPTION" else "⛔ 数据校验错误"
+            if lang == "en":
+                if v.check_type == "validation_error":
+                    tag = "⛔ System Validation Error" if v.constraint_id == "VALIDATOR_EXCEPTION" else "⛔ Data Validation Error"
+                else:
+                    tag = "⛔ Hard Violation" if v.severity == "hard" else "⚠️ Soft Warning"
+                cname = v.localized_name("en") if hasattr(v, "localized_name") else v.constraint_name
+                cmsg = v.localized_message("en") if hasattr(v, "localized_message") else v.message
             else:
-                tag = "⛔ 硬性违规" if v.severity == "hard" else "⚠️ 软性警告"
-            lines.append(f"{tag} [{v.constraint_id}] {v.constraint_name}\n  {v.message}")
+                if v.check_type == "validation_error":
+                    tag = "⛔ 系统校验错误" if v.constraint_id == "VALIDATOR_EXCEPTION" else "⛔ 数据校验错误"
+                else:
+                    tag = "⛔ 硬性违规" if v.severity == "hard" else "⚠️ 软性警告"
+                cname = v.constraint_name
+                cmsg = v.message
+            lines.append(f"{tag} [{v.constraint_id}] {cname}\n  {cmsg}")
         return "\n\n".join(lines)
 
     # ──────────────────────────────────────────────────────────────────────────

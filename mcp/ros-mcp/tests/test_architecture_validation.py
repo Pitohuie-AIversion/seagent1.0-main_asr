@@ -14,6 +14,7 @@ test_architecture_validation.py
     J: 完整往返闭环（下发 + 回传 + 数据隔离）
 """
 
+import importlib.util
 import json
 import sys
 import time
@@ -50,11 +51,22 @@ pytestmark = pytest.mark.skipif(
 from mcp.shim.mock_rosbridge_server import MockRosbridgeServer
 
 
+def _load_get_free_port():
+    spec = importlib.util.spec_from_file_location(
+        "ros_mcp_tests_conftest", TESTS_DIR / "conftest.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.get_free_port
+
+
+get_free_port = _load_get_free_port()
+
+
 # ============================================================================
 # 测试数据
 # ============================================================================
-
-ROSBRIDGE_PORT = 9091  # 避免与真实 rosbridge 9090 冲突
 
 TASK_TYPE_MAPPING = {
     "pipeline_inspection": 2,
@@ -118,7 +130,7 @@ def _intent_to_syscmd(intent: dict) -> dict:
 @pytest.fixture(scope="module")
 def rosbridge_server():
     """启动 Mock rosbridge WebSocket 服务器，模块级别复用"""
-    srv = MockRosbridgeServer(port=ROSBRIDGE_PORT)
+    srv = MockRosbridgeServer(port=get_free_port())
     srv.start()
     time.sleep(0.3)  # 等待 server 就绪
     yield srv
@@ -137,7 +149,7 @@ def clear_publishes(rosbridge_server):
 def ws_manager(rosbridge_server):
     """创建 robotmcp WebSocketManager 连接到 Mock rosbridge"""
     from ros_mcp.utils.websocket import WebSocketManager
-    mgr = WebSocketManager("127.0.0.1", ROSBRIDGE_PORT, default_timeout=3.0)
+    mgr = WebSocketManager("127.0.0.1", rosbridge_server.port, default_timeout=3.0)
     yield mgr
     mgr.close()
 

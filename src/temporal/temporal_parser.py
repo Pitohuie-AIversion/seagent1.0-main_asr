@@ -67,6 +67,45 @@ _QUESTION_END = re.compile(r"[？?]|(?:吗|么)\s*$|会怎样|会怎么样|会�
 _END_TIME_KEEP_RE = re.compile(r"(?:结束|终止|截止|完工|收工)\s*时间\s*(?:保持)?不变")
 _START_TIME_KEEP_RE = re.compile(r"(?:开始|起始|开工)时间\s*(?:保持)?不变")
 
+_TIME_PAUSE_PREFIX = r"(?:(?:请|本轮|这轮|这次|现在|目前|暂时|先|以上)\s*)*"
+_TIME_PAUSE_TARGET = r"(?:(?:任何|所有|全部|当前|现有)\s*)*(?:任务时间|起止时间|时间(?:参数|配置|字段)?)"
+_TIME_PAUSE_REFUSAL = r"(?:不要|别|不|无需|不必|不需要|禁止|不允许|不能|勿)\s*(?:再|先)?\s*"
+_TIME_PAUSE_ACTION = r"(?:修改|改动|调整|变更|更改|更新|设置|写入|改|动)"
+_TIME_PAUSE_PATTERNS = (
+    re.compile(
+        _TIME_PAUSE_PREFIX + _TIME_PAUSE_REFUSAL + _TIME_PAUSE_ACTION + r"\s*" + _TIME_PAUSE_TARGET + r"\s*(?:了|吧)?"
+    ),
+    re.compile(
+        _TIME_PAUSE_PREFIX + _TIME_PAUSE_REFUSAL + r"(?:把|将)\s*" + _TIME_PAUSE_TARGET + r"\s*"
+        + _TIME_PAUSE_ACTION + r"\s*(?:了|吧)?"
+    ),
+    re.compile(
+        _TIME_PAUSE_PREFIX + _TIME_PAUSE_TARGET + r"\s*(?:先|暂时|都)?\s*"
+        + _TIME_PAUSE_REFUSAL + _TIME_PAUSE_ACTION + r"\s*(?:了|吧)?"
+    ),
+    re.compile(
+        _TIME_PAUSE_PREFIX + r"(?:我|我们)?(?:只|仅)(?:是|想|要)?(?:讨论|咨询|了解|询问|问问)\s*"
+        + _TIME_PAUSE_TARGET + r"\s*(?:而已)?"
+    ),
+)
+_TIME_PAUSE_CLAUSE_SPLIT_RE = re.compile(r"[，,。；;！!？?\n]+")
+
+_CANCEL_TIME_TARGET_PATTERNS = {
+    "start_time": re.compile(r"开始|起始|开工"),
+    "end_time": re.compile(r"结束|终止|截止|完工|收工"),
+    "duration": re.compile(r"持续|时长"),
+}
+_TIME_SENTENCE_RE = re.compile(r"[^。；;！!？?\n]+")
+_TIME_CLAUSE_RE = re.compile(r"[^，,]+")
+_CANCEL_TASK_FIELD_CLAUSE_RE = re.compile(
+    r"\s*(?:(?:请|先|暂时|把|将|对|取消|撤销|任务|作业)\s*)*"
+    r"(?:开始|起始|开工|结束|终止|截止|完工|收工|持续|时长)"
+)
+_CANCEL_WITHDRAWAL_GUARD_RE = re.compile(r"不要\s*(?:取消|撤销)|别\s*(?:取消|撤销)|[吗么]\s*$")
+_CANCEL_GENERIC_EDIT_RE = re.compile(
+    r"\s*(?:请|先|暂时)?(?:取消|撤销)(?:这个|该|上述|刚才(?:的)?)?(?:修改|调整|改动|变更)\s*"
+)
+
 
 def parse_relative_datetime(*args: Any, **kwargs: Any) -> Any:
     """动态感知外部针对 src.extraction.extractor.parse_relative_datetime 的 monkey-patch"""
@@ -262,20 +301,12 @@ class TemporalParser:
         """
         if task_edits_are_paused(text):
             return True
-        prefix = r"(?:(?:请|本轮|这轮|这次|现在|目前|暂时|先|以上)\s*)*"
-        target = r"(?:(?:任何|所有|全部|当前|现有)\s*)*(?:任务时间|起止时间|时间(?:参数|配置|字段)?)"
-        refusal = r"(?:不要|别|不|无需|不必|不需要|禁止|不允许|不能|勿)\s*(?:再|先)?\s*"
-        action = r"(?:修改|改动|调整|变更|更改|更新|设置|写入|改|动)"
-        patterns = (
-            prefix + refusal + action + r"\s*" + target + r"\s*(?:了|吧)?",
-            prefix + refusal + r"(?:把|将)\s*" + target + r"\s*" + action + r"\s*(?:了|吧)?",
-            prefix + target + r"\s*(?:先|暂时|都)?\s*" + refusal + action + r"\s*(?:了|吧)?",
-            prefix + r"(?:我|我们)?(?:只|仅)(?:是|想|要)?(?:讨论|咨询|了解|询问|问问)\s*"
-            + target + r"\s*(?:而已)?",
+        return any(
+            pattern.fullmatch(clause)
+            for raw_clause in _TIME_PAUSE_CLAUSE_SPLIT_RE.split(str(text or ""))
+            if (clause := raw_clause.strip())
+            for pattern in _TIME_PAUSE_PATTERNS
         )
-        return any(re.fullmatch(pattern, clause.strip())
-                   for clause in re.split(r"[，,。；;！!？?\n]+", str(text or ""))
-                   for pattern in patterns if clause.strip())
 
     @staticmethod
     def _cancelled_time_targets(text: str) -> set[str]:
@@ -285,15 +316,10 @@ class TemporalParser:
         same sentence. It must not cancel a later independent endpoint edit.
         """
         cancelled: set[str] = set()
-        targets = {
-            "start_time": r"开始|起始|开工",
-            "end_time": r"结束|终止|截止|完工|收工",
-            "duration": r"持续|时长",
-        }
         text = str(text or "")
-        for sentence in re.finditer(r"[^。；;！!？?\n]+", text):
+        for sentence in _TIME_SENTENCE_RE.finditer(text):
             previous_targets: set[str] = set()
-            for clause_match in re.finditer(r"[^，,]+", sentence[0]):
+            for clause_match in _TIME_CLAUSE_RE.finditer(sentence[0]):
                 clause = clause_match[0]
                 start = sentence.start() + clause_match.start()
                 end = sentence.start() + clause_match.end()
@@ -304,12 +330,12 @@ class TemporalParser:
                     continue
                 # Bind withdrawals to task fields. A camera's start-time
                 # correction must not withdraw an independent task start.
-                task_field_clause = re.match(
-                    r"\s*(?:(?:请|先|暂时|把|将|对|取消|撤销|任务|作业)\s*)*"
-                    r"(?:开始|起始|开工|结束|终止|截止|完工|收工|持续|时长)", clause,
-                )
+                task_field_clause = _CANCEL_TASK_FIELD_CLAUSE_RE.match(clause)
                 if task_field_clause:
-                    mentioned = {key for key, pattern in targets.items() if re.search(pattern, clause)}
+                    mentioned = {
+                        key for key, pattern in _CANCEL_TIME_TARGET_PATTERNS.items()
+                        if pattern.search(clause)
+                    }
                 else:
                     mentioned = set()
                     if _DATED_CLOCK_RANGE.search(clause):
@@ -321,13 +347,11 @@ class TemporalParser:
                             mentioned.add("start_time" if statement["label"] in (
                                 "开始时间", "起始时间", "开工时间", "开始", "开工",
                             ) else "end_time")
-                withdrawal = re.search(r"取消|撤销", clause)
-                if withdrawal and not re.search(r"不要\s*(?:取消|撤销)|别\s*(?:取消|撤销)|[吗么]\s*$", clause):
+                withdrawal = _CANCELLATION.search(clause)
+                if withdrawal and not _CANCEL_WITHDRAWAL_GUARD_RE.search(clause):
                     if mentioned and not TemporalParser.has_explicit_duration(clause):
                         cancelled.update(mentioned)
-                    elif not mentioned and re.fullmatch(
-                        r"\s*(?:请|先|暂时)?(?:取消|撤销)(?:这个|该|上述|刚才(?:的)?)?(?:修改|调整|改动|变更)\s*", clause,
-                    ):
+                    elif not mentioned and _CANCEL_GENERIC_EDIT_RE.fullmatch(clause):
                         cancelled.update(previous_targets)
                 elif not withdrawal:
                     previous_targets = mentioned

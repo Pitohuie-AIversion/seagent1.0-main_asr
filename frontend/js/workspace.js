@@ -76,6 +76,7 @@
     byId('messages')?.setAttribute('aria-label', t().log);
     byId('sidebar')?.setAttribute('aria-label', t().sidebar);
     byId('taskProgress')?.setAttribute('aria-label', t().progress);
+    window.SEAgentTheme?.applyLanguage?.(language);
     if (latestState) updateState(latestState, language, { origin: 'render' });
     else {
       setText('worksheetState', t().empty);
@@ -334,7 +335,7 @@
       if (!publicationAllowed() || typeof window.sendMessage !== 'function') return;
       publishing = true;
       updateControls();
-      try { await window.sendMessage('确认发布'); }
+      try { await window.sendMessage(language === 'zh' ? '确认发布' : 'Confirm publication'); }
       finally { publishing = false; updateControls(); }
     });
     byId('modifyTaskBtn')?.addEventListener('click', () => {
@@ -351,7 +352,7 @@
     };
     setCompact();
     compactQuery?.addEventListener('change', setCompact);
-    setLanguage('zh');
+    setLanguage(window.SEAgentLanguage?.get?.() || 'zh');
     resizeComposer();
   }
 

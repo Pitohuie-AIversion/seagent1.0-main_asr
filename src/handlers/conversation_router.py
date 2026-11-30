@@ -35,7 +35,9 @@ from src.slots.visible_selection_provenance import parse_ordinal_reference
 from ..knowledge_retriever import format_seabed_type
 from src.extraction.prompts import (
     OFF_TOPIC_REJECT_TEMPLATE,
+    OFF_TOPIC_REJECT_TEMPLATE_EN,
     PUBLIC_IDENTITY_REPLY,
+    PUBLIC_IDENTITY_REPLY_EN,
     build_general_chat_messages,
     build_knowledge_responder_messages,
 )
@@ -125,8 +127,14 @@ class ConversationRouterHandler(BaseDialogueHandler):
         if not user_message:
             return True
 
+        lang = getattr(self.manager, "_turn_lang", "zh")
         if hasattr(self.manager, "_check_off_topic_gate"):
-            off_topic_reply = self.manager._check_off_topic_gate(user_message)
+            try:
+                off_topic_reply = self.manager._check_off_topic_gate(user_message, lang=lang)
+            except TypeError:
+                off_topic_reply = self.manager._check_off_topic_gate(user_message)
+                if lang == "en" and off_topic_reply == OFF_TOPIC_REJECT_TEMPLATE:
+                    off_topic_reply = OFF_TOPIC_REJECT_TEMPLATE_EN
             if off_topic_reply is not None:
                 ctx.metadata["off_topic_reply"] = off_topic_reply
                 return True
@@ -139,16 +147,19 @@ class ConversationRouterHandler(BaseDialogueHandler):
 
     def handle(self, ctx: DialogueContext) -> HandlerResult:
         user_message = ctx.user_message.strip()
+        lang = getattr(self.manager, "_turn_lang", "zh")
 
         if "off_topic_reply" in ctx.metadata:
             reply = ctx.metadata["off_topic_reply"]
+            if lang == "en" and reply == OFF_TOPIC_REJECT_TEMPLATE:
+                reply = OFF_TOPIC_REJECT_TEMPLATE_EN
             self.manager.conversation_history.append({"role": "user", "content": user_message})
             self.manager.conversation_history.append({"role": "assistant", "content": reply})
             return HandlerResult.success(reply=reply)
 
         if ctx.metadata.get("is_time_query"):
             self.manager._switch_dialogue_mode("knowledge_qa", source="fast_path", reason="系统时间/环境状态查询")
-            reply = get_time_context().user_reply
+            reply = get_time_context().build_user_reply(lang=lang)
             self.manager.conversation_history.append({"role": "user", "content": user_message})
             self.manager.conversation_history.append({"role": "assistant", "content": reply})
             return HandlerResult.success(reply=reply)
@@ -157,7 +168,8 @@ class ConversationRouterHandler(BaseDialogueHandler):
 
     # --- 完整的非任务处理集群（下沉实现） ---
     def _handle_non_task_route(self, user_message: str, route: IntentRouteResult, request_id: str) -> str:
-        off_topic_reply = check_off_topic_gate(user_message)
+        lang = getattr(self.manager, "_turn_lang", "zh")
+        off_topic_reply = check_off_topic_gate(user_message, lang=lang)
         if off_topic_reply is not None:
             self.conversation_history.append({"role": "user", "content": user_message})
             self.conversation_history.append({"role": "assistant", "content": off_topic_reply})
@@ -370,7 +382,7 @@ class ConversationRouterHandler(BaseDialogueHandler):
             user_message,
         ))
 
-    def _build_knowledge_fallback(self, kb_evidence: dict) -> str:
+    def _build_knowledge_fallback(self, kb_evidence: dict, lang: str = "zh") -> str:
         query_type = kb_evidence.get("query_type")
         query_mode = kb_evidence.get("query_mode")
         if query_type == "TOOL_QUERY" or query_mode == "tool_list":
@@ -384,11 +396,18 @@ class ConversationRouterHandler(BaseDialogueHandler):
                         tools = item.get("tools", [])
 
             if matched_payloads:
-                p_desc = "；".join(f"【{p.get('name')}】：{p.get('description')}" for p in matched_payloads if p.get("name"))
-                if p_desc:
-                    return f"已查询到相关载荷说明：{p_desc}"
+                if lang == "en":
+                    p_desc = "; ".join(f"[{p.get('name')}]: {p.get('description')}" for p in matched_payloads if p.get("name"))
+                    if p_desc:
+                        return f"Found payload specifications: {p_desc}"
+                else:
+                    p_desc = "；".join(f"【{p.get('name')}】：{p.get('description')}" for p in matched_payloads if p.get("name"))
+                    if p_desc:
+                        return f"已查询到相关载荷说明：{p_desc}"
 
             if tools:
+                if lang == "en":
+                    return "Supported tools and payloads for the current robot include: " + ", ".join(map(str, tools)) + "."
                 return "当前机器人可搭载的工具与负载包括：" + "、".join(map(str, tools)) + "。"
 
         if (
@@ -403,6 +422,8 @@ class ConversationRouterHandler(BaseDialogueHandler):
             ]
             unique_names = list(dict.fromkeys(names))
             if unique_names:
+                if lang == "en":
+                    return "Available equipment in the knowledge base includes: " + ", ".join(unique_names) + "."
                 return "当前可查询的设备包括：" + "、".join(unique_names) + "。"
 
         if query_type == "ENVIRONMENT_QUERY":
@@ -412,18 +433,32 @@ class ConversationRouterHandler(BaseDialogueHandler):
                     if item.get("category") == "oil_field_details":
                         of = item.get("oil_field", {})
                         seabed_cn = format_seabed_type(of.get("seabed_type"))
+                        if lang == "en":
+                            return (
+                                f"[{of.get('name')}] reference water depth: ~{of.get('water_depth')} m, "
+                                f"verified maximum water depth: {of.get('maximum_reference_water_depth')} m, "
+                                f"seabed type: {of.get('seabed_type') or seabed_cn}. Notes: {of.get('notes')}"
+                            )
                         return f"【{of.get('name')}】参考水深约 {of.get('water_depth')} 米，校验水深上限 {of.get('maximum_reference_water_depth')} 米，海床类型为{seabed_cn}。说明：{of.get('notes')}"
                     elif item.get("category") == "forbidden_area_details":
                         fa = item.get("forbidden_area", {})
+                        if lang == "en":
+                            return f"[{fa.get('name')}] is an ecologically sensitive restricted zone (latitude {fa.get('lat_range')}, longitude {fa.get('lon_range')}). Notes: {fa.get('notes')}"
                         return f"【{fa.get('name')}】为生态敏感禁入保护区，坐标范围纬度 {fa.get('lat_range')}，经度 {fa.get('lon_range')}。说明：{fa.get('notes')}"
                     elif item.get("category") == "dvl_area_details":
                         da = item.get("dvl_area", {})
+                        if lang == "en":
+                            return f"[{da.get('name')}] is a DVL bottom-lock risk zone (latitude {da.get('lat_range')}, longitude {da.get('lon_range')}). Notes: {da.get('notes')}"
                         return f"【{da.get('name')}】为DVL底锁风险区，坐标范围纬度 {da.get('lat_range')}，经度 {da.get('lon_range')}。说明：{da.get('notes')}"
                     elif item.get("category") == "oil_fields_summary":
                         names = [f.get("name") for f in item.get("oil_fields", []) if f.get("name")]
                         if names:
+                            if lang == "en":
+                                return f"Recorded offshore oil and gas fields in the knowledge base include: {', '.join(names)}."
                             return f"当前知识库收录的油气田包括：{'、'.join(names)}。"
 
+        if lang == "en":
+            return "Relevant information was found in the knowledge base, but a complete response could not be generated at this time."
         return "当前知识库已检索到相关信息，但暂时无法生成完整回答。"
 
     def _missing_field_definition(self, target_key: str) -> dict | None:
@@ -468,9 +503,20 @@ class ConversationRouterHandler(BaseDialogueHandler):
         route: IntentRouteResult,
         request_id: str = "req_default",
     ) -> str:
-        off_topic_reply = check_off_topic_gate(user_message)
+        lang = getattr(self.manager, "_turn_lang", "zh")
+        off_topic_reply = check_off_topic_gate(user_message, lang=lang)
         if off_topic_reply is not None:
             return off_topic_reply
+
+        # Early identity detection: check BEFORE KB lookup so that KB evidence
+        # (e.g. oil_fields_summary with found=True) cannot suppress the reply.
+        _lowered_early = user_message.lower()
+        _is_identity_early = (
+            any(kw in user_message for kw in ("你叫什么", "你是什么系统", "自我介绍", "系统功能介绍", "系统能力介绍", "你有什么能力"))
+            or any(kw in _lowered_early for kw in ("who are you", "what are you", "introduce yourself", "what can you do", "what is this system", "system capabilities", "your capabilities"))
+        )
+        if _is_identity_early:
+            return PUBLIC_IDENTITY_REPLY_EN if lang == "en" else PUBLIC_IDENTITY_REPLY
 
         structure_evidence = build_task_structure_evidence(
             self.kb.task_schemas, self.mode, self.task_state.get("task_type_key"),
@@ -564,7 +610,20 @@ class ConversationRouterHandler(BaseDialogueHandler):
             # when the planner labels its first clause as general_domain.
             effective_query_type = "KNOWLEDGE_QA"
             context.update(subject_type="system_rule", source_policy="hybrid")
-        kb_evidence = self.kb.execute_typed_query(effective_query_type, user_message, context=context)
+        kb_query_text = user_message
+        if lang == "en" or re.search(r"[A-Za-z]", user_message):
+            from src.constants import VALUE_LABELS_EN
+            lower_um = user_message.lower()
+            matched_cn_terms: list[str] = []
+            for cn_val, en_val in sorted(VALUE_LABELS_EN.items(), key=lambda kv: len(kv[1]), reverse=True):
+                if len(en_val) >= 4 and en_val.lower() in lower_um and re.search(r"[\u4e00-\u9fff]", cn_val):
+                    if cn_val not in matched_cn_terms:
+                        matched_cn_terms.append(cn_val)
+            if matched_cn_terms:
+                kb_query_text = f"{user_message} {' '.join(matched_cn_terms)}"
+                if not context.get("subject_text"):
+                    context["subject_text"] = matched_cn_terms[0]
+        kb_evidence = self.kb.execute_typed_query(effective_query_type, kb_query_text, context=context)
         logger.info(
             "[KNOWLEDGE_QUERY] request_id=%s requested=%s effective=%s "
             "subject_type=%s subject_text=%r matched_entity=%s found=%s reason=%s raw_ev=%s",
@@ -591,23 +650,38 @@ class ConversationRouterHandler(BaseDialogueHandler):
 
         if not kb_evidence.get("found"):
             reason = kb_evidence.get("reason")
+            lowered_msg = user_message.lower()
             is_system_query = (
                 reason == "system_identity"
-                or (context.get("subject_type") in {"system_rule"} and not any(d in user_message for d in ("机器人", "ROV", "AUV", "油田", "水深", "能力", "工具")))
+                or (
+                    context.get("subject_type") in {"system_rule"}
+                    and not any(d in user_message for d in ("机器人", "ROV", "AUV", "油田", "水深", "能力", "工具"))
+                    and not any(d in lowered_msg for d in ("robot", "rov", "auv", "oilfield", "depth", "payload", "tool"))
+                )
                 or any(kw in user_message for kw in ("你叫什么", "你是什么系统", "自我介绍", "系统功能介绍", "系统能力介绍", "你有什么能力"))
+                or any(kw in lowered_msg for kw in ("who are you", "what are you", "introduce yourself", "what can you do", "what is this system", "system capabilities", "your capabilities"))
             )
             is_fleet_query = (
                 not is_payload_query
                 and not is_concept_query
-                and any(d in user_message for d in ("机器人", "设备", "装备", "ROV", "AUV"))
-                and any(q in user_message for q in ("介绍", "哪些", "什么", "支持", "包含", "列表", "清单", "所有", "推荐", "有哪些", "有什么"))
+                and (
+                    (
+                        any(d in user_message for d in ("机器人", "设备", "装备", "ROV", "AUV"))
+                        and any(q in user_message for q in ("介绍", "哪些", "什么", "支持", "包含", "列表", "清单", "所有", "推荐", "有哪些", "有什么"))
+                    )
+                    or (
+                        bool(re.search(r"\b(?:what|which|all|available|supported|list)\s+(?:underwater\s+|subsea\s+)?(?:robots?|rovs?|auvs?|equipment|fleet)\b|\b(?:robot|rov|equipment)\s+(?:list|fleet|catalog|overview)\b", lowered_msg))
+                        and not any(attr in lowered_msg for attr in ("depth", "payload", "power", "speed", "weight", "pressure"))
+                    )
+                )
                 and not any(e in user_message for e in ("金牛座", "天鹰座", "凤凰座", "LROV", "WROV", "通用工作级", "轻型工作级", "特种工作级", "001", "002"))
+                and not any(e in lowered_msg for e in ("taurus", "aquila", "phoenix", "lrov", "wrov", "001", "002", "150hp", "250hp", "600hp", "75hp", "1500hp", "1600hp", "324cc", "work-class", "observation-class", "crawler"))
             )
             if is_fleet_query:
                 return self._build_grounded_fleet_introduction()
 
             if is_system_query:
-                return PUBLIC_IDENTITY_REPLY
+                return PUBLIC_IDENTITY_REPLY_EN if lang == "en" else PUBLIC_IDENTITY_REPLY
 
             if is_concept_query and not asks_project_rules:
                 return self._handle_general_chat(user_message, route)
@@ -618,18 +692,26 @@ class ConversationRouterHandler(BaseDialogueHandler):
                     return class_ans
 
             if reason == "device_not_resolved":
+                if lang == "en":
+                    return "That equipment could not be found in the project knowledge base. Please specify a robot model or name, or ask for the list of supported robots."
                 return "项目知识库中未找到该设备信息，请说明具体的机器人型号或名称；您也可以查询当前支持的所有机器人。"
             elif reason == "ambiguous_device_alias":
-                alias = kb_evidence.get("matched_alias", "该设备")
+                alias = kb_evidence.get("matched_alias", "the specified equipment" if lang == "en" else "该设备")
                 cands = kb_evidence.get("candidate_entities", [])
+                if lang == "en":
+                    return f'Equipment alias "{alias}" matches multiple candidate robots; please specify the exact model series.'
                 return f"设备别名【{alias}】对应多个候选设备，请明确说明具体型号系列。"
             elif reason in ("no_matching_device", "unsupported_relation"):
+                if lang == "en":
+                    return "No matching information was found for that attribute in the knowledge base. You can query a robot's maximum operating depth, supported payloads, suitable tasks, or recorded oilfields."
                 return "当前知识库暂未查到该维度的信息。您可以查询机器人的最大作业水深、支持载荷、适用任务或收录的油气田信息。"
             else:
+                if lang == "en":
+                    return "This information is not available in the current knowledge base."
                 return "当前知识库未提供该信息。"
 
         if kb_evidence.get("reason") == "system_identity" or kb_evidence.get("query_mode") == "system_identity":
-            return PUBLIC_IDENTITY_REPLY
+            return PUBLIC_IDENTITY_REPLY_EN if lang == "en" else PUBLIC_IDENTITY_REPLY
 
         if route.query_intent == "DEVICE_CAPABILITY" and kb_evidence.get("query_mode") == "device_check":
             results = kb_evidence.get("results", [])
@@ -639,8 +721,10 @@ class ConversationRouterHandler(BaseDialogueHandler):
             all_devices_unmet = bool(results) and len(unmet_devices) == len(results)
             if all_devices_unmet and target_depth:
                 dev = unmet_devices[0]
-                dev_name = dev.get("robot_class_name") or dev.get("full_name") or "目标设备"
+                dev_name = dev.get("robot_class_name") or dev.get("full_name") or ("target equipment" if lang == "en" else "目标设备")
                 max_d = dev.get("max_depth_m")
+                if lang == "en":
+                    return f"Identified equipment [{dev_name}], whose maximum operating depth is {max_d} m and cannot meet the requested {target_depth} m depth."
                 return f"已识别设备【{dev_name}】，其最大作业水深为 {max_d}米，无法满足您询问的 {target_depth}米 作业要求。"
 
         if (
@@ -659,6 +743,7 @@ class ConversationRouterHandler(BaseDialogueHandler):
             user_message,
             task_state=self.task_state,
             task_structure_evidence=structure_evidence,
+            lang=lang,
         )
         reply = self._safe_llm_chat(messages, temperature=0.1, role=ModelRole.KNOWLEDGE_QA)
         result_items = kb_evidence.get("results", [])
@@ -670,24 +755,29 @@ class ConversationRouterHandler(BaseDialogueHandler):
             if route.query_intent == "DEVICE_CAPABILITY" and kb_evidence.get("query_mode") == "device_check":
                 if all_devices_unmet:
                     dev = result_items[0]
-                    dev_name = dev.get("robot_class_name") or dev.get("full_name") or "目标设备"
+                    dev_name = dev.get("robot_class_name") or dev.get("full_name") or ("target equipment" if lang == "en" else "目标设备")
                     max_d = dev.get("max_depth_m")
                     target_d = kb_evidence.get("depth_condition", {}).get("depth_m")
+                    if lang == "en":
+                        return f"Identified equipment [{dev_name}], whose maximum operating depth is {max_d} m and cannot meet the requested {target_d} m depth."
                     return f"已识别设备【{dev_name}】，其最大作业水深为 {max_d}米，无法满足您询问的 {target_d}米 作业要求。"
             if kb_evidence.get("found"):
-                return self._build_knowledge_fallback(kb_evidence)
+                return self._build_knowledge_fallback(kb_evidence, lang=lang)
+            if lang == "en":
+                return "This information is not available in the current knowledge base."
             return "当前知识库未提供该信息。"
         filtered_reply = self._safe_llm_filter_reply(reply, role=ModelRole.FILTER_REPLY)
         if is_off_topic_output(filtered_reply or ""):
             logger.warning("[OFF_TOPIC_GATE_L3] knowledge_query output blocked, forcing reject template. preview=%r",
                            (filtered_reply or "")[:120])
-            return OFF_TOPIC_REJECT_TEMPLATE
+            return OFF_TOPIC_REJECT_TEMPLATE_EN if lang == "en" else OFF_TOPIC_REJECT_TEMPLATE
         if kb_evidence.get("query_mode") == "payload_requirements":
             filtered_reply = ground_payload_requirement_reply(filtered_reply)
         return ground_task_structure_reply(filtered_reply, structure_evidence)
 
     def _handle_general_chat(self, user_message: str, route: IntentRouteResult) -> str:
-        off_topic_reply = check_off_topic_gate(user_message)
+        lang = getattr(self.manager, "_turn_lang", "zh")
+        off_topic_reply = check_off_topic_gate(user_message, lang=lang)
         if off_topic_reply is not None:
             return off_topic_reply
         structure_evidence = build_task_structure_evidence(
@@ -699,26 +789,39 @@ class ConversationRouterHandler(BaseDialogueHandler):
         messages = build_general_chat_messages(
             self.conversation_history, user_message,
             task_structure_evidence=structure_evidence,
+            lang=lang,
         )
         reply = self._safe_llm_chat(messages, temperature=0.7, role=ModelRole.GENERAL_REASONING)
         if not reply or not reply.strip():
-            reply = "您好！我是水下多智能体任务规划与决策助手。请问有什么可以帮您的？"
+            reply = (
+                "Hello! I am the Underwater Multi-Agent Task Planning and Decision Assistant. How can I help you?"
+                if lang == "en"
+                else "您好！我是水下多智能体任务规划与决策助手。请问有什么可以帮您的？"
+            )
         filtered_reply = self._safe_llm_filter_reply(reply, role=ModelRole.FILTER_REPLY)
         if is_off_topic_output(filtered_reply or ""):
             logger.warning("[OFF_TOPIC_GATE_L3] general_chat output blocked, forcing reject template. preview=%r",
                            (filtered_reply or "")[:120])
-            return OFF_TOPIC_REJECT_TEMPLATE
+            return OFF_TOPIC_REJECT_TEMPLATE_EN if lang == "en" else OFF_TOPIC_REJECT_TEMPLATE
         return ground_task_structure_reply(filtered_reply, structure_evidence)
 
     def _handle_clarification(self, user_message: str, route: IntentRouteResult) -> str:
+        lang = getattr(self.manager, "_turn_lang", "zh")
         plan = route.interaction_plan
         if plan is not None and plan.reason_code == "OFFLINE_SEMANTIC_MODEL_UNAVAILABLE":
             return self._handle_general_chat(user_message, route)
         if plan is not None and plan.clarification_reason:
+            if lang == "en" and re.search(r"[\u4e00-\u9fff]", plan.clarification_reason):
+                return "I cannot safely determine whether you want to query information or modify a task yet. Please clarify your goal for this turn."
             return plan.clarification_reason
+        if lang == "en":
+            return "I cannot safely determine whether you want to query information or modify a task yet. Please clarify your goal for this turn."
         return "我还不能安全判断您是想查询信息还是修改任务，请再说明一下本轮目的。"
 
     def _handle_unknown_intent(self, user_message: str, route: IntentRouteResult) -> str:
+        lang = getattr(self.manager, "_turn_lang", "zh")
+        if lang == "en":
+            return "Sorry, I did not fully understand your request. Would you like to create a new underwater task, update task parameters, or query equipment and system capabilities?"
         return "对不起，我没有完全理解您的意思。请问您是要新建水下任务、修改任务参数，还是查询设备工具与系统功能？"
 
     # --- 向后兼容委托：所有下沉至领域子处理器的方法保持同名直调 ---

@@ -5,6 +5,7 @@ import functools
 import inspect
 import logging
 import os
+import re
 from contextlib import contextmanager
 from typing import Any, Callable, Generator
 
@@ -127,6 +128,32 @@ def export_spans_as_dicts(limit: int = 50) -> list[dict[str, Any]]:
 
 
 
+def _coerce_otel_attr_value(value: Any) -> Any:
+    if isinstance(value, (bool, str, int, float)):
+        return value
+    if isinstance(value, (list, tuple)) and all(isinstance(item, (bool, str, int, float)) for item in value):
+        return list(value)
+    return str(value)
+
+
+def is_otel_content_capture_enabled() -> bool:
+    """Return True only when explicit opt-in content capture is enabled."""
+    return os.getenv("SEAGENT_OTEL_CAPTURE_CONTENT", "0").strip().lower() in {
+        "1", "true", "yes", "on",
+    }
+
+
+def _redact_debug_text(text: str, max_chars: int = 256) -> str:
+    redacted = re.sub(r"(Bearer\s+)[A-Za-z0-9._-]+", r"\1[REDACTED]", text, flags=re.IGNORECASE)
+    redacted = re.sub(
+        r"((?:api[_-]?key|token|secret|password)\s*[:=]\s*)['\"]?[^\s,'\";]+['\"]?",
+        r"\1[REDACTED]",
+        redacted,
+        flags=re.IGNORECASE,
+    )
+    return redacted[:max_chars]
+
+
 @contextmanager
 def trace_span(
     name: str,
@@ -143,13 +170,109 @@ def trace_span(
         if attributes:
             for k, v in attributes.items():
                 if v is not None:
-                    span.set_attribute(k, v if isinstance(v, (bool, str, int, float)) else str(v))
+                    span.set_attribute(k, _coerce_otel_attr_value(v))
         try:
             yield span
         except Exception as exc:
             span.record_exception(exc)
             span.set_status(Status(StatusCode.ERROR, str(exc)))
             raise
+
+
+def record_gen_ai_response_attributes(
+    span: Any,
+    *,
+    finish_reason: str | None = None,
+    usage: dict[str, Any] | None = None,
+    model_name: str | None = None,
+    response_text: str | None = None,
+) -> None:
+    """Attach standard OpenTelemetry ``gen_ai.*`` response & token-usage attributes."""
+    if span is None:
+        return
+    if model_name:
+        span.set_attribute("gen_ai.response.model", str(model_name))
+    if finish_reason:
+        span.set_attribute("gen_ai.response.finish_reasons", [str(finish_reason)])
+    if isinstance(usage, dict):
+        in_tok = usage.get("input_tokens")
+        out_tok = usage.get("output_tokens")
+        if isinstance(in_tok, int) and not isinstance(in_tok, bool):
+            span.set_attribute("gen_ai.usage.input_tokens", in_tok)
+        if isinstance(out_tok, int) and not isinstance(out_tok, bool):
+            span.set_attribute("gen_ai.usage.output_tokens", out_tok)
+    if response_text and is_otel_content_capture_enabled():
+        span.set_attribute("gen_ai.completion.preview", _redact_debug_text(str(response_text)))
+
+
+@contextmanager
+def trace_gen_ai_call(
+    operation_name: str = "chat",
+    *,
+    system: str = "seagent",
+    model: str | None = None,
+    temperature: float | None = None,
+    max_tokens: int | None = None,
+    role: str | None = None,
+    response_mode: str | None = None,
+    prompt_messages: list[dict[str, Any]] | None = None,
+) -> Generator[Any, None, None]:
+    """Trace an LLM inference call using OpenTelemetry GenAI semantic conventions.
+
+    Prompts and completions are strictly omitted by default and only captured
+    (redacted & truncated) when ``SEAGENT_OTEL_CAPTURE_CONTENT=1`` is explicitly set.
+    """
+    attrs: dict[str, Any] = {
+        "gen_ai.operation.name": operation_name,
+        "gen_ai.system": system,
+    }
+    if model:
+        attrs["gen_ai.request.model"] = str(model)
+    if temperature is not None:
+        attrs["gen_ai.request.temperature"] = float(temperature)
+    if max_tokens is not None:
+        attrs["gen_ai.request.max_tokens"] = int(max_tokens)
+    if role:
+        attrs["seagent.model_role"] = str(role)
+    if response_mode:
+        attrs["seagent.response_mode"] = str(response_mode)
+    if prompt_messages and is_otel_content_capture_enabled():
+        last_user = next(
+            (str(m.get("content", "")) for m in reversed(prompt_messages) if m.get("role") == "user"),
+            "",
+        )
+        if last_user:
+            attrs["gen_ai.prompt.preview"] = _redact_debug_text(last_user)
+
+    span_name = f"gen_ai.{operation_name}"
+    with trace_span(span_name, attributes=attrs) as span:
+        yield span
+
+
+@contextmanager
+def trace_mcp_call(
+    method_name: str,
+    *,
+    tool_name: str | None = None,
+    target_unit: str | None = None,
+    intent_id: str | None = None,
+    attributes: dict[str, Any] | None = None,
+) -> Generator[Any, None, None]:
+    """Trace an MCP tool or ROS 2 MCP bridge operation using ``mcp.*`` conventions."""
+    attrs: dict[str, Any] = {
+        "mcp.method.name": method_name,
+    }
+    if tool_name:
+        attrs["mcp.tool.name"] = str(tool_name)
+    if target_unit:
+        attrs["seagent.target_unit"] = str(target_unit)
+    if intent_id:
+        attrs["seagent.intent_id"] = str(intent_id)
+    if attributes:
+        attrs.update(attributes)
+
+    with trace_span(f"mcp.{method_name}", attributes=attrs) as span:
+        yield span
 
 
 def traced_span(

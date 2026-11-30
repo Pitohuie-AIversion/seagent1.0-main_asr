@@ -15,6 +15,7 @@ class TestFrontendRequestLifecycle(unittest.TestCase):
             "frontend_api_auth.cjs",
             "frontend_session_recovery.cjs",
             "frontend_warning_recovery.cjs",
+            "frontend_i18n_global.cjs",
         ):
             with self.subTest(script=script):
                 result = subprocess.run(

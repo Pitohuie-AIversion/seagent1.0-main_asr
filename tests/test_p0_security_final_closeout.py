@@ -16,24 +16,9 @@ from unittest.mock import patch
 from src.dispatch.id_sequence import validate_intent_id
 from src.dialogue_manager import DialogueManager
 from src.knowledge_retriever import KnowledgeBase
-from src.llm_client import LLMClient
 from src.dispatch.task_intent_builder import TaskIntentBuilder
 from src.exceptions import TaskPersistenceError
-
-
-class DummyLLM(LLMClient):
-    def __init__(self, default_reply="默认LLM测试回复"):
-        self.llm = None
-        self.default_reply = default_reply
-
-    def chat(self, messages, temperature=0.7, max_tokens=800):
-        return self.default_reply
-
-    def generate(self, messages, temperature=0.7, max_tokens=800):
-        return self.chat(messages, temperature, max_tokens)
-
-    def filter_reply(self, text):
-        return text
+from tests.interaction_plan_support import DummyLLM
 
 
 # ─────────────────────────────────────────────────────────────────────────────

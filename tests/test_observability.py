@@ -162,3 +162,129 @@ def test_export_spans_as_dicts_and_dev_endpoints():
     # Spans should now be empty
     assert len(export_spans_as_dicts()) == 0
 
+
+def test_gen_ai_semantic_conventions_and_privacy_redaction(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from src.llm_backends.base import LLMResponse, ToolCall
+    from src.llm_backends.openai_http import OpenAICompatibleBackend
+    from src.llm_client import LLMClient
+    from src.tools.registry import ToolRegistry
+
+    clear_recorded_spans()
+    monkeypatch.delenv("SEAGENT_OTEL_CAPTURE_CONTENT", raising=False)
+
+    backend = OpenAICompatibleBackend(
+        base_url="http://127.0.0.1:8001/v1",
+        api_key="super-secret-api-token-123",
+        model_name="qwen27b",
+    )
+    fake_raw_resp = SimpleNamespace(
+        model="qwen27b",
+        usage=SimpleNamespace(prompt_tokens=42, completion_tokens=18, total_tokens=60),
+        choices=[
+            SimpleNamespace(
+                finish_reason="stop",
+                message=SimpleNamespace(content="SAFE_REPLY_TEXT", tool_calls=None),
+            )
+        ],
+    )
+    fake_openai_client = MagicMock()
+    fake_openai_client.chat.completions.create.return_value = fake_raw_resp
+    monkeypatch.setattr(backend, "_get_client", lambda: fake_openai_client)
+
+    client = LLMClient(backends={"default": backend})
+    out = client.generate_text(
+        [{"role": "user", "content": "SECRET_USER_PROMPT_PAYLOAD Bearer tok_xyz"}],
+        temperature=0.2,
+        max_tokens=256,
+    )
+    assert out == "SAFE_REPLY_TEXT"
+
+    spans = [s for s in get_recorded_spans() if s.name == "gen_ai.chat"]
+    assert len(spans) == 1
+    attrs = dict(spans[0].attributes)
+    assert attrs["gen_ai.operation.name"] == "chat"
+    assert attrs["gen_ai.system"] == "openai"
+    assert attrs["gen_ai.request.model"] == "qwen27b"
+    assert attrs["gen_ai.response.model"] == "qwen27b"
+    assert attrs["gen_ai.usage.input_tokens"] == 42
+    assert attrs["gen_ai.usage.output_tokens"] == 18
+    assert list(attrs["gen_ai.response.finish_reasons"]) == ["stop"]
+    # Opt-in content capture defaults to OFF: no prompt/completion/secret in span attrs
+    serialized_attrs = str(attrs)
+    assert "SECRET_USER_PROMPT_PAYLOAD" not in serialized_attrs
+    assert "SAFE_REPLY_TEXT" not in serialized_attrs
+    assert "super-secret-api-token-123" not in serialized_attrs
+
+    # Test ToolRegistry mcp.* span + generate_with_tools
+    clear_recorded_spans()
+    reg = ToolRegistry.get_instance()
+
+    def _dummy_ping(unit: str) -> str:
+        return f"pong:{unit}"
+
+    reg.register(_dummy_ping, name="dummy_ping_otel", description="ping test")
+    tool_backend = MagicMock()
+    tool_backend.generate.side_effect = [
+        LLMResponse(
+            text="",
+            tool_calls=[ToolCall(id="call_1", name="dummy_ping_otel", arguments='{"unit": "ROV-9"}')],
+            finish_reason="tool_calls",
+            usage={"input_tokens": 10, "output_tokens": 5},
+            model_name="mock-tool-model",
+        ),
+        LLMResponse(
+            text="done",
+            tool_calls=None,
+            finish_reason="stop",
+            usage={"input_tokens": 12, "output_tokens": 4},
+            model_name="mock-tool-model",
+        ),
+    ]
+    tool_client = LLMClient(backends={"default": tool_backend})
+    tool_res = tool_client.generate_with_tools([{"role": "user", "content": "ping"}])
+    assert tool_res.text == "done"
+
+    recorded = get_recorded_spans()
+    mcp_spans = [s for s in recorded if s.name == "mcp.tools/call"]
+    assert len(mcp_spans) == 1
+    assert mcp_spans[0].attributes["mcp.method.name"] == "tools/call"
+    assert mcp_spans[0].attributes["mcp.tool.name"] == "dummy_ping_otel"
+    assert mcp_spans[0].attributes["mcp.tool.status"] == "success"
+
+    # Opt-in content capture still redacts Bearer tokens
+    clear_recorded_spans()
+    monkeypatch.setenv("SEAGENT_OTEL_CAPTURE_CONTENT", "1")
+    out2 = client.generate_text(
+        [{"role": "user", "content": "Check auth Bearer secret_token_abc999"}],
+    )
+    assert out2 == "SAFE_REPLY_TEXT"
+    opt_in_span = [s for s in get_recorded_spans() if s.name == "gen_ai.chat"][-1]
+    assert "[REDACTED]" in opt_in_span.attributes["gen_ai.prompt.preview"]
+    assert "secret_token_abc999" not in opt_in_span.attributes["gen_ai.prompt.preview"]
+
+
+def test_task_dispatch_emits_mcp_dispatch_span():
+    from types import SimpleNamespace
+    from src.dispatch.task_dispatch import _dispatch_completed_task_locked
+
+    clear_recorded_spans()
+    mgr = SimpleNamespace(
+        final_result={"intent_id": "TI_OTEL_001"},
+        task_state={"equipment_unit_id": "SIM-ROV-1"},
+        ros2_dispatch={"reason": "legacy_history"},
+    )
+    res = _dispatch_completed_task_locked(mgr, bridge=None)
+    assert res["state"] == "UNKNOWN"
+
+    mcp_spans = [s for s in get_recorded_spans() if s.name == "mcp.task/dispatch"]
+    assert len(mcp_spans) == 1
+    attrs = dict(mcp_spans[0].attributes)
+    assert attrs["mcp.method.name"] == "task/dispatch"
+    assert attrs["mcp.tool.name"] == "ros_mcp.dispatch_intent"
+    assert attrs["seagent.intent_id"] == "TI_OTEL_001"
+    assert attrs["seagent.target_unit"] == "SIM-ROV-1"
+    assert attrs["seagent.dispatch.state"] == "UNKNOWN"
+

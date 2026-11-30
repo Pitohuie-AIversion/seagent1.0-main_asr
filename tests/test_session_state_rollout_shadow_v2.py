@@ -24,16 +24,15 @@ import tempfile
 import unittest
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
-from web_backend import app, DialogueManager as WebDialogueManager
 from src.dialogue_manager import DialogueManager
-from src.exceptions import TaskPersistenceError, IntentIdConflict
 from src.dispatch.id_sequence import validate_intent_id, validate_uuid4
+from src.dispatch.task_intent_builder import TaskIntentBuilder
+from src.exceptions import IntentIdConflict, TaskPersistenceError
 from src.knowledge_retriever import KnowledgeBase
-from src.session.session_state import StateContractError, session_state_from_legacy_snapshot
-from src.slots.slot_store import Slot, SlotStore, SnapshotValidationError
-from src.dispatch.task_intent_builder import TaskIntentBuilder, get_task_dir
+from src.slots.slot_store import Slot
 from src.validation.validator import ValidationResult, Violation
 from tests.interaction_plan_support import (
     ScriptedLLM,
@@ -41,6 +40,7 @@ from tests.interaction_plan_support import (
     make_plan,
     slot_candidate,
 )
+from web_backend import DialogueManager as WebDialogueManager, app
 
 
 @dataclass
@@ -137,7 +137,7 @@ def _seed_pipeline_draft(dm: DialogueManager, *, water_depth: float = 300.0) -> 
     dm.task_state = dm.slot_store.get_task_state()
 
 
-def normalize_digest(obj: any) -> any:
+def normalize_digest(obj: Any) -> Any:
     """Normalize non-deterministic fields (ISO timestamps, generated UUIDs) while preserving structural facts."""
     if isinstance(obj, dict):
         res = {}
@@ -285,17 +285,28 @@ def classify_shadow_outcomes(
     if expected_kind in ("parity", "success_parity"):
         if legacy.succeeded and strict.succeeded and leg_digest == st_digest:
             return "PARITY", "Both sides succeeded with identical state digest"
-        else:
-            return "UNEXPECTED_BEHAVIOR_DELTA", f"Parity mismatch: legacy_ok={legacy.succeeded}, strict_ok={strict.succeeded}, leg_exc={legacy.exception_type}, st_exc={strict.exception_type}"
+        return (
+            "UNEXPECTED_BEHAVIOR_DELTA",
+            f"Parity mismatch: legacy_ok={legacy.succeeded}, strict_ok={strict.succeeded}, "
+            f"leg_exc={legacy.exception_type}, st_exc={strict.exception_type}",
+        )
 
     elif expected_kind == "strict_fail_closed":
-        strict_failed_closed = (not strict.succeeded) and (strict.exception_type in ("StateContractError", "ValueError", "SnapshotValidationError"))
+        strict_failed_closed = (not strict.succeeded) and (
+            strict.exception_type in ("StateContractError", "ValueError", "SnapshotValidationError")
+        )
         strict_atomicity_pass = (strict.before_digest == strict.after_digest)
 
         if legacy.succeeded and strict_failed_closed and strict_atomicity_pass:
-            return "EXPECTED_FAIL_CLOSED_DELTA", f"Legacy succeeded, Strict failed closed with {strict.exception_type} and 0 state pollution"
-        else:
-            return "UNEXPECTED_BEHAVIOR_DELTA", f"Fail closed violation: legacy_ok={legacy.succeeded}, strict_ok={strict.succeeded}, exc={strict.exception_type}, atomic={strict_atomicity_pass}"
+            return (
+                "EXPECTED_FAIL_CLOSED_DELTA",
+                f"Legacy succeeded, Strict failed closed with {strict.exception_type} and 0 state pollution",
+            )
+        return (
+            "UNEXPECTED_BEHAVIOR_DELTA",
+            f"Fail closed violation: legacy_ok={legacy.succeeded}, strict_ok={strict.succeeded}, "
+            f"exc={strict.exception_type}, atomic={strict_atomicity_pass}",
+        )
     elif expected_kind == "fail_closed_parity":
         accepted_errors = {"StateContractError", "ValueError", "SnapshotValidationError"}
         both_failed_closed = (
@@ -352,23 +363,37 @@ def run_shadow_case(
     }
 
 
-def _helper_setup_published_task(dm: DialogueManager, task_dir: Path, intent_id: str = "TI202608090001"):
-    """Helper to populate valid published task state and write task intent file into task_dir."""
+def _seed_publish_ready_pipeline_slots(dm: DialogueManager, intent_id: str = "TI202608090001") -> None:
+    """Seed a complete valid pipeline_inspection slot set ready for publish confirmation."""
     schema = dm.builder.get_schema("pipeline_inspection", dm.mode)
     dm.slot_store.init_task_slots(schema)
     slots = dm.slot_store.clone_slots()
     slots["task_type"] = Slot("task_type", value="管缆巡检", status="valid", value_type="string")
-    slots["task_type_key"] = Slot("task_type_key", value="pipeline_inspection", status="valid", value_type="string")
+    slots["task_type_key"] = Slot(
+        "task_type_key", value="pipeline_inspection", status="valid", value_type="string"
+    )
     slots["water_depth"] = Slot("water_depth", value=300.0, status="valid", value_type="number")
     slots["location"] = Slot("location", value="A区", status="valid", value_type="string")
     slots["intent_id"] = Slot("intent_id", value=intent_id, status="valid", value_type="string")
-    slots["internal_id"] = Slot("internal_id", value="00000000-0000-4000-8000-000000000001", status="valid", value_type="string")
+    slots["internal_id"] = Slot(
+        "internal_id",
+        value="00000000-0000-4000-8000-000000000001",
+        status="valid",
+        value_type="string",
+    )
     slots["task_id"] = Slot("task_id", value="PI-20260809-001", status="valid", value_type="string")
     slots["equipment_class"] = Slot("equipment_class", value="观察级ROV", status="valid", value_type="string")
     slots["equipment_type"] = Slot("equipment_type", value="观察级深海机器人", status="valid", value_type="string")
-    slots["equipment_unit_id"] = Slot("equipment_unit_id", value="OBSROV-75-001", status="valid", value_type="string")
+    slots["equipment_unit_id"] = Slot(
+        "equipment_unit_id", value="OBSROV-75-001", status="valid", value_type="string"
+    )
     dm.slot_store.commit_transaction(slots, [])
     dm.task_state = dm.slot_store.get_task_state()
+
+
+def _helper_setup_published_task(dm: DialogueManager, task_dir: Path, intent_id: str = "TI202608090001"):
+    """Helper to populate valid published task state and write task intent file into task_dir."""
+    _seed_publish_ready_pipeline_slots(dm, intent_id=intent_id)
 
     task_data = {
         "schema_version": 2,
@@ -403,7 +428,8 @@ def GET_SHADOW_CASE_DEFINITIONS() -> list[dict]:
     """Return array of case specs defining (case_id, case_name, setup_fn, action_fn, expected_kind, canonicalizer)."""
 
     # A01
-    def a01_action(dm, td): pass
+    def a01_action(dm, td):
+        pass
 
     # A02
     def a02_action(dm, td):
@@ -451,7 +477,14 @@ def GET_SHADOW_CASE_DEFINITIONS() -> list[dict]:
         schema = dm.builder.get_schema("pipeline_inspection", dm.mode)
         dm.slot_store.init_task_slots(schema)
         dm.phase = "blocked_soft"
-        v = Violation(constraint_id="SOFT_01", constraint_name="Soft Test", message="Soft warning", severity="soft", related_fields=["water_depth"], observed_value=300.0)
+        v = Violation(
+            constraint_id="SOFT_01",
+            constraint_name="Soft Test",
+            message="Soft warning",
+            severity="soft",
+            related_fields=["water_depth"],
+            observed_value=300.0,
+        )
         dm._blocking_violations = [v]
 
     def a08_action(dm, td):
@@ -485,21 +518,7 @@ def GET_SHADOW_CASE_DEFINITIONS() -> list[dict]:
 
     # A10 (Real Publish Flow)
     def a10_setup(dm, td):
-        schema = dm.builder.get_schema("pipeline_inspection", dm.mode)
-        dm.slot_store.init_task_slots(schema)
-        slots = dm.slot_store.clone_slots()
-        slots["task_type"] = Slot("task_type", value="管缆巡检", status="valid", value_type="string")
-        slots["task_type_key"] = Slot("task_type_key", value="pipeline_inspection", status="valid", value_type="string")
-        slots["water_depth"] = Slot("water_depth", value=300.0, status="valid", value_type="number")
-        slots["location"] = Slot("location", value="A区", status="valid", value_type="string")
-        slots["intent_id"] = Slot("intent_id", value="TI202608090001", status="valid", value_type="string")
-        slots["internal_id"] = Slot("internal_id", value="00000000-0000-4000-8000-000000000001", status="valid", value_type="string")
-        slots["task_id"] = Slot("task_id", value="PI-20260809-001", status="valid", value_type="string")
-        slots["equipment_class"] = Slot("equipment_class", value="观察级ROV", status="valid", value_type="string")
-        slots["equipment_type"] = Slot("equipment_type", value="观察级深海机器人", status="valid", value_type="string")
-        slots["equipment_unit_id"] = Slot("equipment_unit_id", value="OBSROV-75-001", status="valid", value_type="string")
-        dm.slot_store.commit_transaction(slots, [])
-        dm.task_state = dm.slot_store.get_task_state()
+        _seed_publish_ready_pipeline_slots(dm, intent_id="TI202608090001")
         dm.phase = "confirming"
 
     def a10_action(dm, td):
@@ -586,9 +605,19 @@ def GET_SHADOW_CASE_DEFINITIONS() -> list[dict]:
             "slot_store": {
                 "version": 1,
                 "slots": {
-                    "intent_id": {"slot_name": "intent_id", "value": "TI202608090001", "status": "valid", "value_type": "string"},
+                    "intent_id": {
+                        "slot_name": "intent_id",
+                        "value": "TI202608090001",
+                        "status": "valid",
+                        "value_type": "string",
+                    },
                     "task_type": {"slot_name": "task_type", "value": "管缆巡检", "status": "valid", "value_type": "string"},
-                    "water_depth": {"slot_name": "water_depth", "value": 300.0, "status": "valid", "value_type": "number"},
+                    "water_depth": {
+                        "slot_name": "water_depth",
+                        "value": 300.0,
+                        "status": "valid",
+                        "value_type": "number",
+                    },
                 },
                 "unresolved": [],
             },
@@ -611,11 +640,31 @@ def GET_SHADOW_CASE_DEFINITIONS() -> list[dict]:
             "slot_store": {
                 "version": 1,
                 "slots": {
-                    "intent_id": {"slot_name": "intent_id", "value": "TI202608090001", "status": "valid", "value_type": "string"},
-                    "internal_id": {"slot_name": "internal_id", "value": "00000000-0000-4000-8000-000000000001", "status": "valid", "value_type": "string"},
-                    "task_id": {"slot_name": "task_id", "value": "PI-20260809-001", "status": "valid", "value_type": "string"},
+                    "intent_id": {
+                        "slot_name": "intent_id",
+                        "value": "TI202608090001",
+                        "status": "valid",
+                        "value_type": "string",
+                    },
+                    "internal_id": {
+                        "slot_name": "internal_id",
+                        "value": "00000000-0000-4000-8000-000000000001",
+                        "status": "valid",
+                        "value_type": "string",
+                    },
+                    "task_id": {
+                        "slot_name": "task_id",
+                        "value": "PI-20260809-001",
+                        "status": "valid",
+                        "value_type": "string",
+                    },
                     "task_type": {"slot_name": "task_type", "value": "管缆巡检", "status": "valid", "value_type": "string"},
-                    "task_type_key": {"slot_name": "task_type_key", "value": "pipeline_inspection", "status": "valid", "value_type": "string"},
+                    "task_type_key": {
+                        "slot_name": "task_type_key",
+                        "value": "pipeline_inspection",
+                        "status": "valid",
+                        "value_type": "string",
+                    },
                 },
                 "unresolved": [],
             },
@@ -759,41 +808,278 @@ def GET_SHADOW_CASE_DEFINITIONS() -> list[dict]:
         dm.load_snapshot(invalid_phase_snap)
 
     return [
-        {"case_id": "A01", "name": "Initial State", "setup": None, "action": a01_action, "kind": "success_parity", "canon": None},
-        {"case_id": "A02", "name": "Export Snapshot", "setup": None, "action": a02_action, "kind": "success_parity", "canon": None},
-        {"case_id": "A03", "name": "Ordinary Knowledge QA Read-only", "setup": None, "action": a03_action, "kind": "success_parity", "canon": None},
-        {"case_id": "A04", "name": "General Chat", "setup": None, "action": a04_action, "kind": "success_parity", "canon": None},
-        {"case_id": "A05", "name": "task_collection -> knowledge_qa", "setup": a05_setup, "action": a05_action, "kind": "success_parity", "canon": None},
-        {"case_id": "A06", "name": "knowledge_qa -> task_collection", "setup": None, "action": a06_action, "kind": "success_parity", "canon": None},
-        {"case_id": "A07", "name": "Legal Task Phase Transition", "setup": None, "action": a07_action, "kind": "success_parity", "canon": None},
-        {"case_id": "A08", "name": "Soft Warning Legal Path", "setup": a08_setup, "action": a08_action, "kind": "success_parity", "canon": None},
-        {"case_id": "A09", "name": "Hard Constraint Legal Resolution", "setup": a09_setup, "action": a09_action, "kind": "success_parity", "canon": None},
-        {"case_id": "A10", "name": "Confirming -> Done (Real Publish)", "setup": a10_setup, "action": a10_action, "kind": "success_parity", "canon": None},
-        {"case_id": "A11", "name": "Duplicate Confirmation", "setup": a11_setup, "action": a11_action, "kind": "success_parity", "canon": None},
-        {"case_id": "A12", "name": "Draft Cancel (Real Cancel)", "setup": a12_setup, "action": a12_action, "kind": "success_parity", "canon": None},
-        {"case_id": "A13", "name": "Published Execution Request", "setup": a13_setup, "action": a13_action, "kind": "success_parity", "canon": None},
-        {"case_id": "A14", "name": "Requested -> Requested", "setup": a14_setup, "action": a14_action, "kind": "success_parity", "canon": None},
-        {"case_id": "A15", "name": "Task Modification After Published Request", "setup": a15_setup, "action": a15_action, "kind": "success_parity", "canon": None},
-        {"case_id": "A16", "name": "Valid Snapshot Restore", "setup": None, "action": a16_action, "kind": "success_parity", "canon": None},
-        {"case_id": "A17", "name": "Safe Legacy Done Migration", "setup": a17_setup, "action": a17_action, "kind": "success_parity", "canon": canonicalize_legacy_enrichment},
-        {"case_id": "A18", "name": "Reset (Real dm.reset())", "setup": a18_setup, "action": a18_action, "kind": "success_parity", "canon": None},
-        {"case_id": "A19", "name": "Mode Transition History", "setup": None, "action": a19_action, "kind": "success_parity", "canon": None},
-        {"case_id": "A20", "name": "Session Snapshot Round Trip", "setup": a20_setup, "action": a20_action, "kind": "success_parity", "canon": None},
-
-        {"case_id": "B01", "name": "Invalid Runtime Phase", "setup": None, "action": b01_action, "kind": "strict_fail_closed", "canon": None},
-        {"case_id": "B02", "name": "Invalid Runtime Dialogue Mode", "setup": None, "action": b02_action, "kind": "strict_fail_closed", "canon": None},
-        {"case_id": "B03", "name": "Runtime uncertain", "setup": None, "action": b03_action, "kind": "strict_fail_closed", "canon": None},
-        {"case_id": "B04", "name": "collecting -> done", "setup": None, "action": b04_action, "kind": "strict_fail_closed", "canon": None},
-        {"case_id": "B05", "name": "blocked_soft -> done", "setup": b05_setup, "action": b05_action, "kind": "strict_fail_closed", "canon": None},
-        {"case_id": "B06", "name": "blocked_hard -> confirming", "setup": b06_setup, "action": b06_action, "kind": "strict_fail_closed", "canon": None},
-        {"case_id": "B07", "name": "blocked_hard -> done", "setup": b07_setup, "action": b07_action, "kind": "strict_fail_closed", "canon": None},
-        {"case_id": "B08", "name": "Non-done Execution Request", "setup": None, "action": b08_action, "kind": "strict_fail_closed", "canon": None},
-        {"case_id": "B09", "name": "Missing Execution target_intent_id", "setup": b09_setup, "action": b09_action, "kind": "strict_fail_closed", "canon": None},
-        {"case_id": "B10", "name": "Invalid Execution Target", "setup": b10_setup, "action": b10_action, "kind": "strict_fail_closed", "canon": None},
-        {"case_id": "B11", "name": "Action / State Mismatch", "setup": b11_setup, "action": b11_action, "kind": "strict_fail_closed", "canon": None},
-        {"case_id": "B12", "name": "Invalid Request Status", "setup": b12_setup, "action": b12_action, "kind": "strict_fail_closed", "canon": None},
-        {"case_id": "B13", "name": "Ambiguous Legacy Snapshot", "setup": None, "action": b13_action, "kind": "strict_fail_closed", "canon": None},
-        {"case_id": "B14", "name": "Invalid Snapshot Phase", "setup": None, "action": b14_action, "kind": "fail_closed_parity", "canon": None},
+        {
+            "case_id": "A01",
+            "name": "Initial State",
+            "setup": None,
+            "action": a01_action,
+            "kind": "success_parity",
+            "canon": None,
+        },
+        {
+            "case_id": "A02",
+            "name": "Export Snapshot",
+            "setup": None,
+            "action": a02_action,
+            "kind": "success_parity",
+            "canon": None,
+        },
+        {
+            "case_id": "A03",
+            "name": "Ordinary Knowledge QA Read-only",
+            "setup": None,
+            "action": a03_action,
+            "kind": "success_parity",
+            "canon": None,
+        },
+        {
+            "case_id": "A04",
+            "name": "General Chat",
+            "setup": None,
+            "action": a04_action,
+            "kind": "success_parity",
+            "canon": None,
+        },
+        {
+            "case_id": "A05",
+            "name": "task_collection -> knowledge_qa",
+            "setup": a05_setup,
+            "action": a05_action,
+            "kind": "success_parity",
+            "canon": None,
+        },
+        {
+            "case_id": "A06",
+            "name": "knowledge_qa -> task_collection",
+            "setup": None,
+            "action": a06_action,
+            "kind": "success_parity",
+            "canon": None,
+        },
+        {
+            "case_id": "A07",
+            "name": "Legal Task Phase Transition",
+            "setup": None,
+            "action": a07_action,
+            "kind": "success_parity",
+            "canon": None,
+        },
+        {
+            "case_id": "A08",
+            "name": "Soft Warning Legal Path",
+            "setup": a08_setup,
+            "action": a08_action,
+            "kind": "success_parity",
+            "canon": None,
+        },
+        {
+            "case_id": "A09",
+            "name": "Hard Constraint Legal Resolution",
+            "setup": a09_setup,
+            "action": a09_action,
+            "kind": "success_parity",
+            "canon": None,
+        },
+        {
+            "case_id": "A10",
+            "name": "Confirming -> Done (Real Publish)",
+            "setup": a10_setup,
+            "action": a10_action,
+            "kind": "success_parity",
+            "canon": None,
+        },
+        {
+            "case_id": "A11",
+            "name": "Duplicate Confirmation",
+            "setup": a11_setup,
+            "action": a11_action,
+            "kind": "success_parity",
+            "canon": None,
+        },
+        {
+            "case_id": "A12",
+            "name": "Draft Cancel (Real Cancel)",
+            "setup": a12_setup,
+            "action": a12_action,
+            "kind": "success_parity",
+            "canon": None,
+        },
+        {
+            "case_id": "A13",
+            "name": "Published Execution Request",
+            "setup": a13_setup,
+            "action": a13_action,
+            "kind": "success_parity",
+            "canon": None,
+        },
+        {
+            "case_id": "A14",
+            "name": "Requested -> Requested",
+            "setup": a14_setup,
+            "action": a14_action,
+            "kind": "success_parity",
+            "canon": None,
+        },
+        {
+            "case_id": "A15",
+            "name": "Task Modification After Published Request",
+            "setup": a15_setup,
+            "action": a15_action,
+            "kind": "success_parity",
+            "canon": None,
+        },
+        {
+            "case_id": "A16",
+            "name": "Valid Snapshot Restore",
+            "setup": None,
+            "action": a16_action,
+            "kind": "success_parity",
+            "canon": None,
+        },
+        {
+            "case_id": "A17",
+            "name": "Safe Legacy Done Migration",
+            "setup": a17_setup,
+            "action": a17_action,
+            "kind": "success_parity",
+            "canon": canonicalize_legacy_enrichment,
+        },
+        {
+            "case_id": "A18",
+            "name": "Reset (Real dm.reset())",
+            "setup": a18_setup,
+            "action": a18_action,
+            "kind": "success_parity",
+            "canon": None,
+        },
+        {
+            "case_id": "A19",
+            "name": "Mode Transition History",
+            "setup": None,
+            "action": a19_action,
+            "kind": "success_parity",
+            "canon": None,
+        },
+        {
+            "case_id": "A20",
+            "name": "Session Snapshot Round Trip",
+            "setup": a20_setup,
+            "action": a20_action,
+            "kind": "success_parity",
+            "canon": None,
+        },
+        {
+            "case_id": "B01",
+            "name": "Invalid Runtime Phase",
+            "setup": None,
+            "action": b01_action,
+            "kind": "strict_fail_closed",
+            "canon": None,
+        },
+        {
+            "case_id": "B02",
+            "name": "Invalid Runtime Dialogue Mode",
+            "setup": None,
+            "action": b02_action,
+            "kind": "strict_fail_closed",
+            "canon": None,
+        },
+        {
+            "case_id": "B03",
+            "name": "Runtime uncertain",
+            "setup": None,
+            "action": b03_action,
+            "kind": "strict_fail_closed",
+            "canon": None,
+        },
+        {
+            "case_id": "B04",
+            "name": "collecting -> done",
+            "setup": None,
+            "action": b04_action,
+            "kind": "strict_fail_closed",
+            "canon": None,
+        },
+        {
+            "case_id": "B05",
+            "name": "blocked_soft -> done",
+            "setup": b05_setup,
+            "action": b05_action,
+            "kind": "strict_fail_closed",
+            "canon": None,
+        },
+        {
+            "case_id": "B06",
+            "name": "blocked_hard -> confirming",
+            "setup": b06_setup,
+            "action": b06_action,
+            "kind": "strict_fail_closed",
+            "canon": None,
+        },
+        {
+            "case_id": "B07",
+            "name": "blocked_hard -> done",
+            "setup": b07_setup,
+            "action": b07_action,
+            "kind": "strict_fail_closed",
+            "canon": None,
+        },
+        {
+            "case_id": "B08",
+            "name": "Non-done Execution Request",
+            "setup": None,
+            "action": b08_action,
+            "kind": "strict_fail_closed",
+            "canon": None,
+        },
+        {
+            "case_id": "B09",
+            "name": "Missing Execution target_intent_id",
+            "setup": b09_setup,
+            "action": b09_action,
+            "kind": "strict_fail_closed",
+            "canon": None,
+        },
+        {
+            "case_id": "B10",
+            "name": "Invalid Execution Target",
+            "setup": b10_setup,
+            "action": b10_action,
+            "kind": "strict_fail_closed",
+            "canon": None,
+        },
+        {
+            "case_id": "B11",
+            "name": "Action / State Mismatch",
+            "setup": b11_setup,
+            "action": b11_action,
+            "kind": "strict_fail_closed",
+            "canon": None,
+        },
+        {
+            "case_id": "B12",
+            "name": "Invalid Request Status",
+            "setup": b12_setup,
+            "action": b12_action,
+            "kind": "strict_fail_closed",
+            "canon": None,
+        },
+        {
+            "case_id": "B13",
+            "name": "Ambiguous Legacy Snapshot",
+            "setup": None,
+            "action": b13_action,
+            "kind": "strict_fail_closed",
+            "canon": None,
+        },
+        {
+            "case_id": "B14",
+            "name": "Invalid Snapshot Phase",
+            "setup": None,
+            "action": b14_action,
+            "kind": "fail_closed_parity",
+            "canon": None,
+        },
     ]
 
 
@@ -821,37 +1107,37 @@ class TestShadowComparatorUnit(unittest.TestCase):
     def test_comparator_parity_success(self):
         leg = ShadowOutcome(True, None, None, {"phase": "c"}, {"phase": "c"})
         st = ShadowOutcome(True, None, None, {"phase": "c"}, {"phase": "c"})
-        cls, reason = classify_shadow_outcomes(leg, st, expected_kind="success_parity")
+        cls, _ = classify_shadow_outcomes(leg, st, expected_kind="success_parity")
         self.assertEqual(cls, "PARITY")
 
     def test_comparator_strict_fail_closed_success(self):
         leg = ShadowOutcome(True, None, None, {"phase": "c"}, {"phase": "c"})
         st = ShadowOutcome(False, "StateContractError", "Invalid transition", {"phase": "c"}, {"phase": "c"})
-        cls, reason = classify_shadow_outcomes(leg, st, expected_kind="strict_fail_closed")
+        cls, _ = classify_shadow_outcomes(leg, st, expected_kind="strict_fail_closed")
         self.assertEqual(cls, "EXPECTED_FAIL_CLOSED_DELTA")
 
     def test_comparator_both_failed_on_strict_fail_closed(self):
         leg = ShadowOutcome(False, "ValueError", "Legacy failed", {"phase": "c"}, {"phase": "c"})
         st = ShadowOutcome(False, "StateContractError", "Strict failed", {"phase": "c"}, {"phase": "c"})
-        cls, reason = classify_shadow_outcomes(leg, st, expected_kind="strict_fail_closed")
+        cls, _ = classify_shadow_outcomes(leg, st, expected_kind="strict_fail_closed")
         self.assertEqual(cls, "UNEXPECTED_BEHAVIOR_DELTA")
 
     def test_comparator_fail_closed_parity(self):
         leg = ShadowOutcome(False, "ValueError", "Legacy failed", {"phase": "c"}, {"phase": "c"})
         st = ShadowOutcome(False, "StateContractError", "Strict failed", {"phase": "c"}, {"phase": "c"})
-        cls, reason = classify_shadow_outcomes(leg, st, expected_kind="fail_closed_parity")
+        cls, _ = classify_shadow_outcomes(leg, st, expected_kind="fail_closed_parity")
         self.assertEqual(cls, "FAIL_CLOSED_PARITY")
 
     def test_comparator_both_failed_on_success_parity(self):
         leg = ShadowOutcome(False, "RuntimeError", "Legacy failed", {"phase": "c"}, {"phase": "c"})
         st = ShadowOutcome(False, "RuntimeError", "Strict failed", {"phase": "c"}, {"phase": "c"})
-        cls, reason = classify_shadow_outcomes(leg, st, expected_kind="success_parity")
+        cls, _ = classify_shadow_outcomes(leg, st, expected_kind="success_parity")
         self.assertEqual(cls, "UNEXPECTED_BEHAVIOR_DELTA")
 
     def test_comparator_parity_digest_mismatch(self):
         leg = ShadowOutcome(True, None, None, {"phase": "c"}, {"phase": "c"})
         st = ShadowOutcome(True, None, None, {"phase": "c"}, {"phase": "d"})
-        cls, reason = classify_shadow_outcomes(leg, st, expected_kind="success_parity")
+        cls, _ = classify_shadow_outcomes(leg, st, expected_kind="success_parity")
         self.assertEqual(cls, "UNEXPECTED_BEHAVIOR_DELTA")
 
 
@@ -863,213 +1149,125 @@ class TestSessionStateRolloutShadowV2(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self._tmp, ignore_errors=True)
 
+    def _run_shadow_case_and_assert(self, case_id: str, expected_classification: str) -> None:
+        defs = {c["case_id"]: c for c in GET_SHADOW_CASE_DEFINITIONS()}
+        case = defs[case_id]
+        res = run_shadow_case(
+            case["case_id"],
+            case["name"],
+            self.tmp_path,
+            case["setup"],
+            case["action"],
+            case["kind"],
+            canonicalizer=case["canon"],
+        )
+        self.assertEqual(res["classification"], expected_classification)
+
     # -------------------------------------------------------------------------
     # Individual Shadow Case Runner Tests (A01 - A20, B01 - B14)
     # -------------------------------------------------------------------------
 
     def test_a01_initial_state(self):
-        defs = {c["case_id"]: c for c in GET_SHADOW_CASE_DEFINITIONS()}
-        c = defs["A01"]
-        res = run_shadow_case(c["case_id"], c["name"], self.tmp_path, c["setup"], c["action"], c["kind"], canonicalizer=c["canon"])
-        self.assertEqual(res["classification"], "PARITY")
+        self._run_shadow_case_and_assert("A01", "PARITY")
 
     def test_a02_export_snapshot(self):
-        defs = {c["case_id"]: c for c in GET_SHADOW_CASE_DEFINITIONS()}
-        c = defs["A02"]
-        res = run_shadow_case(c["case_id"], c["name"], self.tmp_path, c["setup"], c["action"], c["kind"], canonicalizer=c["canon"])
-        self.assertEqual(res["classification"], "PARITY")
+        self._run_shadow_case_and_assert("A02", "PARITY")
 
     def test_a03_ordinary_knowledge_qa_readonly(self):
-        defs = {c["case_id"]: c for c in GET_SHADOW_CASE_DEFINITIONS()}
-        c = defs["A03"]
-        res = run_shadow_case(c["case_id"], c["name"], self.tmp_path, c["setup"], c["action"], c["kind"], canonicalizer=c["canon"])
-        self.assertEqual(res["classification"], "PARITY")
+        self._run_shadow_case_and_assert("A03", "PARITY")
 
     def test_a04_general_chat(self):
-        defs = {c["case_id"]: c for c in GET_SHADOW_CASE_DEFINITIONS()}
-        c = defs["A04"]
-        res = run_shadow_case(c["case_id"], c["name"], self.tmp_path, c["setup"], c["action"], c["kind"], canonicalizer=c["canon"])
-        self.assertEqual(res["classification"], "PARITY")
+        self._run_shadow_case_and_assert("A04", "PARITY")
 
     def test_a05_task_collection_to_knowledge_qa(self):
-        defs = {c["case_id"]: c for c in GET_SHADOW_CASE_DEFINITIONS()}
-        c = defs["A05"]
-        res = run_shadow_case(c["case_id"], c["name"], self.tmp_path, c["setup"], c["action"], c["kind"], canonicalizer=c["canon"])
-        self.assertEqual(res["classification"], "PARITY")
+        self._run_shadow_case_and_assert("A05", "PARITY")
 
     def test_a06_knowledge_qa_to_task_collection(self):
-        defs = {c["case_id"]: c for c in GET_SHADOW_CASE_DEFINITIONS()}
-        c = defs["A06"]
-        res = run_shadow_case(c["case_id"], c["name"], self.tmp_path, c["setup"], c["action"], c["kind"], canonicalizer=c["canon"])
-        self.assertEqual(res["classification"], "PARITY")
+        self._run_shadow_case_and_assert("A06", "PARITY")
 
     def test_a07_legal_task_phase_transition(self):
-        defs = {c["case_id"]: c for c in GET_SHADOW_CASE_DEFINITIONS()}
-        c = defs["A07"]
-        res = run_shadow_case(c["case_id"], c["name"], self.tmp_path, c["setup"], c["action"], c["kind"], canonicalizer=c["canon"])
-        self.assertEqual(res["classification"], "PARITY")
+        self._run_shadow_case_and_assert("A07", "PARITY")
 
     def test_a08_soft_warning_legal_path(self):
-        defs = {c["case_id"]: c for c in GET_SHADOW_CASE_DEFINITIONS()}
-        c = defs["A08"]
-        res = run_shadow_case(c["case_id"], c["name"], self.tmp_path, c["setup"], c["action"], c["kind"], canonicalizer=c["canon"])
-        self.assertEqual(res["classification"], "PARITY")
+        self._run_shadow_case_and_assert("A08", "PARITY")
 
     def test_a09_hard_constraint_legal_resolution(self):
-        defs = {c["case_id"]: c for c in GET_SHADOW_CASE_DEFINITIONS()}
-        c = defs["A09"]
-        res = run_shadow_case(c["case_id"], c["name"], self.tmp_path, c["setup"], c["action"], c["kind"], canonicalizer=c["canon"])
-        self.assertEqual(res["classification"], "PARITY")
+        self._run_shadow_case_and_assert("A09", "PARITY")
 
     def test_a10_confirming_to_done(self):
-        defs = {c["case_id"]: c for c in GET_SHADOW_CASE_DEFINITIONS()}
-        c = defs["A10"]
-        res = run_shadow_case(c["case_id"], c["name"], self.tmp_path, c["setup"], c["action"], c["kind"], canonicalizer=c["canon"])
-        self.assertEqual(res["classification"], "PARITY")
+        self._run_shadow_case_and_assert("A10", "PARITY")
 
     def test_a11_duplicate_confirmation(self):
-        defs = {c["case_id"]: c for c in GET_SHADOW_CASE_DEFINITIONS()}
-        c = defs["A11"]
-        res = run_shadow_case(c["case_id"], c["name"], self.tmp_path, c["setup"], c["action"], c["kind"], canonicalizer=c["canon"])
-        self.assertEqual(res["classification"], "PARITY")
+        self._run_shadow_case_and_assert("A11", "PARITY")
 
     def test_a12_draft_cancel(self):
-        defs = {c["case_id"]: c for c in GET_SHADOW_CASE_DEFINITIONS()}
-        c = defs["A12"]
-        res = run_shadow_case(c["case_id"], c["name"], self.tmp_path, c["setup"], c["action"], c["kind"], canonicalizer=c["canon"])
-        self.assertEqual(res["classification"], "PARITY")
+        self._run_shadow_case_and_assert("A12", "PARITY")
 
     def test_a13_published_execution_request(self):
-        defs = {c["case_id"]: c for c in GET_SHADOW_CASE_DEFINITIONS()}
-        c = defs["A13"]
-        res = run_shadow_case(c["case_id"], c["name"], self.tmp_path, c["setup"], c["action"], c["kind"], canonicalizer=c["canon"])
-        self.assertEqual(res["classification"], "PARITY")
+        self._run_shadow_case_and_assert("A13", "PARITY")
 
     def test_a14_requested_to_requested(self):
-        defs = {c["case_id"]: c for c in GET_SHADOW_CASE_DEFINITIONS()}
-        c = defs["A14"]
-        res = run_shadow_case(c["case_id"], c["name"], self.tmp_path, c["setup"], c["action"], c["kind"], canonicalizer=c["canon"])
-        self.assertEqual(res["classification"], "PARITY")
+        self._run_shadow_case_and_assert("A14", "PARITY")
 
     def test_a15_task_modification_after_published_request(self):
-        defs = {c["case_id"]: c for c in GET_SHADOW_CASE_DEFINITIONS()}
-        c = defs["A15"]
-        res = run_shadow_case(c["case_id"], c["name"], self.tmp_path, c["setup"], c["action"], c["kind"], canonicalizer=c["canon"])
-        self.assertEqual(res["classification"], "PARITY")
+        self._run_shadow_case_and_assert("A15", "PARITY")
 
     def test_a16_valid_snapshot_restore(self):
-        defs = {c["case_id"]: c for c in GET_SHADOW_CASE_DEFINITIONS()}
-        c = defs["A16"]
-        res = run_shadow_case(c["case_id"], c["name"], self.tmp_path, c["setup"], c["action"], c["kind"], canonicalizer=c["canon"])
-        self.assertEqual(res["classification"], "PARITY")
+        self._run_shadow_case_and_assert("A16", "PARITY")
 
     def test_a17_safe_legacy_done_migration(self):
-        defs = {c["case_id"]: c for c in GET_SHADOW_CASE_DEFINITIONS()}
-        c = defs["A17"]
-        res = run_shadow_case(c["case_id"], c["name"], self.tmp_path, c["setup"], c["action"], c["kind"], canonicalizer=c["canon"])
-        self.assertEqual(res["classification"], "PARITY")
+        self._run_shadow_case_and_assert("A17", "PARITY")
 
     def test_a18_reset(self):
-        defs = {c["case_id"]: c for c in GET_SHADOW_CASE_DEFINITIONS()}
-        c = defs["A18"]
-        res = run_shadow_case(c["case_id"], c["name"], self.tmp_path, c["setup"], c["action"], c["kind"], canonicalizer=c["canon"])
-        self.assertEqual(res["classification"], "PARITY")
+        self._run_shadow_case_and_assert("A18", "PARITY")
 
     def test_a19_mode_transition_history(self):
-        defs = {c["case_id"]: c for c in GET_SHADOW_CASE_DEFINITIONS()}
-        c = defs["A19"]
-        res = run_shadow_case(c["case_id"], c["name"], self.tmp_path, c["setup"], c["action"], c["kind"], canonicalizer=c["canon"])
-        self.assertEqual(res["classification"], "PARITY")
+        self._run_shadow_case_and_assert("A19", "PARITY")
 
     def test_a20_session_snapshot_round_trip(self):
-        defs = {c["case_id"]: c for c in GET_SHADOW_CASE_DEFINITIONS()}
-        c = defs["A20"]
-        res = run_shadow_case(c["case_id"], c["name"], self.tmp_path, c["setup"], c["action"], c["kind"], canonicalizer=c["canon"])
-        self.assertEqual(res["classification"], "PARITY")
+        self._run_shadow_case_and_assert("A20", "PARITY")
 
     def test_b01_invalid_runtime_phase(self):
-        defs = {c["case_id"]: c for c in GET_SHADOW_CASE_DEFINITIONS()}
-        c = defs["B01"]
-        res = run_shadow_case(c["case_id"], c["name"], self.tmp_path, c["setup"], c["action"], c["kind"], canonicalizer=c["canon"])
-        self.assertEqual(res["classification"], "EXPECTED_FAIL_CLOSED_DELTA")
+        self._run_shadow_case_and_assert("B01", "EXPECTED_FAIL_CLOSED_DELTA")
 
     def test_b02_invalid_runtime_dialogue_mode(self):
-        defs = {c["case_id"]: c for c in GET_SHADOW_CASE_DEFINITIONS()}
-        c = defs["B02"]
-        res = run_shadow_case(c["case_id"], c["name"], self.tmp_path, c["setup"], c["action"], c["kind"], canonicalizer=c["canon"])
-        self.assertEqual(res["classification"], "EXPECTED_FAIL_CLOSED_DELTA")
+        self._run_shadow_case_and_assert("B02", "EXPECTED_FAIL_CLOSED_DELTA")
 
     def test_b03_runtime_uncertain(self):
-        defs = {c["case_id"]: c for c in GET_SHADOW_CASE_DEFINITIONS()}
-        c = defs["B03"]
-        res = run_shadow_case(c["case_id"], c["name"], self.tmp_path, c["setup"], c["action"], c["kind"], canonicalizer=c["canon"])
-        self.assertEqual(res["classification"], "EXPECTED_FAIL_CLOSED_DELTA")
+        self._run_shadow_case_and_assert("B03", "EXPECTED_FAIL_CLOSED_DELTA")
 
     def test_b04_collecting_to_done(self):
-        defs = {c["case_id"]: c for c in GET_SHADOW_CASE_DEFINITIONS()}
-        c = defs["B04"]
-        res = run_shadow_case(c["case_id"], c["name"], self.tmp_path, c["setup"], c["action"], c["kind"], canonicalizer=c["canon"])
-        self.assertEqual(res["classification"], "EXPECTED_FAIL_CLOSED_DELTA")
+        self._run_shadow_case_and_assert("B04", "EXPECTED_FAIL_CLOSED_DELTA")
 
     def test_b05_blocked_soft_to_done(self):
-        defs = {c["case_id"]: c for c in GET_SHADOW_CASE_DEFINITIONS()}
-        c = defs["B05"]
-        res = run_shadow_case(c["case_id"], c["name"], self.tmp_path, c["setup"], c["action"], c["kind"], canonicalizer=c["canon"])
-        self.assertEqual(res["classification"], "EXPECTED_FAIL_CLOSED_DELTA")
+        self._run_shadow_case_and_assert("B05", "EXPECTED_FAIL_CLOSED_DELTA")
 
     def test_b06_blocked_hard_to_confirming(self):
-        defs = {c["case_id"]: c for c in GET_SHADOW_CASE_DEFINITIONS()}
-        c = defs["B06"]
-        res = run_shadow_case(c["case_id"], c["name"], self.tmp_path, c["setup"], c["action"], c["kind"], canonicalizer=c["canon"])
-        self.assertEqual(res["classification"], "EXPECTED_FAIL_CLOSED_DELTA")
+        self._run_shadow_case_and_assert("B06", "EXPECTED_FAIL_CLOSED_DELTA")
 
     def test_b07_blocked_hard_to_done(self):
-        defs = {c["case_id"]: c for c in GET_SHADOW_CASE_DEFINITIONS()}
-        c = defs["B07"]
-        res = run_shadow_case(c["case_id"], c["name"], self.tmp_path, c["setup"], c["action"], c["kind"], canonicalizer=c["canon"])
-        self.assertEqual(res["classification"], "EXPECTED_FAIL_CLOSED_DELTA")
+        self._run_shadow_case_and_assert("B07", "EXPECTED_FAIL_CLOSED_DELTA")
 
     def test_b08_non_done_execution_request(self):
-        defs = {c["case_id"]: c for c in GET_SHADOW_CASE_DEFINITIONS()}
-        c = defs["B08"]
-        res = run_shadow_case(c["case_id"], c["name"], self.tmp_path, c["setup"], c["action"], c["kind"], canonicalizer=c["canon"])
-        self.assertEqual(res["classification"], "EXPECTED_FAIL_CLOSED_DELTA")
+        self._run_shadow_case_and_assert("B08", "EXPECTED_FAIL_CLOSED_DELTA")
 
     def test_b09_missing_execution_target_intent_id(self):
-        defs = {c["case_id"]: c for c in GET_SHADOW_CASE_DEFINITIONS()}
-        c = defs["B09"]
-        res = run_shadow_case(c["case_id"], c["name"], self.tmp_path, c["setup"], c["action"], c["kind"], canonicalizer=c["canon"])
-        self.assertEqual(res["classification"], "EXPECTED_FAIL_CLOSED_DELTA")
+        self._run_shadow_case_and_assert("B09", "EXPECTED_FAIL_CLOSED_DELTA")
 
     def test_b10_invalid_execution_target(self):
-        defs = {c["case_id"]: c for c in GET_SHADOW_CASE_DEFINITIONS()}
-        c = defs["B10"]
-        res = run_shadow_case(c["case_id"], c["name"], self.tmp_path, c["setup"], c["action"], c["kind"], canonicalizer=c["canon"])
-        self.assertEqual(res["classification"], "EXPECTED_FAIL_CLOSED_DELTA")
+        self._run_shadow_case_and_assert("B10", "EXPECTED_FAIL_CLOSED_DELTA")
 
     def test_b11_action_state_mismatch(self):
-        defs = {c["case_id"]: c for c in GET_SHADOW_CASE_DEFINITIONS()}
-        c = defs["B11"]
-        res = run_shadow_case(c["case_id"], c["name"], self.tmp_path, c["setup"], c["action"], c["kind"], canonicalizer=c["canon"])
-        self.assertEqual(res["classification"], "EXPECTED_FAIL_CLOSED_DELTA")
+        self._run_shadow_case_and_assert("B11", "EXPECTED_FAIL_CLOSED_DELTA")
 
     def test_b12_invalid_request_status(self):
-        defs = {c["case_id"]: c for c in GET_SHADOW_CASE_DEFINITIONS()}
-        c = defs["B12"]
-        res = run_shadow_case(c["case_id"], c["name"], self.tmp_path, c["setup"], c["action"], c["kind"], canonicalizer=c["canon"])
-        self.assertEqual(res["classification"], "EXPECTED_FAIL_CLOSED_DELTA")
+        self._run_shadow_case_and_assert("B12", "EXPECTED_FAIL_CLOSED_DELTA")
 
     def test_b13_ambiguous_legacy_snapshot(self):
-        defs = {c["case_id"]: c for c in GET_SHADOW_CASE_DEFINITIONS()}
-        c = defs["B13"]
-        res = run_shadow_case(c["case_id"], c["name"], self.tmp_path, c["setup"], c["action"], c["kind"], canonicalizer=c["canon"])
-        self.assertEqual(res["classification"], "EXPECTED_FAIL_CLOSED_DELTA")
+        self._run_shadow_case_and_assert("B13", "EXPECTED_FAIL_CLOSED_DELTA")
 
     def test_b14_invalid_snapshot_phase(self):
-        defs = {c["case_id"]: c for c in GET_SHADOW_CASE_DEFINITIONS()}
-        c = defs["B14"]
-        res = run_shadow_case(c["case_id"], c["name"], self.tmp_path, c["setup"], c["action"], c["kind"], canonicalizer=c["canon"])
-        self.assertEqual(res["classification"], "FAIL_CLOSED_PARITY")
+        self._run_shadow_case_and_assert("B14", "FAIL_CLOSED_PARITY")
 
     # -------------------------------------------------------------------------
     # Governance Invariants In Strict Mode (INV-01 ~ INV-11)
@@ -1182,21 +1380,7 @@ class TestSessionStateRolloutShadowV2(unittest.TestCase):
         task_dir.mkdir(parents=True, exist_ok=True)
         with patch("src.dialogue_manager.is_session_state_v2_enabled", return_value=True), \
              patch("src.dispatch.task_intent_builder.get_task_dir", return_value=task_dir):
-            schema = dm.builder.get_schema("pipeline_inspection", dm.mode)
-            dm.slot_store.init_task_slots(schema)
-            slots = dm.slot_store.clone_slots()
-            slots["task_type"] = Slot("task_type", value="管缆巡检", status="valid", value_type="string")
-            slots["task_type_key"] = Slot("task_type_key", value="pipeline_inspection", status="valid", value_type="string")
-            slots["water_depth"] = Slot("water_depth", value=300.0, status="valid", value_type="number")
-            slots["location"] = Slot("location", value="A区", status="valid", value_type="string")
-            slots["intent_id"] = Slot("intent_id", value="TI202608090001", status="valid", value_type="string")
-            slots["internal_id"] = Slot("internal_id", value="00000000-0000-4000-8000-000000000001", status="valid", value_type="string")
-            slots["task_id"] = Slot("task_id", value="PI-20260809-001", status="valid", value_type="string")
-            slots["equipment_class"] = Slot("equipment_class", value="观察级ROV", status="valid", value_type="string")
-            slots["equipment_type"] = Slot("equipment_type", value="观察级深海机器人", status="valid", value_type="string")
-            slots["equipment_unit_id"] = Slot("equipment_unit_id", value="OBSROV-75-001", status="valid", value_type="string")
-            dm.slot_store.commit_transaction(slots, [])
-            dm.task_state = dm.slot_store.get_task_state()
+            _seed_publish_ready_pipeline_slots(dm, intent_id="TI202608090001")
             dm.phase = "confirming"
 
             mock_val_res = ValidationResult(
@@ -1212,7 +1396,11 @@ class TestSessionStateRolloutShadowV2(unittest.TestCase):
             with patch.object(dm, "_refresh_validation", return_value=mock_val_res), \
                  patch.object(dm.kb.state_info, "check_runtime_availability", return_value={"available": True}), \
                  patch.object(dm.slot_store, "get_missing_slots", return_value=[]), \
-                 patch.object(TaskIntentBuilder, "create_staging", side_effect=TaskPersistenceError("Simulated disk error")):
+                 patch.object(
+                     TaskIntentBuilder,
+                     "create_staging",
+                     side_effect=TaskPersistenceError("Simulated disk error"),
+                 ):
                 with self.assertRaises(TaskPersistenceError):
                     dm._handle_final_publish_confirmation("确认发布", request_id="req_inv07")
                 self.assertEqual(dm.phase, "confirming")
@@ -1261,7 +1449,11 @@ class TestSessionStateRolloutShadowV2(unittest.TestCase):
         dm = _make_dm(self.tmp_path / "inv11")
         _queue_pipeline_write(dm)
         with patch("src.dialogue_manager.is_session_state_v2_enabled", return_value=True):
-            with patch.object(dm.slot_store, "commit_transaction", wraps=dm.slot_store.commit_transaction) as mock_commit:
+            with patch.object(
+                dm.slot_store,
+                "commit_transaction",
+                wraps=dm.slot_store.commit_transaction,
+            ) as mock_commit:
                 reply = dm.process("创建一个管缆巡检任务", request_id="req_trace_12345")
                 self.assertTrue(isinstance(reply, str) and len(reply) > 0)
                 mock_commit.assert_called_once()
@@ -1302,11 +1494,23 @@ class TestSessionStateRolloutShadowV2(unittest.TestCase):
             expected_kind = r["expected_kind"]
             actual_class = r["classification"]
             if expected_kind in ("parity", "success_parity"):
-                self.assertEqual(actual_class, "PARITY", f"Case {r['case_id']} expected PARITY, got {actual_class}: {r['reason']}")
+                self.assertEqual(
+                    actual_class,
+                    "PARITY",
+                    f"Case {r['case_id']} expected PARITY, got {actual_class}: {r['reason']}",
+                )
             elif expected_kind == "strict_fail_closed":
-                self.assertEqual(actual_class, "EXPECTED_FAIL_CLOSED_DELTA", f"Case {r['case_id']} expected EXPECTED_FAIL_CLOSED_DELTA, got {actual_class}: {r['reason']}")
+                self.assertEqual(
+                    actual_class,
+                    "EXPECTED_FAIL_CLOSED_DELTA",
+                    f"Case {r['case_id']} expected EXPECTED_FAIL_CLOSED_DELTA, got {actual_class}: {r['reason']}",
+                )
             elif expected_kind == "fail_closed_parity":
-                self.assertEqual(actual_class, "FAIL_CLOSED_PARITY", f"Case {r['case_id']} expected FAIL_CLOSED_PARITY, got {actual_class}: {r['reason']}")
+                self.assertEqual(
+                    actual_class,
+                    "FAIL_CLOSED_PARITY",
+                    f"Case {r['case_id']} expected FAIL_CLOSED_PARITY, got {actual_class}: {r['reason']}",
+                )
 
 
 if __name__ == "__main__":

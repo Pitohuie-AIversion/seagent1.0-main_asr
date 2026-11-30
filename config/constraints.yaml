@@ -8,20 +8,29 @@ constraints:
   # ── ROV 类型约束 ─────────────────────────────────────────────────────────────
   - id: "C001"
     name: "管缆巡检必须使用观察级ROV或AUV"
+    name_en: "Pipeline inspection requires Observation-class ROV or AUV"
     applies_to: ["pipeline_inspection"]
     check_type: "robot_category"
     violation_message: >
       管缆巡检任务要求使用观察级ROV或AUV，
       当前选择的设备类型或任务能力不符合要求。请更换为具备巡检能力的观察级ROV或AUV。
+    violation_message_en: >
+      Pipeline inspection tasks require an Observation-class ROV or AUV.
+      The currently selected equipment type or capability does not meet this requirement.
+      Please switch to an Observation-class ROV or AUV with inspection capability.
     severity: "hard"   # hard=无法发布; soft=警告但可继续
 
   - id: "C002"
     name: "采油树阀门插拔必须使用工作级ROV"
+    name_en: "Tree valve operation requires Work-class ROV"
     applies_to: ["tree_valve_operation"]
     check_type: "robot_category"
     violation_message: >
       采油树控制面板阀门插拔任务要求使用工作级ROV（Work-class ROV），
       该任务需要机械臂和液压工具支持，观察级ROV无法完成。请更换为工作级ROV。
+    violation_message_en: >
+      Christmas tree valve operation requires a Work-class ROV with manipulator and hydraulic tool support,
+      which an Observation-class ROV cannot perform. Please switch to a Work-class ROV.
     severity: "hard"
 
 #  - id: "C003"
@@ -65,17 +74,22 @@ constraints:
 
   - id: "C004"
     name: "ROV最大工作水深约束"
+    name_en: "ROV maximum operating depth constraint"
     applies_to: ["all"]
     check_type: "depth_vs_rov_limit"
     violation_message: >
       任务水深超过所选ROV的最大工作水深限制（{rov_max_depth}m），
       设备无法到达目标深度。请更换能力更强的ROV或修改任务水深。
+    violation_message_en: >
+      Task water depth exceeds the selected ROV's maximum operating depth ({rov_max_depth} m);
+      the equipment cannot reach the target depth. Please select a deeper-rated ROV or adjust the water depth.
     severity: "hard"
 
   # ── 油田关联一致性约束 ─────────────────────────────────────────────────────
 
   - id: "C028"
     name: "油田实际坐标与知识库范围不一致"
+    name_en: "Oilfield coordinates outside knowledge-base bounds"
     applies_to: ["tree_valve_operation"]
     check_type: "oilfield_coordinate_mismatch"
     violation_message: >
@@ -84,55 +98,82 @@ constraints:
       纬度 {lat_min}～{lat_max}，经度 {lon_min}～{lon_max}。
       系统已保留您输入的实际坐标，请确认油田名称或坐标是否正确；
       您可以修改相关信息，也可以确认继续使用当前坐标。
+    violation_message_en: >
+      The entered coordinates ({actual_lat}, {actual_lon}) fall outside the knowledge-base bounds for
+      {oilfield_name}: latitude {lat_min}–{lat_max}, longitude {lon_min}–{lon_max}.
+      Your entered coordinates have been retained; please verify the oilfield name or coordinates,
+      or acknowledge to continue with the current coordinates.
     severity: "soft"
 
   - id: "C029"
     name: "作业水深超过油田知识库校验上限"
+    name_en: "Water depth exceeds oilfield reference depth limit"
     applies_to: ["tree_valve_operation"]
     check_type: "oilfield_reference_depth_exceeded"
     violation_message: >
       您输入的实际作业水深为 {actual_depth} 米，
       超过 {oilfield_name}知识库记录的校验上限 {maximum_reference_depth} 米。
       请核对目标油田、实际坐标和作业水深，并将水深修改至合理范围后继续。
+    violation_message_en: >
+      The entered operating water depth ({actual_depth} m) exceeds the knowledge-base validation limit
+      ({maximum_reference_depth} m) for {oilfield_name}.
+      Please verify the target oilfield, coordinates, and water depth, and adjust the water depth within the valid range.
     severity: "hard"
 
   # ── 时间约束 ─────────────────────────────────────────────────────────────────
 
   - id: "C030"
     name: "任务开始时间不能早于当前时间"
+    name_en: "Task start time is earlier than current time"
     applies_to: ["all"]
     check_type: "start_time_not_in_past"
     violation_message: >
       任务开始时间 {start_time} 早于当前系统时间 {current_time}，
       可能表示任务开始时间已过期。请确认是否继续，或将任务开始时间修改为当前时间之后。
+    violation_message_en: >
+      Task start time {start_time} is earlier than the current system time {current_time},
+      which may indicate an expired start time. Please confirm to continue or update the start time to the future.
     severity: "soft"
 
   - id: "C031"
     name: "任务结束时间必须晚于任务开始时间"
+    name_en: "Task end time must be later than start time"
     applies_to: ["all"]
     check_type: "end_time_after_start_time"
     violation_message: >
       任务结束时间 {end_time} 不得早于或等于任务开始时间 {start_time}，
       请修改任务时间窗口后再发布任务。
+    violation_message_en: >
+      Task end time {end_time} must not be earlier than or equal to task start time {start_time}.
+      Please adjust the task schedule window before publishing.
     severity: "hard"
 
   - id: "C032"
     name: "未来任务环境与遥测延后校验提示"
+    name_en: "Deferred Environment & Telemetry Validation Notice"
     applies_to: ["all"]
     check_type: "future_task_runtime_notice"
     violation_message: >
       任务计划开始时间为 {start_time}，已识别为未来排期任务。
       当前海流、浑浊度及机器人实时遥测已跳过即时强校验，
       系统将在任务执行窗口期前（运行时）再行自动核验与设备状态绑定。
+    violation_message_en: >
+      Scheduled task start time is {start_time}; recognized as a future-scheduled task.
+      Immediate strict checks for ocean current, turbidity, and live robot telemetry are skipped
+      and will be automatically verified with equipment state binding before the execution window (at runtime).
     severity: "soft"
 
   - id: "C033"
     name: "管缆巡检任务起点与终点不得重合"
+    name_en: "Pipeline inspection start and end points must be distinct"
     applies_to: ["pipeline_inspection"]
     check_type: "start_end_points_distinct"
     violation_message: >
       管缆巡检任务起点与终点坐标完全重合（起点：{start_point}，终点：{end_point}），
       巡检距离为 0。管缆巡检属于线性路径巡视任务，必须具备明确不同的起始点与结束点，请修正坐标后再发布。
+    violation_message_en: >
+      Pipeline inspection start and end coordinates coincide completely (Start: {start_point}, End: {end_point}),
+      resulting in zero inspection distance. Please specify distinct start and end coordinates before publishing.
     severity: "hard"
 
 
@@ -165,59 +206,85 @@ constraints:
 
   - id: "C007"
     name: "支持船当前可用性"
+    name_en: "Support vessel availability"
     applies_to: ["all"]
     check_type: "vessel_availability"
     violation_message: >
       所选支持船"{vessel_id}"当前标记为不可用，请选择其他可用的支持船只，
       或等待资产状态更新为可用后重新校验。硬约束解除前无法发布任务。
+    violation_message_en: >
+      The selected support vessel "{vessel_id}" is currently marked as unavailable.
+      Please choose another available support vessel or wait until its status becomes available and revalidate.
+      The task cannot be published while this hard constraint remains.
     severity: "hard"
 
   # ── 静态环境信息约束──────────────────────────────────────────────────────────────
 
   - id: "C008"
     name: "禁入区约束"
+    name_en: "Forbidden zone restriction"
     applies_to: ["all"]
     check_type: "forbidden_area"
     violation_message: >
       您指定的任务位置位于禁入区内，无法在该区域执行水下作业。请修改油田位置或管缆位置至非禁入区域。
+    violation_message_en: >
+      The specified task coordinates fall inside a forbidden zone where subsea operations are prohibited.
+      Please move the oilfield or pipeline coordinates outside the restricted area.
     severity: "hard"
 
   - id: "C009"
     name: "海床质地约束"
+    name_en: "Seabed compatibility constraint"
     applies_to: ["all"]
     check_type: "seabed_compatibility"
     violation_message: >
       {current_rov} 不支持当前作业区域的海床底质（{current_seabed}），请更换设备或作业位置。
+    violation_message_en: >
+      {current_rov} does not support the seabed type ({current_seabed}) in this operating area.
+      Please change the equipment or operating location.
     severity: "hard"
 
   - id: "C010"
     name: "DVL底锁失效高风险"
+    name_en: "High risk of DVL bottom-lock loss"
     applies_to: ["all"]
     check_type: "dvl_high_risk"
     violation_message: >
       当前区域DVL底锁失效风险高，定位/导航能力可能不稳定。谨慎依赖DVL进行悬浮或精确定位。
+    violation_message_en: >
+      This area carries a high risk of DVL bottom-lock loss, which may destabilize positioning and navigation.
+      Exercise caution when relying on DVL for hovering or precision positioning.
     severity: "soft"
 
   # ── 动态环境信息约束──────────────────────────────────────────────────────────────
 
   - id: "C011"
     name: "障碍物密集区警示"
+    name_en: "High obstacle density warning"
     applies_to: ["all"]
     check_type: "obstacle_dense"
     violation_message: >
       当前区域障碍物密集，局部碰撞风险高。建议降低运动速度，提高避障优先级。
+    violation_message_en: >
+      Obstacle density is high in the current area, posing an elevated local collision risk.
+      Reducing speed and raising obstacle-avoidance priority is recommended.
     severity: "soft"
 
   - id: "C012"
     name: "母船远程支援提示"
+    name_en: "Weak mothership support notice"
     applies_to: ["all"]
     check_type: "mothership_support"
     violation_message: >
       当前作业区域母船支援距离较远，应急保障与协同支撑能力偏弱。请注意作业安全，建议缩短任务半径或调整至支援覆盖范围内。
+    violation_message_en: >
+      Mothership support is weak due to distance in the current operating area, reducing emergency response capability.
+      Proceed with caution, and consider shortening the task radius or adjusting within support coverage.
     severity: "soft"
 
   - id: "C013"
     name: "浑浊度-中等警示"
+    name_en: "Moderate water turbidity warning"
     applies_to: ["all"]
     check_type: "turbidity"
     thresholds:
@@ -225,20 +292,27 @@ constraints:
       max_inclusive: 10
     violation_message: >
       当前作业区域水体浑浊度中等（{turbidity}），视觉感知效果略有下降。
+    violation_message_en: >
+      Water turbidity in the operating area is moderate ({turbidity}), slightly reducing visual perception.
     severity: "soft"
 
   - id: "C014"
     name: "浑浊度-高等警示"
+    name_en: "High water turbidity warning"
     applies_to: ["all"]
     check_type: "turbidity"
     thresholds:
       min_exclusive: 10
     violation_message: >
       当前作业区域水体浑浊度较高（{turbidity}），视觉感知效果将下降。建议优先使用声呐等声学设备进行探测。
+    violation_message_en: >
+      Water turbidity in the operating area is high ({turbidity}), degrading visual perception.
+      Prioritizing acoustic sensors such as sonar is recommended.
     severity: "soft"
 
   - id: "C015"
     name: "流速状态监测-中"
+    name_en: "Current velocity monitor - Moderate"
     applies_to: ["all"]
     check_type: "current_velocity"
     thresholds:
@@ -247,10 +321,13 @@ constraints:
     # 等级1：不支持悬浮高精度作业
     violation_message: >
       当前流速 {current_velocity} m/s，不支持悬浮高精度作业，可正常航行。
+    violation_message_en: >
+      Current velocity is {current_velocity} m/s; high-precision hovering operations are not supported, though normal transit is feasible.
     severity: "soft"
 
   - id: "C016"
     name: "流速状态监测-高"
+    name_en: "Current velocity monitor - High"
     applies_to: [ "all" ]
     check_type: "current_velocity"
     thresholds:
@@ -259,10 +336,13 @@ constraints:
     # 等级2：不支持高精度作业
     violation_message: >
       当前流速 {current_velocity} m/s，不支持高精度作业，仅支持基础航行。
+    violation_message_en: >
+      Current velocity is {current_velocity} m/s; high-precision operations are not supported—only basic transit is feasible.
     severity: "soft"
 
   - id: "C017"
     name: "流速状态监测-禁止"
+    name_en: "Current velocity monitor - Prohibited"
     applies_to: ["all"]
     check_type: "current_velocity"
     thresholds:
@@ -270,88 +350,121 @@ constraints:
     # 等级3：超过安全上限（拒绝）
     violation_message: >
       当前流速 {current_velocity} m/s，已超过安全上限。强流环境可能导致ROV失控或无法精确定位，任务已禁止执行。建议等待海况改善后重新执行。
+    violation_message_en: >
+      Current velocity is {current_velocity} m/s, exceeding the safety limit. Strong currents may cause loss of ROV control or positioning accuracy; execution is prohibited until sea conditions improve.
     severity: "hard"
 
   - id: "C018"
     name: "环境信息置信度过低"
+    name_en: "Low environment data confidence"
     applies_to: ["all"]
     check_type: "state_confidence"
     thresholds:
       max_exclusive: 0.5
     violation_message: >
       当前环境信息置信度为 {confidence}，数据可靠性不足，作业判断存在风险，请谨慎参考或重新获取环境数据。
+    violation_message_en: >
+      Current environment data confidence is {confidence}, which is insufficient for reliable assessment.
+      Please treat with caution or refresh environmental telemetry.
     severity: "soft"
 
   - id: "C019"
     name: "环境信息已过期"
+    name_en: "Expired environment & state telemetry"
     applies_to: ["all"]
     check_type: "state_timestamp"
     thresholds:
       max_age_seconds: 1800
     violation_message: >
       环境与状态信息最后更新于 {update_timestamp}，已超出有效时间范围（30分钟），无法反映实时海况与设备状态，可能影响作业安全，请更新状态信息后再继续。
+    violation_message_en: >
+      Environment and robot state was last updated at {update_timestamp}, exceeding the 30-minute freshness window and no longer reflecting live conditions. Please refresh telemetry before continuing.
     severity: "soft"
 
   - id: "C020"
     name: "机器人总体状态可用性"
+    name_en: "Robot overall availability"
     applies_to: ["all"]
     check_type: "robot_overall_status"
     violation_message: >
       所选机器人{equipment_name}当前总体状态为不可用，无法执行任何水下作业任务。请更换其他可用机器人。
+    violation_message_en: >
+      The selected robot {equipment_name} is currently unavailable overall and cannot perform subsea tasks. Please select another available robot.
     severity: "hard"
 
   - id: "C021"
     name: "机器人生存状态"
+    name_en: "Robot survival status"
     applies_to: ["all"]
     check_type: "robot_survival_status"
     violation_message: >
       所选机器人{equipment_name}生存状态异常，可能存在严重故障，建议立即检查设备状态，谨慎使用。
+    violation_message_en: >
+      The selected robot {equipment_name} has an abnormal survival status, indicating a potentially serious fault. Inspect the equipment immediately and proceed with caution.
     severity: "soft"
 
   - id: "C022"
     name: "推进器状态"
+    name_en: "Thruster status"
     applies_to: ["all"]
     check_type: "robot_thruster_status"
     violation_message: >
       所选机器人{equipment_name}推进器状态异常，机动能力受限，不适合执行高动态机动、复杂区域穿行或高精度贴近任务。
+    violation_message_en: >
+      The selected robot {equipment_name} has an abnormal thruster status, limiting maneuverability. It is not suitable for high-dynamic maneuvers, complex terrain traversal, or close-range precision tasks.
     severity: "soft"
 
   - id: "C023"
     name: "定深能力状态"
+    name_en: "Depth-keeping capability status"
     applies_to: ["all"]
     check_type: "robot_depth_keeping_status"
     violation_message: >
       所选机器人{equipment_name}定深能力异常，深度保持能力下降，不适合执行高精度悬浮作业。建议调整任务方式、降低作业精度要求，或更换机器人后再执行。
+    violation_message_en: >
+      The selected robot {equipment_name} has an abnormal depth-keeping status, reducing depth stability. It is unsuitable for high-precision hovering; consider adjusting task precision or switching robots.
     severity: "soft"
 
   - id: "C024"
     name: "声纳状态"
+    name_en: "Sonar system status"
     applies_to: ["all"]
     check_type: "robot_sonar_status"
     violation_message: >
       所选机器人{equipment_name}声纳状态异常，声学感知能力下降，不建议执行强依赖声纳的任务（如海底地形测绘、障碍物探测）。
+    violation_message_en: >
+      The selected robot {equipment_name} has an abnormal sonar status, degrading acoustic perception. Tasks heavily dependent on sonar (e.g., seabed mapping, obstacle detection) are not recommended.
     severity: "soft"
 
   - id: "C025"
     name: "视觉系统状态"
+    name_en: "Vision system status"
     applies_to: ["all"]
     check_type: "robot_vision_status"
     violation_message: >
       所选机器人{equipment_name}视觉系统状态异常，视觉识别能力下降，不建议执行强依赖视觉识别的任务（如管缆外观巡检、目标识别）。
+    violation_message_en: >
+      The selected robot {equipment_name} has an abnormal vision system status, degrading visual recognition. Tasks heavily dependent on visual inspection are not recommended.
     severity: "soft"
 
   - id: "C026"
     name: "机械臂或末端执行器状态"
+    name_en: "Manipulator or end-effector status"
     applies_to: ["all"]
     check_type: "robot_manipulator_status"
     violation_message: >
       所选机器人{equipment_name}机械臂或末端执行器状态异常，接触式作业能力下降，不适合执行抓取、接触、阀门操作等任务。
+    violation_message_en: >
+      The selected robot {equipment_name} has an abnormal manipulator or end-effector status, impairing contact operations such as grasping or valve intervention.
     severity: "soft"
 
   - id: "C027"
     name: "通信协同状态"
+    name_en: "Communication link status"
     applies_to: ["all"]
     check_type: "robot_communication_status"
     violation_message: >
       所选机器人{equipment_name}通信状态异常：{detail}，远程协同能力受限，可能无法与母船保持可靠通信。
+    violation_message_en: >
+      The selected robot {equipment_name} has an abnormal communication status: {detail}. Remote coordination is limited and reliable communication with the mothership may not be maintained.
     severity: "soft"

@@ -21,7 +21,7 @@ def offline_task(tmp_path):
     return dm
 
 
-@pytest.mark.parametrize('message', ['确认发布', '确认', '忽略警告'])
+@pytest.mark.parametrize('message', ['确认发布', '确认', '忽略警告', 'confirm publication', 'ignore warning'])
 @pytest.mark.parametrize('purpose', ['preview', 'publish', 'runtime_execution'])
 def test_offline_block_survives_confirmation(offline_task, message, purpose):
     dm = offline_task

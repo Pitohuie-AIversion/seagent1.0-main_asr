@@ -3,12 +3,14 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="color-scheme" content="dark">
+  <meta name="color-scheme" content="light">
   <title>水下多智能体任务决策系统 - ROV HUD</title>
   <link rel="icon" type="image/png" sizes="69x69" href="static/icons/sealien-mark.png">
   <link rel="icon" type="image/png" sizes="32x32" href="static/icons/sealien-mark.png">
   <link rel="shortcut icon" href="static/favicon.ico">
   <link rel="apple-touch-icon" href="static/icons/sealien-mark.png">
+  <script src="static/js/language-pref.js"></script>
+  <script src="static/js/theme-toggle.js"></script>
   <link rel="stylesheet" href="static/css/index.css">
   <link rel="stylesheet" href="static/css/workspace.css">
   <link rel="stylesheet" href="static/css/api-auth.css">
@@ -33,6 +35,7 @@
           <a href="dashboard" data-ui="monitor" data-icon="monitor">运行监控</a>
         </nav>
         {% include 'auth_controls.html' %}
+        <button id="themeToggleBtn" type="button" class="theme-toggle-btn" data-theme-toggle data-icon="moon" aria-pressed="false" aria-label="切换到黑夜模式">黑夜</button>
         <div class="lang-selector">
           <label class="sr-only" for="langSelect" data-ui="language">界面语言</label>
           <select id="langSelect"><option value="zh">中文 (ZH)</option><option value="en">English (EN)</option></select>

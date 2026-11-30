@@ -233,7 +233,7 @@ class TestGovernanceInvariants(unittest.TestCase):
         mock_val_res.validation_version = 1
         self.dm._refresh_validation = MagicMock(return_value=mock_val_res)
 
-        bypass_words = ["确认", "继续", "忽略警告", "没问题", "好的", "ok"]
+        bypass_words = ["确认", "继续", "忽略警告", "没问题", "好的", "ok", "confirm publication", "ignore warning"]
         for word in bypass_words:
             self.dm.llm.queue_plan(make_plan("WRITE", warning_action="acknowledge"))
             reply = self.dm.process(word, request_id="req_inv05")

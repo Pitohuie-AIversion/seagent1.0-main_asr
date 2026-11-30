@@ -283,7 +283,7 @@ class TelemetryGate:
         purpose: str = "publish",
     ) -> Violation | None:
         """执行单一动态遥测与单机健康度规则核验"""
-        from .validator import Violation, _CHECK_FIELDS
+        from .validator import _CHECK_FIELDS, make_rule_violation
 
         # 仅当任务为未来排期任务且处于非执行窗口时，跳过当前近实时动态遥测检查（保留 C032 延后提示）。
         # 交互收集模式 (interactive) 同样不执行近实时动态遥测检查。
@@ -299,20 +299,26 @@ class TelemetryGate:
             if state_dict and isinstance(state_dict, dict):
                 support_cap = state_dict.get("mothership_support")
                 if support_cap == "weak":
-                    return Violation(
-                        c["id"], c["name"], c["violation_message"].strip(),
-                        c["severity"], rel_fields,
-                        check_type=check, observed_value=support_cap
+                    return make_rule_violation(
+                        c,
+                        msg_zh=c["violation_message"],
+                        msg_en=c.get("violation_message_en"),
+                        related_fields=rel_fields,
+                        check_type=check,
+                        observed_value=support_cap,
                     )
 
         elif check == "obstacle_dense":
             if state_dict and isinstance(state_dict, dict):
                 dense = state_dict.get("obstacle_density")
                 if dense == "high":
-                    return Violation(
-                        c["id"], c["name"], c["violation_message"].strip(),
-                        c["severity"], rel_fields,
-                        check_type=check, observed_value=dense
+                    return make_rule_violation(
+                        c,
+                        msg_zh=c["violation_message"],
+                        msg_en=c.get("violation_message_en"),
+                        related_fields=rel_fields,
+                        check_type=check,
+                        observed_value=dense,
                     )
 
         elif check == "turbidity":
@@ -323,10 +329,15 @@ class TelemetryGate:
                 if turb is not None:
                     thresholds = c["thresholds"]
                     if matches_numeric_thresholds(turb, thresholds):
-                        msg = c["violation_message"].replace("{turbidity}", str(turb))
-                        return Violation(
-                            c["id"], c["name"], msg.strip(), c["severity"],
-                            rel_fields, check_type=check, observed_value=turb,
+                        msg_zh = c["violation_message"].replace("{turbidity}", str(turb))
+                        msg_en = c.get("violation_message_en", msg_zh).replace("{turbidity}", str(turb))
+                        return make_rule_violation(
+                            c,
+                            msg_zh=msg_zh,
+                            msg_en=msg_en,
+                            related_fields=rel_fields,
+                            check_type=check,
+                            observed_value=turb,
                             threshold=display_threshold(thresholds),
                         )
 
@@ -338,10 +349,15 @@ class TelemetryGate:
                 if vel is not None:
                     thresholds = c["thresholds"]
                     if matches_numeric_thresholds(vel, thresholds):
-                        msg = c["violation_message"].replace("{current_velocity}", f"{vel:.2f}")
-                        return Violation(
-                            c["id"], c["name"], msg.strip(), c["severity"],
-                            rel_fields, check_type=check, observed_value=vel,
+                        msg_zh = c["violation_message"].replace("{current_velocity}", f"{vel:.2f}")
+                        msg_en = c.get("violation_message_en", msg_zh).replace("{current_velocity}", f"{vel:.2f}")
+                        return make_rule_violation(
+                            c,
+                            msg_zh=msg_zh,
+                            msg_en=msg_en,
+                            related_fields=rel_fields,
+                            check_type=check,
+                            observed_value=vel,
                             threshold=display_threshold(thresholds),
                         )
 
@@ -350,10 +366,15 @@ class TelemetryGate:
                 confidence = state_dict.get("confidence")
                 thresholds = c["thresholds"]
                 if confidence is not None and matches_numeric_thresholds(confidence, thresholds):
-                    msg = c["violation_message"].replace("{confidence}", str(confidence))
-                    return Violation(
-                        c["id"], c["name"], msg.strip(), c["severity"],
-                        rel_fields, check_type=check, observed_value=confidence,
+                    msg_zh = c["violation_message"].replace("{confidence}", str(confidence))
+                    msg_en = c.get("violation_message_en", msg_zh).replace("{confidence}", str(confidence))
+                    return make_rule_violation(
+                        c,
+                        msg_zh=msg_zh,
+                        msg_en=msg_en,
+                        related_fields=rel_fields,
+                        check_type=check,
+                        observed_value=confidence,
                         threshold=display_threshold(thresholds),
                     )
 
@@ -387,17 +408,25 @@ class TelemetryGate:
                         now_ts = now_sim.timestamp()
                         max_age_seconds = c["thresholds"]["max_age_seconds"]
                         if (now_ts - dt_ts) > max_age_seconds:
-                            msg = c["violation_message"].replace("{update_timestamp}", str(timestamp_str))
-                            return Violation(
-                                c["id"], c["name"], msg.strip(), c["severity"],
-                                rel_fields, check_type=check, observed_value=timestamp_str,
+                            msg_zh = c["violation_message"].replace("{update_timestamp}", str(timestamp_str))
+                            msg_en = c.get("violation_message_en", msg_zh).replace("{update_timestamp}", str(timestamp_str))
+                            return make_rule_violation(
+                                c,
+                                msg_zh=msg_zh,
+                                msg_en=msg_en,
+                                related_fields=rel_fields,
+                                check_type=check,
+                                observed_value=timestamp_str,
                                 threshold=max_age_seconds,
                             )
                     except (TypeError, ValueError, OverflowError) as exc:
-                        return Violation(
-                            c["id"], c["name"],
-                            f"环境信息更新时间格式非法，无法完成时效校验: {exc}",
-                            "hard", rel_fields, check_type=check,
+                        return make_rule_violation(
+                            c,
+                            msg_zh=f"环境信息更新时间格式非法，无法完成时效校验: {exc}",
+                            msg_en=f"Environment update timestamp format is invalid for freshness validation: {exc}",
+                            severity="hard",
+                            related_fields=rel_fields,
+                            check_type=check,
                             observed_value=timestamp_str,
                         )
 
@@ -424,16 +453,24 @@ class TelemetryGate:
 
                 if is_offline or is_busy_status or (overall and overall not in ("available", "idle", "ready")):
                     unit_disp = state_snapshot.get("unit_id") if state_snapshot else str(rov.get("full_name") if rov else "")
-                    msg = c["violation_message"].replace("{equipment_name}", unit_disp)
+                    msg_zh = c["violation_message"].replace("{equipment_name}", unit_disp)
+                    msg_en = c.get("violation_message_en", msg_zh).replace("{equipment_name}", unit_disp)
                     if is_offline:
-                        msg = f"无法发布任务：机器人 {unit_disp} 当前处于离线状态。"
+                        msg_zh = f"无法发布任务：机器人 {unit_disp} 当前处于离线状态。"
+                        msg_en = f"Cannot publish task: robot {unit_disp} is currently offline."
                     elif overall in ("maintenance", "fault") or task_status in ("maintenance", "fault"):
-                        msg = f"无法发布任务：机器人 {unit_disp} 当前处于故障/维护状态。"
+                        msg_zh = f"无法发布任务：机器人 {unit_disp} 当前处于故障/维护状态。"
+                        msg_en = f"Cannot publish task: robot {unit_disp} is currently in fault/maintenance state."
                     elif is_busy_status:
-                        msg = f"无法发布任务：机器人 {unit_disp} 当前处于忙碌状态。"
-                    return Violation(
-                        c["id"], c["name"], msg.strip(), c["severity"],
-                        rel_fields, check_type=check, observed_value=overall or ("offline" if is_offline else ("fault" if overall in ("maintenance", "fault") else "busy"))
+                        msg_zh = f"无法发布任务：机器人 {unit_disp} 当前处于忙碌状态。"
+                        msg_en = f"Cannot publish task: robot {unit_disp} is currently busy."
+                    return make_rule_violation(
+                        c,
+                        msg_zh=msg_zh,
+                        msg_en=msg_en,
+                        related_fields=rel_fields,
+                        check_type=check,
+                        observed_value=overall or ("offline" if is_offline else ("fault" if overall in ("maintenance", "fault") else "busy")),
                     )
 
         elif check == "robot_survival_status":
@@ -441,10 +478,15 @@ class TelemetryGate:
                 survival = state_dict.get("survival_status")
                 if survival == "abnormal":
                     unit_disp = state_snapshot.get("unit_id") if state_snapshot else str(rov.get("full_name") if rov else "")
-                    msg = c["violation_message"].replace("{equipment_name}", unit_disp)
-                    return Violation(
-                        c["id"], c["name"], msg.strip(), c["severity"],
-                        rel_fields, check_type=check, observed_value=survival
+                    msg_zh = c["violation_message"].replace("{equipment_name}", unit_disp)
+                    msg_en = c.get("violation_message_en", msg_zh).replace("{equipment_name}", unit_disp)
+                    return make_rule_violation(
+                        c,
+                        msg_zh=msg_zh,
+                        msg_en=msg_en,
+                        related_fields=rel_fields,
+                        check_type=check,
+                        observed_value=survival,
                     )
 
         elif check == "robot_thruster_status":
@@ -452,10 +494,15 @@ class TelemetryGate:
                 thruster = state_dict.get("thruster_status")
                 if thruster == "abnormal":
                     unit_disp = state_snapshot.get("unit_id") if state_snapshot else str(rov.get("full_name") if rov else "")
-                    msg = c["violation_message"].replace("{equipment_name}", unit_disp)
-                    return Violation(
-                        c["id"], c["name"], msg.strip(), c["severity"],
-                        rel_fields, check_type=check, observed_value=thruster
+                    msg_zh = c["violation_message"].replace("{equipment_name}", unit_disp)
+                    msg_en = c.get("violation_message_en", msg_zh).replace("{equipment_name}", unit_disp)
+                    return make_rule_violation(
+                        c,
+                        msg_zh=msg_zh,
+                        msg_en=msg_en,
+                        related_fields=rel_fields,
+                        check_type=check,
+                        observed_value=thruster,
                     )
 
         elif check == "robot_depth_keeping_status":
@@ -463,10 +510,15 @@ class TelemetryGate:
                 depth_keep = state_dict.get("depth_keeping_status")
                 if depth_keep == "abnormal":
                     unit_disp = state_snapshot.get("unit_id") if state_snapshot else str(rov.get("full_name") if rov else "")
-                    msg = c["violation_message"].replace("{equipment_name}", unit_disp)
-                    return Violation(
-                        c["id"], c["name"], msg.strip(), c["severity"],
-                        rel_fields, check_type=check, observed_value=depth_keep
+                    msg_zh = c["violation_message"].replace("{equipment_name}", unit_disp)
+                    msg_en = c.get("violation_message_en", msg_zh).replace("{equipment_name}", unit_disp)
+                    return make_rule_violation(
+                        c,
+                        msg_zh=msg_zh,
+                        msg_en=msg_en,
+                        related_fields=rel_fields,
+                        check_type=check,
+                        observed_value=depth_keep,
                     )
 
         elif check == "robot_sonar_status":
@@ -474,10 +526,15 @@ class TelemetryGate:
                 sonar = state_dict.get("sonar_status")
                 if sonar == "abnormal":
                     unit_disp = state_snapshot.get("unit_id") if state_snapshot else str(rov.get("full_name") if rov else "")
-                    msg = c["violation_message"].replace("{equipment_name}", unit_disp)
-                    return Violation(
-                        c["id"], c["name"], msg.strip(), c["severity"],
-                        rel_fields, check_type=check, observed_value=sonar
+                    msg_zh = c["violation_message"].replace("{equipment_name}", unit_disp)
+                    msg_en = c.get("violation_message_en", msg_zh).replace("{equipment_name}", unit_disp)
+                    return make_rule_violation(
+                        c,
+                        msg_zh=msg_zh,
+                        msg_en=msg_en,
+                        related_fields=rel_fields,
+                        check_type=check,
+                        observed_value=sonar,
                     )
 
         elif check == "robot_vision_status":
@@ -485,10 +542,15 @@ class TelemetryGate:
                 vision = state_dict.get("vision_status")
                 if vision == "abnormal":
                     unit_disp = state_snapshot.get("unit_id") if state_snapshot else str(rov.get("full_name") if rov else "")
-                    msg = c["violation_message"].replace("{equipment_name}", unit_disp)
-                    return Violation(
-                        c["id"], c["name"], msg.strip(), c["severity"],
-                        rel_fields, check_type=check, observed_value=vision
+                    msg_zh = c["violation_message"].replace("{equipment_name}", unit_disp)
+                    msg_en = c.get("violation_message_en", msg_zh).replace("{equipment_name}", unit_disp)
+                    return make_rule_violation(
+                        c,
+                        msg_zh=msg_zh,
+                        msg_en=msg_en,
+                        related_fields=rel_fields,
+                        check_type=check,
+                        observed_value=vision,
                     )
 
         elif check == "robot_manipulator_status":
@@ -497,33 +559,44 @@ class TelemetryGate:
                 end_effector = state_dict.get("end_effector_status")
                 if arm == "abnormal" or end_effector == "abnormal":
                     unit_disp = state_snapshot.get("unit_id") if state_snapshot else str(rov.get("full_name") if rov else "")
-                    msg = c["violation_message"].replace("{equipment_name}", unit_disp)
-                    return Violation(
-                        c["id"], c["name"], msg.strip(), c["severity"],
-                        rel_fields, check_type=check, observed_value={"arm": arm, "end_effector": end_effector}
+                    msg_zh = c["violation_message"].replace("{equipment_name}", unit_disp)
+                    msg_en = c.get("violation_message_en", msg_zh).replace("{equipment_name}", unit_disp)
+                    return make_rule_violation(
+                        c,
+                        msg_zh=msg_zh,
+                        msg_en=msg_en,
+                        related_fields=rel_fields,
+                        check_type=check,
+                        observed_value={"arm": arm, "end_effector": end_effector},
                     )
 
         elif check == "robot_communication_status":
             if state_dict and isinstance(state_dict, dict):
                 is_auv = rov.get("robot_class") == "auv" if rov else False
-                details = []
+                details_zh = []
+                details_en = []
                 if is_auv:
                     acoustic = state_dict.get("acoustic_comms_status")
                     if acoustic == "abnormal":
-                        details.append("水声无线通信异常")
+                        details_zh.append("水声无线通信异常")
+                        details_en.append("acoustic wireless communication abnormal")
                 else:
                     tether = state_dict.get("tether_connection_status")
                     if tether in ("abnormal", "weak"):
-                        details.append("与母船连接异常")
+                        details_zh.append("与母船连接异常")
+                        details_en.append("tether connection to mothership abnormal")
 
-                if details:
-                    detail_str = "、".join(details)
+                if details_zh:
                     unit_disp = state_snapshot.get("unit_id") if state_snapshot else str(rov.get("full_name") if rov else "")
-                    msg = c["violation_message"].replace("{equipment_name}", unit_disp)
-                    msg = msg.replace("{detail}", detail_str)
-                    return Violation(
-                        c["id"], c["name"], msg.strip(), c["severity"],
-                        rel_fields, check_type=check, observed_value=details
+                    msg_zh = c["violation_message"].replace("{equipment_name}", unit_disp).replace("{detail}", "、".join(details_zh))
+                    msg_en = c.get("violation_message_en", msg_zh).replace("{equipment_name}", unit_disp).replace("{detail}", ", ".join(details_en))
+                    return make_rule_violation(
+                        c,
+                        msg_zh=msg_zh,
+                        msg_en=msg_en,
+                        related_fields=rel_fields,
+                        check_type=check,
+                        observed_value=details_zh,
                     )
 
         return None

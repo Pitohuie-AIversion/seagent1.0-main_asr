@@ -153,11 +153,36 @@ class OpenAICompatibleBackend(BaseLLMBackend):
                         ToolCall(id=tc_id, name=fn_name, arguments=fn_args)
                     )
 
+        usage_dict: dict[str, int] | None = None
+        raw_usage = getattr(resp, "usage", None)
+        if raw_usage is not None:
+            in_tok = getattr(raw_usage, "prompt_tokens", None)
+            if in_tok is None:
+                in_tok = getattr(raw_usage, "input_tokens", None)
+            out_tok = getattr(raw_usage, "completion_tokens", None)
+            if out_tok is None:
+                out_tok = getattr(raw_usage, "output_tokens", None)
+            tot_tok = getattr(raw_usage, "total_tokens", None)
+            extracted_usage: dict[str, int] = {}
+            if isinstance(in_tok, int) and not isinstance(in_tok, bool):
+                extracted_usage["input_tokens"] = in_tok
+            if isinstance(out_tok, int) and not isinstance(out_tok, bool):
+                extracted_usage["output_tokens"] = out_tok
+            if isinstance(tot_tok, int) and not isinstance(tot_tok, bool):
+                extracted_usage["total_tokens"] = tot_tok
+            if extracted_usage:
+                usage_dict = extracted_usage
+
+        resp_model = getattr(resp, "model", None)
+        resolved_model_name = str(resp_model) if isinstance(resp_model, str) and resp_model else self.model_name
+
         return LLMResponse(
             text=text_content.strip(),
             tool_calls=parsed_tool_calls,
             finish_reason=finish_reason,
             raw_response=resp,
+            usage=usage_dict,
+            model_name=resolved_model_name,
         )
 
     def health_check(self) -> tuple[bool, str]:

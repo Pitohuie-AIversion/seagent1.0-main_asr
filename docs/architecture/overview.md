@@ -1,6 +1,6 @@
 # 系统架构总览
 
-本文档描述 SEAgent 当前的运行架构和边界，基准日期为 2026-09-30。实现状态以代码、测试和运行配置为准；本页不替代 ADR、执行下发契约或历史验收报告。
+本文档描述 SEAgent 当前的运行架构和边界，基准日期为 2026-11-27。实现状态以代码、测试和运行配置为准；本页不替代 ADR、执行下发契约或历史验收报告。
 
 ## 1. 系统范围
 
@@ -12,7 +12,7 @@ SEAgent 接收文本或 ASR 转写结果，将用户请求路由为普通对话�
 - 管缆埋设（`pipeline_burial`）；
 - 采油树控制面板阀门操作（`tree_valve_operation`，包含插入和拔出动作）。
 
-Task Graph、多机器人分配、动态重规划和通用 Robot Gateway 仍属于规划能力。现有 ROS 2 MCP 桥接器是可选的执行集成，不代表这些规划能力已经实现。
+`src/task_graph/`、`src/world_model/`、`src/replanning/`、`src/weak_comm/`、`src/orchestration/` 与 `src/robot_gateway/` 已作为原型模块存在于仓库中，但当前仅挂载于 `/api/dev/*`（`src/web/routes/dev.py`）和 [ros2_dashboard.html](../../frontend/ros2_dashboard.html)，**尚未接入 `DialogueManager` 生产主发布链路**；`config/features.yaml` 中 `robot_gateway_enabled` 等 9 项开关默认均为 `false`。现有 ROS 2 MCP 桥接器是可选的生产执行集成，不代表上述原型能力已启用为默认主链路。
 
 ## 2. 运行架构
 
@@ -43,18 +43,19 @@ flowchart TD
 
 | 层 | 主要模块 | 当前职责 | 状态 |
 | --- | --- | --- | --- |
-| Web/API | `src/web/`, `web_backend.py` | 聊天、SSE、ASR、时间、历史、MCP 和设备控制接口 | 已实现 |
+| Web/API | `src/web/`, `web_backend.py` | 聊天、SSE（全量后切片）、ASR、时间、历史、MCP 和设备控制接口；全量 `/api/*` 路由受 `@_require_api_token` 保护 | 已实现 |
 | 会话与路由 | `src/dialogue_manager.py`, `src/session/` | 会话生命周期、InteractionPlan、普通对话与任务路径分流 | 已实现；部分 v2 功能受开关控制 |
-| 抽取与规范化 | `src/extraction/`, `src/handlers/slot_extraction_pipeline.py` | 任务类型、字段、时间、坐标、设备和载荷候选处理 | 已实现 |
+| 抽取与规范化 | `src/extraction/`, `src/extraction/schemas.py`, `src/handlers/slot_extraction_pipeline.py` | 任务类型、字段、时间、坐标、设备和载荷候选处理；Pydantic v2 SSOT Schema 编译与有界校验自修复 | 已实现 |
 | 状态中心 | `src/slots/` | SlotStore、候选值、字段补丁、快照和列表槽位事务 | 已实现 |
 | 知识与约束 | `src/knowledge/`, `src/validation/`, `src/state_info.py` | 项目事实、设备候选域、环境、遥测和硬/软约束 | 已实现 |
-| 持久化 | `src/dispatch/task_intent_builder.py`, `src/dispatch/atomic_task_storage.py`, `src/dispatch/task_intent_schema_validator.py`, `src/session/history_manager.py` | TaskIntent 领域实体构建分发、原子排他锁与 POSIX 写入、双模态 Schema 契约校验与历史快照 | 已实现 |
+| 持久化 | `src/dispatch/task_intent_builder.py`, `src/dispatch/storage/atomic_task_storage.py`, `src/dispatch/storage/result_paths.py`, `src/dispatch/task_intent_schema_validator.py`, `src/session/history_manager.py` | TaskIntent 原子排他锁与无覆盖提交、自属 `.claimed_*` 清理、`quarantine` 隔离区、双模态 Schema 校验与 `flock`+目录`fsync` 历史写入 | 已实现 |
 | 执行集成 | `mcp/ros-mcp/core/`, `src/dispatch/task_dispatch.py` | 可选 ROS 2 WebSocket/MCP 桥接、任务状态和发送结果 | 已实现，需运行配置和桥接端 |
-| 规划扩展 | Task Graph、多机器人分配、动态重规划、通用 Robot Gateway | 未来执行编排能力 | 规划中 |
+| 可观测性 | `src/observability/tracer.py` | OpenTelemetry Span 追踪（`gen_ai.*` / `mcp.*` 标准语义，默认关闭原始内容捕获）与 `/api/dev/observability/*` 导出 | 已实现（本地/调试导出） |
+| 演练原型扩展 | `src/task_graph/`, `src/world_model/`, `src/replanning/`, `src/weak_comm/`, `src/orchestration/`, `src/robot_gateway/` | DAG 拓扑分解、4D 世界模型、规则动态重规划、弱通信编码、MissionOrchestrator/FlightRecorder 与 RobotGateway（包括 `ROS2BridgeDriver`） | 原型实现（仅挂载 `/api/dev/*` 与控制台，未接入主链路） |
 
 ### 2.2 功能开关
 
-`config/features.yaml` 中的 `model_profiles_v2`、`normalization_contract_v2`、`session_state_v2` 等开关默认关闭。对应模块已经存在并被主流程引用，但 v2 契约只有在开关打开或显式测试时生效；文档不得将其描述为完全启用。
+`config/features.yaml` 中的 `model_profiles_v2`、`task_type_fast_path`、`normalization_contract_v2`、`task_patch_v2`、`qa_scope_v2`、`semantic_router_v2`、`session_state_v2`、`robot_gateway_enabled`、`shadow_compare_enabled` 共 9 项开关默认全部关闭（`false`）。对应模块已经存在并可经由单元测试或 `/api/dev/*` 验证，但默认部署下 v2 契约与网关路由不会接管主链路；文档不得将其描述为默认启用。
 
 ## 3. 路由和状态不变量
 
@@ -111,7 +112,7 @@ HTTP 发布和执行风险确认绑定用户所见的 `confirmation_token`，历
 4. 校验并认领 staging，再从内存 intent 写入私有临时文件，回读核对内容；
 5. 使用 `os.link` 将该私有临时文件以 no-overwrite 方式提交为正式文件；
 6. 对正式文件和父目录执行必要的 `fsync`；
-7. 清理可证明属于本次提交的临时文件并记录历史。
+7. 清理可证明属于本事务的 `.claimed_*` 与临时文件并记录历史；出现冲突或不可恢复残留时，通过 `quarantine_artifact()` 无覆盖迁入 `quarantine/` 隔离目录，避免不安全删除。
 
 正式目录由 `SEAGENT_TASK_DIR` 或 `SEAGENT_RESULT_DIR` 决定；未设置时使用生产默认目录，在默认目录不可写时回退到仓库 `result/` 目录。流程不使用 symlink 覆盖正式文件。
 

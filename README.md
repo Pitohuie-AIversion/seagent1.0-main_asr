@@ -16,45 +16,52 @@ SEAgent 通过 **WRITE/QUERY 双通道路由**、**SlotStore 统一状态中心*
 
 ---
 
-## 2. 当前核心能力
+## 2. 当前核心能力与模块成熟度边界
 
 当前支持管缆巡检、管缆埋设和采油树控制面板阀门插拔三类模板。拔出任务可归档，但当前 ROS 2 协议不支持拔出指令，执行派发会阻断；详见 [执行下发契约](docs/execution_dispatch_contract.md)。
 
+### 2.1 生产主链路能力（默认启用）
+
 - **多模态自然语言交互**：支持文本输入与基于 Qwen ASR 的语音转写输入，结合领域词汇+上下文纠错与油田实体 Link 打分匹配。
-- **结构化语义路由（ADR-005）**：以 `InteractionPlan.operation` 组织路由，低置信度写操作和模型协议失败转入澄清；当前仍有候选别名、列表选择和固定任务启动表达触发的局部规则修正。
+- **结构化语义路由与 Pydantic SSOT 抽取（ADR-005）**：以 `InteractionPlan.operation` 组织路由，低置信度写操作和模型协议失败转入澄清；`src/extraction/schemas.py` 基于 Pydantic v2 定义结构化契约并编译为 `xgrammar` 兼容 JSON Schema，`ParameterExtractor` 支持不污染 `SlotStore` 的有界校验失败自修复重试。
 - **WRITE / QUERY 意图解耦**：精准区分写任务参数 (`WRITE`) 与读知识/状态 (`QUERY`)，确保查询交互绝对不污染任务状态。
 - **SlotStore 状态中心**：提供 Single Source of Truth，支持全局版本自增、只读快照断言与事务回滚。
-- **物理与海况强约束校验**：集成水深、海况、载荷及机器人在 `config/state.yaml` 中的实时遥测状态校验；约束失败直接阻断，不退化为追问。
-- **TaskIntent 原子落盘保障**：基于 Staging 暂存区、跨进程排他锁 `TaskPublishLock` 与 `_atomic_commit_noreplace` 硬链接提交，确保任务文件全有或全无落盘。
-- **DAG 任务拓扑与分层并行调度 (`src/task_graph/`)**：将顶层意图解耦为原子子任务节点，基于前置依赖自动计算拓扑分层执行批次（Topological Batches），防止死锁与循环依赖，支持 Mermaid 流程图导出与机群初分配。
-- **水下 4D 世界模型与空间安全防御 (`src/world_model/`)**：建立油田设施三维空间数字孪生，内置 `SpatialSafetyEngine`，实现生态禁区三维包络与物理安全间隙校验。
-- **机器人抽象层 (RAL) 与机群驱动网关 (`src/robot_gateway/`)**：统一多型 ROV/AUV 通信标准，提供仿真与真实 ROS 2 / Bridge MCP 驱动，兼容 Bridge 协议下发并聚合标准化遥测快照。
-- **水下微弱声学通信协议 (`src/weak_comm/`)**：定制 32 字节紧凑定长二进制帧（压缩比 ~80x），配合 CRC-16 校验、滑动窗口 ARQ 重传与断网离线存储转发同步。
-- **动态重规划与容灾自愈 (`src/replanning/`)**：感知阀门卡阻、超扭与推进器硬件故障，自动剪接前置解卡辅助节点或故障转移至备机，自愈推进后续任务。
-- **水下任务全流程编排器 (`src/orchestration/`)**：贯通意图解耦、4D 安全预检、异构机群调度与闭环自愈推进，形成深海无人作业端到端自动化能力。
-- **OpenTelemetry 分布式链路追踪 (`src/observability/`)**：实现内存环形缓冲追踪、Span 自动注入与跨组件耗时审计。
-- **Mission Control 控制台 (`frontend/ros2_dashboard.html`)**：五合一驾驶舱（遥测监控、双 GPU 后端、物理工具台、机群网关、DAG 编排与容灾演练工作台）。
+- **物理与海况强约束校验**：集成水深、海况、载荷及机器人在 `config/state.yaml` 中的实时遥测状态校验；硬约束失败直接阻断，软约束仅在明确确认后放行。
+- **TaskIntent 原子落盘与隔离保护**：基于 Staging 暂存区、跨进程排他锁 `TaskPublishLock`、`os.link` 无覆盖提交、自属 `.claimed_*` 清理与 `quarantine` 异常文件隔离（`src/dispatch/storage/`），确保任务文件全有或全无落盘。
+- **ROS 2 MCP 执行派发（可选集成）**：经由 `src/dispatch/task_dispatch.py` 与 `mcp/ros-mcp/` 对接 `rosbridge` 下发与系统状态跟踪（需运行配置与桥接端）。
+- **OpenTelemetry 分布式链路追踪 (`src/observability/`)**：支持内存环形缓冲导出、`OTLPSpanExporter`，并对 LLM 调用与 MCP 工具/派发记录标准 `gen_ai.*` / `mcp.*` 属性（默认严格不采集原始 Prompt/Completion 与敏感凭证）。
+
+### 2.2 实验演练与原型扩展模块（挂载于 `/api/dev/*` 与控制台）
+
+> [!NOTE]
+> 以下模块已在代码库中实现并附带独立单元测试，但**当前仅挂载于 `/api/dev/*`（`src/web/routes/dev.py`）与 [Mission Control 控制台](frontend/ros2_dashboard.html)**，尚未接入 `DialogueManager` 生产主发布流；`config/features.yaml` 中 `v2` 与网关开关默认均为 `false`。
+
+- **DAG 任务拓扑与分层调度 (`src/task_graph/`)**：将意图分解为原子子任务节点，基于 Kahn 算法计算拓扑分层执行批次，支持 Mermaid 导出与基础机群分配。
+- **水下 4D 世界模型与空间安全原型 (`src/world_model/`)**：基于配置加载油田设施、矩形禁入区与 3D/4D 旁通航线规划原型。
+- **机器人抽象层网关原型 (`src/robot_gateway/`)**：定义 `BaseRobotDriver`，包含 `SimulatedRobotDriver` 与 `ROS2BridgeDriver`（`robot_gateway_enabled: false` 时主流程不调用）。
+- **水下弱通信帧原型 (`src/weak_comm/`)**：实现 32 字节二进制编解码、CRC-16 与内存级 ARQ / 存储转发仿真。
+- **动态重规划与流程编排原型 (`src/replanning/`, `src/orchestration/`)**：包含基于规则触发的 DAG 自愈演示、`MissionOrchestrator` 与 `FlightRecorder`（默认日志落盘至仓库外运行时目录）。
+- **Mission Control 控制台 (`frontend/ros2_dashboard.html`)**：集成遥测监控、双后端探测、物理工具台、机群网关与 DAG/路径演练面板。
 
 ---
 
 ## 3. 简化系统架构图
 
 ```mermaid
-graph TD
+flowchart TD
     UserInput[用户输入 / ASR语音转写] --> IntentRouter[IntentRouter 意图路由器]
-    IntentRouter -->|QUERY 路径| KnowledgeQuery[_handle_non_task_route 只读保护 & 知识/状态查询]
-    IntentRouter -->|WRITE 路径| Extractor[Extractor 候选值提取与解析]
+    IntentRouter -->|READ / CLARIFY 生产主链路| KnowledgeQuery[_handle_non_task_route 只读保护 & 知识/状态查询]
+    IntentRouter -->|WRITE 生产主链路| Extractor[ParameterExtractor Pydantic SSOT + 有界校验自修复]
     Extractor --> SlotStore[SlotStore 状态中心 Single Source of Truth]
-    SlotStore --> Validator[Validator 物理与海况约束校验]
-    Validator --> TaskIntentBuilder[TaskIntentBuilder 安全落盘构建]
-    TaskIntentBuilder --> TaskIntentPersistence[(TaskIntent JSON 安全持久化)]
-    TaskIntentPersistence --> MissionOrchestrator[MissionOrchestrator 全流程总控编排]
-    MissionOrchestrator --> TaskGraph[TaskGraph DAG 拓扑分代]
-    MissionOrchestrator --> WorldModel[SubseaWorldModel 4D 空间安全]
-    MissionOrchestrator --> RobotGateway[RobotGateway 机器人抽象网关]
-    RobotGateway --> Drivers[SimulatedDriver / ROS 2 MCP]
-    RobotGateway -.-> Replanning[DynamicReplanningEngine 容灾自愈]
-    Replanning -.-> TaskGraph
+    SlotStore --> Validator[Validator 软/硬约束门禁]
+    Validator --> TaskIntentBuilder[TaskIntentBuilder 原子提交 / quarantine 隔离]
+    TaskIntentBuilder --> TaskIntentPersistence[(TaskIntent JSON 不可覆盖持久化)]
+    TaskIntentPersistence -->|可选生产派发| TaskDispatch[task_dispatch.py -> ROS 2 MCP Bridge]
+
+    Dashboard[Mission Control / api dev 原型演练入口] -.->|未接入主发布流| MissionOrchestrator[MissionOrchestrator 原型编排]
+    MissionOrchestrator -.-> TaskGraph[TaskGraph / Replanning 原型]
+    MissionOrchestrator -.-> WorldModel[SubseaWorldModel 4D 原型]
+    MissionOrchestrator -.-> RobotGateway[RobotGateway / WeakComm 原型]
 ```
 
 ---
@@ -198,7 +205,9 @@ TRANSFORMERS_OFFLINE=1 HF_HUB_OFFLINE=1 python -m pytest -q
 
 ## 9. 当前项目状态与已知限制
 
-- **状态**：当前主流程包含普通对话、ASR、任务槽位收集、约束校验、TaskIntent 原子归档，以及可选的 ROS 2 MCP 派发；架构演进记录以 `CHANGELOG.md` 和 `docs/progress/` 中的最新报告为准。
+- **状态**：
+  - **已实现且验证（生产主链路）**：普通对话只读路径、ASR 转写入口、意图路由、`DialogueManager` 四层 HSM 状态机、`SlotStore` 乐观锁事务、软/硬约束门禁、`TaskIntentBuilder`（含 `.claimed_*` 清理与 `quarantine` 异常隔离）、锁定原子持久化会话历史（`history_manager.py`）、全路由 API Token 鉴权保护、Pydantic SSOT 抽取与有界自修复，以及可选的 ROS 2 MCP 派发与 OpenTelemetry `gen_ai.*`/`mcp.*` 语义观测。
+  - **已实现但仅限 Dev 原型演练**：`src/world_model/`、`src/task_graph/`、`src/replanning/`、`src/weak_comm/`、`src/orchestration/` 与 `src/robot_gateway/` 当前通过 `/api/dev/*` 与控制台演练，尚未接入主生产发布链路；`config/features.yaml` 中 9 项开关默认全部为 `false`。
 - **已知限制**：
   - 极度冷门或未录入别名表的设备俗称仍需依赖 LLM 语义解析，可能带来微小延时。
   - 遥测规则 C019 当前为超过 30 分钟产生软警告；运行可用性门禁另有时效检查，不能以单一“24 小时窗口”概括，详见架构总览。

@@ -146,25 +146,51 @@ def project_legacy_equipment_class_candidate(
     return projected
 
 
+def _indent_list_continuations(body: str) -> str:
+    """Indent continuation bullets/lines inside a numbered item so CommonMark keeps one <ol>."""
+    lines = body.splitlines()
+    if len(lines) <= 1:
+        return body
+    out = [lines[0]]
+    for sub in lines[1:]:
+        stripped = sub.lstrip()
+        if not stripped:
+            continue
+        if len(sub) - len(stripped) < 4:
+            out.append(f"    {stripped}")
+        else:
+            out.append(sub)
+    return "\n".join(out)
+
+
 def repair_missing_field_block(
     reply: str,
     missing_fields: list[dict] | None,
     visible: dict,
     task_state: dict,
+    lang: str = "zh",
 ) -> str:
     """Repair broken collection lists using actual missing slots, keeping useful questions."""
     if missing_fields is None:
         return reply
+    norm_lang = "en" if str(lang or "zh").lower().startswith("en") else "zh"
+    from src.constants import FIELD_LABELS_EN, get_field_label
     missing = {item["key"]: item for item in missing_fields
                if isinstance(item, dict) and item.get("key") and item.get("type") not in ("auto", "fixed")}
     aliases = {alias: key for key, names in FACT_FIELD_ALIASES.items() for alias in names}
     aliases.update({label: key for key, label in FIELD_LABELS.items()})
+    aliases.update({label: key for key, label in FIELD_LABELS_EN.items()})
     aliases.update({str(item.get("label") or key): key for key, item in missing.items()})
-    aliases.update({"载荷": "payload", "水深": "water_depth"})
+    aliases.update({"载荷": "payload", "水深": "water_depth", "Water Depth": "water_depth"})
     labels = "|".join(re.escape(alias) for alias in sorted(aliases, key=len, reverse=True))
-    heading = re.compile(r"(?:还需|仍需|需要).{0,15}(?:以下|下列)\s*(\d+)\s*个.{0,8}(?:参数|字段|信息)")
+    heading = re.compile(
+        r"(?:(?:还需|仍需|需要).{0,15}(?:以下|下列)\s*(\d+)\s*个.{0,8}(?:参数|字段|信息)"
+        r"|(?:need(?:ed)?(?:\s+you)?\s+to\s+confirm|still\s+required|require(?:s|d)?|provide)\s+(?:the\s+following\s+)?(\d+)\s+(?:key\s+|required\s+)?(?:parameters?|fields?|items?))"
+        r"(?::|：|\b)",
+        re.IGNORECASE,
+    )
     numbered = re.compile(r"^\s*(\d+)[.)、]\s*(.+)$")
-    field = re.compile(rf"^(?:{labels})(?=\s*[：:（(]|$)")
+    field = re.compile(rf"^(?:{labels})(?=\s*[：:（(\n]|$)", re.IGNORECASE)
     lines = reply.splitlines()
     result = []
     i = 0
@@ -174,6 +200,7 @@ def repair_missing_field_block(
             result.append(lines[i])
             i += 1
             continue
+        expected_count = int(title[1] or title[2])
         j, entries = i + 1, []
         while j < len(lines):
             if not lines[j].strip():
@@ -185,13 +212,19 @@ def repair_missing_field_block(
             if item and name:
                 raw_item = numbered.match(lines[j])
                 body = raw_item[2] if raw_item else f"**{item[2]}**"
-                entries.append((int(item[1]), aliases.get(name[0]), body))
+                matched_key = aliases.get(name[0])
+                if not matched_key:
+                    matched_key = next((k for a, k in aliases.items() if a.lower() == name[0].lower()), None)
+                entries.append((int(item[1]), matched_key, body))
                 j += 1
                 continue
             boundary = re.match(
                 r"\s*(?:#{1,6}\s|[|]|✅|⚠️|当前已保存|仍需补充|任务尚未发布|"
-                r"请(?:补充|提供|确认)(?:以上|上述)|请回复|请逐项|请核对|您可以|随后|接下来)",
+                r"请(?:补充|提供|确认)(?:以上|上述)|请回复|请逐项|请核对|您可以|随后|接下来|"
+                r"Recorded:|Currently saved:|Still required:|The task has not been published|"
+                r"Please provide the above)",
                 plain_line,
+                re.IGNORECASE,
             )
             if entries and not boundary and not heading.search(plain_line):
                 number, key, body = entries[-1]
@@ -202,7 +235,7 @@ def repair_missing_field_block(
         keys = [key for _, key, _ in entries if key]
         saved = {**task_state, **visible}
         invalid = (
-            [number for number, _, _ in entries] != list(range(1, int(title[1]) + 1))
+            [number for number, _, _ in entries] != list(range(1, expected_count + 1))
             or len(keys) != len(set(keys))
             or any(key not in missing and saved.get(key) not in (None, [], "") for key in keys)
             or not missing
@@ -213,12 +246,20 @@ def repair_missing_field_block(
             continue
         if missing:
             selected = list(missing.items())[:3]
-            result.append(f"接下来，还需要您补充以下 {len(selected)} 个参数：")
-            originals = {key: body for _, key, body in entries if key in missing}
-            for number, (key, item) in enumerate(selected, 1):
-                label = item.get("label") or FIELD_LABELS.get(key, key)
-                body = originals.get(key, f"**{label}**：请提供{label}。")
-                result.append(f"{number}. {body}")
+            if norm_lang == "en":
+                result.append(f"Next, please confirm the following {len(selected)} parameter(s):")
+                originals = {key: _indent_list_continuations(body) for _, key, body in entries if key in missing}
+                for number, (key, item) in enumerate(selected, 1):
+                    label = get_field_label(key, "en")
+                    body = originals.get(key, f"**{label}**: Please provide {label}.")
+                    result.append(f"{number}. {body}")
+            else:
+                result.append(f"接下来，还需要您补充以下 {len(selected)} 个参数：")
+                originals = {key: _indent_list_continuations(body) for _, key, body in entries if key in missing}
+                for number, (key, item) in enumerate(selected, 1):
+                    label = item.get("label") or FIELD_LABELS.get(key, key)
+                    body = originals.get(key, f"**{label}**：请提供{label}。")
+                    result.append(f"{number}. {body}")
         i = j
     return "\n".join(result)
 
@@ -232,8 +273,11 @@ def build_authoritative_receipt(
     task_state: dict | None = None,
     constraint_context: dict | None = None,
     actual_model_reply: str = "",
+    lang: str = "zh",
 ) -> tuple[str, list[str], dict, list, bool, bool, list[str], list]:
     """构建权威客观回执文本及元数据。"""
+    norm_lang = "en" if str(lang or "zh").lower().startswith("en") else "zh"
+    from src.constants import get_field_label, translate_value_label
     context = constraint_context or {}
     violations = context.get("violations") or []
     severities = {
@@ -243,7 +287,7 @@ def build_authoritative_receipt(
     has_hard = "hard" in severities or str(context.get("type", "")).startswith("hard")
     has_soft = "soft" in severities or str(context.get("type", "")).startswith("soft")
     visible = {key: value for key, value in accepted_updates.items() if key in FIELD_LABELS}
-    resolved_labels = {FIELD_LABELS[key] for key in visible}
+    resolved_labels = {FIELD_LABELS[key] for key in visible} | {get_field_label(key, "en") for key in visible}
     unresolved = []
     for item in unresolved_inputs:
         text = str(item).strip()
@@ -260,32 +304,55 @@ def build_authoritative_receipt(
         if text and text not in unresolved:
             unresolved.append(text)
 
+    def _label(k: str) -> str:
+        return get_field_label(k, norm_lang)
+
+    def _fmt_val(k: str, val: Any) -> str:
+        raw_disp = coord_parser.format_slot_display_value(k, val, lang=norm_lang)
+        return translate_value_label(raw_disp, lang=norm_lang) if norm_lang == "en" else raw_disp
+
     parts = []
     if visible:
-        committed = [
-            f"{FIELD_LABELS[key]}：{'已清空' if value == [] else coord_parser.format_slot_display_value(key, (display_updates or {}).get(key, value))}"
-            for key, value in visible.items()
-        ]
-        parts.append("✅ 已记录：" + "；".join(committed) + "。")
+        if norm_lang == "en":
+            committed = [
+                f"{_label(key)}: {'Cleared' if value == [] else _fmt_val(key, (display_updates or {}).get(key, value))}"
+                for key, value in visible.items()
+            ]
+            parts.append("✅ Recorded: " + "; ".join(committed) + ".")
+        else:
+            committed = [
+                f"{FIELD_LABELS[key]}：{'已清空' if value == [] else coord_parser.format_slot_display_value(key, (display_updates or {}).get(key, value))}"
+                for key, value in visible.items()
+            ]
+            parts.append("✅ 已记录：" + "；".join(committed) + "。")
     else:
-        parts.append("本轮未写入任务状态。")
+        parts.append("No task fields were modified this turn." if norm_lang == "en" else "本轮未写入任务状态。")
     if unresolved:
         cleaned_unresolved = [str(u).rstrip("。；;，,\n ") for u in unresolved if u]
-        parts.append("⚠️ 未写入或仍需确认：" + "；".join(cleaned_unresolved) + "。")
+        if norm_lang == "en":
+            parts.append("⚠️ Unrecorded or pending clarification: " + "; ".join(cleaned_unresolved) + ".")
+        else:
+            parts.append("⚠️ 未写入或仍需确认：" + "；".join(cleaned_unresolved) + "。")
 
     retained = []
     retained_keys = ["task_type", "wellhead_id", "equipment_type", "payload", "start_time", "end_time", "support_vessel"]
     retained_keys.extend(key for key, aliases in FACT_FIELD_ALIASES.items()
                          if any(alias in str(actual_model_reply) for alias in aliases))
-    if "水深" in str(actual_model_reply):
+    if "水深" in str(actual_model_reply) or "depth" in str(actual_model_reply).lower():
         retained_keys.append("water_depth")
     for key in dict.fromkeys(retained_keys):
         value = (task_state or {}).get(key)
         if key in visible or value is None:
             continue
-        retained.append(f"{FIELD_LABELS[key]}：{coord_parser.format_slot_display_value(key, value)}")
+        if norm_lang == "en":
+            retained.append(f"{_label(key)}: {_fmt_val(key, value)}")
+        else:
+            retained.append(f"{FIELD_LABELS[key]}：{coord_parser.format_slot_display_value(key, value)}")
     if retained:
-        parts.append("当前已保存：" + "；".join(retained) + "。")
+        if norm_lang == "en":
+            parts.append("Currently saved: " + "; ".join(retained) + ".")
+        else:
+            parts.append("当前已保存：" + "；".join(retained) + "。")
 
     for violation in violations:
         def field(name: str, default: str = "") -> str:
@@ -293,27 +360,54 @@ def build_authoritative_receipt(
         severity = field("severity")
         has_hard = has_hard or severity == "hard"
         has_soft = has_soft or severity == "soft"
-        message = field("message")
+        if norm_lang == "en" and hasattr(violation, "localized_message"):
+            message = violation.localized_message("en") or field("message")
+        elif norm_lang == "en" and isinstance(violation, dict) and isinstance(violation.get("message_localized"), dict):
+            message = violation["message_localized"].get("en") or field("message")
+        else:
+            message = field("message")
         code = field("constraint_id") or field("code")
         if message and severity == "hard":
-            detail = f"⚠️ {code + '：' if code else ''}{message}"
+            sep = ": " if norm_lang == "en" else "："
+            detail = f"⚠️ {code + sep if code else ''}{message}"
             if detail not in parts:
                 parts.append(detail)
 
-    labels = [str(item.get("label") or item.get("key"))
-              for item in (missing_fields or [])
-              if isinstance(item, dict) and (item.get("label") or item.get("key"))]
+    labels = [
+        (_label(item["key"]) if (norm_lang == "en" and item.get("key")) else str(item.get("label") or item.get("key")))
+        for item in (missing_fields or [])
+        if isinstance(item, dict) and (item.get("label") or item.get("key"))
+    ]
     if labels:
-        parts.append("仍需补充：" + "、".join(labels[:3]) + "。")
+        if norm_lang == "en":
+            parts.append("Still required: " + ", ".join(labels[:3]) + ".")
+        else:
+            parts.append("仍需补充：" + "、".join(labels[:3]) + "。")
     if has_hard or str(context.get("type", "")).startswith("hard"):
-        parts.append("任务尚未发布，请先修正上述硬约束问题。")
+        parts.append(
+            "The task has not been published yet; please resolve the hard constraint issues above first."
+            if norm_lang == "en"
+            else "任务尚未发布，请先修正上述硬约束问题。"
+        )
     elif has_soft or str(context.get("type", "")).startswith("soft"):
-        parts.append("任务尚未发布，仍有软警告待处理。请查看右侧看板后修改相关参数；如接受这些软警告，可明确回复“忽略软警告”后继续。")
+        parts.append(
+            'The task has not been published yet and soft warnings remain. Review the side panel to adjust parameters, or reply "Ignore soft warnings" to acknowledge them and continue.'
+            if norm_lang == "en"
+            else "任务尚未发布，仍有软警告待处理。请查看右侧看板后修改相关参数；如接受这些软警告，可明确回复“忽略软警告”后继续。"
+        )
     elif missing_fields is not None and not labels:
         if unresolved:
-            parts.append("任务尚未发布，请先处理上述未写入或待确认的信息。")
+            parts.append(
+                "The task has not been published yet; please address the unrecorded or pending items above first."
+                if norm_lang == "en"
+                else "任务尚未发布，请先处理上述未写入或待确认的信息。"
+            )
         else:
-            parts.append("所有必填字段已收集完成，任务尚未发布。请核对草稿后再确认发布。")
+            parts.append(
+                "All required fields are collected and the task has not been published yet. Please review the draft before confirming publication."
+                if norm_lang == "en"
+                else "所有必填字段已收集完成，任务尚未发布。请核对草稿后再确认发布。"
+            )
 
     receipt = "\n".join(parts)
     return receipt, parts, visible, unresolved, has_hard, has_soft, labels, violations
@@ -326,8 +420,10 @@ def compose_final_reply(
     *,
     blocked_hard: bool,
     blocked_soft: bool,
+    lang: str = "zh",
 ) -> str:
     """融合自然语言文本与权威客观回执。"""
+    norm_lang = "en" if str(lang or "zh").lower().startswith("en") else "zh"
     if blocked_hard and "请先修正上述硬约束问题，再继续校验；当前不能确认发布。" in scrubbed:
         parts = ["任务尚未发布。" if part == "任务尚未发布，请先修正上述硬约束问题。" else part
                  for part in parts]
@@ -341,7 +437,8 @@ def compose_final_reply(
     if not scrubbed:
         return receipt
 
-    if scrubbed in ("本轮未写入任务状态。", "本轮未写入任务状态"):
+    no_write_sentinel = "No task fields were modified this turn." if norm_lang == "en" else "本轮未写入任务状态。"
+    if scrubbed in (no_write_sentinel, no_write_sentinel.rstrip("."), "本轮未写入任务状态。", "本轮未写入任务状态"):
         return receipt
 
     combined = f"{scrubbed}\n{final_receipt}".strip()

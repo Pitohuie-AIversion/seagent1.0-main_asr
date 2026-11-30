@@ -1,3 +1,4 @@
+import importlib.util
 import json
 import time
 from pathlib import Path
@@ -19,6 +20,19 @@ SEAGENT_ROOT = Path(__file__).resolve().parents[2]
 PROTOCOL_SPEC = SEAGENT_ROOT / "config" / "ros2_protocol_spec.yaml"
 RUNTIME_CONFIG = SEAGENT_ROOT / "config" / "ros2_runtime.yaml"
 PORT = 9096
+
+
+def _load_get_free_port():
+    spec = importlib.util.spec_from_file_location(
+        "ros_mcp_tests_conftest", Path(__file__).resolve().with_name("conftest.py")
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.get_free_port
+
+
+get_free_port = _load_get_free_port()
 
 
 def test_repository_runtime_config_enables_confirmed_sensor_topics():
@@ -182,7 +196,7 @@ def test_extract_display_fields_indexes_rosbridge_base64_uint8_arrays():
 
 @pytest.fixture
 def mock_gateway():
-    server = MockRosbridgeServer(port=PORT)
+    server = MockRosbridgeServer(port=get_free_port())
     server.start()
     time.sleep(0.2)
     yield server
@@ -193,10 +207,10 @@ def test_bridge_subscribes_and_exposes_yaml_driven_raw_message(
     tmp_path, mock_gateway
 ):
     runtime_file = tmp_path / "ros2_runtime.yaml"
-    runtime_file.write_text(_runtime_yaml(), encoding="utf-8")
+    runtime_file.write_text(_runtime_yaml(port=mock_gateway.port), encoding="utf-8")
     bridge = SEAgentMCPBridgeService(
         host="127.0.0.1",
-        port=PORT,
+        port=mock_gateway.port,
         connect_timeout=3.0,
         runtime_config_path=runtime_file,
         protocol_config_path=PROTOCOL_SPEC,
@@ -228,10 +242,10 @@ def test_bridge_hot_reload_removes_subscription_and_keeps_last_good_on_error(
     tmp_path, mock_gateway
 ):
     runtime_file = tmp_path / "ros2_runtime.yaml"
-    runtime_file.write_text(_runtime_yaml(), encoding="utf-8")
+    runtime_file.write_text(_runtime_yaml(port=mock_gateway.port), encoding="utf-8")
     bridge = SEAgentMCPBridgeService(
         host="127.0.0.1",
-        port=PORT,
+        port=mock_gateway.port,
         connect_timeout=3.0,
         runtime_config_path=runtime_file,
         protocol_config_path=PROTOCOL_SPEC,
@@ -243,7 +257,9 @@ def test_bridge_hot_reload_removes_subscription_and_keeps_last_good_on_error(
             "test_text",
         }
 
-        runtime_file.write_text(_runtime_yaml(include_aux=False), encoding="utf-8")
+        runtime_file.write_text(
+            _runtime_yaml(port=mock_gateway.port, include_aux=False), encoding="utf-8"
+        )
         deadline = time.monotonic() + 3.0
         while time.monotonic() < deadline:
             ids = [

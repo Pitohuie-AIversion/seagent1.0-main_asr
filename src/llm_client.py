@@ -52,183 +52,18 @@ from src.llm_backends import (
     OpenAICompatibleBackend,
     MockBackend,
 )
+from src.observability import record_gen_ai_response_attributes, trace_gen_ai_call
 from src.tools.registry import ToolRegistry
 
 logger = logging.getLogger(__name__)
 
 
-INTERACTION_PLAN_JSON_SCHEMA: dict[str, Any] = {
-    "type": "object",
-    "properties": {
-        "schema_version": {"type": "integer", "const": 1},
-        "operation": {"type": "string", "enum": ["READ", "WRITE", "CONTROL", "CLARIFY"]},
-        "dialogue_mode": {
-            "type": "string",
-            "enum": ["knowledge_qa", "task_collection", "emergency_intervention"],
-        },
-        "query_intent": {"type": ["string", "null"]},
-        "subject_type": {"type": ["string", "null"]},
-        "subject_text": {"type": ["string", "null"]},
-        "relation": {
-            "type": ["string", "null"],
-            "enum": [
-                "definition", "describe", "list", "compare", "supports",
-                "belongs_to", "capabilities", "limitations", "status",
-                "missing_fields", "filled_fields", "procedure", "recommend",
-                "unknown", None,
-            ],
-        },
-        "source_policy": {"type": ["string", "null"]},
-        "needs_clarification": {"type": "boolean"},
-        "clarification_reason": {"type": ["string", "null"]},
-        "emergency_action": {
-            "type": ["string", "null"],
-            "enum": ["stop", "pause", "abort", "cancel", None],
-        },
-        "pending_action": {
-            "type": ["string", "null"],
-            "enum": ["confirm", "reject", None],
-        },
-        "warning_action": {
-            "type": ["string", "null"],
-            "enum": ["acknowledge", None],
-        },
-        "confidence": {"type": "number", "minimum": 0, "maximum": 1},
-        "reason_code": {"type": "string"},
-    },
-    # The planner must explicitly decide whether this turn acknowledges a warning.
-    # Omitting this side effect silently stalls otherwise understood confirmations.
-    # Other metadata remains optional; the validator supports legacy minimal plans.
-    "required": ["operation", "warning_action"],
-    "additionalProperties": False,
-}
-
-TEMPORAL_RELATION_JSON_SCHEMA: dict[str, Any] = {
-    "type": "object",
-    "properties": {
-        "has_duration": {"type": "boolean"},
-        "target": {
-            "type": ["string", "null"],
-            "enum": ["start_time", "end_time", "duration", None],
-            "description": "增减量修饰的字段；开始时间平移不是任务持续时长。",
-        },
-        "action": {
-            "type": ["string", "null"],
-            "enum": ["SET", "ADD", "SUB", "KEEP", None],
-        },
-        "keep_existing_duration": {"type": ["boolean", "null"]},
-        "duration_seconds": {"type": ["number", "null"], "exclusiveMinimum": 0},
-        "raw_text": {"type": ["string", "null"]},
-        "confidence": {"type": "number", "minimum": 0, "maximum": 1},
-    },
-    "required": ["has_duration", "target", "action", "keep_existing_duration",
-                 "duration_seconds", "raw_text", "confidence"],
-    "additionalProperties": False,
-}
-
-def complete_extraction_schema_branches(schema: dict[str, Any]) -> dict[str, Any]:
-    """Give each extraction alternative its full object contract.
-
-    The deployed grammar compiler treats anyOf branches independently of the
-    sibling properties/required constraints. Each branch must therefore carry
-    those constraints itself, including candidate keys and required fields.
-    The extraction alternatives only add property restrictions (minItems/type).
-    """
-    result = deepcopy(schema)
-    common = deepcopy(schema)
-    alternatives = common.pop("anyOf")
-    branches = []
-    for alternative in alternatives:
-        branch = deepcopy(common)
-        for key, restrictions in alternative["properties"].items():
-            branch["properties"][key].update(restrictions)
-        branch["required"] = list(dict.fromkeys([
-            *common.get("required", []), *alternative.get("required", []),
-        ]))
-        branches.append(branch)
-    result["anyOf"] = branches
-    return result
-
-
-SLOT_EXTRACTION_JSON_SCHEMA: dict[str, Any] = complete_extraction_schema_branches({
-    "type": "object",
-    "properties": {
-        "slot_candidates": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "raw_key": {"type": "string"},
-                    "canonical_key": {"type": "string"},
-                    "raw_value": {},
-                    "normalized_value": {},
-                    "confidence": {"type": "number", "minimum": 0, "maximum": 1},
-                    "resolution_method": {"type": ["string", "null"]},
-                },
-                "required": [
-                    "raw_key",
-                    "canonical_key",
-                    "raw_value",
-                    "normalized_value",
-                    "confidence",
-                ],
-                "additionalProperties": False,
-            },
-        },
-        "list_mutations": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "field": {"type": "string"},
-                    "operation": {"type": "string", "enum": ["add", "remove", "replace", "set", "clear"]},
-                    "items": {"type": "array"},
-                    "target_items": {"type": "array"},
-                    "raw_text": {"type": "string"},
-                    "confidence": {"type": "number", "minimum": 0, "maximum": 1},
-                    "source": {"type": "string"},
-                },
-                "required": [
-                    "field",
-                    "operation",
-                    "items",
-                    "target_items",
-                    "raw_text",
-                    "confidence",
-                    "source",
-                ],
-                "additionalProperties": False,
-            },
-        },
-        "time_relation": {
-            "type": ["object", "null"],
-            "properties": TEMPORAL_RELATION_JSON_SCHEMA["properties"],
-            "required": ["duration_seconds", "raw_text", "confidence"],
-            "additionalProperties": False,
-        },
-        "unresolved": {"type": "array", "items": {"type": "string"}},
-    },
-    "anyOf": [
-        {
-            "properties": {"slot_candidates": {"minItems": 1}},
-            "required": ["slot_candidates"],
-        },
-        {
-            "properties": {"list_mutations": {"minItems": 1}},
-            "required": ["list_mutations"],
-        },
-        {
-            "properties": {"unresolved": {"minItems": 1}},
-            "required": ["unresolved"],
-        },
-        {
-            "properties": {"time_relation": {"type": "object"}},
-            "required": ["time_relation"],
-        },
-    ],
-    "required": ["slot_candidates", "list_mutations", "time_relation", "unresolved"],
-    "additionalProperties": False,
-})
+from src.extraction.schemas import (
+    INTERACTION_PLAN_JSON_SCHEMA,
+    SLOT_EXTRACTION_JSON_SCHEMA,
+    TEMPORAL_RELATION_JSON_SCHEMA,
+    complete_extraction_schema_branches,
+)
 
 
 class LLMClient:
@@ -401,6 +236,17 @@ class LLMClient:
         )
         return options
 
+    def _infer_gen_ai_system_and_model(
+        self,
+        backend: BaseLLMBackend | None,
+        options: GenerationOptions,
+    ) -> tuple[str, str]:
+        if isinstance(backend, OpenAICompatibleBackend):
+            return "openai", str(getattr(backend, "model_name", None) or options.profile_name or "remote")
+        if self.is_mock or isinstance(backend, MockBackend):
+            return "mock", "mock"
+        return "vllm", str(options.profile_name or "local_vllm")
+
     def generate_text(
         self,
         messages: list[dict],
@@ -427,58 +273,99 @@ class LLMClient:
 
         # 若配置了独立的远程/OpenAICompatibleBackend，通过后端路由执行
         target_backend = self.get_backend(role=role)
-        if isinstance(target_backend, OpenAICompatibleBackend):
-            try:
-                resp = target_backend.generate(
-                    messages,
-                    temperature=options.temperature,
-                    max_tokens=options.max_tokens,
-                    stop=list(options.stop),
-                    response_mode=options.response_mode,
-                    response_schema=response_schema,
-                    enable_thinking=options.enable_thinking,
+        gen_ai_system, gen_ai_model = self._infer_gen_ai_system_and_model(target_backend, options)
+        with trace_gen_ai_call(
+            "chat",
+            system=gen_ai_system,
+            model=gen_ai_model,
+            temperature=options.temperature,
+            max_tokens=options.max_tokens,
+            role=options.role.value,
+            response_mode=options.response_mode,
+            prompt_messages=messages,
+        ) as span:
+            if isinstance(target_backend, OpenAICompatibleBackend):
+                try:
+                    resp = target_backend.generate(
+                        messages,
+                        temperature=options.temperature,
+                        max_tokens=options.max_tokens,
+                        stop=list(options.stop),
+                        response_mode=options.response_mode,
+                        response_schema=response_schema,
+                        enable_thinking=options.enable_thinking,
+                    )
+                    record_gen_ai_response_attributes(
+                        span,
+                        finish_reason=resp.finish_reason,
+                        usage=resp.usage,
+                        model_name=resp.model_name or gen_ai_model,
+                        response_text=resp.text,
+                    )
+                    return resp.text
+                except Exception as exc:
+                    logger.warning(
+                        "[LLMClient] 远程后端 %s 调用异常 (%s)，降级使用本地计算引擎处理",
+                        target_backend.base_url,
+                        exc,
+                    )
+                    span.set_attribute("gen_ai.system", "mock" if self.is_mock else "vllm")
+
+            if self.is_mock:
+                reply_text = self._mock_generate_text(messages)
+                record_gen_ai_response_attributes(
+                    span,
+                    finish_reason="stop",
+                    model_name="mock",
+                    response_text=reply_text,
                 )
-                return resp.text
-            except Exception as exc:
-                logger.warning(
-                    "[LLMClient] 远程后端 %s 调用异常 (%s)，降级使用本地计算引擎处理",
-                    target_backend.base_url,
-                    exc,
-                )
+                return reply_text
+            _llm_cls, _sp_cls, _sop_cls = _get_vllm_components()
+            effective_sp = SamplingParams if SamplingParams is not None else _sp_cls
+            effective_sop = StructuredOutputsParams if StructuredOutputsParams is not None else _sop_cls
+            if effective_sp is None:
+                raise RuntimeError("vllm is not installed")
+            if self.tok is None:
+                raise RuntimeError("Tokenizer is not initialized")
 
-        if self.is_mock:
-            return self._mock_generate_text(messages)
-        _llm_cls, _sp_cls, _sop_cls = _get_vllm_components()
-        effective_sp = SamplingParams if SamplingParams is not None else _sp_cls
-        effective_sop = StructuredOutputsParams if StructuredOutputsParams is not None else _sop_cls
-        if effective_sp is None:
-            raise RuntimeError("vllm is not installed")
-        if self.tok is None:
-            raise RuntimeError("Tokenizer is not initialized")
+            prompt = self._prepare_bounded_prompt(messages, options)
+            sampling_kwargs: dict[str, Any] = {
+                "temperature": options.temperature,
+                "max_tokens": options.max_tokens,
+                "stop": list(options.stop),
+            }
+            if options.response_mode == "json":
+                if effective_sop is None:
+                    raise RuntimeError("vLLM structured output support is unavailable for a JSON request")
+                if response_schema is None:
+                    sampling_kwargs["structured_outputs"] = effective_sop(json_object=True)
+                else:
+                    sampling_kwargs["structured_outputs"] = effective_sop(json=response_schema)
+            sampling_params = effective_sp(**sampling_kwargs)
+            with self.lock:
+                outputs = self.llm.generate([prompt], sampling_params)
 
-        prompt = self._prepare_bounded_prompt(messages, options)
-        sampling_kwargs: dict[str, Any] = {
-            "temperature": options.temperature,
-            "max_tokens": options.max_tokens,
-            "stop": list(options.stop),
-        }
-        if options.response_mode == "json":
-            if effective_sop is None:
-                raise RuntimeError("vLLM structured output support is unavailable for a JSON request")
-            if response_schema is None:
-                sampling_kwargs["structured_outputs"] = effective_sop(json_object=True)
-            else:
-                sampling_kwargs["structured_outputs"] = effective_sop(json=response_schema)
-        sampling_params = effective_sp(**sampling_kwargs)
-        with self.lock:
-            outputs = self.llm.generate([prompt], sampling_params)
-
-        if not outputs or not getattr(outputs[0], "outputs", None):
-            raise RuntimeError("vLLM returned no generation output")
-        text = getattr(outputs[0].outputs[0], "text", None)
-        if not isinstance(text, str):
-            raise RuntimeError("vLLM returned a non-text generation output")
-        return text.strip()
+            if not outputs or not getattr(outputs[0], "outputs", None):
+                raise RuntimeError("vLLM returned no generation output")
+            text = getattr(outputs[0].outputs[0], "text", None)
+            if not isinstance(text, str):
+                raise RuntimeError("vLLM returned a non-text generation output")
+            cleaned_text = text.strip()
+            vllm_usage: dict[str, int] = {}
+            prompt_token_ids = getattr(outputs[0], "prompt_token_ids", None)
+            out_token_ids = getattr(outputs[0].outputs[0], "token_ids", None)
+            if isinstance(prompt_token_ids, (list, tuple)):
+                vllm_usage["input_tokens"] = len(prompt_token_ids)
+            if isinstance(out_token_ids, (list, tuple)):
+                vllm_usage["output_tokens"] = len(out_token_ids)
+            record_gen_ai_response_attributes(
+                span,
+                finish_reason="stop",
+                usage=vllm_usage or None,
+                model_name=options.profile_name or "local_vllm",
+                response_text=cleaned_text,
+            )
+            return cleaned_text
 
     def _prepare_bounded_prompt(self, messages: list[dict], options: GenerationOptions) -> str:
         """Budget optional context without slicing instructions, input, or JSON."""
@@ -733,21 +620,39 @@ class LLMClient:
             )
 
         backend = self.get_backend(role=role)
+        gen_ai_system, gen_ai_model = self._infer_gen_ai_system_and_model(backend, options)
         current_messages = [dict(m) for m in messages]
 
         executed_traces: list[dict[str, Any]] = []
         last_resp = LLMResponse(text="")
         for round_idx in range(max_tool_rounds):
-            resp = backend.generate(
-                current_messages,
+            with trace_gen_ai_call(
+                "chat",
+                system=gen_ai_system,
+                model=gen_ai_model,
                 temperature=options.temperature,
                 max_tokens=options.max_tokens,
-                stop=list(options.stop),
-                tools=tool_schemas,
+                role=options.role.value,
                 response_mode=options.response_mode,
-                enable_thinking=options.enable_thinking,
-                **kwargs,
-            )
+                prompt_messages=current_messages,
+            ) as span:
+                resp = backend.generate(
+                    current_messages,
+                    temperature=options.temperature,
+                    max_tokens=options.max_tokens,
+                    stop=list(options.stop),
+                    tools=tool_schemas,
+                    response_mode=options.response_mode,
+                    enable_thinking=options.enable_thinking,
+                    **kwargs,
+                )
+                record_gen_ai_response_attributes(
+                    span,
+                    finish_reason=resp.finish_reason,
+                    usage=resp.usage,
+                    model_name=resp.model_name or gen_ai_model,
+                    response_text=resp.text,
+                )
             last_resp = resp
             if not resp.tool_calls:
                 resp.tool_traces = executed_traces

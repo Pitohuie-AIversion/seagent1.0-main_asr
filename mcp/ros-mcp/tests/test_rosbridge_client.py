@@ -12,6 +12,7 @@ test_rosbridge_client.py
   P: 完整闭环（下发 → 追踪状态变化 → FINISH）
 """
 
+import importlib.util
 import json
 import sys
 import time
@@ -36,7 +37,18 @@ from mcp.shim.rosbridge_client import (
 )
 from mcp.shim.mock_rosbridge_server import MockRosbridgeServer, received_publishes, active_tasks
 
-ROSBRIDGE_PORT = 9092  # 与 test_architecture_validation.py (9091) 隔离
+
+def _load_get_free_port():
+    spec = importlib.util.spec_from_file_location(
+        "ros_mcp_tests_conftest", TESTS_DIR / "conftest.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.get_free_port
+
+
+get_free_port = _load_get_free_port()
 
 
 # ============================================================================
@@ -45,7 +57,7 @@ ROSBRIDGE_PORT = 9092  # 与 test_architecture_validation.py (9091) 隔离
 
 @pytest.fixture(scope="module")
 def rosbridge_server():
-    srv = MockRosbridgeServer(port=ROSBRIDGE_PORT)
+    srv = MockRosbridgeServer(port=get_free_port())
     srv.start()
     time.sleep(0.3)
     yield srv
@@ -64,7 +76,7 @@ def clear_state(rosbridge_server):
 def ws_client(rosbridge_server):
     """已连接的 RosbridgeClient 实例"""
     from mcp.shim.rosbridge_client import RosbridgeClient
-    client = RosbridgeClient("127.0.0.1", ROSBRIDGE_PORT, connect_timeout=3.0)
+    client = RosbridgeClient("127.0.0.1", rosbridge_server.port, connect_timeout=3.0)
     client.connect()
     yield client
     client.disconnect()

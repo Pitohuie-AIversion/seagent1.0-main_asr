@@ -8,10 +8,67 @@
     'ul', 'ol', 'li', 'blockquote', 'pre', 'code',
     'a', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'hr'
   ];
-  const ALLOWED_ATTRIBUTES = ['href', 'title'];
+  const ALLOWED_ATTRIBUTES = ['href', 'title', 'start'];
   const SAFE_LINK_PATTERN = /^(?:(?:https?|mailto):[^\s]*|(?:[#/?]|\.\.?\/)[^\s]*)$/i;
 
   const normalizeText = (value) => String(value ?? '').replace(/\r\n?/g, '\n');
+
+  const normalizeOrderedLists = (value) => {
+    const lines = normalizeText(value).split('\n');
+    const out = [];
+    let inFence = false;
+    let fenceMarker = '';
+    let orderedCounter = 0;
+
+    for (const line of lines) {
+      const fenceMatch = line.match(/^\s{0,3}(`{3,}|~{3,})/);
+      if (fenceMatch) {
+        const marker = fenceMatch[1];
+        if (!inFence) {
+          inFence = true;
+          fenceMarker = marker[0];
+        } else if (marker[0] === fenceMarker) {
+          inFence = false;
+          fenceMarker = '';
+        }
+        out.push(line);
+        continue;
+      }
+      if (inFence) {
+        out.push(line);
+        continue;
+      }
+
+      if (!line.trim()) {
+        out.push(line);
+        continue;
+      }
+
+      const orderedMatch = line.match(/^(\s{0,3})(\d+)(\.\s+.*)$/);
+      if (orderedMatch) {
+        orderedCounter += 1;
+        out.push(`${orderedMatch[1]}${orderedCounter}${orderedMatch[3]}`);
+        continue;
+      }
+
+      if (orderedCounter > 0) {
+        const bulletSubMatch = line.match(/^\s{0,3}([-*+]\s+.*)$/);
+        if (bulletSubMatch) {
+          out.push(`    ${bulletSubMatch[1]}`);
+          continue;
+        }
+        if (/^\s{2,}\S/.test(line)) {
+          out.push(line.startsWith('    ') ? line : `    ${line.trimStart()}`);
+          continue;
+        }
+        orderedCounter = 0;
+      }
+
+      out.push(line);
+    }
+
+    return out.join('\n');
+  };
 
   const escapeHtml = (value) => normalizeText(value).replace(/[&<>"']/g, (character) => ({
     '&': '&amp;',
@@ -53,7 +110,8 @@
     }
 
     try {
-      const parsed = global.marked.parse(source, {
+      const normalizedSource = normalizeOrderedLists(source);
+      const parsed = global.marked.parse(normalizedSource, {
         async: false,
         breaks: true,
         gfm: true,

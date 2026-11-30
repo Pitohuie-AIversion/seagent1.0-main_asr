@@ -4,15 +4,9 @@ Covers: dirty detection, quality validation, chunked translation, input limits,
         target_lang validation, cache bypass, and retries.
 """
 
-import sys
+import unittest
 from unittest.mock import MagicMock
 
-# Mock deep learning modules before importing web_backend
-for mod in ['vllm', 'vllm.SamplingParams']:
-    sys.modules[mod] = MagicMock()
-sys.modules['transformers'] = MagicMock()
-
-import unittest
 from flask import json
 import web_backend
 
@@ -111,6 +105,7 @@ class TestTranslateAPIRoute(unittest.TestCase):
     """Integration tests for /api/translate via Flask test client."""
 
     def setUp(self):
+        self._orig_testing = web_backend.app.testing
         web_backend.app.testing = True
         self.client = web_backend.app.test_client()
 
@@ -132,6 +127,7 @@ class TestTranslateAPIRoute(unittest.TestCase):
         web_backend._shared_llm = self.mock_llm
 
     def tearDown(self):
+        web_backend.app.testing = self._orig_testing
         web_backend._shared_llm = self._orig_llm
         web_backend._translation_cache_file = self._orig_cache_file
         web_backend.TRANSLATION_USE_CACHE = self._orig_use_cache
@@ -218,6 +214,25 @@ class TestTranslateAPIRoute(unittest.TestCase):
         self.mock_llm.chat.reset_mock()
         self._post(payload)
         self.mock_llm.chat.assert_not_called()
+
+    def test_cache_eviction_respects_max_entries(self):
+        import src.web.routes.translate as translate_mod
+        web_backend.TRANSLATION_USE_CACHE = True
+        orig_max = translate_mod.TRANSLATION_CACHE_MAX_ENTRIES
+        translate_mod.TRANSLATION_CACHE_MAX_ENTRIES = 2
+        try:
+            self.mock_llm.chat.side_effect = ["First", "Second", "Third"]
+            self._post({"text": "一", "target_lang": "English"})
+            self._post({"text": "二", "target_lang": "English"})
+            # Refresh recency of "一"
+            self._post({"text": "一", "target_lang": "English"})
+            self._post({"text": "三", "target_lang": "English"})
+            with web_backend._translation_cache_lock:
+                keys = list(web_backend._translation_cache.keys())
+            self.assertEqual(len(keys), 2)
+            self.assertEqual(keys, ["English:一", "English:三"])
+        finally:
+            translate_mod.TRANSLATION_CACHE_MAX_ENTRIES = orig_max
 
     # ── Quality validation: dirty LLM response → original returned ─────
     def test_dirty_chinese_response_falls_back(self):

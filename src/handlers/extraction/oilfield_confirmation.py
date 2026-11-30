@@ -164,6 +164,11 @@ class OilfieldConfirmationHandler:
                 ),
             )
             manager._rebuild_cache()
+            if getattr(manager, "_turn_lang", "zh") == "en":
+                return (
+                    "Cancelled the pending oilfield name. Please provide a standard oilfield name "
+                    "(for example: Liuhua 11-1 Oilfield, Lingshui 17-2 Oilfield) or specify oilfield coordinates."
+                )
             return "已取消当前待确认油田名称，请提供标准的油田名称（例如：流花11-1油田、陵水17-2油田等），或补充油田坐标。"
 
         if pending_action not in {"confirm", None}:
@@ -195,10 +200,15 @@ class OilfieldConfirmationHandler:
             ),
         )
         manager._rebuild_cache()
+        if getattr(manager, "_turn_lang", "zh") == "en":
+            from src.constants import translate_value_label
+            disp = translate_value_label(str(confirmed_name or ""), "en")
+            return f'Confirmed oilfield name as "{disp}". I will continue collecting task details using this standard name.'
         return f"已确认油田名称为“{confirmed_name}”，我会按这个标准名称继续收集任务信息。"
 
     def build_pending_oilfield_reply(self) -> str | None:
         manager = self.manager
+        lang = getattr(manager, "_turn_lang", "zh")
         task_type_slot = manager.slot_store.slots.get("task_type_key")
         task_type_key = task_type_slot.value if task_type_slot and task_type_slot.status == "valid" else None
         if task_type_key:
@@ -217,7 +227,16 @@ class OilfieldConfirmationHandler:
         candidate = self.top_pending_oilfield_candidate()
         if candidate:
             name = candidate.get("name")
+            if lang == "en":
+                from src.constants import translate_value_label
+                name_en = translate_value_label(str(name or ""), "en")
+                return f'Detected oilfield name "{raw_name}", which likely refers to "{name_en}". Please confirm whether to use this standard oilfield name.'
             return f"我识别到油田名称“{raw_name}”，疑似为“{name}”。请确认是否采用该标准油田名称？"
+        if lang == "en":
+            return (
+                f'Detected oilfield name "{raw_name}", but no standard oilfield matched. '
+                "Please provide a standard oilfield name (e.g., Liuhua 11-1 Oilfield, Lingshui 17-2 Oilfield) or specify oilfield coordinates."
+            )
         return (
             f"我识别到油田名称“{raw_name}”，但没有匹配到标准油田。"
             "请提供标准的油田名称（例如：流花11-1油田、陵水17-2油田等），或补充油田坐标。"

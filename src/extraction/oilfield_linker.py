@@ -86,9 +86,11 @@ class OilfieldIssue:
     severity: str
     message: str
     related_fields: tuple[str, ...]
+    constraint_name_localized: dict[str, str] | None = None
+    message_localized: dict[str, str] | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data = {
             "constraint_id": self.constraint_id,
             "constraint_name": self.constraint_name,
             "check_type": self.check_type,
@@ -96,6 +98,11 @@ class OilfieldIssue:
             "message": self.message,
             "related_fields": list(self.related_fields),
         }
+        if isinstance(self.constraint_name_localized, dict):
+            data["constraint_name_localized"] = dict(self.constraint_name_localized)
+        if isinstance(self.message_localized, dict):
+            data["message_localized"] = dict(self.message_localized)
+        return data
 
 
 @dataclass(frozen=True)
@@ -332,15 +339,22 @@ class OilfieldEntityLinker:
             raise ValueError(f"缺少油田校验约束配置: check_type={check_type}")
 
         message = str(constraint.get("violation_message", "")).strip()
+        message_en = str(constraint.get("violation_message_en") or message).strip()
         for key, value in values.items():
-            message = message.replace("{" + key + "}", _format_number(value))
+            formatted_val = _format_number(value)
+            message = message.replace("{" + key + "}", formatted_val)
+            message_en = message_en.replace("{" + key + "}", formatted_val)
+        name_zh = str(constraint.get("name") or "")
+        name_en = str(constraint.get("name_en") or name_zh)
         return OilfieldIssue(
             constraint_id=str(constraint.get("id")),
-            constraint_name=str(constraint.get("name")),
+            constraint_name=name_zh,
             check_type=check_type,
             severity=str(constraint.get("severity")),
             message=message,
             related_fields=related_fields,
+            constraint_name_localized={"zh": name_zh, "en": name_en},
+            message_localized={"zh": message, "en": message_en},
         )
 
     def _score_entity(self, raw: str, entity: dict[str, Any], coords: dict[str, Any] | None) -> dict[str, Any]:
@@ -350,6 +364,7 @@ class OilfieldEntityLinker:
         raw_pinyin = _to_loose_pinyin(raw_norm)
 
         best_text_score = 0.0
+        digit_matched = False
         evidence: list[str] = []
         for name in names:
             name_norm = _normalize_text(str(name))
@@ -374,10 +389,10 @@ class OilfieldEntityLinker:
                     evidence.append(f"拼音相似“{name}”")
 
             name_digits = _extract_digit_pattern(name_norm)
-            if raw_digits and name_digits and raw_digits == name_digits:
+            if not digit_matched and raw_digits and name_digits and raw_digits == name_digits:
                 best_text_score += 28.0
                 evidence.append(f"数字段匹配“{raw_digits}”")
-                break
+                digit_matched = True
 
         coord_score, coord_evidence = _score_coords(coords, entity)
         evidence.extend(coord_evidence)
@@ -398,7 +413,7 @@ def _normalize_text(text: str) -> str:
     text = _normalize_chinese_numbers(text)
     for cn, digit in _CN_NUMBERS.items():
         text = text.replace(cn, digit)
-    for suffix in ("油田", "气田", "区块", "井区", "海域"):
+    for suffix in ("油田", "气田", "区块", "井区", "海域", "oilfield", "gasfield", "oil field", "gas field"):
         text = text.replace(suffix, "")
     return re.sub(r"\s+", "", text)
 

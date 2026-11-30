@@ -178,10 +178,11 @@ class TelemetryStatusHandler(BaseDialogueHandler):
                 if state_dict and any(v is not None for v in state_dict.values()):
                     has_realtime = True
 
+            lang = getattr(self.manager, "_turn_lang", "zh")
             if has_realtime:
-                freshness = assess_telemetry_freshness(state_dict)
+                freshness = assess_telemetry_freshness(state_dict, lang=lang)
                 if not freshness["usable"]:
-                    return format_telemetry_unavailable(equipment, state_dict, freshness=freshness)
+                    return format_telemetry_unavailable(equipment, state_dict, freshness=freshness, lang=lang)
                 if as_environment_status:
                     return self.build_environment_status_reply(equipment, state_dict)
                 status_evidence = {
@@ -191,13 +192,20 @@ class TelemetryStatusHandler(BaseDialogueHandler):
                     "found": True,
                 }
             else:
+                if lang == "en":
+                    if as_environment_status:
+                        return "Environment conditions come from live robot telemetry; no robot telemetry source is currently bound. Please specify a robot unit first."
+                    return "No live telemetry source is currently initialized or available to confirm the latest equipment/environment state."
                 if as_environment_status:
                     return "环境状态由当前机器人实时遥测提供；当前会话未绑定可读取的机器人状态源，请先指定或选择具体机器人。"
                 return "当前实时状态源尚未建立或暂时不可用，无法确认设备/环境的最新状态。"
 
-        messages = build_status_responder_messages(status_evidence, self.conversation_history, user_message)
+        lang = getattr(self.manager, "_turn_lang", "zh")
+        messages = build_status_responder_messages(status_evidence, self.conversation_history, user_message, lang=lang)
         reply = self._call_safe_llm_chat(messages, temperature=0.1, role=ModelRole.KNOWLEDGE_QA)
         if not reply or not reply.strip():
+            if lang == "en":
+                return f"Current task phase is [{self.phase}], with {len(self._last_built_json)} field(s) collected."
             return f"当前任务处于【{self.phase}】阶段，已收集 {len(self._last_built_json)} 个字段。"
         reply = self.align_status_reply_with_backend_facts(reply, state_dict)
         return self._call_safe_llm_filter_reply(reply, role=ModelRole.FILTER_REPLY)
@@ -206,9 +214,42 @@ class TelemetryStatusHandler(BaseDialogueHandler):
 
     def build_environment_status_reply(self, equipment: str, state_dict: dict) -> str:
         """构建结构化环境水文遥测回复。"""
-        freshness = assess_telemetry_freshness(state_dict)
+        lang = getattr(self.manager, "_turn_lang", "zh")
+        freshness = assess_telemetry_freshness(state_dict, lang=lang)
         if not freshness["usable"]:
-            return format_telemetry_unavailable(equipment, state_dict, freshness=freshness)
+            return format_telemetry_unavailable(equipment, state_dict, freshness=freshness, lang=lang)
+        if lang == "en":
+            fields = [
+                ("current_velocity", "Ocean current velocity", " m/s"),
+                ("water_current_velocity", "Ocean current velocity", " m/s"),
+                ("water_turbidity", "Water turbidity", ""),
+                ("turbidity", "Water turbidity", ""),
+                ("visibility_m", "Visibility", " m"),
+                ("obstacle_density", "Obstacle density", ""),
+                ("mothership_support", "Mothership support", ""),
+                ("overall_status", "Robot status", ""),
+            ]
+            lines = [
+                "Live environment telemetry retrieved from the selected robot:",
+                f"- Source robot: {equipment}",
+            ]
+            emitted_labels: set[str] = set()
+            for key, label, unit in fields:
+                value = state_dict.get(key)
+                if value is None or label in emitted_labels:
+                    continue
+                formatted_val = format_telemetry_value(value, lang="en") if isinstance(value, str) else value
+                lines.append(f"- {label}: {formatted_val}{unit}")
+                emitted_labels.add(label)
+            timestamp = state_dict.get("update_timestamp")
+            if timestamp:
+                lines.append(f"- Updated at: {timestamp}")
+            version = state_dict.get("version")
+            if version is not None:
+                lines.append(f"- State version: {version}")
+            if len(lines) == 2:
+                lines.append("- Environment telemetry: No displayable environmental fields provided.")
+            return "\n".join(lines)
         fields = [
             ("current_velocity", "海流流速", " m/s"),
             ("water_current_velocity", "海流流速", " m/s"),

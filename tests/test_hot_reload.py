@@ -38,41 +38,42 @@ def test_maybe_auto_reload_without_changes():
     assert res is None
 
 
-def test_session_state_migration_during_reload():
+def test_session_state_migration_during_reload(monkeypatch):
     """测试热重载期间已有的会话状态能够被无缝迁移保留"""
     # 构造 mock llm 和 kb
     mock_llm = MagicMock()
     mock_kb = MagicMock()
-    
+
     # 设置 web_backend 中的全局共享对象
-    web_backend._shared_llm = mock_llm
-    web_backend._shared_kb = mock_kb
-    
+    monkeypatch.setattr(web_backend, "_shared_llm", mock_llm)
+    monkeypatch.setattr(web_backend, "_shared_kb", mock_kb)
+
     sid = "test-session-hot-reload-001"
     mgr = DialogueManager(mock_llm, mock_kb, session_id=sid)
     mgr.mode = "emergency"
     mgr.conversation_history = [{"role": "user", "content": "hello"}]
-    
-    with web_backend._sessions_lock:
-        web_backend._sessions_manager[sid] = mgr
 
-    # 执行热重载
-    with patch("importlib.reload", side_effect=lambda m: m):
-        success, msg, _ = perform_reload()
-    assert success is True
+    try:
+        with web_backend._sessions_lock:
+            web_backend._sessions_manager[sid] = mgr
 
-    # 验证 session 中的 manager 仍然保留了之前的状态
-    with web_backend._sessions_lock:
-        migrated_mgr = web_backend._sessions_manager.get(sid)
-        assert migrated_mgr is not None
-        assert migrated_mgr.session_id == sid
-        assert migrated_mgr.mode == "emergency"
-        assert len(migrated_mgr.conversation_history) == 1
-        assert migrated_mgr.conversation_history[0]["content"] == "hello"
+        # 执行热重载
+        with patch("importlib.reload", side_effect=lambda m: m):
+            success, msg, _ = perform_reload()
+        assert success is True
 
-    # 清理
-    with web_backend._sessions_lock:
-        web_backend._sessions_manager.pop(sid, None)
+        # 验证 session 中的 manager 仍然保留了之前的状态
+        with web_backend._sessions_lock:
+            migrated_mgr = web_backend._sessions_manager.get(sid)
+            assert migrated_mgr is not None
+            assert migrated_mgr.session_id == sid
+            assert migrated_mgr.mode == "emergency"
+            assert len(migrated_mgr.conversation_history) == 1
+            assert migrated_mgr.conversation_history[0]["content"] == "hello"
+    finally:
+        # 清理
+        with web_backend._sessions_lock:
+            web_backend._sessions_manager.pop(sid, None)
 
 
 def test_api_dev_reload_endpoint(monkeypatch):

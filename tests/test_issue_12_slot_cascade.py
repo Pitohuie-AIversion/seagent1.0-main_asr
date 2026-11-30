@@ -3,15 +3,13 @@ test_issue_12_slot_cascade.py — Issue #12 test suite for canonical 4-level equ
 """
 
 import copy
-import math
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from src.dialogue_manager import DialogueManager
 from src.knowledge_retriever import KnowledgeBase, RobotSelectionDataError
 from src.llm_client import LLMClient
 from src.slots.slot_store import (
-    ROBOT_CASCADE_DEPENDENCIES,
     Slot,
     SlotStore,
     SlotVersionConflict,
@@ -284,8 +282,18 @@ class TestIssue12SlotCascade(unittest.TestCase):
         snapshot = {
             "store_version": 1,
             "slots": {
-                "equipment_class": {"slot_name": "equipment_class", "value": "work_class_rov", "status": "valid", "value_type": "string"},
-                "equipment_family": {"slot_name": "equipment_family", "value": "通用工作级深海机器人", "status": "valid", "value_type": "string"},
+                "equipment_class": {
+                    "slot_name": "equipment_class",
+                    "value": "work_class_rov",
+                    "status": "valid",
+                    "value_type": "string",
+                },
+                "equipment_family": {
+                    "slot_name": "equipment_family",
+                    "value": "通用工作级深海机器人",
+                    "status": "valid",
+                    "value_type": "string",
+                },
                 "equipment_specification": {
                     "slot_name": "equipment_specification",
                     "value": "250HP_string",
@@ -299,7 +307,9 @@ class TestIssue12SlotCascade(unittest.TestCase):
             store.restore_snapshot(snapshot)
 
     def test_12_missing_required_field_in_specification_fail_closed(self):
-        """12. Case C: 缺少 required field (即使 variant_id 合法) 的 specification 触发 SnapshotValidationError 整体 fail closed。"""
+        """12. Case C: 缺少 required field (即使 variant_id 合法) 的 specification 触发
+        SnapshotValidationError 整体 fail closed。
+        """
         incomplete_spec = {
             "type": "power_hp",
             "value": 250,
@@ -308,8 +318,18 @@ class TestIssue12SlotCascade(unittest.TestCase):
         snapshot = {
             "store_version": 1,
             "slots": {
-                "equipment_class": {"slot_name": "equipment_class", "value": "work_class_rov", "status": "valid", "value_type": "string"},
-                "equipment_family": {"slot_name": "equipment_family", "value": "通用工作级深海机器人", "status": "valid", "value_type": "string"},
+                "equipment_class": {
+                    "slot_name": "equipment_class",
+                    "value": "work_class_rov",
+                    "status": "valid",
+                    "value_type": "string",
+                },
+                "equipment_family": {
+                    "slot_name": "equipment_family",
+                    "value": "通用工作级深海机器人",
+                    "status": "valid",
+                    "value_type": "string",
+                },
                 "equipment_specification": {
                     "slot_name": "equipment_specification",
                     "value": incomplete_spec,
@@ -334,8 +354,18 @@ class TestIssue12SlotCascade(unittest.TestCase):
         snapshot = {
             "store_version": 1,
             "slots": {
-                "equipment_class": {"slot_name": "equipment_class", "value": "work_class_rov", "status": "valid", "value_type": "string"},
-                "equipment_family": {"slot_name": "equipment_family", "value": "通用工作级深海机器人", "status": "valid", "value_type": "string"},
+                "equipment_class": {
+                    "slot_name": "equipment_class",
+                    "value": "work_class_rov",
+                    "status": "valid",
+                    "value_type": "string",
+                },
+                "equipment_family": {
+                    "slot_name": "equipment_family",
+                    "value": "通用工作级深海机器人",
+                    "status": "valid",
+                    "value_type": "string",
+                },
                 "equipment_specification": {
                     "slot_name": "equipment_specification",
                     "value": bad_spec,
@@ -360,8 +390,18 @@ class TestIssue12SlotCascade(unittest.TestCase):
         snapshot = {
             "store_version": 1,
             "slots": {
-                "equipment_class": {"slot_name": "equipment_class", "value": "work_class_rov", "status": "valid", "value_type": "string"},
-                "equipment_family": {"slot_name": "equipment_family", "value": "通用工作级深海机器人", "status": "valid", "value_type": "string"},
+                "equipment_class": {
+                    "slot_name": "equipment_class",
+                    "value": "work_class_rov",
+                    "status": "valid",
+                    "value_type": "string",
+                },
+                "equipment_family": {
+                    "slot_name": "equipment_family",
+                    "value": "通用工作级深海机器人",
+                    "status": "valid",
+                    "value_type": "string",
+                },
                 "equipment_specification": {
                     "slot_name": "equipment_specification",
                     "value": bad_spec,
@@ -386,8 +426,18 @@ class TestIssue12SlotCascade(unittest.TestCase):
         snapshot = {
             "store_version": 1,
             "slots": {
-                "equipment_class": {"slot_name": "equipment_class", "value": "work_class_rov", "status": "valid", "value_type": "string"},
-                "equipment_family": {"slot_name": "equipment_family", "value": "通用工作级深海机器人", "status": "valid", "value_type": "string"},
+                "equipment_class": {
+                    "slot_name": "equipment_class",
+                    "value": "work_class_rov",
+                    "status": "valid",
+                    "value_type": "string",
+                },
+                "equipment_family": {
+                    "slot_name": "equipment_family",
+                    "value": "通用工作级深海机器人",
+                    "status": "valid",
+                    "value_type": "string",
+                },
                 "equipment_specification": {
                     "slot_name": "equipment_specification",
                     "value": bad_spec,
@@ -412,8 +462,18 @@ class TestIssue12SlotCascade(unittest.TestCase):
         snapshot = {
             "store_version": 1,
             "slots": {
-                "equipment_class": {"slot_name": "equipment_class", "value": "work_class_rov", "status": "valid", "value_type": "string"},
-                "equipment_family": {"slot_name": "equipment_family", "value": "通用工作级深海机器人", "status": "valid", "value_type": "string"},
+                "equipment_class": {
+                    "slot_name": "equipment_class",
+                    "value": "work_class_rov",
+                    "status": "valid",
+                    "value_type": "string",
+                },
+                "equipment_family": {
+                    "slot_name": "equipment_family",
+                    "value": "通用工作级深海机器人",
+                    "status": "valid",
+                    "value_type": "string",
+                },
                 "equipment_specification": {
                     "slot_name": "equipment_specification",
                     "value": bad_spec,
@@ -438,8 +498,18 @@ class TestIssue12SlotCascade(unittest.TestCase):
         snapshot = {
             "store_version": 1,
             "slots": {
-                "equipment_class": {"slot_name": "equipment_class", "value": "work_class_rov", "status": "valid", "value_type": "string"},
-                "equipment_family": {"slot_name": "equipment_family", "value": "通用工作级深海机器人", "status": "valid", "value_type": "string"},
+                "equipment_class": {
+                    "slot_name": "equipment_class",
+                    "value": "work_class_rov",
+                    "status": "valid",
+                    "value_type": "string",
+                },
+                "equipment_family": {
+                    "slot_name": "equipment_family",
+                    "value": "通用工作级深海机器人",
+                    "status": "valid",
+                    "value_type": "string",
+                },
                 "equipment_specification": {
                     "slot_name": "equipment_specification",
                     "value": mismatched_spec,
@@ -454,8 +524,6 @@ class TestIssue12SlotCascade(unittest.TestCase):
 
     def test_16_failed_restore_preserves_original_store_state(self):
         """16. 校验失败 (如带有合法 variant_id 的 malformed spec) 时，原 SlotStore 内存快照与版本完全不变。"""
-        import copy
-        from src.slots.slot_store import SnapshotValidationError
         store = SlotStore(kb=self.kb)
         store.commit_transaction(
             {
@@ -1526,7 +1594,11 @@ class TestIssue12SlotCascade(unittest.TestCase):
         self.assertEqual(slots["equipment_unit_id"].value, "AUV-324cc-001")
 
         # 修改为 observation_rov
-        self._apply_updates({"equipment_class": "observation_rov"}, allow_overwrite=True, task_type_key="pipeline_inspection")
+        self._apply_updates(
+            {"equipment_class": "observation_rov"},
+            allow_overwrite=True,
+            task_type_key="pipeline_inspection",
+        )
         slots = self.dm.slot_store.slots
 
         # 1. 旧 AUV 事实完全不存在
@@ -1723,7 +1795,11 @@ class TestIssue12SlotCascade(unittest.TestCase):
         self._apply_updates({"equipment_family": "观察级深海机器人"}, task_type_key="pipeline_inspection")
         fam_before = self.dm.slot_store.slots["equipment_family"].value
 
-        self._apply_updates({"equipment_family": "轻型工作级深海机器人"}, allow_overwrite=False, task_type_key="pipeline_inspection")
+        self._apply_updates(
+            {"equipment_family": "轻型工作级深海机器人"},
+            allow_overwrite=False,
+            task_type_key="pipeline_inspection",
+        )
         fam_slot = self.dm.slot_store.slots["equipment_family"]
         self.assertEqual(fam_slot.status, "conflict")
         self.assertEqual(fam_slot.value, fam_before)
@@ -1732,10 +1808,18 @@ class TestIssue12SlotCascade(unittest.TestCase):
         """24. 显式确认父级修改 (allow_overwrite=True) 后才执行下级清空。"""
         self._apply_updates({"equipment_family": "水下无人自主航行器"}, task_type_key="pipeline_inspection")
 
-        self._apply_updates({"equipment_family": "轻型工作级深海机器人"}, allow_overwrite=False, task_type_key="pipeline_inspection")
+        self._apply_updates(
+            {"equipment_family": "轻型工作级深海机器人"},
+            allow_overwrite=False,
+            task_type_key="pipeline_inspection",
+        )
         self.assertEqual(self.dm.slot_store.slots["equipment_family"].status, "conflict")
 
-        self._apply_updates({"equipment_family": "轻型工作级深海机器人"}, allow_overwrite=True, task_type_key="pipeline_inspection")
+        self._apply_updates(
+            {"equipment_family": "轻型工作级深海机器人"},
+            allow_overwrite=True,
+            task_type_key="pipeline_inspection",
+        )
         self.assertEqual(self.dm.slot_store.slots["equipment_family"].value, "轻型工作级深海机器人")
         self.assertEqual(self.dm.slot_store.slots["equipment_unit_id"].status, "missing")
 
@@ -1745,14 +1829,24 @@ class TestIssue12SlotCascade(unittest.TestCase):
 
     def test_25_same_turn_class_and_family_update_preserves_family(self):
         """25. 同轮合法提供 class + family 时，family 不会被 class 清理逻辑误删。"""
-        self._apply_updates({"equipment_class": "auv", "equipment_family": "水下无人自主航行器"}, task_type_key="pipeline_inspection")
+        self._apply_updates(
+            {"equipment_class": "auv", "equipment_family": "水下无人自主航行器"},
+            task_type_key="pipeline_inspection",
+        )
         slots = self.dm.slot_store.slots
         self.assertEqual(slots["equipment_class"].value, "auv")
         self.assertEqual(slots["equipment_family"].value, "水下无人自主航行器")
 
     def test_26_same_turn_class_family_type_preserves_all_three(self):
         """26. 同轮合法提供 class + family + equipment_type 时全部保留。"""
-        self._apply_updates({"equipment_class": "auv", "equipment_family": "水下无人自主航行器", "equipment_type": "水下无人自主航行器 324CC"}, task_type_key="pipeline_inspection")
+        self._apply_updates(
+            {
+                "equipment_class": "auv",
+                "equipment_family": "水下无人自主航行器",
+                "equipment_type": "水下无人自主航行器 324CC",
+            },
+            task_type_key="pipeline_inspection",
+        )
         slots = self.dm.slot_store.slots
         self.assertEqual(slots["equipment_class"].value, "auv")
         self.assertEqual(slots["equipment_family"].value, "水下无人自主航行器")
@@ -2005,8 +2099,6 @@ class TestIssue12P1AuthoritativeValidation(unittest.TestCase):
 
     def test_41_registry_error_in_variant_path_fail_closed(self):
         """41. KnowledgeBase 抛出 RobotSelectionDataError 时 fail closed。"""
-        from unittest.mock import patch
-
         with patch.object(
             self.kb,
             "resolve_robot_unit",
@@ -2024,8 +2116,6 @@ class TestIssue12P1AuthoritativeValidation(unittest.TestCase):
 
     def test_42_registry_error_in_unit_path_fail_closed(self):
         """42. unit 路径 resolve_robot_unit 抛 RobotSelectionDataError → fail closed。"""
-        from unittest.mock import patch
-
         with patch.object(
             self.kb,
             "resolve_robot_unit",
@@ -2041,8 +2131,6 @@ class TestIssue12P1AuthoritativeValidation(unittest.TestCase):
 
     def test_43_non_registry_exception_propagates(self):
         """43. resolve_robot_unit 抛出 TypeError（程序 bug）→ 向上传播。"""
-        from unittest.mock import patch
-
         with patch.object(
             self.kb,
             "resolve_robot_unit",
@@ -2053,8 +2141,6 @@ class TestIssue12P1AuthoritativeValidation(unittest.TestCase):
 
     def test_50_validate_static_robot_selection_called_on_complete_four_level(self):
         """50. 输入合法 AUV unit_id 时，四级组合形成后真实调用 validate_static_robot_selection()。"""
-        from unittest.mock import patch
-
         auv_unit_id = "AUV-324cc-001"
 
         with patch.object(
@@ -2064,7 +2150,10 @@ class TestIssue12P1AuthoritativeValidation(unittest.TestCase):
         ) as mock_validate:
             self._apply_updates({"equipment_unit_id": auv_unit_id})
 
-        self.assertTrue(mock_validate.called, "validate_static_robot_selection must be called when 4-level combination forms")
+        self.assertTrue(
+            mock_validate.called,
+            "validate_static_robot_selection must be called when 4-level combination forms",
+        )
         self.assertGreaterEqual(mock_validate.call_count, 1)
 
         u_slot = self.dm.slot_store.slots.get("equipment_unit_id")
@@ -2074,9 +2163,6 @@ class TestIssue12P1AuthoritativeValidation(unittest.TestCase):
 
     def test_51_failed_four_level_validation_leaves_slot_store_intact(self):
         """51. validate_static_robot_selection 失败时，equipment_unit_id 被拒绝标记为 invalid。"""
-        from unittest.mock import patch
-        from src.knowledge_retriever import RobotSelectionDataError
-
         auv_unit_id = "AUV-324cc-001"
 
         with patch.object(
@@ -2114,8 +2200,6 @@ class TestIssue12P1AuthoritativeValidation(unittest.TestCase):
 
     def test_57_existing_valid_unit_failed_validator_sets_conflict_status(self):
         """57. 已有 valid unit 时，新 unit 校验失败保持原 unit value，status 置为 conflict。"""
-        from unittest.mock import patch
-        from src.knowledge_retriever import RobotSelectionDataError
         self._apply_updates({"equipment_unit_id": "AUV-324cc-001"}, task_type_key="pipeline_inspection")
         self.assertEqual(self.dm.slot_store.slots["equipment_unit_id"].status, "valid")
 
@@ -2124,7 +2208,11 @@ class TestIssue12P1AuthoritativeValidation(unittest.TestCase):
             "validate_static_robot_selection",
             side_effect=RobotSelectionDataError("Mock unit failure", error_code="UNIT_REJECTED"),
         ):
-            self._apply_updates({"equipment_unit_id": "WROV-250-001"}, task_type_key="pipeline_inspection", allow_overwrite=False)
+            self._apply_updates(
+                {"equipment_unit_id": "WROV-250-001"},
+                task_type_key="pipeline_inspection",
+                allow_overwrite=False,
+            )
 
         unit_slot = self.dm.slot_store.slots["equipment_unit_id"]
         self.assertEqual(unit_slot.value, "AUV-324cc-001")

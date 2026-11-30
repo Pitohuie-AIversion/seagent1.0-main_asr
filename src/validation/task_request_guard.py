@@ -22,8 +22,19 @@ class TaskRequestAnalysis:
     def should_block(self) -> bool:
         return len(self.detected_task_types) > 1 and not self.is_explicit_replacement
 
-    def build_reply(self) -> str:
+    def build_reply(self, lang: str = "zh") -> str:
         parts: list[str] = []
+        if lang == "en":
+            from src.constants import translate_value_label
+            if len(self.detected_task_types) > 1:
+                choices = ", ".join(translate_value_label(t, "en") for t in self.detected_task_types)
+                parts.append(
+                    f"Detected multiple subsea tasks in one request: {choices}. "
+                    "Only one task can be created at a time; please specify which task to plan first."
+                )
+            else:
+                parts.append("Please submit only one supported subsea task at a time.")
+            return "".join(parts)
         if len(self.detected_task_types) > 1:
             choices = "、".join(self.detected_task_types)
             parts.append(

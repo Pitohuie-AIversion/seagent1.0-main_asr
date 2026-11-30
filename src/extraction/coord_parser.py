@@ -24,9 +24,18 @@ COORD_FIELD_ORDER = (
 COORD_FIELDS = frozenset(COORD_FIELD_ORDER)
 
 FIELD_ALIASES: dict[str, tuple[str, ...]] = {
-    "start_point": ("起始点", "开始点", "起点", "起始坐标", "开始坐标", "起始位置", "起始端"),
-    "end_point": ("结束点", "终止点", "终点", "结束坐标", "终止坐标", "结束位置", "终止端"),
-    "oilfield_coordinates": ("油田经纬度坐标", "油田经纬度", "油田坐标", "油田位置"),
+    "start_point": (
+        "起始点", "开始点", "起点", "起始坐标", "开始坐标", "起始位置", "起始端",
+        "start point coordinates", "start coordinates", "start point", "starting point", "start position",
+    ),
+    "end_point": (
+        "结束点", "终止点", "终点", "结束坐标", "终止坐标", "结束位置", "终止端",
+        "end point coordinates", "end coordinates", "end point", "ending point", "end position",
+    ),
+    "oilfield_coordinates": (
+        "油田经纬度坐标", "油田经纬度", "油田坐标", "油田位置",
+        "oilfield coordinates", "field coordinates",
+    ),
 }
 
 _ARABIC_NUM = r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)"
@@ -34,6 +43,16 @@ _CHINESE_NUM = r"[负零〇一二两三四五六七八九十百千万点]+"
 _VALUE = rf"(?:{_ARABIC_NUM}|{_CHINESE_NUM})"
 # 无括号时必须有明确分隔标点（逗号、顿号、斜杠），避免将日期与时间（如 2026-08-20 15:00）误匹配为 (-20, 15)
 _SEP_STRICT = r"(?:\s*[,，、/]\s*|\s*逗号\s*)"
+_HEMISPHERE_LAT_LON_RE = re.compile(
+    r"(\d+(?:\.\d+)?)\s*(?:°|度|deg(?:rees?)?)?\s*([NS])\b\s*(?:[,，、/\s;]+)?\s*"
+    r"(\d+(?:\.\d+)?)\s*(?:°|度|deg(?:rees?)?)?\s*([EW])\b",
+    re.IGNORECASE,
+)
+_HEMISPHERE_LON_LAT_RE = re.compile(
+    r"(\d+(?:\.\d+)?)\s*(?:°|度|deg(?:rees?)?)?\s*([EW])\b\s*(?:[,，、/\s;]+)?\s*"
+    r"(\d+(?:\.\d+)?)\s*(?:°|度|deg(?:rees?)?)?\s*([NS])\b",
+    re.IGNORECASE,
+)
 _PAIR_RE = re.compile(
     rf"(?:[（(]\s*({_VALUE})\s*(?:{_SEP_STRICT}|\s+)\s*({_VALUE})\s*[）)]|"
     rf"({_VALUE}){_SEP_STRICT}({_VALUE}))"
@@ -235,14 +254,39 @@ def _coordinate_clauses(sentence: str) -> list[str]:
     return clauses
 
 
+def _normalize_hemisphere_coord(
+    lat_num: str,
+    lat_dir: str,
+    lon_num: str,
+    lon_dir: str,
+) -> dict[str, float] | None:
+    lat_f = _parse_number(lat_num)
+    lon_f = _parse_number(lon_num)
+    if lat_f is None or lon_f is None:
+        return None
+    if lat_dir.upper() == "S":
+        lat_f = -abs(lat_f)
+    if lon_dir.upper() == "W":
+        lon_f = -abs(lon_f)
+    return _normalize_coord(lat_f, lon_f)
+
+
 def _has_invalid_coordinate(text: str) -> bool:
     """Inspect literal pairs too, since range-invalid pairs are not extracted."""
     seen: list[tuple[int, int]] = []
-    for pattern in (_LAT_LON_RE, _LON_LAT_RE, _PAIR_RE):
+    for pattern in (_HEMISPHERE_LAT_LON_RE, _HEMISPHERE_LON_LAT_RE, _LAT_LON_RE, _LON_LAT_RE, _PAIR_RE):
         for match in pattern.finditer(text):
             if any(start < match.end() and match.start() < end for start, end in seen):
                 continue
             seen.append((match.start(), match.end()))
+            if pattern is _HEMISPHERE_LAT_LON_RE:
+                if _normalize_hemisphere_coord(match.group(1), match.group(2), match.group(3), match.group(4)) is None:
+                    return True
+                continue
+            if pattern is _HEMISPHERE_LON_LAT_RE:
+                if _normalize_hemisphere_coord(match.group(3), match.group(4), match.group(1), match.group(2)) is None:
+                    return True
+                continue
             if pattern is _PAIR_RE:
                 lat = match.group(1) or match.group(3)
                 lon = match.group(2) or match.group(4)
@@ -409,17 +453,29 @@ def _find_anchors(text: str, fields) -> list[tuple[str, int, int]]:
     aliases_to_fields = {}
     for field in fields:
         for alias in FIELD_ALIASES.get(field, ()):
-            aliases_to_fields[alias] = field
+            aliases_to_fields[alias.lower()] = field
     if not aliases_to_fields:
         return []
     pattern = "|".join(re.escape(alias) for alias in sorted(aliases_to_fields, key=len, reverse=True))
     return [
-        (aliases_to_fields[match.group()], match.start(), match.end())
-        for match in re.finditer(pattern, text)
+        (aliases_to_fields[match.group().lower()], match.start(), match.end())
+        for match in re.finditer(pattern, text, re.IGNORECASE)
     ]
 
 
 def _extract_first_coord(text: str) -> dict[str, float] | None:
+    match = _HEMISPHERE_LAT_LON_RE.search(text)
+    if match:
+        coord = _normalize_hemisphere_coord(match.group(1), match.group(2), match.group(3), match.group(4))
+        if coord:
+            return coord
+
+    match = _HEMISPHERE_LON_LAT_RE.search(text)
+    if match:
+        coord = _normalize_hemisphere_coord(match.group(3), match.group(4), match.group(1), match.group(2))
+        if coord:
+            return coord
+
     match = _LAT_LON_RE.search(text)
     if match:
         return _normalize_coord(match.group(1), match.group(2))
@@ -444,6 +500,20 @@ def _extract_all_coords(text: str) -> list[dict[str, float]]:
 
     def _overlaps(start: int, end: int) -> bool:
         return any(s < end and start < e for s, e in seen_spans)
+
+    for match in _HEMISPHERE_LAT_LON_RE.finditer(text):
+        if not _overlaps(match.start(), match.end()):
+            coord = _normalize_hemisphere_coord(match.group(1), match.group(2), match.group(3), match.group(4))
+            if coord:
+                coords.append(coord)
+                seen_spans.append((match.start(), match.end()))
+
+    for match in _HEMISPHERE_LON_LAT_RE.finditer(text):
+        if not _overlaps(match.start(), match.end()):
+            coord = _normalize_hemisphere_coord(match.group(3), match.group(4), match.group(1), match.group(2))
+            if coord:
+                coords.append(coord)
+                seen_spans.append((match.start(), match.end()))
 
     # 1. 优先匹配 北纬X度，东经Y度 格式（全文 findall）
     for match in _LAT_LON_RE.finditer(text):
@@ -562,16 +632,26 @@ def _parse_chinese_integer(text: str) -> int | None:
     return total + section + number
 
 
-def format_coord_display(val: Any) -> str | None:
-    """Format a coordinate value into natural language: '北纬 19.8 度，东经 113.2 度'"""
+def format_coord_display(val: Any, lang: str = "zh") -> str | None:
+    """Format a coordinate value into natural language ('北纬 19.8 度，东经 113.2 度' or '19.8° N, 113.2° E')."""
     if val is None:
         return None
+    norm_lang = "en" if str(lang or "zh").lower().startswith("en") else "zh"
 
     if isinstance(val, str):
         val_str = val.strip()
         if not val_str:
             return None
         if ("北纬" in val_str or "南纬" in val_str) and ("东经" in val_str or "西经" in val_str):
+            if norm_lang == "en":
+                m = re.search(
+                    r"(北纬|南纬)\s*([-+]?\d+(?:\.\d+)?)\s*度[,，\s]*(东经|西经)\s*([-+]?\d+(?:\.\d+)?)\s*度",
+                    val_str,
+                )
+                if m:
+                    lat_d = "N" if m.group(1) == "北纬" else "S"
+                    lon_d = "E" if m.group(3) == "东经" else "W"
+                    return f"{m.group(2)}° {lat_d}, {m.group(4)}° {lon_d}"
             return val_str
         if val_str.startswith("{") and val_str.endswith("}"):
             try:
@@ -580,66 +660,74 @@ def format_coord_display(val: Any) -> str | None:
             except Exception:
                 pass
 
+    def _fmt(lat_raw: Any, lon_raw: Any) -> str:
+        lat_f = float(lat_raw)
+        lon_f = float(lon_raw)
+        lat_val = int(abs(lat_f)) if abs(lat_f).is_integer() else abs(lat_f)
+        lon_val = int(abs(lon_f)) if abs(lon_f).is_integer() else abs(lon_f)
+        if norm_lang == "en":
+            lat_dir = "N" if lat_f >= 0 else "S"
+            lon_dir = "E" if lon_f >= 0 else "W"
+            return f"{lat_val}° {lat_dir}, {lon_val}° {lon_dir}"
+        lat_dir = "北纬" if lat_f >= 0 else "南纬"
+        lon_dir = "东经" if lon_f >= 0 else "西经"
+        return f"{lat_dir} {lat_val} 度，{lon_dir} {lon_val} 度"
+
     if isinstance(val, dict):
         lat = val.get("lat") if "lat" in val else val.get("latitude")
         lon = val.get("lon") if "lon" in val else val.get("longitude")
         if lat is not None and lon is not None:
             try:
-                lat_f = float(lat)
-                lon_f = float(lon)
-                lat_dir = "北纬" if lat_f >= 0 else "南纬"
-                lon_dir = "东经" if lon_f >= 0 else "西经"
-                lat_val = int(abs(lat_f)) if abs(lat_f).is_integer() else abs(lat_f)
-                lon_val = int(abs(lon_f)) if abs(lon_f).is_integer() else abs(lon_f)
-                return f"{lat_dir} {lat_val} 度，{lon_dir} {lon_val} 度"
+                return _fmt(lat, lon)
             except (ValueError, TypeError):
                 pass
     elif isinstance(val, (list, tuple)) and len(val) == 2:
         try:
-            lat_f = float(val[0])
-            lon_f = float(val[1])
-            lat_dir = "北纬" if lat_f >= 0 else "南纬"
-            lon_dir = "东经" if lon_f >= 0 else "西经"
-            lat_val = int(abs(lat_f)) if abs(lat_f).is_integer() else abs(lat_f)
-            lon_val = int(abs(lon_f)) if abs(lon_f).is_integer() else abs(lon_f)
-            return f"{lat_dir} {lat_val} 度，{lon_dir} {lon_val} 度"
+            return _fmt(val[0], val[1])
         except (ValueError, TypeError):
             pass
     return None
 
 
-def format_slot_display_value(key: str, val: Any) -> str:
+def format_slot_display_value(key: str, val: Any, lang: str = "zh") -> str:
     """Format any slot value into user-facing natural language."""
+    norm_lang = "en" if str(lang or "zh").lower().startswith("en") else "zh"
     if val is None or val == "":
-        return "暂无"
+        return "Not set" if norm_lang == "en" else "暂无"
 
     # 1. Coordinates
-    coord_fmt = format_coord_display(val)
+    coord_fmt = format_coord_display(val, lang=norm_lang)
     if coord_fmt is not None:
         return coord_fmt
 
     # 2. Water depth / numeric fields with unit
     if key == "water_depth" or "depth" in key:
+        unit_label = "m" if norm_lang == "en" else "米"
         if isinstance(val, (int, float)):
             num_val = int(val) if isinstance(val, float) and val.is_integer() else val
-            return f"{num_val} 米"
+            return f"{num_val} {unit_label}"
         elif isinstance(val, str):
             val_str = val.strip()
             if val_str.endswith("米"):
+                if norm_lang == "en":
+                    return f"{val_str[:-1].strip()} m"
                 return val_str
             try:
                 f_val = float(val_str)
                 num_val = int(f_val) if f_val.is_integer() else f_val
-                return f"{num_val} 米"
+                return f"{num_val} {unit_label}"
             except ValueError:
                 return val_str
+
+    from src.constants import translate_value_label
 
     # 3. Specification dict
     if isinstance(val, dict):
         if "display_value" in val and val["display_value"]:
-            return str(val["display_value"])
+            return translate_value_label(str(val["display_value"]), lang=norm_lang)
         if "value" in val and "unit" in val:
-            return f"{val['value']} {val['unit']}"
+            unit = translate_value_label(str(val["unit"]), lang=norm_lang)
+            return f"{val['value']} {unit}"
         import json
         return json.dumps(val, ensure_ascii=False)
 
@@ -648,16 +736,17 @@ def format_slot_display_value(key: str, val: Any) -> str:
         formatted_items = []
         for item in val:
             if isinstance(item, dict):
-                item_fmt = format_coord_display(item)
+                item_fmt = format_coord_display(item, lang=norm_lang)
                 if item_fmt:
                     formatted_items.append(item_fmt)
                 elif "display_value" in item:
-                    formatted_items.append(str(item["display_value"]))
+                    formatted_items.append(translate_value_label(str(item["display_value"]), lang=norm_lang))
                 else:
                     import json
                     formatted_items.append(json.dumps(item, ensure_ascii=False))
             else:
-                formatted_items.append(str(item))
-        return "、".join(formatted_items)
+                formatted_items.append(translate_value_label(str(item), lang=norm_lang))
+        sep = ", " if norm_lang == "en" else "、"
+        return sep.join(formatted_items)
 
-    return str(val)
+    return translate_value_label(str(val), lang=norm_lang)

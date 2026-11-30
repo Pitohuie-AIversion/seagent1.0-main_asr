@@ -482,6 +482,20 @@ class TestRobotCascadeRegistry(unittest.TestCase):
                 self.assertIsNotNone(resolved, f"Failed to resolve variant alias '{alias}'")
                 self.assertEqual(resolved["variant_id"], expected_variant_id)
 
+    def test_49_english_taurus_aliases_resolve(self):
+        unit = self.kb.resolve_robot_unit("Taurus Unit 1")
+        self.assertIsNotNone(unit, "Failed to resolve 'Taurus Unit 1'")
+        self.assertEqual(unit["unit_id"], "CRAWLER-1600-001")
+
+        unit_dash = self.kb.resolve_robot_unit("Taurus-1")
+        self.assertIsNotNone(unit_dash, "Failed to resolve 'Taurus-1'")
+        self.assertEqual(unit_dash["unit_id"], "CRAWLER-1600-001")
+
+        _, entity_targets = self.kb._query_executor._find_query_entity_targets(
+            "What is the maximum operating depth of Taurus Unit 1?"
+        )
+        self.assertEqual(entity_targets, ["unit:CRAWLER-1600-001"])
+
 
 if __name__ == "__main__":
     unittest.main()

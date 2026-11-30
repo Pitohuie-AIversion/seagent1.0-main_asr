@@ -12,6 +12,7 @@ SEAgent ↔ 支持船 Topside 双向收发环节深度测试套件
   S6: 多机并发双向独立收发（WROV 与 LROV 独立下发、独立遥测回传，无跨机数据污染）
 """
 
+import importlib.util
 import json
 import time
 import pytest
@@ -37,12 +38,23 @@ from mcp.shim.bridge_service import SEAgentMCPBridgeService
 from mcp.shim.mock_rosbridge_server import MockRosbridgeServer, received_publishes, active_tasks
 from src.state_info import RobotStateInfo
 
-PORT = 9097
+
+def _load_get_free_port():
+    spec = importlib.util.spec_from_file_location(
+        "ros_mcp_tests_conftest", TESTS_DIR / "conftest.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.get_free_port
+
+
+get_free_port = _load_get_free_port()
 
 
 @pytest.fixture(scope="module")
 def rosbridge_server():
-    srv = MockRosbridgeServer(port=PORT)
+    srv = MockRosbridgeServer(port=get_free_port())
     srv.start()
     time.sleep(0.3)
     yield srv
@@ -67,7 +79,7 @@ def state_info(tmp_path):
 @pytest.fixture
 def bridge(rosbridge_server, state_info):
     service = SEAgentMCPBridgeService(
-        host="127.0.0.1", port=PORT, state_info=state_info, connect_timeout=3.0
+        host="127.0.0.1", port=rosbridge_server.port, state_info=state_info, connect_timeout=3.0
     )
     service.start()
     time.sleep(0.2)

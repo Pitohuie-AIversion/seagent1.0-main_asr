@@ -1,5 +1,8 @@
 # SEAgent 水下任务全流程编排、动态容灾自愈与十层架构全栈闭环验收报告
 
+> [!NOTE]
+> **当前边界说明（2026-11-27 补充）**：本历史验收报告保留 2026-11-12 的验证原文与用例结果。依据后续代码核查，报告中所涉 `src/orchestration/`、`src/task_graph/`、`src/world_model/`、`src/replanning/`、`src/weak_comm/` 与 `src/robot_gateway/` 当前仍属于挂载于 `/api/dev/*` 与 [ros2_dashboard.html](../../frontend/ros2_dashboard.html) 的**演练原型模块**，尚未接入 `DialogueManager` 生产主发布链路；生产主链路现行边界见 [系统架构总览](../architecture/overview.md)。
+
 ## 元数据与环境规范
 
 | 属性 | 详情 |

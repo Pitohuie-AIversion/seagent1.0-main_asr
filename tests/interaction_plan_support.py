@@ -6,11 +6,18 @@
 
 from __future__ import annotations
 
+import shutil
 from collections import deque
 from copy import deepcopy
-from typing import Any, Iterable
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Iterable
 
 from src.llm_client import LLMClient
+
+if TYPE_CHECKING:
+    from src.dialogue_manager import DialogueManager
+
+_PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
 def make_plan(
@@ -182,3 +189,135 @@ class ScriptedLLM(LLMClient):
     def filter_reply(self, reply: Any, role: Any = None) -> str:
         del role
         return "" if reply is None else str(reply)
+
+
+class DummyLLM(LLMClient):
+    """Lightweight mock LLM compatible with legacy DummyLLM test doubles across the suite.
+
+    Supports queued TurnPlans via ``plans`` (raising ``AssertionError`` when
+    ``classify_interaction`` is called with an empty queue unless ``default_plan``
+    is configured), structured extractions via ``extractions``/``default_extraction``,
+    and direct ``chat``/``generate``/``filter_reply`` responses.
+    """
+
+    def __init__(
+        self,
+        default_reply: str = "默认LLM测试回复",
+        *,
+        plans: Iterable[dict[str, Any]] = (),
+        extractions: Iterable[dict[str, Any]] = (),
+        default_plan: dict[str, Any] | None = None,
+        default_extraction: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(None, None)
+        self.default_reply = default_reply
+        self.plans: list[dict[str, Any]] = [deepcopy(item) for item in plans]
+        self.extractions: list[dict[str, Any]] = [deepcopy(item) for item in extractions]
+        self.default_plan = deepcopy(default_plan) if default_plan is not None else None
+        self.default_extraction = (
+            deepcopy(default_extraction) if default_extraction is not None else empty_extraction()
+        )
+        self.classify_calls: list[list[dict]] = []
+        self.extract_calls: list[list[dict]] = []
+        self.chat_calls: list[list[dict]] = []
+
+    def queue_plan(self, plan: dict[str, Any]) -> None:
+        """Append a TurnPlan dictionary to ``self.plans``."""
+        self.plans.append(deepcopy(plan))
+
+    def queue_extraction(self, result: dict[str, Any]) -> None:
+        """Append an extraction payload dictionary to ``self.extractions``."""
+        self.extractions.append(deepcopy(result))
+
+    def classify_interaction(
+        self,
+        messages: list[dict],
+        max_tokens: int = 480,
+        role: Any = None,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        del max_tokens, role, kwargs
+        self.classify_calls.append(deepcopy(messages))
+        if self.plans:
+            return deepcopy(self.plans.pop(0))
+        if self.default_plan is not None:
+            return deepcopy(self.default_plan)
+        raise AssertionError("测试必须显式提供 TurnPlan")
+
+    def extract_json(
+        self,
+        messages: list[dict],
+        max_tokens: int = 800,
+        role: Any = None,
+        json_schema: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> dict[str, Any] | list[Any]:
+        del max_tokens, role, json_schema, kwargs
+        self.extract_calls.append(deepcopy(messages))
+        if self.extractions:
+            return deepcopy(self.extractions.pop(0))
+        return deepcopy(self.default_extraction)
+
+    def chat(
+        self,
+        messages: list[dict],
+        temperature: float = 0.7,
+        max_tokens: int = 800,
+        role: Any = None,
+        **kwargs: Any,
+    ) -> str:
+        del temperature, max_tokens, role, kwargs
+        self.chat_calls.append(deepcopy(messages))
+        return self.default_reply
+
+    def generate(
+        self,
+        messages: list[dict],
+        temperature: float = 0.7,
+        max_tokens: int = 800,
+        stop: list[str] | None = None,
+        role: Any = None,
+        **kwargs: Any,
+    ) -> str:
+        del stop
+        if role is None and not kwargs:
+            return self.chat(messages, temperature, max_tokens)
+        return self.chat(messages, temperature, max_tokens, role=role, **kwargs)
+
+    def filter_reply(
+        self,
+        reply: Any = None,
+        role: Any = None,
+        **kwargs: Any,
+    ) -> str:
+        del role
+        if reply is None and "text" in kwargs:
+            reply = kwargs.pop("text")
+        return "" if reply is None else str(reply)
+
+
+def make_isolated_dm(
+    tmp_dir: Path | str,
+    *,
+    llm: LLMClient | None = None,
+    copy_state_yaml: bool = True,
+    session_id: str | None = None,
+) -> DialogueManager:
+    """Create a ``DialogueManager`` with ``kb.state_info.state_file`` isolated inside ``tmp_dir``."""
+    from src.dialogue_manager import DialogueManager
+    from src.knowledge_retriever import KnowledgeBase
+
+    target_dir = Path(tmp_dir)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    state_file = target_dir / "state.yaml"
+
+    if copy_state_yaml:
+        repo_state = _PROJECT_ROOT / "config" / "state.yaml"
+        if not repo_state.exists():
+            raise FileNotFoundError(f"Baseline state file not found: {repo_state}")
+        shutil.copy2(repo_state, state_file)
+
+    kb = KnowledgeBase()
+    kb.state_info.state_file = state_file
+    resolved_llm = llm if llm is not None else LLMClient(None, None)
+    return DialogueManager(resolved_llm, kb, session_id=session_id)

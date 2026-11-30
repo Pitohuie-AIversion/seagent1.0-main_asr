@@ -330,17 +330,23 @@ def clean_hallucinations_and_syntax(
     labels: list[str],
     missing_fields: list[dict] | None,
     repair_missing_fn: Callable[..., str] | None = None,
+    lang: str = "zh",
 ) -> str:
     """清洗越权发布、未提交更新臆造词及标点语法缺陷。"""
+    norm_lang = "en" if str(lang or "zh").lower().startswith("en") else "zh"
     # 1. 越权发布与下发清洗
     scrubbed = re.sub(r"(，|,)?(已成功发布任务?|可以立即发布|立即发布|任务已下发|指令已下发)", "", scrubbed)
 
     # 2. 未提交更新时的成功词清洗
     if not visible:
-        for false_claim in ("已创建", "已经设置", "已成功设置", "已经成功设置"):
-            scrubbed = scrubbed.replace(false_claim, "未写入任务状态")
-        if "未写入任务状态" not in scrubbed and "未写入" not in scrubbed:
-            scrubbed = "本轮未写入任务状态。" + ("\n" + scrubbed if scrubbed else "")
+        if norm_lang == "en":
+            if "No task fields" not in scrubbed and "not modified" not in scrubbed.lower() and "未写入" not in scrubbed:
+                scrubbed = "No task fields were modified this turn." + ("\n" + scrubbed if scrubbed else "")
+        else:
+            for false_claim in ("已创建", "已经设置", "已成功设置", "已经成功设置"):
+                scrubbed = scrubbed.replace(false_claim, "未写入任务状态")
+            if "未写入任务状态" not in scrubbed and "未写入" not in scrubbed:
+                scrubbed = "本轮未写入任务状态。" + ("\n" + scrubbed if scrubbed else "")
 
     # 3. 部分提交时的“均已设置”清洗
     if "均已设置" in scrubbed:
@@ -360,10 +366,15 @@ def clean_hallucinations_and_syntax(
         for v in violations:
             code = getattr(v, "constraint_id", "") or (v.get("constraint_id", "") if isinstance(v, dict) else "")
             msg = getattr(v, "message", "") or (v.get("message", "") if isinstance(v, dict) else "")
+            msg_en = v.localized_message("en") if hasattr(v, "localized_message") else (
+                (v.get("message_localized") or {}).get("en", "") if isinstance(v, dict) else ""
+            )
             if code:
                 scrubbed = scrubbed.replace(code, "")
             if msg:
                 scrubbed = scrubbed.replace(msg, "")
+            if msg_en and msg_en != msg:
+                scrubbed = scrubbed.replace(msg_en, "")
 
     # 清洗内部提示词泄露
     scrubbed = re.sub(r"[，。；\s]*对外可简写为[^\n。，]*[，。]?", "", scrubbed)
@@ -400,12 +411,28 @@ def clean_hallucinations_and_syntax(
         scrubbed = re.sub(r"\)([。，\s]*)$", r"\1", scrubbed)
 
     scrubbed = re.sub(r"(?m)^[，。；\s]+", "", scrubbed)
-    scrubbed = re.sub(r"[，。；\s]+$", "。", scrubbed)
+    if norm_lang == "en":
+        scrubbed = re.sub(r"[，。；\s]+$", ".", scrubbed)
+    else:
+        scrubbed = re.sub(r"[，。；\s]+$", "。", scrubbed)
     scrubbed = re.sub(r"([。！？])\1+", r"\1", scrubbed)
     scrubbed = scrubbed.strip()
     if repair_missing_fn:
-        scrubbed = repair_missing_fn(
-            scrubbed, missing_fields, visible, task_state or {},
-        )
-    scrubbed = re.sub(r'“([^“”"\n]+)"', r'“\1”', scrubbed)
+        import inspect
+        try:
+            sig = inspect.signature(repair_missing_fn)
+            if "lang" in sig.parameters:
+                scrubbed = repair_missing_fn(
+                    scrubbed, missing_fields, visible, task_state or {}, lang=norm_lang,
+                )
+            else:
+                scrubbed = repair_missing_fn(
+                    scrubbed, missing_fields, visible, task_state or {},
+                )
+        except (TypeError, ValueError):
+            scrubbed = repair_missing_fn(
+                scrubbed, missing_fields, visible, task_state or {},
+            )
+    if norm_lang != "en":
+        scrubbed = re.sub(r'“([^“”"\n]+)"', r'“\1”', scrubbed)
     return scrubbed

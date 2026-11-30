@@ -40,6 +40,8 @@ class LLMResponse:
     finish_reason: str = "stop"
     raw_response: Any = None
     tool_traces: Optional[list[dict[str, Any]]] = None
+    usage: Optional[dict[str, int]] = None
+    model_name: Optional[str] = None
 
     @property
     def has_tool_calls(self) -> bool:

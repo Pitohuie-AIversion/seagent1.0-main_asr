@@ -25,6 +25,11 @@ class TimeContext:
     def date_text(self) -> str:
         return self.current.strftime("%Y年%m月%d日（%A）")
 
+    def formatted_date(self, lang: str = "zh") -> str:
+        if lang == "en":
+            return self.current.strftime("%Y-%m-%d (%A)")
+        return self.date_text
+
     @property
     def datetime_text(self) -> str:
         return self.current.strftime("%Y-%m-%d %H:%M:%S %Z")
@@ -32,6 +37,11 @@ class TimeContext:
     @property
     def user_reply(self) -> str:
         return f"当前模拟时间是 {self.datetime_text}。"
+
+    def build_user_reply(self, lang: str = "zh") -> str:
+        if lang == "en":
+            return f"The current simulated time is {self.datetime_text}."
+        return self.user_reply
 
 
 def get_time_context() -> TimeContext:
@@ -45,6 +55,12 @@ def get_time_context() -> TimeContext:
 
 def is_standalone_time_query(message: str) -> bool:
     """判断用户是否只是在询问当前模拟时间。"""
+    raw_lower = (message or "").strip().lower()
+    if re.fullmatch(
+        r"\s*(?:what(?:'s|\s+is)\s+(?:the\s+)?(?:(?:current|simulated|system)\s+)*(?:time|date)(?:\s+now)?|what\s+time\s+is\s+it(?:\s+now)?|(?:current|simulated|system)(?:\s+(?:simulated|system))?\s+(?:time|date))\s*[?.!]*\s*",
+        raw_lower,
+    ):
+        return True
     text = _normalize_text(message)
     if not text:
         return False

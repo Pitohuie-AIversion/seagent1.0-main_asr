@@ -188,14 +188,35 @@ def assert_ssot_consistency(test_case, dm):
 class SlotConsistencyTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.kb = KnowledgeBase()
-        cls.llm = MagicMock(spec=LLMClient)
-        cls.llm.generate.return_value = "已接收到您的任务输入"
-        cls.llm.filter_reply.side_effect = lambda text, *args, **kwargs: text if isinstance(text, str) else "已接收到您的任务输入"
-        cls.llm.classify_interaction.return_value = make_plan("CLARIFY")
-        cls.llm.extract_json.return_value = empty_extraction()
-        app.testing = True
-        web_backend.init_manager(DialogueManager(cls.llm, cls.kb))
+        cls._orig_shared_llm = web_backend._shared_llm
+        cls._orig_shared_kb = web_backend._shared_kb
+        cls._orig_shared_asr = web_backend._shared_asr
+        cls._orig_app_testing = app.testing
+        with web_backend._sessions_lock:
+            cls._orig_sessions_manager = dict(web_backend._sessions_manager)
+
+        try:
+            cls.kb = KnowledgeBase()
+            cls.llm = MagicMock(spec=LLMClient)
+            cls.llm.generate.return_value = "已接收到您的任务输入"
+            cls.llm.filter_reply.side_effect = lambda text, *args, **kwargs: text if isinstance(text, str) else "已接收到您的任务输入"
+            cls.llm.classify_interaction.return_value = make_plan("CLARIFY")
+            cls.llm.extract_json.return_value = empty_extraction()
+            app.testing = True
+            web_backend.init_manager(DialogueManager(cls.llm, cls.kb))
+        except Exception:
+            cls.tearDownClass()
+            raise
+
+    @classmethod
+    def tearDownClass(cls):
+        web_backend._shared_llm = cls._orig_shared_llm
+        web_backend._shared_kb = cls._orig_shared_kb
+        web_backend._shared_asr = cls._orig_shared_asr
+        app.testing = cls._orig_app_testing
+        with web_backend._sessions_lock:
+            web_backend._sessions_manager.clear()
+            web_backend._sessions_manager.update(cls._orig_sessions_manager)
 
     def setUp(self):
         get_simulated_time().set_current_time(
@@ -1016,40 +1037,52 @@ class SlotConsistencyTest(unittest.TestCase):
     # 28. ASR 文本和直接文本经过相同槽位流水线
     def test_28_asr_text_and_direct_text_same_pipeline(self):
         self._set_plan("WRITE")
-        web_backend._shared_asr = MagicMock()
-        web_backend._shared_asr.transcribe_file.return_value = {
-            "text": "我要执行管缆巡检",
-            "language_hint": "zh",
-            "device": "cpu",
-            "elapsed_ms": 10.0,
-            "segments": []
-        }
-        web_backend._shared_llm.extract_json.return_value = {
-            "slot_candidates": [
-                {"raw_key": "任务类型", "canonical_key": "task_type", "raw_value": "管缆巡检", "normalized_value": "管缆巡检", "confidence": 1.0}
-            ],
-            "list_mutations": [],
-            "unresolved": []
-        }
+        orig_asr = web_backend._shared_asr
+        orig_llm = web_backend._shared_llm
+        orig_extract_return = (
+            orig_llm.extract_json.return_value if orig_llm is not None else None
+        )
+        try:
+            web_backend._shared_asr = MagicMock()
+            web_backend._shared_asr.transcribe_file.return_value = {
+                "text": "我要执行管缆巡检",
+                "language_hint": "zh",
+                "device": "cpu",
+                "elapsed_ms": 10.0,
+                "segments": []
+            }
+            web_backend._shared_llm.extract_json.return_value = {
+                "slot_candidates": [
+                    {"raw_key": "任务类型", "canonical_key": "task_type", "raw_value": "管缆巡检", "normalized_value": "管缆巡检", "confidence": 1.0}
+                ],
+                "list_mutations": [],
+                "unresolved": []
+            }
 
+            data_file = (io.BytesIO(b"dummy wav audio data"), "test.wav")
+            res_asr = self.client.post("/api/asr", data={"audio": data_file}, content_type="multipart/form-data")
+            self.assertEqual(res_asr.status_code, 200)
+            corrected_text = res_asr.get_json()["corrected_text"]
 
+            res_chat_a = self.client.post("/api/chat", json={"session_id": "sess_pipeline_a", "message": corrected_text})
+            data_a = res_chat_a.get_json()
 
-        data_file = (io.BytesIO(b"dummy wav audio data"), "test.wav")
-        res_asr = self.client.post("/api/asr", data={"audio": data_file}, content_type="multipart/form-data")
-        self.assertEqual(res_asr.status_code, 200)
-        corrected_text = res_asr.get_json()["corrected_text"]
+            res_chat_b = self.client.post("/api/chat", json={"session_id": "sess_pipeline_b", "message": "我要执行管缆巡检"})
+            data_b = res_chat_b.get_json()
 
-        res_chat_a = self.client.post("/api/chat", json={"session_id": "sess_pipeline_a", "message": corrected_text})
-        data_a = res_chat_a.get_json()
-
-        res_chat_b = self.client.post("/api/chat", json={"session_id": "sess_pipeline_b", "message": "我要执行管缆巡检"})
-        data_b = res_chat_b.get_json()
-
-        coll_a = {k: v for k, v in data_a["collected"].items() if k not in ("task_id", "internal_id")}
-        coll_b = {k: v for k, v in data_b["collected"].items() if k not in ("task_id", "internal_id")}
-        self.assertEqual(coll_a, coll_b)
-        self.assertEqual(coll_a.get("task_type"), "管缆巡检")
-        self.assertEqual(coll_b.get("task_type"), "管缆巡检")
+            coll_a = {k: v for k, v in data_a["collected"].items() if k not in ("task_id", "internal_id")}
+            coll_b = {k: v for k, v in data_b["collected"].items() if k not in ("task_id", "internal_id")}
+            self.assertEqual(coll_a, coll_b)
+            self.assertEqual(coll_a.get("task_type"), "管缆巡检")
+            self.assertEqual(coll_b.get("task_type"), "管缆巡检")
+        finally:
+            web_backend._shared_asr = orig_asr
+            web_backend._shared_llm = orig_llm
+            if orig_llm is not None:
+                orig_llm.extract_json.return_value = orig_extract_return
+            with web_backend._sessions_lock:
+                web_backend._sessions_manager.pop("sess_pipeline_a", None)
+                web_backend._sessions_manager.pop("sess_pipeline_b", None)
 
     # 29. /api/chat 返回 409 时包含 request_id
     def test_29_api_chat_409_includes_request_id(self):

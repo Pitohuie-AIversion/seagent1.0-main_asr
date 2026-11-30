@@ -4,10 +4,14 @@
 """
 
 import copy
+import io
 import json
 import os
+import shutil
+import stat
 import tempfile
 import unittest
+import uuid
 from datetime import datetime
 from multiprocessing import Process, Queue
 from pathlib import Path
@@ -15,20 +19,20 @@ from unittest.mock import MagicMock, patch
 from zoneinfo import ZoneInfo
 
 from src.dialogue_manager import DialogueManager
-from src.exceptions import IdReservationError, TaskPersistenceError
-from src.slots.slot_store import SnapshotValidationError
 from src.dispatch import id_sequence
 from src.dispatch.id_sequence import (
     next_daily_task_id,
-    validate_intent_id,
-    validate_task_id,
+    peek_daily_task_id,
     validate_task_id_for_task_type,
     validate_task_prefix,
 )
+from src.dispatch.output_builder import OutputBuilder
+from src.dispatch.result_paths import get_task_dir
+from src.dispatch.task_intent_builder import TaskIntentBuilder, validate_task_intent, validate_uuid4
+from src.exceptions import IdReservationError, TaskPersistenceError
 from src.knowledge_retriever import KnowledgeBase
 from src.llm_client import LLMClient
-from src.dispatch.output_builder import OutputBuilder
-from src.dispatch.result_paths import get_history_dir, get_task_dir
+from src.slots.slot_store import Slot, SnapshotValidationError
 from src.temporal.simulated_time import (
     SimulatedTime,
     get_business_date,
@@ -37,8 +41,6 @@ from src.temporal.simulated_time import (
     get_current_datetime,
     get_simulated_time,
 )
-from src.slots.slot_store import Slot
-from src.dispatch.task_intent_builder import TaskIntentBuilder, validate_task_intent
 from tests.interaction_plan_support import (
     ScriptedLLM,
     extraction_result,
@@ -646,7 +648,6 @@ class Issue11DeterministicTaskIdTest(unittest.TestCase):
         self.assertFalse(llm.plans)
 
     def test_24_asr_input_task_id_behavior(self):
-        import io
         import web_backend
         client = web_backend.app.test_client()
 
@@ -721,7 +722,6 @@ class Issue11DeterministicTaskIdTest(unittest.TestCase):
         def mock_fsync(fd):
             try:
                 st = os.fstat(fd)
-                import stat
                 if stat.S_ISDIR(st.st_mode):
                     raise OSError("Directory sync not supported")
             except Exception as e:
@@ -740,9 +740,6 @@ class Issue11DeterministicTaskIdTest(unittest.TestCase):
                 )
 
     def test_26_internal_id_is_uuid_and_immutable(self):
-        import uuid
-        from src.dispatch.task_intent_builder import validate_uuid4
-
         task_type = _task_type_candidate("pipeline_inspection")
         llm = ScriptedLLM(
             plans=[make_plan("WRITE") for _ in range(4)],
@@ -807,12 +804,22 @@ class Issue11DeterministicTaskIdTest(unittest.TestCase):
         kb = KnowledgeBase()
         ti_builder = TaskIntentBuilder(kb)
         with self.assertRaises(TaskPersistenceError):
-            ti_builder.prepare({"task_id": "PI-20260803-001"}, {"task_id": "PI-20260803-001"}, "normal", "pipeline_inspection")
+            ti_builder.prepare(
+                {"task_id": "PI-20260803-001"},
+                {"task_id": "PI-20260803-001"},
+                "normal",
+                "pipeline_inspection",
+            )
 
         v1_uuid = str(uuid.uuid1())
         self.assertFalse(validate_uuid4(v1_uuid))
         with self.assertRaises(TaskPersistenceError):
-            ti_builder.prepare({"task_id": "PI-20260803-001", "internal_id": v1_uuid}, {"task_id": "PI-20260803-001", "internal_id": v1_uuid}, "normal", "pipeline_inspection")
+            ti_builder.prepare(
+                {"task_id": "PI-20260803-001", "internal_id": v1_uuid},
+                {"task_id": "PI-20260803-001", "internal_id": v1_uuid},
+                "normal",
+                "pipeline_inspection",
+            )
 
     def test_27_next_daily_task_id_requires_allowed_prefixes_whitelist(self):
         # allowed_prefixes is None -> raise IdReservationError
@@ -828,7 +835,9 @@ class Issue11DeterministicTaskIdTest(unittest.TestCase):
             next_daily_task_id("FAKE", "20260803", 3, allowed_prefixes=["PI", "PB", "CT"])
 
     def test_28_legacy_v1_task_intent_read_compatibility(self):
-        """Historical v1 TaskIntent without internal_id/task_id is accepted by validate_task_intent and restores done phase without downgrade."""
+        """Historical v1 TaskIntent without internal_id/task_id is accepted by validate_task_intent
+        and restores done phase without downgrade.
+        """
         kb = KnowledgeBase()
         legacy_v1_intent = {
             "intent_id": "TI2026063001",
@@ -857,8 +866,18 @@ class Issue11DeterministicTaskIdTest(unittest.TestCase):
                 "slot_store": {
                     "store_version": 1,
                     "slots": {
-                        "task_type_key": {"slot_name": "task_type_key", "value": "pipeline_inspection", "status": "valid", "version": 1},
-                        "intent_id": {"slot_name": "intent_id", "value": "TI2026063001", "status": "valid", "version": 1}
+                        "task_type_key": {
+                            "slot_name": "task_type_key",
+                            "value": "pipeline_inspection",
+                            "status": "valid",
+                            "version": 1,
+                        },
+                        "intent_id": {
+                            "slot_name": "intent_id",
+                            "value": "TI2026063001",
+                            "status": "valid",
+                            "version": 1,
+                        },
                     },
                     "unresolved": []
                 }
@@ -875,9 +894,9 @@ class Issue11DeterministicTaskIdTest(unittest.TestCase):
             self.assertEqual(dm.final_result.get("intent_id"), "TI2026063001")
 
     def test_29_snapshot_restore_identifier_validation_and_3id_match(self):
-        """Invalid internal_id UUIDv4 in snapshot candidate raises SnapshotValidationError without mutating memory state.
-        Mismatched internal_id or task_id between snapshot and final rejects done phase."""
-        from src.slots.slot_store import SnapshotValidationError
+        """Invalid internal_id UUIDv4 in snapshot candidate raises SnapshotValidationError without mutating state.
+        Mismatched internal_id or task_id between snapshot and final rejects done phase.
+        """
         dm = create_dialogue_manager()
         dm.process("我要做管缆巡检")
         orig_phase = dm.phase
@@ -891,7 +910,12 @@ class Issue11DeterministicTaskIdTest(unittest.TestCase):
             "slot_store": {
                 "store_version": 1,
                 "slots": {
-                    "internal_id": {"slot_name": "internal_id", "value": "invalid-not-a-uuid", "status": "valid", "version": 1}
+                    "internal_id": {
+                        "slot_name": "internal_id",
+                        "value": "invalid-not-a-uuid",
+                        "status": "valid",
+                        "version": 1,
+                    }
                 },
                 "unresolved": []
             }
@@ -926,14 +950,39 @@ class Issue11DeterministicTaskIdTest(unittest.TestCase):
             mismatched_snap = {
                 "phase": "done",
                 "mode": "normal",
-                "task_state": {"internal_id": "b1ffcd88-8b0a-4fe7-aa5c-5aa8ac270a22", "task_id": "PI-20260803-001", "task_type_key": "pipeline_inspection", "intent_id": "TI2026080301"},
+                "task_state": {
+                    "internal_id": "b1ffcd88-8b0a-4fe7-aa5c-5aa8ac270a22",
+                    "task_id": "PI-20260803-001",
+                    "task_type_key": "pipeline_inspection",
+                    "intent_id": "TI2026080301",
+                },
                 "slot_store": {
                     "store_version": 1,
                     "slots": {
-                        "internal_id": {"slot_name": "internal_id", "value": "b1ffcd88-8b0a-4fe7-aa5c-5aa8ac270a22", "status": "valid", "version": 1},
-                        "task_id": {"slot_name": "task_id", "value": "PI-20260803-001", "status": "valid", "version": 1},
-                        "task_type_key": {"slot_name": "task_type_key", "value": "pipeline_inspection", "status": "valid", "version": 1},
-                        "intent_id": {"slot_name": "intent_id", "value": "TI2026080301", "status": "valid", "version": 1}
+                        "internal_id": {
+                            "slot_name": "internal_id",
+                            "value": "b1ffcd88-8b0a-4fe7-aa5c-5aa8ac270a22",
+                            "status": "valid",
+                            "version": 1,
+                        },
+                        "task_id": {
+                            "slot_name": "task_id",
+                            "value": "PI-20260803-001",
+                            "status": "valid",
+                            "version": 1,
+                        },
+                        "task_type_key": {
+                            "slot_name": "task_type_key",
+                            "value": "pipeline_inspection",
+                            "status": "valid",
+                            "version": 1,
+                        },
+                        "intent_id": {
+                            "slot_name": "intent_id",
+                            "value": "TI2026080301",
+                            "status": "valid",
+                            "version": 1,
+                        },
                     },
                     "unresolved": []
                 }
@@ -947,7 +996,9 @@ class Issue11DeterministicTaskIdTest(unittest.TestCase):
             self.assertNotEqual(dm.phase, "done")
 
     def test_30_explicit_schema_version_and_anti_tampering_closeout(self):
-        """Test explicit schema_version dispatching, mandatory schema_version: 2 on write, and anti-tampering during restoration."""
+        """Test explicit schema_version dispatching, mandatory schema_version: 2 on write,
+        and anti-tampering during restoration.
+        """
         kb = KnowledgeBase()
         ti_builder = TaskIntentBuilder(kb)
 
@@ -1050,10 +1101,30 @@ class Issue11DeterministicTaskIdTest(unittest.TestCase):
                 "slot_store": {
                     "store_version": 1,
                     "slots": {
-                        "internal_id": {"slot_name": "internal_id", "value": "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11", "status": "valid", "version": 1},
-                        "task_id": {"slot_name": "task_id", "value": "PI-20260803-001", "status": "valid", "version": 1},
-                        "task_type_key": {"slot_name": "task_type_key", "value": "pipeline_inspection", "status": "valid", "version": 1},
-                        "intent_id": {"slot_name": "intent_id", "value": "TI2026080301", "status": "valid", "version": 1}
+                        "internal_id": {
+                            "slot_name": "internal_id",
+                            "value": "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11",
+                            "status": "valid",
+                            "version": 1,
+                        },
+                        "task_id": {
+                            "slot_name": "task_id",
+                            "value": "PI-20260803-001",
+                            "status": "valid",
+                            "version": 1,
+                        },
+                        "task_type_key": {
+                            "slot_name": "task_type_key",
+                            "value": "pipeline_inspection",
+                            "status": "valid",
+                            "version": 1,
+                        },
+                        "intent_id": {
+                            "slot_name": "intent_id",
+                            "value": "TI2026080301",
+                            "status": "valid",
+                            "version": 1,
+                        },
                     },
                     "unresolved": []
                 }
@@ -1088,7 +1159,6 @@ class TestPreviewReserve(unittest.TestCase):
     """Tests 31-43: preview/reserve 生命周期、SSOT 事务、双 DM 并发与发布失败三重回滚真实端到端测试套件。"""
 
     def setUp(self):
-        from src.dispatch.id_sequence import peek_daily_task_id
         self.peek = peek_daily_task_id
         self._tmp = tempfile.mkdtemp()
         self._tmp_task_dir = Path(self._tmp) / "task"
@@ -1107,18 +1177,32 @@ class TestPreviewReserve(unittest.TestCase):
         self._patcher_result = patch("src.dispatch.id_sequence.get_result_dir", return_value=Path(self._tmp))
         self._patcher_result.start()
         # 隔离内存计数器
-        import src.dispatch.id_sequence as _idseq
-        self._orig_counters = dict(_idseq._COUNTERS)
-        _idseq._COUNTERS.clear()
+        self._orig_counters = dict(id_sequence._COUNTERS)
+        id_sequence._COUNTERS.clear()
 
     def tearDown(self):
         self._patcher_result.stop()
         self._patcher_paths.stop()
-        import src.dispatch.id_sequence as _idseq
-        _idseq._COUNTERS.clear()
-        _idseq._COUNTERS.update(self._orig_counters)
-        import shutil
+        id_sequence._COUNTERS.clear()
+        id_sequence._COUNTERS.update(self._orig_counters)
         shutil.rmtree(self._tmp, ignore_errors=True)
+
+    @staticmethod
+    def _seed_confirming_pipeline_dm(dm: DialogueManager, intent_id: str) -> None:
+        from tests.test_slot_consistency import seed_complete_valid_pipeline_task
+
+        seed_complete_valid_pipeline_task(dm, dm.kb)
+        dm.slot_store.slots["intent_id"] = Slot("intent_id", intent_id, status="valid")
+        dm.slot_store.slots["task_id"] = Slot(
+            "task_id",
+            value=None,
+            status="candidate",
+            source="auto_preview",
+            candidate_value=dm.task_id_preview,
+        )
+        dm.task_state = dm.slot_store.get_task_state()
+        dm._last_built_json = dm.slot_store.get_built_json()
+        dm.phase = "confirming"
 
     # ──────────────────────────────────────────────────────
     # Test 31: preview 不消耗正式编号
@@ -1180,8 +1264,6 @@ class TestPreviewReserve(unittest.TestCase):
         3. dm_b 后完成确认发布，正式生成 002 号 TaskIntent artifact；
         4. 两个会话落盘的 final artifact 文件 task_id 不同且各自状态严格一致！
         """
-        from tests.test_slot_consistency import seed_complete_valid_pipeline_task
-
         tmp_task_dir = Path(self._tmp) / "task"
         tmp_task_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1200,21 +1282,8 @@ class TestPreviewReserve(unittest.TestCase):
             self.assertEqual(dm_a.task_id_preview, dm_b.task_id_preview, "草稿预览值应相同")
 
             # 填充全量可发布槽位
-            seed_complete_valid_pipeline_task(dm_a, dm_a.kb)
-            seed_complete_valid_pipeline_task(dm_b, dm_b.kb)
-
-            # 设置唯一的 intent_id 并重置 task_id 为 candidate
-            dm_a.slot_store.slots["intent_id"] = Slot("intent_id", "TI2026080601", status="valid")
-            dm_a.slot_store.slots["task_id"] = Slot("task_id", value=None, status="candidate", source="auto_preview", candidate_value=dm_a.task_id_preview)
-            dm_a.task_state = dm_a.slot_store.get_task_state()
-            dm_a._last_built_json = dm_a.slot_store.get_built_json()
-            dm_a.phase = "confirming"
-
-            dm_b.slot_store.slots["intent_id"] = Slot("intent_id", "TI2026080602", status="valid")
-            dm_b.slot_store.slots["task_id"] = Slot("task_id", value=None, status="candidate", source="auto_preview", candidate_value=dm_b.task_id_preview)
-            dm_b.task_state = dm_b.slot_store.get_task_state()
-            dm_b._last_built_json = dm_b.slot_store.get_built_json()
-            dm_b.phase = "confirming"
+            self._seed_confirming_pipeline_dm(dm_a, "TI2026080601")
+            self._seed_confirming_pipeline_dm(dm_b, "TI2026080602")
 
             # 触发 dm_a 确认发布
             res_a = dm_a._handle_final_publish_confirmation("确认发布", "req_a")
@@ -1255,14 +1324,12 @@ class TestPreviewReserve(unittest.TestCase):
         def _worker(q, tmp):
             try:
                 with patch("src.dispatch.id_sequence.get_result_dir", return_value=Path(tmp)):
-                    import src.dispatch.id_sequence as _idseq
-                    _idseq._COUNTERS.clear()
+                    id_sequence._COUNTERS.clear()
                     result = next_daily_task_id("PI", date, 3, (), prefixes_list)
                     q.put(("ok", result))
             except Exception as e:
                 q.put(("err", str(e)))
 
-        from multiprocessing import Process, Queue
         q = Queue()
         procs = [Process(target=_worker, args=(q, tmp_dir)) for _ in range(n_proc)]
         for p in procs:
@@ -1351,8 +1418,6 @@ class TestPreviewReserve(unittest.TestCase):
         5. 落盘 TaskIntent artifact 中的 task_id
         并且 slot.status == "valid", source == "auto_reserved"，store_version 已递增！
         """
-        from tests.test_slot_consistency import seed_complete_valid_pipeline_task
-
         tmp_task_dir = Path(self._tmp) / "task"
         tmp_task_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1362,13 +1427,7 @@ class TestPreviewReserve(unittest.TestCase):
 
             dm = create_dialogue_manager()
             dm.process("新建管缆巡检任务")
-            seed_complete_valid_pipeline_task(dm, dm.kb)
-
-            dm.slot_store.slots["intent_id"] = Slot("intent_id", "TI2026080699", status="valid")
-            dm.slot_store.slots["task_id"] = Slot("task_id", value=None, status="candidate", source="auto_preview", candidate_value=dm.task_id_preview)
-            dm.task_state = dm.slot_store.get_task_state()
-            dm._last_built_json = dm.slot_store.get_built_json()
-            dm.phase = "confirming"
+            self._seed_confirming_pipeline_dm(dm, "TI2026080699")
 
             init_version = dm.slot_store.version
 
@@ -1428,8 +1487,6 @@ class TestPreviewReserve(unittest.TestCase):
         3. SlotStore, task_state, _last_built_json 恢复快照，无有效 task_id；
         4. 磁盘无 final artifact。
         """
-        from tests.test_slot_consistency import seed_complete_valid_pipeline_task
-
         tmp_task_dir = Path(self._tmp) / "task"
         tmp_task_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1439,13 +1496,7 @@ class TestPreviewReserve(unittest.TestCase):
 
             dm = create_dialogue_manager()
             dm.process("新建管缆巡检任务")
-            seed_complete_valid_pipeline_task(dm, dm.kb)
-
-            dm.slot_store.slots["intent_id"] = Slot("intent_id", "TI2026080641", status="valid")
-            dm.slot_store.slots["task_id"] = Slot("task_id", value=None, status="candidate", source="auto_preview", candidate_value=dm.task_id_preview)
-            dm.task_state = dm.slot_store.get_task_state()
-            dm._last_built_json = dm.slot_store.get_built_json()
-            dm.phase = "confirming"
+            self._seed_confirming_pipeline_dm(dm, "TI2026080641")
 
             snap_before = dm.slot_store.export_snapshot()
             state_before = copy.deepcopy(dm.task_state)
@@ -1476,8 +1527,6 @@ class TestPreviewReserve(unittest.TestCase):
     # ──────────────────────────────────────────────────────
     def test_42_create_staging_failure_rollback(self):
         """当 create_staging 失败时，SlotStore 与内存状态 100% 完全回滚。"""
-        from tests.test_slot_consistency import seed_complete_valid_pipeline_task
-
         tmp_task_dir = Path(self._tmp) / "task"
         tmp_task_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1487,13 +1536,7 @@ class TestPreviewReserve(unittest.TestCase):
 
             dm = create_dialogue_manager()
             dm.process("新建管缆巡检任务")
-            seed_complete_valid_pipeline_task(dm, dm.kb)
-
-            dm.slot_store.slots["intent_id"] = Slot("intent_id", "TI2026080642", status="valid")
-            dm.slot_store.slots["task_id"] = Slot("task_id", value=None, status="candidate", source="auto_preview", candidate_value=dm.task_id_preview)
-            dm.task_state = dm.slot_store.get_task_state()
-            dm._last_built_json = dm.slot_store.get_built_json()
-            dm.phase = "confirming"
+            self._seed_confirming_pipeline_dm(dm, "TI2026080642")
 
             snap_before = dm.slot_store.export_snapshot()
             state_before = copy.deepcopy(dm.task_state)
@@ -1523,8 +1566,6 @@ class TestPreviewReserve(unittest.TestCase):
     # ──────────────────────────────────────────────────────
     def test_43_publish_staging_failure_rollback(self):
         """当 publish_staging 失败时，SlotStore 与内存状态 100% 完全回滚。"""
-        from tests.test_slot_consistency import seed_complete_valid_pipeline_task
-
         tmp_task_dir = Path(self._tmp) / "task"
         tmp_task_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1534,13 +1575,7 @@ class TestPreviewReserve(unittest.TestCase):
 
             dm = create_dialogue_manager()
             dm.process("新建管缆巡检任务")
-            seed_complete_valid_pipeline_task(dm, dm.kb)
-
-            dm.slot_store.slots["intent_id"] = Slot("intent_id", "TI2026080643", status="valid")
-            dm.slot_store.slots["task_id"] = Slot("task_id", value=None, status="candidate", source="auto_preview", candidate_value=dm.task_id_preview)
-            dm.task_state = dm.slot_store.get_task_state()
-            dm._last_built_json = dm.slot_store.get_built_json()
-            dm.phase = "confirming"
+            self._seed_confirming_pipeline_dm(dm, "TI2026080643")
 
             snap_before = dm.slot_store.export_snapshot()
             state_before = copy.deepcopy(dm.task_state)

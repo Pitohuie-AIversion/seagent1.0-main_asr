@@ -3,14 +3,14 @@
   box-sizing: border-box;
   min-height: 40px;
   padding: 8px 12px;
-  border: 1px solid var(--line, #33465e);
+  border: 1px solid var(--line, #B5C7F7);
   border-radius: 10px;
-  color: var(--ink, #e7edf5);
-  background: var(--surface, #111b2a);
+  color: var(--ink, #001760);
+  background: var(--surface, #FFFFFF);
   font: inherit;
   font-size: 13px;
   cursor: pointer;
-  transition: border-color .18s ease, background .18s ease;
+  transition: border-color .18s ease, background .18s ease, color .18s ease;
 }
 
 .api-credentials-button[hidden],
@@ -18,41 +18,58 @@
 
 .api-credentials-button:hover,
 .api-credentials-actions button:hover {
-  border-color: #4f6b84;
-  background: #1b2d43;
+  border-color: #0033CC;
+  background: #E1E9FF;
+  color: #002699;
+}
+
+.header .api-credentials-button,
+.topbar .api-credentials-button {
+  min-height: 38px;
+  border-color: rgba(225, 233, 255, 0.45);
+  color: #FFFFFF;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.header .api-credentials-button:hover,
+.topbar .api-credentials-button:hover {
+  border-color: #FFFFFF;
+  background: rgba(255, 255, 255, 0.24);
+  color: #FFFFFF;
 }
 
 .api-credentials-dialog {
   box-sizing: border-box;
-  color-scheme: dark;
-  color: var(--ink, #e7edf5);
-  background: var(--surface, #111b2a);
-  border: 1px solid #3b506a;
+  color-scheme: light;
+  color: var(--ink, #001760);
+  background: var(--surface, #FFFFFF);
+  border: 1px solid #B5C8FA;
   border-radius: 14px;
   padding: 24px;
   width: min(440px, calc(100vw - 32px));
   max-width: calc(100vw - 32px);
   max-height: calc(100dvh - 32px);
-  box-shadow: 0 24px 80px rgb(0 0 0 / 45%);
+  box-shadow: 0 24px 64px rgba(0, 23, 96, 0.22);
   text-align: left;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
 }
 
 .api-credentials-dialog::backdrop {
-  background: rgb(3 8 15 / 76%);
+  background: rgba(0, 23, 96, 0.42);
   backdrop-filter: blur(5px);
 }
 
 .api-credentials-dialog h2 {
   font-size: 18px;
-  font-weight: 600;
+  font-weight: 650;
   line-height: 1.4;
   margin: 0 0 12px;
+  color: #001760;
 }
 
 .api-credentials-dialog p {
   margin: 0;
-  color: var(--muted, #9aaac0);
+  color: var(--muted, #435580);
   font-size: 13px;
   line-height: 1.7;
 }
@@ -61,7 +78,8 @@
   display: block;
   margin: 20px 0 8px;
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 600;
+  color: #001760;
 }
 
 .api-credentials-dialog input {
@@ -69,9 +87,9 @@
   width: 100%;
   min-height: 44px;
   padding: 10px 12px;
-  color: var(--ink, #e7edf5);
-  background: var(--surface-muted, #0d1623);
-  border: 1px solid #3c506a;
+  color: var(--ink, #001760);
+  background: var(--surface-muted, #F5F8FF);
+  border: 1px solid #9BB4F2;
   border-radius: 8px;
   font: inherit;
   font-size: 16px;
@@ -86,25 +104,112 @@
 }
 
 .api-credentials-actions button[type="submit"] {
-  color: #06242b;
-  background: var(--cyan, #39c6d9);
-  border-color: var(--cyan, #39c6d9);
+  color: #FFFFFF;
+  background: var(--cyan, #0033CC);
+  border-color: var(--cyan, #0033CC);
   font-weight: 600;
 }
 
 .api-credentials-actions button[type="submit"]:hover {
-  background: #72deeb;
-  border-color: #72deeb;
+  background: #002699;
+  border-color: #002699;
+  color: #FFFFFF;
 }
 
 .api-credentials-button:focus-visible,
 .api-credentials-dialog button:focus-visible,
 .api-credentials-dialog input:focus-visible {
-  outline: 2px solid var(--focus, #72deeb);
+  outline: 2px solid var(--focus, #0033CC);
   outline-offset: 3px;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .api-credentials-button,
   .api-credentials-actions button { transition: none; }
+}
+
+/* ==================== Corporate Navy Dark Mode ==================== */
+[data-theme="dark"] .api-credentials-button,
+[data-theme="dark"] .api-credentials-actions button {
+  border-color: var(--line-bright, #35539E);
+  color: var(--ink, #E1E9FF);
+  background: var(--surface-card, #122354);
+}
+
+[data-theme="dark"] .api-credentials-button:hover,
+[data-theme="dark"] .api-credentials-actions button:hover {
+  border-color: #7FA4FF;
+  background: #1B3273;
+  color: #FFFFFF;
+}
+
+[data-theme="dark"] .header .api-credentials-button,
+[data-theme="dark"] .topbar .api-credentials-button {
+  border-color: rgba(148, 179, 255, 0.36);
+  color: #FFFFFF;
+  background: rgba(148, 179, 255, 0.14);
+}
+
+[data-theme="dark"] .header .api-credentials-button:hover,
+[data-theme="dark"] .topbar .api-credentials-button:hover {
+  border-color: rgba(225, 233, 255, 0.85);
+  background: rgba(148, 179, 255, 0.24);
+  color: #FFFFFF;
+}
+
+[data-theme="dark"] .api-credentials-dialog {
+  color-scheme: dark;
+  color: #F0F4FF;
+  background: #0A1536;
+  border-color: #1E346E;
+  box-shadow: 0 24px 64px rgba(1, 5, 18, 0.68);
+}
+
+[data-theme="dark"] .api-credentials-dialog::backdrop {
+  background: rgba(2, 6, 20, 0.72);
+  backdrop-filter: blur(6px);
+}
+
+[data-theme="dark"] .api-credentials-dialog h2,
+[data-theme="dark"] .api-credentials-dialog label {
+  color: #F0F4FF;
+}
+
+[data-theme="dark"] .api-credentials-dialog p {
+  color: #A8BCF0;
+}
+
+[data-theme="dark"] .api-credentials-dialog input {
+  color: #F0F4FF;
+  background: #0E1C47;
+  border-color: #35539E;
+}
+
+[data-theme="dark"] .api-credentials-dialog input::placeholder {
+  color: #8299D4;
+}
+
+[data-theme="dark"] .api-credentials-actions button[type="submit"] {
+  color: #FFFFFF;
+  background: #1E4DFF;
+  border-color: #1E4DFF;
+}
+
+[data-theme="dark"] .api-credentials-actions button[type="submit"]:hover {
+  background: #3360FF;
+  border-color: #5C83FF;
+  color: #FFFFFF;
+}
+
+[data-theme="dark"] .api-credentials-button:focus-visible,
+[data-theme="dark"] .api-credentials-dialog button:focus-visible,
+[data-theme="dark"] .api-credentials-dialog input:focus-visible {
+  outline: 2px solid var(--focus, #7FA4FF);
+  outline-offset: 3px;
+}
+
+[data-theme="dark"] .header .api-credentials-button:focus-visible,
+[data-theme="dark"] .topbar .api-credentials-button:focus-visible {
+  outline: 2px solid #FFFFFF;
+  outline-offset: 3px;
 }

@@ -12,6 +12,7 @@ test_bridge_service.py
   Q6: 完整端到端：下发 → 执行中 → 成功完成闭环
 """
 
+import importlib.util
 import time
 import pytest
 import sys
@@ -31,12 +32,23 @@ from mcp.shim.bridge_service import SEAgentMCPBridgeService
 from mcp.shim.mock_rosbridge_server import MockRosbridgeServer, received_publishes, active_tasks
 from src.state_info import RobotStateInfo
 
-PORT = 9095
+
+def _load_get_free_port():
+    spec = importlib.util.spec_from_file_location(
+        "ros_mcp_tests_conftest", TESTS_DIR / "conftest.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.get_free_port
+
+
+get_free_port = _load_get_free_port()
 
 
 @pytest.fixture(scope="module")
 def rosbridge_server():
-    srv = MockRosbridgeServer(port=PORT)
+    srv = MockRosbridgeServer(port=get_free_port())
     srv.start()
     time.sleep(0.3)
     yield srv
@@ -69,7 +81,7 @@ def spec_file(tmp_path):
 @pytest.fixture
 def bridge(rosbridge_server, state_info):
     service = SEAgentMCPBridgeService(
-        host="127.0.0.1", port=PORT, state_info=state_info, connect_timeout=3.0
+        host="127.0.0.1", port=rosbridge_server.port, state_info=state_info, connect_timeout=3.0
     )
     service.start()
     time.sleep(0.2)

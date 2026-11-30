@@ -113,40 +113,77 @@ def dispatch_mcp_task():
         return error
     sid = data.get("session_id")
     custom_intent = data.get("task_intent")
+    lang = "en" if str(data.get("lang") or request.args.get("lang") or "").strip().lower().startswith("en") else "zh"
 
     allow_custom = bool(current_app.config.get("ALLOW_MCP_CUSTOM_INTENT", False))
     if custom_intent and not allow_custom:
         return jsonify({
             "code": 403,
-            "msg": "禁止绕过 SEAgent 会话确认与约束校验直接下发 task_intent",
+            "msg": (
+                "Direct task_intent dispatch bypassing SEAgent session confirmation and constraint validation is prohibited."
+                if lang == "en"
+                else "禁止绕过 SEAgent 会话确认与约束校验直接下发 task_intent"
+            ),
         }), 403
     if not isinstance(sid, str) or not sid:
-        return jsonify({"code": 400, "msg": "请提供已完成确认的 session_id"}), 400
+        return jsonify({
+            "code": 400,
+            "msg": "Please provide a confirmed session_id." if lang == "en" else "请提供已完成确认的 session_id",
+        }), 400
     with state._sessions_lock:
         mgr = state._sessions_manager.get(sid)
     if mgr is None:
-        return jsonify({"code": 400, "msg": "会话不存在，请先恢复已确认任务。"}), 400
+        return jsonify({
+            "code": 400,
+            "msg": "Session does not exist; please restore the confirmed task first." if lang == "en" else "会话不存在，请先恢复已确认任务。",
+        }), 400
     with mgr._session_lock:
         with state._sessions_lock:
             if state._sessions_manager.get(sid) is not mgr:
-                return jsonify({"code": 409, "msg": "会话已重置，请刷新后重试。"}), 409
+                return jsonify({
+                    "code": 409,
+                    "msg": "Session was reset; please refresh and retry." if lang == "en" else "会话已重置，请刷新后重试。",
+                }), 409
         if mgr.phase != "done" or not mgr.final_result:
-            return jsonify({"code": 400, "msg": f"当前会话 {sid} 尚未处于 done 阶段，无可下发的任务"}), 400
+            return jsonify({
+                "code": 400,
+                "msg": (
+                    f"Session {sid} is not in the done phase yet; no task is ready for dispatch."
+                    if lang == "en"
+                    else f"当前会话 {sid} 尚未处于 done 阶段，无可下发的任务"
+                ),
+            }), 400
         if custom_intent and custom_intent != mgr.final_result:
-            return jsonify({"code": 403, "msg": "task_intent 必须与会话已确认归档的任务完全一致。"}), 403
+            return jsonify({
+                "code": 403,
+                "msg": (
+                    "task_intent must match the confirmed and archived session task."
+                    if lang == "en"
+                    else "task_intent 必须与会话已确认归档的任务完全一致。"
+                ),
+            }), 403
         from src.session.ui_state_builder import confirmation_conflict, build_frontend_ui_state
-        conflict = confirmation_conflict(mgr, data.get("expected_confirmation_token"))
+        conflict = confirmation_conflict(mgr, data.get("expected_confirmation_token"), lang=lang)
         if conflict:
             return jsonify(conflict), 409
-        result = dispatch_completed_task(mgr, bridge, resume_paused=True)
+        prev_turn_lang = getattr(mgr, "_turn_lang", "zh")
+        mgr._turn_lang = lang
+        try:
+            result = dispatch_completed_task(mgr, bridge, resume_paused=True)
+        finally:
+            mgr._turn_lang = prev_turn_lang
         persistence_error = None
         try:
             save_dispatch_history(mgr)
         except Exception as exc:
             logger.error("保存下发结果失败: %s", exc, exc_info=True)
-            persistence_error = "执行结果未能保存，请保留当前会话并核对机器人遥测，勿自动重发。"
+            persistence_error = (
+                "Execution result could not be saved; keep the current session and verify robot telemetry before resending."
+                if lang == "en"
+                else "执行结果未能保存，请保留当前会话并核对机器人遥测，勿自动重发。"
+            )
         return jsonify({"code": 200, "msg": result["message"], "ros2_dispatch": result,
-                        "ui_state": build_frontend_ui_state(mgr),
+                        "ui_state": build_frontend_ui_state(mgr, lang=lang),
                         "persistence_warning": persistence_error,
                         "dispatch_state": result["state"], "task_id": result.get("task_id"),
                         "task_id_hex": result.get("task_id_hex")})

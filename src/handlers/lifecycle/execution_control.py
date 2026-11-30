@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import copy
 import logging
+import re
 from typing import Any, Optional, Dict
 
 from ..base import BaseDialogueHandler, DialogueContext, HandlerResult
@@ -89,13 +90,21 @@ class ExecutionControlHandler(BaseDialogueHandler):
     def _perform_archived_control(self, request: dict) -> str:
         """Coordinate a durable intent hold and any targeted ROS control write."""
         dm = self.manager
+        lang = getattr(dm, "_turn_lang", "zh")
         intent = dm.final_result
         action = request["action"]
-        labels = {"stop": "停止", "pause": "暂停", "abort": "终止", "cancel": "取消"}
-        prefix = f"已识别针对已发布任务的控制指令【{labels[action]}】。"
+        if lang == "en":
+            labels = {"stop": "stop", "pause": "pause", "abort": "abort", "cancel": "cancel"}
+            prefix = f"Recognized control command [{labels[action]}] for the published task. "
+        else:
+            labels = {"stop": "停止", "pause": "暂停", "abort": "终止", "cancel": "取消"}
+            prefix = f"已识别针对已发布任务的控制指令【{labels[action]}】。"
         bridge = getattr(dm, "mcp_bridge", None)
         if not isinstance(intent, dict) or not intent:
-            request.update(outcome="failed", message="缺少可核验的归档任务，未发送控制指令。")
+            request.update(
+                outcome="failed",
+                message="No verifiable archived task is available; control command was not sent." if lang == "en" else "缺少可核验的归档任务，未发送控制指令。",
+            )
             self.set_execution_control_state(f"{action}_requested", request)
             return prefix + request["message"]
 
@@ -112,7 +121,11 @@ class ExecutionControlHandler(BaseDialogueHandler):
                         "state": "BLOCKED", "reason": "execution_control",
                         "message": previous["message"], "retry_allowed": False,
                     }
-                    return prefix + "该任务已取消下发，原取消状态保持有效。"
+                    return prefix + (
+                        "This task has already been cancelled; the existing cancellation remains in effect."
+                        if lang == "en"
+                        else "该任务已取消下发，原取消状态保持有效。"
+                    )
 
                 dispatch_record = None
                 task_id = None
@@ -143,10 +156,17 @@ class ExecutionControlHandler(BaseDialogueHandler):
                 )
                 if definitely_unsent and task_id is None:
                     paused = action == "pause"
-                    message = (
-                        "尚未发送的任务已暂停下发；如需恢复，请点击“重新检查并下发”。"
-                        if paused else "尚未发送的任务已取消下发，之后不会执行该任务。"
-                    )
+                    if lang == "en":
+                        message = (
+                            'This unsent task has been paused before dispatch; click "Recheck and dispatch" to resume.'
+                            if paused
+                            else "This unsent task has been cancelled and will not be dispatched or executed."
+                        )
+                    else:
+                        message = (
+                            "尚未发送的任务已暂停下发；如需恢复，请点击“重新检查并下发”。"
+                            if paused else "尚未发送的任务已取消下发，之后不会执行该任务。"
+                        )
                     request.update(
                         outcome="not_sent_paused" if paused else "not_sent_cancelled",
                         message=message,
@@ -163,43 +183,92 @@ class ExecutionControlHandler(BaseDialogueHandler):
 
                 # Unknown delivery with no reliable ROS task ID cannot be
                 # turned into either a fabricated cancellation or a bulk stop.
-                request.update(outcome="requested", ros_task_id=task_id,
-                               message="控制请求待发送，机器人执行状态尚未改变。")
+                request.update(
+                    outcome="requested",
+                    ros_task_id=task_id,
+                    message=(
+                        "Control request is pending dispatch; robot execution state has not changed yet."
+                        if lang == "en"
+                        else "控制请求待发送，机器人执行状态尚未改变。"
+                    ),
+                )
                 write_execution_control(path, intent, request, blocked=task_id is None)
                 self.set_execution_control_state(f"{action}_requested", request)
                 save_dispatch_history(dm)
                 if task_id is None:
-                    request.update(outcome="unknown", message="无法核验机器人任务编号，未发送控制指令；请核对任务看板。")
+                    request.update(
+                        outcome="unknown",
+                        message=(
+                            "Cannot verify robot task ID; control command was not sent. Check the Task dispatch card."
+                            if lang == "en"
+                            else "无法核验机器人任务编号，未发送控制指令；请核对任务看板。"
+                        ),
+                    )
                 elif bridge is None or not bridge.is_healthy():
-                    request.update(outcome="failed", message="桥接未连接，控制指令未发送；请恢复连接后重新提出控制请求。")
+                    request.update(
+                        outcome="failed",
+                        message=(
+                            "Bridge is disconnected; control command was not sent. Reconnect and resend the control request."
+                            if lang == "en"
+                            else "桥接未连接，控制指令未发送；请恢复连接后重新提出控制请求。"
+                        ),
+                    )
                 else:
                     method = bridge.suspend_task if action in {"stop", "pause"} else bridge.delete_task
                     try:
                         command_id = method(int(task_id))
                         transmitted = True
                         request.update(
-                            outcome="sent", command_task_id=command_id,
-                            message="控制指令已写入 ROS 传输，是否停止或暂停须以机器人遥测确认。",
+                            outcome="sent",
+                            command_task_id=command_id,
+                            message=(
+                                "Control command queued to ROS transport; check robot telemetry to confirm stop or pause."
+                                if lang == "en"
+                                else "控制指令已写入 ROS 传输，是否停止或暂停须以机器人遥测确认。"
+                            ),
                         )
                     except Exception as exc:
                         from mcp.core.rosbridge_client import PublishOutcomeUnknown
                         uncertain = isinstance(exc, PublishOutcomeUnknown)
                         transmitted = uncertain
+                        if lang == "en":
+                            msg_txt = (
+                                "Control command delivery is unconfirmed; check robot telemetry before resending."
+                                if uncertain
+                                else "Failed to send control command; check bridge connection and retry."
+                            )
+                        else:
+                            msg_txt = (
+                                "控制指令发送结果未确认，请核对机器人遥测；不会自动重发。"
+                                if uncertain
+                                else "控制指令未能发送，请核对连接后重试。"
+                            )
                         request.update(
-                            outcome="unknown" if uncertain else "failed", error=str(exc),
-                            message=("控制指令发送结果未确认，请核对机器人遥测；不会自动重发。"
-                                     if uncertain else "控制指令未能发送，请核对连接后重试。"),
+                            outcome="unknown" if uncertain else "failed",
+                            error=str(exc),
+                            message=msg_txt,
                         )
                 write_execution_control(path, intent, request, blocked=task_id is None)
                 self.set_execution_control_state(f"{action}_requested", request)
                 save_dispatch_history(dm)
                 return prefix + request["message"]
         except Exception as exc:
+            if lang == "en":
+                err_msg = (
+                    "Control command may have been transmitted, but saving the state failed; verify robot telemetry without resending."
+                    if transmitted
+                    else "Could not durably save control request; command was not sent. Check state and retry."
+                )
+            else:
+                err_msg = (
+                    "控制发送可能已发生，但结果记录保存失败；请核对机器人遥测，勿自动重发。"
+                    if transmitted
+                    else "控制请求未能可靠保存，未发送控制指令；请核对状态后重试。"
+                )
             request.update(
                 outcome="unknown" if transmitted else "failed",
                 error=str(exc), persistence_error=True,
-                message=("控制发送可能已发生，但结果记录保存失败；请核对机器人遥测，勿自动重发。"
-                         if transmitted else "控制请求未能可靠保存，未发送控制指令；请核对状态后重试。"),
+                message=err_msg,
             )
             self.set_execution_control_state(f"{action}_requested", request)
             return prefix + request["message"]
@@ -275,26 +344,39 @@ class ExecutionControlHandler(BaseDialogueHandler):
         ) or bool(dm._last_built_json)
 
         if has_active_draft:
+            lang = getattr(dm, "_turn_lang", "zh")
             is_cancel_intent = (
                 action == "cancel"
                 or any(k in user_message for k in ("取消", "放弃", "不要了", "算了", "重置"))
                 or "cancel" in str(route.reason).lower()
+                or bool(re.search(r"\b(?:cancel|abort|discard)\b", user_message, re.I))
             )
             if is_cancel_intent:
                 self.clear_task_draft_preserving_dialogue_audit()
                 dm._transition_phase("rejected", reason="user_cancelled_draft")
                 dm.final_result = None
-                reply = "任务已取消。如需重新规划，请重新开始。"
+                reply = (
+                    "Task cancelled. Start a new task whenever you are ready."
+                    if lang == "en"
+                    else "任务已取消。如需重新规划，请重新开始。"
+                )
             else:
                 reply = (
-                    f"当前任务尚未发布，无正在运行的机器人实例可执行【{action_cn}】操作。"
-                    f"任务草稿已保留；如需放弃草稿，请明确指示“取消当前任务”。"
+                    f"The current task has not been published yet, so there is no active robot instance to [{action}]. "
+                    'Your task draft has been preserved; if you want to discard it, explicitly say "Cancel current task".'
+                    if lang == "en"
+                    else f"当前任务尚未发布，无正在运行的机器人实例可执行【{action_cn}】操作。任务草稿已保留；如需放弃草稿，请明确指示“取消当前任务”。"
                 )
             dm.conversation_history.append({"role": "user", "content": user_message})
             dm.conversation_history.append({"role": "assistant", "content": reply})
             return reply
         else:
-            reply = "当前没有活动任务或可取消的未发布任务。"
+            lang = getattr(dm, "_turn_lang", "zh")
+            reply = (
+                "There is no active or pending unpublished task to cancel."
+                if lang == "en"
+                else "当前没有活动任务或可取消的未发布任务。"
+            )
             dm.conversation_history.append({"role": "user", "content": user_message})
             dm.conversation_history.append({"role": "assistant", "content": reply})
             return reply
