@@ -23,7 +23,7 @@ from src.simulated_time import get_simulated_time
 from src.history_manager import save_conversation, list_history, load_history
 from src.result_paths import get_result_dir
 from src.asr_normalizer import normalize_terminology
-from src.asr_service import ASRInputError, ASRUnavailableError
+from src.asr_errors import ASRInputError, ASRUnavailableError
 from src.ui_state_builder import build_frontend_ui_state
 from src.exceptions import (
     StatePersistenceError,

@@ -15,13 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-
-class ASRUnavailableError(RuntimeError):
-    """Raised when real ASR initialization failed and inference is unavailable."""
-
-
-class ASRInputError(ValueError):
-    """Raised when the uploaded file does not contain usable audio."""
+from .asr_errors import ASRInputError, ASRUnavailableError
 
 
 @dataclass(frozen=True)
