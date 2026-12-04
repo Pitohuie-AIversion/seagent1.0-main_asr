@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 from src.coord_parser import parse_coordinate_updates
 from src.dialogue_manager import DialogueManager
 from src.english_operation_window import extract_english_window
+from src.extractor import ParameterExtractor
 
 
 class EnglishMissionTest(unittest.TestCase):
@@ -61,3 +62,14 @@ class EnglishMissionTest(unittest.TestCase):
         )
         self.assertNotIn("您好", fallback)
         self.assertIn("Still required: Water depth (m).", fallback)
+
+    def test_omitted_literal_cable_type_uses_registered_alias_only(self):
+        required = [{
+            "key": "cable_type", "allowed_values": ["海底油气管道"],
+            "alias_mappings": {"subsea oil and gas pipeline": "海底油气管道"},
+        }]
+        resolve = ParameterExtractor._literal_english_cable_type
+        entry = resolve("Schedule a pipeline inspection. Use a subsea oil and gas pipeline, depth 300 m.", required)
+        self.assertEqual(entry["normalized_value"], "海底油气管道")
+        self.assertIsNone(resolve("Do not use a subsea oil and gas pipeline.", required))
+        self.assertIsNone(resolve("Use a subsea pipeline of unknown type.", required))

@@ -354,6 +354,10 @@ class ParameterExtractor:
 
         priority_zero = IMMEDIATE_PRIORITY_ZERO.match(user_message)
         extracted_keys = {candidate["canonical_key"] for candidate in normalized_candidates}
+        if "cable_type" not in extracted_keys and not current_state.get("cable_type"):
+            cable = self._literal_english_cable_type(user_message, extraction_required)
+            if cable is not None:
+                normalized_candidates.append(cable)
         if (
             priority_zero
             and (task_type_key or "task_type_key" in extracted_keys)
@@ -407,6 +411,30 @@ class ParameterExtractor:
                 if str(item).strip()
             ],
             "list_mutations": list_mutations,
+        }
+
+    @staticmethod
+    def _literal_english_cable_type(message: str, required: list[dict]) -> dict | None:
+        """Recover a catalog cable type omitted from an explicit English write request."""
+        field = next((field for field in required if field.get("key") == "cable_type"), None)
+        if not field or re.search(r"[?？]|\b(?:if|maybe|do not|don't|without|instead of|rather than)\b", message, re.I):
+            return None
+        phrases = re.findall(
+            r"(?:^|[,;.!]\s*)\s*(?:use\s+(?:an?\s+|the\s+)?|"
+            r"(?:set\s+the\s+)?(?:cable|pipeline)\s+type\s*(?::|is\b|to\b)\s*)([^,;.!?\n]+)",
+            message, re.I,
+        )
+        allowed = field.get("allowed_values", [])
+        by_alias = {FieldNormalizer.make_match_key(alias): value
+                    for alias, value in field.get("alias_mappings", {}).items() if value in allowed}
+        matches = [(phrase.strip(), by_alias.get(FieldNormalizer.make_match_key(phrase))) for phrase in phrases]
+        matches = [(phrase, value) for phrase, value in matches if value is not None]
+        if len(matches) != 1:
+            return None
+        raw, value = matches[0]
+        return {
+            "canonical_key": "cable_type", "raw_key": "cable type", "raw_value": raw,
+            "normalized_value": value, "confidence": 1.0, "resolution_method": "rule_parser",
         }
 
     @staticmethod

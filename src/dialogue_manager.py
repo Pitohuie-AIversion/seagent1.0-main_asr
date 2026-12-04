@@ -2169,6 +2169,21 @@ class DialogueManager:
                 self.conversation_history.append({"role": "assistant", "content": reply})
                 return reply
 
+        if (
+            self.phase == "collecting" and english_command(user_message)
+            and self._is_final_publish_confirmation(user_message)
+        ):
+            missing = [
+                EN_FIELD_LABELS.get(field["key"], field["key"])
+                for field in self._last_missing if isinstance(field, dict) and field.get("key")
+            ]
+            reply = "The task is still being collected. Complete the required fields before publishing."
+            if missing:
+                reply += " Still required: " + ", ".join(missing) + "."
+            self.conversation_history.append({"role": "user", "content": user_message})
+            self.conversation_history.append({"role": "assistant", "content": reply})
+            return reply
+
         # ── 独立意图路由分流阶段 ──
         expected_slots = [m["key"] for m in self._last_missing if isinstance(m, dict) and "key" in m]
         expected_slot_options = [
