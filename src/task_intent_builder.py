@@ -3,9 +3,11 @@ task_intent_builder.py — 生成符合 TaskIntent 规范的 JSON 文件
 """
 import fcntl
 import json
+import logging
 import os
 import re
 import stat
+import tempfile
 import threading
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -24,6 +26,7 @@ from .utils import (
 )
 
 BEIJING_TZ = timezone(timedelta(hours=8))
+logger = logging.getLogger(__name__)
 TASK_ALLOWED_ROBOT_TYPES = {
     "pipeline_inspection": {"observation_rov", "auv"},
     "pipeline_burial": {"work_class_rov"},
@@ -77,6 +80,38 @@ def _atomic_commit_noreplace(temp_file: Path, final_file: Path) -> None:
         raise
     except Exception as e:
         raise TaskPersistenceError(f"Atomic commit failed: {e}") from e
+
+
+def _preserve_failed_claim(claim_file: Path, expected_stat: os.stat_result, staging_bytes: bytes) -> None:
+    """Record a verified claim in quarantine while retaining the source for recovery."""
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    try:
+        with os.fdopen(os.open(claim_file, flags), "rb") as source:
+            claim_stat = os.fstat(source.fileno())
+            if not stat.S_ISREG(claim_stat.st_mode) or not os.path.samestat(claim_stat, expected_stat):
+                return
+            if claim_stat.st_size != len(staging_bytes) or source.read(len(staging_bytes) + 1) != staging_bytes:
+                return
+
+        quarantine = claim_file.parent / "quarantine"
+        quarantine.mkdir(mode=0o700, exist_ok=True)
+        if quarantine.is_symlink():
+            raise ValueError("Quarantine directory must not be a symbolic link")
+        with tempfile.TemporaryDirectory(prefix=".claim-", dir=quarantine) as tmp_dir:
+            pending = Path(tmp_dir) / "claim.json"
+            file_fd = os.open(pending, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(file_fd, "wb") as file:
+                file.write(staging_bytes)
+                file.flush()
+                os.fsync(file.fileno())
+            os.link(pending, quarantine / f"{claim_file.name.lstrip('.')}.json")
+        directory_fd = os.open(quarantine, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+    except (OSError, ValueError):
+        logger.warning("Could not preserve failed claim %s in quarantine", claim_file.name, exc_info=True)
 
 
 def _is_exact_schema_version(val: Any, expected: int) -> bool:
@@ -541,18 +576,18 @@ class TaskIntentBuilder:
 
             # 3. 打开 staging 文件描述符 (O_NOFOLLOW + O_RDONLY)，用 fstat 强绑定 inode
             try:
-                open_flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0)
+                open_flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
                 st_fd = os.open(resolved_staging, open_flags)
             except Exception as e:
                 raise TaskPersistenceError(f"Failed to open staging file descriptor safely: {e}") from e
 
             try:
-                validated_stat = os.fstat(st_fd)
-                if not stat.S_ISREG(validated_stat.st_mode):
-                    raise TaskPersistenceError("Staging file descriptor is not a regular file")
-
-                with os.fdopen(st_fd, "r", encoding="utf-8", closefd=True) as f:
-                    staging_data = json.load(f)
+                with os.fdopen(st_fd, "rb") as staging:
+                    validated_stat = os.fstat(staging.fileno())
+                    if not stat.S_ISREG(validated_stat.st_mode):
+                        raise TaskPersistenceError("Staging file descriptor is not a regular file")
+                    staging_bytes = staging.read()
+                staging_data = json.loads(staging_bytes.decode("utf-8"))
             except TaskPersistenceError:
                 raise
             except Exception as e:
@@ -626,10 +661,13 @@ class TaskIntentBuilder:
                 return final_file.name
 
             except FileExistsError:
+                _preserve_failed_claim(claim_file, validated_stat, staging_bytes)
                 raise IntentIdConflict(f"Intent ID conflict for {intent_id}: target file exists.")
             except IntentIdConflict:
+                _preserve_failed_claim(claim_file, validated_stat, staging_bytes)
                 raise
             except Exception as e:
+                _preserve_failed_claim(claim_file, validated_stat, staging_bytes)
                 if tmp_file and tmp_file.exists() and tmp_stat:
                     try:
                         c_fd = os.open(tmp_file, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0))
