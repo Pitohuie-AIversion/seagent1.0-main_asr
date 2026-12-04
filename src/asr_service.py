@@ -145,17 +145,17 @@ class ASRService:
         if language_hint and language_hint.lower() == "auto":
             language_hint = None
 
-        started = time.perf_counter()
-        waveform, sample_rate = self._decode_audio(audio_path)
         # Ignore digital silence while preserving signals as small as one PCM16 step.
         import numpy as np
 
-        segments = []
-        if np.max(np.abs(waveform)) > np.finfo(np.float32).eps:
-            with self._lock:
+        started = time.perf_counter()
+        with self._lock:
+            waveform, sample_rate = self._decode_audio(audio_path)
+            results = []
+            if np.max(np.abs(waveform)) > np.finfo(np.float32).eps:
                 results = self.model.transcribe(audio=(waveform, sample_rate), language=language_hint)
-            segments = [self._result_to_dict(item) for item in results]
         elapsed_ms = int((time.perf_counter() - started) * 1000)
+        segments = [self._result_to_dict(item) for item in results]
         transcript = "".join(item.get("text", "") for item in segments).strip()
 
         return {

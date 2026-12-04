@@ -33,9 +33,16 @@ def test_silent_pcm_bypasses_model(service, tmp_path):
     service.model.transcribe.assert_not_called()
 
 
-def test_quiet_signal_still_reaches_model(service, tmp_path):
+def test_quiet_signal_is_decoded_under_lock_and_reaches_model(service, tmp_path, monkeypatch):
     audio = tmp_path / "quiet.wav"
     write_wav(audio, 1)
+    decode = service._decode_audio
+
+    def check_lock(path):
+        assert service._lock.locked()
+        return decode(path)
+
+    monkeypatch.setattr(service, "_decode_audio", check_lock)
     assert service.transcribe_file(audio, language="English")["text"] == "可辨认文字"
     service.model.transcribe.assert_called_once()
     kwargs = service.model.transcribe.call_args.kwargs
