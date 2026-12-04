@@ -569,14 +569,18 @@ class PublishOwnershipAndLockTest(unittest.TestCase):
                 self.assertGreaterEqual(len(claims), 1, "Claim file must be safely retained in quarantine")
 
     def test_failed_publish_preserves_verified_claim_in_quarantine(self):
+        from src import task_intent_builder as publisher
+
+        # A previous web test may have reloaded both the publisher and its exception types.
+        builder = publisher.TaskIntentBuilder(self.kb)
         intent = self._make_valid_intent("TI2026072101")
         with tempfile.TemporaryDirectory() as tmp_dir:
             task_dir = Path(tmp_dir)
-            with patch("src.task_intent_builder.get_task_dir", return_value=task_dir):
-                staging = self.builder.create_staging(intent)
-                with patch("src.task_intent_builder._atomic_commit_noreplace", side_effect=OSError("Disk write error")):
-                    with self.assertRaises(TaskPersistenceError):
-                        self.builder.publish_staging(staging, intent)
+            with patch.object(publisher, "get_task_dir", return_value=task_dir):
+                staging = builder.create_staging(intent)
+                with patch.object(publisher, "_atomic_commit_noreplace", side_effect=OSError("Disk write error")):
+                    with self.assertRaisesRegex(publisher.TaskPersistenceError, "Disk write error"):
+                        builder.publish_staging(staging, intent)
 
             self.assertFalse((task_dir / "task_intent_TI2026072101.json").exists())
             self.assertEqual(len(list(task_dir.glob(".claimed_*"))), 1)
