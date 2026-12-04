@@ -54,6 +54,11 @@ class TestFrontendIntegrity(unittest.TestCase):
                 f"Missing critical DOM element with ID: '{element_id}' in frontend/index.html!"
             )
 
+    def test_main_buttons_have_accessible_names(self):
+        for button_id in ("sendBtn", "historyBtn", "resetBtn"):
+            with self.subTest(button_id=button_id):
+                self.assertRegex(self.html_content, rf'<button\s+[^>]*id="{button_id}"[^>]+aria-label="[^"]+"')
+
     def test_translation_dictionary_structure(self):
         """Verify that the translation configurations in frontend/js/index.js contain required keys in ZH and EN."""
         i18n_match = re.search(r'const I18N = (\{.*?\n\s*\};)', self.js_content, re.DOTALL)

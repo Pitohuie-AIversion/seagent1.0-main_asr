@@ -403,6 +403,8 @@ Please describe your operational requirements directly, or ask the question you 
       document.getElementById('title-history').innerText = I18N[currentLang].history;
       document.getElementById('historyBtn').innerText = I18N[currentLang].historyBtn;
       document.getElementById('resetBtn').innerText = I18N[currentLang].resetBtn;
+      document.getElementById('historyBtn').setAttribute('aria-label', I18N[currentLang].historyBtn);
+      document.getElementById('resetBtn').setAttribute('aria-label', I18N[currentLang].resetBtn);
 
       document.getElementById('messageInput').placeholder = I18N[currentLang].inputPlaceholder;
       if (!isRecording) {
@@ -411,6 +413,7 @@ Please describe your operational requirements directly, or ask the question you 
         document.getElementById('voiceBtn').innerText = I18N[currentLang].voiceStop;
       }
       document.getElementById('sendBtn').innerText = I18N[currentLang].sendBtn;
+      document.getElementById('sendBtn').setAttribute('aria-label', I18N[currentLang].sendBtn);
 
 
 

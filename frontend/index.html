@@ -51,7 +51,7 @@
         <div class="input-area">
           <input type="text" id="messageInput" placeholder="描述您的水下任务..." autocomplete="off">
           <button id="voiceBtn">语音</button>
-          <button id="sendBtn">发送</button>
+          <button id="sendBtn" aria-label="发送消息">发送</button>
         </div>
         <div class="asr-panel" id="asrPanel"></div>
       </div>
@@ -158,14 +158,14 @@
             </svg>
             <span id="title-history">历史记录</span>
           </div>
-          <button id="historyBtn"
+          <button id="historyBtn" aria-label="查看历史记录"
             style="width:100%; background:rgba(0, 240, 255, 0.12); border:1px solid var(--accent-cyan); color:var(--accent-cyan); padding:6px; border-radius:4px; cursor:pointer; font-family:var(--font-tech); font-size:0.75rem;">查看历史</button>
           <div id="historyList"
             style="display:none; margin-top:8px; max-height:160px; overflow-y:auto; background:rgba(0,5,15,0.95); border:1px solid rgba(0, 240, 255, 0.15); border-radius:4px; padding:4px;">
             <!-- 动态加载历史列表 -->
           </div>
         </div>
-        <button class="reset-btn" id="resetBtn">⟳ 重新开始</button>
+        <button class="reset-btn" id="resetBtn" aria-label="重新开始对话">⟳ 重新开始</button>
       </div>
     </div>
   </div>
