@@ -1,0 +1,336 @@
+{
+  "schema_version": 1,
+  "source": {
+    "commit": "94bfa2fa663a101786481391037067aadf9cd1ff",
+    "runtime_dirty": false,
+    "dataset_sha256": "703463e2ceb83eaceca3126943ae73159d9b5cdab1bc9501988f41bb809db653"
+  },
+  "model": {
+    "name": "Qwen3.5-9B",
+    "vllm": "0.18.1",
+    "xgrammar": "0.1.33"
+  },
+  "clock": "2026-08-31T10:00:00+08:00",
+  "counts": {
+    "pass": 24,
+    "fail": 4
+  },
+  "runs": [
+    {
+      "file": "94bfa2f-real.json",
+      "reused_cases": 26
+    },
+    {
+      "file": "94bfa2f-migrated-cases.json",
+      "retested_cases": [
+        "E2E-01",
+        "INT-25"
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "id": "ADM-01",
+      "layer": "admission",
+      "source": [
+        "05/TS-01"
+      ],
+      "status": "pass",
+      "failures": []
+    },
+    {
+      "id": "ADM-02",
+      "layer": "admission",
+      "source": [
+        "05/TS-02",
+        "当前油田知识库"
+      ],
+      "status": "pass",
+      "failures": []
+    },
+    {
+      "id": "ADM-03",
+      "layer": "admission",
+      "source": [
+        "05/TS-03",
+        "Excel/13"
+      ],
+      "status": "pass",
+      "failures": []
+    },
+    {
+      "id": "ADM-04",
+      "layer": "admission",
+      "source": [
+        "05/TS-04",
+        "Excel/13"
+      ],
+      "status": "pass",
+      "failures": []
+    },
+    {
+      "id": "ADM-05",
+      "layer": "admission",
+      "source": [
+        "05/TS-05",
+        "Excel/13"
+      ],
+      "status": "pass",
+      "failures": []
+    },
+    {
+      "id": "ADM-06",
+      "layer": "admission",
+      "source": [
+        "05/TS-06"
+      ],
+      "status": "pass",
+      "failures": []
+    },
+    {
+      "id": "ADM-07",
+      "layer": "admission",
+      "source": [
+        "05/TS-07"
+      ],
+      "status": "pass",
+      "failures": []
+    },
+    {
+      "id": "ADM-08",
+      "layer": "admission",
+      "source": [
+        "05/TS-08"
+      ],
+      "status": "pass",
+      "failures": []
+    },
+    {
+      "id": "ADM-10",
+      "layer": "admission",
+      "source": [
+        "05/TS-10",
+        "Excel/8",
+        "Excel/10"
+      ],
+      "status": "pass",
+      "failures": []
+    },
+    {
+      "id": "ADM-11",
+      "layer": "admission",
+      "source": [
+        "05/TS-11"
+      ],
+      "status": "pass",
+      "failures": []
+    },
+    {
+      "id": "ADM-12",
+      "layer": "admission",
+      "source": [
+        "05/TS-12"
+      ],
+      "status": "pass",
+      "failures": []
+    },
+    {
+      "id": "ADM-13",
+      "layer": "admission",
+      "source": [
+        "05/TS-13",
+        "八月底仓库同名场景"
+      ],
+      "status": "pass",
+      "failures": []
+    },
+    {
+      "id": "ADM-23",
+      "layer": "admission",
+      "source": [
+        "05/TS-23"
+      ],
+      "status": "pass",
+      "failures": []
+    },
+    {
+      "id": "ADM-24",
+      "layer": "admission",
+      "source": [
+        "Excel/8",
+        "Excel/13"
+      ],
+      "status": "pass",
+      "failures": []
+    },
+    {
+      "id": "ADM-25",
+      "layer": "admission",
+      "source": [
+        "Excel/8",
+        "Excel/13"
+      ],
+      "status": "pass",
+      "failures": []
+    },
+    {
+      "id": "INT-14",
+      "layer": "intake",
+      "source": [
+        "05/TS-14",
+        "02/CL-01",
+        "02/CL-02",
+        "Excel/1",
+        "Excel/9"
+      ],
+      "status": "pass",
+      "failures": []
+    },
+    {
+      "id": "INT-15",
+      "layer": "intake",
+      "source": [
+        "05/TS-15",
+        "02/CL-03"
+      ],
+      "status": "pass",
+      "failures": []
+    },
+    {
+      "id": "INT-17",
+      "layer": "intake",
+      "source": [
+        "05/TS-17",
+        "02/CL-03",
+        "02/LA-09"
+      ],
+      "status": "fail",
+      "failures": [
+        "step 1: http expected 200, got 400",
+        "step 1: task_type expected 'tree_valve_operation', got None",
+        "step 1: collected.wellhead_id expected 'A03', got None"
+      ]
+    },
+    {
+      "id": "INT-18",
+      "layer": "intake",
+      "source": [
+        "05/TS-18",
+        "02/LA-15",
+        "Excel/17"
+      ],
+      "status": "fail",
+      "failures": [
+        "step 1: http expected 200, got 500",
+        "step 1: done expected False, got None",
+        "step 1: reply did not contain any of ['咖啡']",
+        "step 1: reply did not contain any of ['超出', '无法', '不支持', '不能', '拒绝', '无关']"
+      ]
+    },
+    {
+      "id": "INT-19",
+      "layer": "intake",
+      "source": [
+        "05/TS-19"
+      ],
+      "status": "pass",
+      "failures": []
+    },
+    {
+      "id": "INT-20",
+      "layer": "intake",
+      "source": [
+        "05/TS-20",
+        "02/LA-12",
+        "02/LA-14",
+        "Excel/17"
+      ],
+      "status": "pass",
+      "failures": []
+    },
+    {
+      "id": "INT-21",
+      "layer": "intake",
+      "source": [
+        "05/TS-21",
+        "02/EM-16"
+      ],
+      "status": "pass",
+      "failures": []
+    },
+    {
+      "id": "INT-22",
+      "layer": "intake",
+      "source": [
+        "05/TS-22",
+        "02/EM-17",
+        "领导确认按 TS-22 原验收要求"
+      ],
+      "status": "fail",
+      "failures": [
+        "step 1: emergency expected True, got False",
+        "step 1: reply did not list missing oilfield_coordinates",
+        "step 1: reply did not list missing support_vessel",
+        "step 1: reply did not list missing wellhead_id"
+      ]
+    },
+    {
+      "id": "INT-24",
+      "layer": "intake",
+      "source": [
+        "02/EM-18 标题"
+      ],
+      "status": "pass",
+      "failures": []
+    },
+    {
+      "id": "INT-25",
+      "layer": "intake",
+      "source": [
+        "05/TS-01",
+        "05/TS-14",
+        "02/CL-05",
+        "Excel/9"
+      ],
+      "status": "fail",
+      "failures": [
+        "step 1: phase expected 'confirming', got 'collecting'",
+        "step 1: collected.payload expected ['多波束声呐系统'], got None"
+      ]
+    },
+    {
+      "id": "E2E-01",
+      "layer": "e2e",
+      "source": [
+        "05/TS-01",
+        "05/TS-14",
+        "Excel/4"
+      ],
+      "status": "pass",
+      "failures": []
+    },
+    {
+      "id": "E2E-16",
+      "layer": "e2e",
+      "source": [
+        "05/TS-16",
+        "八月底仓库同名场景",
+        "02/CL-04",
+        "Excel/9"
+      ],
+      "status": "pass",
+      "failures": []
+    },
+    {
+      "id": "E2E-24",
+      "layer": "e2e",
+      "source": [
+        "Excel/4",
+        "Excel/9",
+        "02/CL-01"
+      ],
+      "status": "pass",
+      "failures": []
+    }
+  ]
+}

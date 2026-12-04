@@ -1,0 +1,90 @@
+# SEAgent 1.0 回归集 v1
+
+用这套数据复验任务收集、准入和确认发布。每条用例保留来源编号。测试集 05 提供业务场景，测试集 02 只取小标题，8 月 31 日 Excel 提供已修复事项的回归入口。合法设备、坐标、载荷和状态字段以实际运行的 1.0 配置为依据。已确认的 TS-22 验收要求直接写进用例预期。
+
+[cases.yaml](cases.yaml) 保存固定时钟、遥测、输入和断言。[coverage.yaml](coverage.yaml) 对照三份资料，记录已覆盖、部分覆盖及待确定的条目。TS-09 当前软警告与文档禁止发布的要求有冲突，严重度待确认。TS-13 的软底阻断入集，补测硬底恢复需要先确定硬底数据。
+
+## 应用路径与测试入口
+
+~~~mermaid
+flowchart LR
+    Front["前端文字与语音"] --> Web["Web API"]
+    Web -->|上传音频| ASR["ASR 转写"]
+    ASR -->|用户确认或配置直送| Web
+    Web --> DM["DialogueManager"]
+    DM --> Router["IntentRouter · LLM 规划"]
+    Router -->|知识查询| Query["只读查询与回复"]
+    Router -->|任务写入| Extract["ParameterExtractor · LLM 提取"]
+    Extract --> Slot["归一化 · SlotStore"]
+    Slot --> Validator["TaskValidator · YAML 与遥测"]
+    Validator -->|需要补项或修正| DM
+    Validator -->|允许待确认| Confirm["用户确认发布"]
+    Confirm --> Build["TaskIntentBuilder"]
+    Build --> Store["工单与历史持久化"]
+    Store --> ROS["可选 ROS 适配器"]
+~~~
+
+| 入口 | 运行方式 | 关键断言 |
+|---|---|---|
+| admission | 固定结构化任务，通过仓库的 TaskValidator 预检 | 阶段、硬约束编号、软警告编号 |
+| intake | Flask 应用内测试客户端，经真实本地模型执行 /api/chat | HTTP、任务类型、字段、缺项和紧急模式 |
+| e2e | 同一会话经过真实模型、准入、确认和 TaskIntent 持久化 | 工单数量、格式、水深与重复确认后的文件内容 |
+
+1.0 代码、配置和每例状态在临时目录运行。真实模型复用应用启动函数，模型保持离线，ROS 连接关闭。测试用 Flask 客户端直接进入实际路由。在旧 8 月底启动入口有清理端口和终止 vLLM 的导入调用时，临时副本屏蔽这两处，保障共享服务。每项独立注入遥测和模拟时钟。
+
+## 常用字段
+
+| 字段 | 当前用法 |
+|---|---|
+| task_type_key、task_type | 任务模板键和具体任务动作。面板插入和拔出由 task_type 区分。 |
+| equipment_class、equipment_family、equipment_type、equipment_unit_id | 类别、系列、具体型号和注册单机。指定编号后用机群库回查前三层。 |
+| start_time、end_time | 收集并归一化任务时间。与模拟时钟共同决定当前任务和未来排期。 |
+| water_depth | 米。既用于设备能力检查，也用于写入工单 location.water_depth_m。 |
+| cable_type、start_point、end_point | 管缆类型和路线起终点。坐标结构含 lat、lon。 |
+| oilfield_name、oilfield_coordinates、wellhead_id | 面板作业的油田、坐标与井口。关联库校验坐标范围、参考水深。 |
+| payload、support_vessel | 任务载荷与支持船。使用当前机型和任务允许的标准名称。 |
+| emergency | 对话回包中的紧急模式。TS-22 的原句应触发此值并在本轮列全缺项。发布优先级由系统按模式生成。 |
+
+配置入口是 config/task_schemas.yaml、config/robot_fleet.yaml、config/assets.yaml、config/oilfield.yaml、config/constraints.yaml 和隔离状态快照。用例设计保留真实口语输入才能覆盖语义提取，准入层则直接设置合法的结构化数据，避免模型波动掩盖业务规则行为。
+
+## 执行
+
+在 SEAgent 1.0 工程根目录，用该项目的 Python 环境执行。默认跑离线准入层。需要验证对话和发布时，使用能够加载 SEAgent 配置的真实本地模型的环境。
+
+~~~bash
+python regression/seagent1/run_suite.py --list
+python regression/seagent1/run_suite.py --layer admission --output /tmp/seagent1-admission.json
+python regression/seagent1/run_suite.py --id INT-22 --output /tmp/seagent1-ts22.json
+python regression/seagent1/run_suite.py --layer all --output /tmp/seagent1-full.json
+python -m unittest discover -s regression/seagent1 -p test_intake_fixes.py
+~~~
+
+使用 --source 指向另一份 1.0 协议相同的代码目录。报告记录 Git 提交、运行代码是否有本地修改、数据集指纹和真实模型版本。每次指定新的报告路径，旁边会生成完整的运行日志。业务断言失败或指定设备无法准备时返回 1，运行器或环境出错返回 2。注册库缺少用例所需设备时，该用例记为 blocked，其他用例继续执行。
+
+基线记录保存当前实测状态，cases.yaml 保存应达到的预期。修复后可以用相同输入执行以下命令，其中 --against 要求用例定义指纹一致。已知失败依然在报告里列出。该模式在旧基线通过项转为失败时返回 1，同时报告恢复通过的用例。
+
+~~~bash
+python regression/seagent1/run_suite.py --layer all \
+  --against regression/seagent1/baseline-94bfa2f.json --output /tmp/seagent1-compare.json
+~~~
+
+更新用例的输入或判据后生成新的基线。保留原始记录和新旧数据集的来源。前端浏览器、语音准确率、实机及待补条目的范围见覆盖表。真实模型的结论以相同模型、固定数据和本轮实测为准。
+
+## 首版实测基线
+
+[baseline-94bfa2f.json](baseline-94bfa2f.json) 是 2026-12-04 用真实 Qwen3.5-9B 测出的基线。最终 28 项中，26 项沿用第一次运行的原始结果，隔离配置、输入和断言均逐项核对一致。拆开的完整首轮收集与巡检发布两项，在同一代码和模型上按最终用例单独复跑。
+
+| 层 | 通过 | 失败 |
+|---|---:|---:|
+| 准入 | 15 | 0 |
+| 任务收集 | 6 | 4 |
+| 端到端 | 3 | 0 |
+
+准入 15 项在八月底版 db80bb5 与改进版 94bfa2f 分别通过。端到端实测了缺字段无法发布、补齐后确认发布、重复确认时文件内容一致，以及修改水深后工单记录为 1000 米。
+
+首轮基线记录了四项失败，其验收预期继续保存在用例中。
+
+- INT-17 的口语设备匹配在现用推理环境触发 uniqueItems 结构化输出错误，HTTP 400。
+- INT-18 的混合域内外请求调用缺失的 get_missing_fields，HTTP 500。
+- INT-22 没识别为紧急模式，回复也没一次列全缺项。
+- INT-25 的完整巡检首轮漏写多波束声呐系统，停在收集阶段。

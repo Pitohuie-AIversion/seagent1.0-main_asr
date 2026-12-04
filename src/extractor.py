@@ -19,6 +19,11 @@ from .relative_time_parser import parse_relative_datetime, parse_time_range
 
 MAX_EXTRACTION_USER_HISTORY = 6
 FULL_TURN_EXTRACTION_MAX_TOKENS = 1600
+IMMEDIATE_PRIORITY_ZERO = re.compile(
+    r"^\s*(?:请\s*)?(?:马上|立即|立刻)\s*(?:下达|发布)[^。！？?!；;\n]*?"
+    r"[，,、]\s*优先级\s*(?:(?:设为|设置为|为|是|[:：=])\s*)?([0０零])"
+    r"(?=\s*(?:[。！!；;，,]|$))"
+)
 CANDIDATE_RESOLUTION_JSON_SCHEMA = {
     "type": "object",
     "properties": {
@@ -327,6 +332,23 @@ class ParameterExtractor:
             conversation_history or [],
             user_message=user_message,
         )
+
+        priority_zero = IMMEDIATE_PRIORITY_ZERO.match(user_message)
+        extracted_keys = {candidate["canonical_key"] for candidate in normalized_candidates}
+        if (
+            priority_zero
+            and (task_type_key or "task_type_key" in extracted_keys)
+            and "emergency_mode" not in extracted_keys
+            and not re.search(r"[？?]|取消紧急|非紧急|不紧急|正常模式|普通模式", user_message)
+        ):
+            normalized_candidates.append({
+                "raw_key": "优先级",
+                "raw_value": priority_zero.group(1),
+                "canonical_key": "emergency_mode",
+                "normalized_value": True,
+                "confidence": 1.0,
+                "resolution_method": "rule_parser",
+            })
 
         raw_mutations = result.get("list_mutations", [])
         list_mutations = raw_mutations if isinstance(raw_mutations, list) else []
@@ -1389,7 +1411,6 @@ class ParameterExtractor:
             "type": "array",
             "items": {"type": "string", "enum": model_names},
             "maxItems": 3,
-            "uniqueItems": True,
         }
         system = f"""\
 你是ROV设备匹配专家。根据用户描述，从给定设备列表中找出最匹配的ROV（最多3个），
@@ -1419,4 +1440,7 @@ class ParameterExtractor:
         if not isinstance(result, list):
             return []
         by_model = {str(r.get("model")): r for r in all_rovs if r.get("model")}
-        return [by_model[name] for name in result if name in by_model]
+        matched_models = dict.fromkeys(
+            name for name in result if isinstance(name, str) and name in by_model
+        )
+        return [by_model[name] for name in list(matched_models)[:3]]

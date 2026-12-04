@@ -2291,15 +2291,12 @@ class DialogueManager:
             if not unresolved:
                 unresolved.append("模型没有返回可验证的任务字段候选")
 
-            missing = (
-                self.builder.get_missing_fields(
-                    task_type_key,
-                    self.mode,
-                    self.slot_store.get_task_state(),
+            missing = []
+            if task_type_key:
+                required = self.builder.get_required(
+                    task_type_key, self.mode, self.slot_store.get_task_state(),
                 )
-                if task_type_key
-                else []
-            )
+                missing = self.slot_store.get_missing_slots(required)
             knowledge_context = self.kb.get_context_for_state(self.task_state)
             constraint_context = self._run_constraint_check(set(), purpose="interactive")
 
@@ -2332,6 +2329,7 @@ class DialogueManager:
                 accepted_updates={},
                 unresolved_inputs=unresolved,
                 missing_fields=missing if missing else None,
+                list_all_missing=self.mode == "emergency",
             )
             if task_type_key is None:
                 supported = self.kb.get_all_task_type_values()
@@ -2720,6 +2718,9 @@ class DialogueManager:
                 effective_task_type_key,
                 self.mode,
                 effective_state,
+            )
+            self._restore_explicit_payload_addition(
+                extraction_res, user_message, required_field_defs, effective_state,
             )
 
             if task_patch_v2_active:
@@ -3334,6 +3335,7 @@ class DialogueManager:
             accepted_updates=accepted_updates,
             unresolved_inputs=turn_unresolved,
             missing_fields=missing,
+            list_all_missing=self.mode == "emergency",
             display_updates=self._get_committed_update_display_values(
                 accepted_updates
             ),
@@ -3362,6 +3364,7 @@ class DialogueManager:
         unresolved_inputs: list,
         missing_fields: list[dict] | None = None,
         display_updates: dict | None = None,
+        list_all_missing: bool = False,
     ) -> str:
         """在 LLM 自然语言回复后追加事实锚点摘要，防止回复内容与实际写入状态不一致。
 
@@ -3420,7 +3423,7 @@ class DialogueManager:
                 if isinstance(item, dict) and (item.get("label") or item.get("key"))
             ]
             if labels:
-                next_labels = labels[:3]
+                next_labels = labels if list_all_missing else labels[:3]
                 suffix_parts.append("仍需补充：" + "、".join(next_labels) + "。")
                 if any(isinstance(item, dict) and item.get("key") == "payload" for item in missing_fields[:3]):
                     eq_type = str(
@@ -3489,7 +3492,7 @@ class DialogueManager:
                 )
                 if labels_in_reply:
                     continue
-            if part.startswith("仍需补充：") and ("仍需补充：" in model_reply_str or "仍需补充" in model_reply_str):
+            if not list_all_missing and part.startswith("仍需补充：") and "仍需补充" in model_reply_str:
                 continue
             if part.startswith("⚠️ 未写入或仍需确认：") and ("⚠️ 未写入或仍需确认：" in model_reply_str or "未写入或仍需确认" in model_reply_str):
                 continue
@@ -4121,6 +4124,7 @@ class DialogueManager:
             "alias_exact": "alias_mapping",
             "llm_semantic": "llm_semantic_match",
             "type_normalization": "user_input",
+            "rule_parser": "rule_parser",
             "assistant_recommendation": "assistant_recommendation",
             "visible_ordinal_selection": "assistant_option_selection",
         }
@@ -7076,6 +7080,50 @@ class DialogueManager:
             "替换",
         )
         return any(keyword in message for keyword in keywords)
+
+    @staticmethod
+    def _restore_explicit_payload_addition(
+        extraction_res: dict,
+        user_message: str,
+        required_fields: list[dict],
+        current_state: dict,
+    ) -> None:
+        """Recover an omitted, explicitly named initial payload after robot selection."""
+        if current_state.get("payload") or any(
+            candidate.get("canonical_key") == "payload"
+            for candidate in extraction_res.get("slot_candidates", [])
+        ) or any(
+            isinstance(mutation, dict) and mutation.get("field") == "payload"
+            for mutation in extraction_res.get("list_mutations", [])
+        ):
+            return
+
+        payload_field = next((field for field in required_fields if field["key"] == "payload"), None)
+        if not payload_field or not payload_field.get("allowed_values"):
+            return
+
+        # Limit recovery to literal additions. Corrections, questions and
+        # ambiguous names still go through the normal extraction flow.
+        if re.search(r"[?？]|不携带|不要|不用|不带|去掉|移除|删除|替换|换成|取消|清空|如果|是否", user_message):
+            return
+        clauses = re.findall(
+            r"(?:^|[，,；;。])\s*(?:携带|带上|加装)\s*([^，,；;。！？!?\n]+)",
+            user_message,
+        )
+        if len(clauses) != 1:
+            return
+        items = [item.strip() for item in clauses[0].split("、")]
+        if any(item not in payload_field["allowed_values"] for item in items):
+            return
+
+        extraction_res.setdefault("list_mutations", []).append({
+            "field": "payload",
+            "operation": "add",
+            "items": items,
+            "raw_text": clauses[0],
+            "confidence": 1.0,
+            "source": "rule_parser",
+        })
 
     def _normalize_payload_list_mutations(
         self,
