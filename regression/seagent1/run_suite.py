@@ -11,6 +11,8 @@ from pathlib import Path
 
 import yaml
 
+from checks import validate_expectations
+
 SUITE = Path(__file__).resolve().parent
 LAYERS = ("admission", "intake", "e2e")
 
@@ -111,8 +113,10 @@ def execute(source, plan, output):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, default=SUITE.parents[1], help="SEAgent 1.0 checkout to run")
+    parser.add_argument("--cases-file", type=Path,
+                        help="use an alternate YAML case list with the standard clock and fixtures")
     parser.add_argument("--layer", choices=(*LAYERS, "all"),
-                        help="defaults to admission, or all named cases when --id is supplied")
+                        help="defaults to admission, or all cases in the selected alternate list")
     parser.add_argument("--id", nargs="+", help="select exact case IDs")
     parser.add_argument("--list", action="store_true", help="list cases without loading the application")
     parser.add_argument("--output", type=Path, help="path to a new .json report")
@@ -122,8 +126,23 @@ def main():
     dataset = yaml.safe_load(data)
     if dataset["schema_version"] != 1:
         parser.error("unsupported dataset schema")
-    selected_layer = args.layer or (None if args.id or args.list else "admission")
+    if args.cases_file:
+        try:
+            alternate_data = args.cases_file.read_bytes()
+            alternate = yaml.safe_load(alternate_data)
+        except (OSError, yaml.YAMLError) as error:
+            parser.error(f"cannot read alternate cases: {error}")
+        if (not isinstance(alternate, dict) or alternate.get("schema_version") != 1
+                or not isinstance(alternate.get("cases"), list)):
+            parser.error("alternate cases must contain schema_version: 1 and a cases list")
+        dataset["cases"] = alternate["cases"]
+        data = data + b"\0" + alternate_data
+    selected_layer = args.layer or (None if args.id or args.list or args.cases_file else "admission")
     cases = select_cases(dataset, selected_layer, args.id, parser)
+    try:
+        validate_expectations(cases)
+    except (KeyError, TypeError, ValueError) as error:
+        parser.error(f"invalid case expectations: {error}")
     if args.list:
         for case in cases:
             print(case["id"], case["layer"], case["title"])

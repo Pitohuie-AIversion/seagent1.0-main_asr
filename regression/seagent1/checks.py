@@ -24,6 +24,10 @@ def response_failures(expected, actual):
         got = actual["collected"].get(key)
         if got != value:
             failures.append(f"collected.{key} expected {value!r}, got {got!r}")
+    for key, value in expected.get("collected_unordered", {}).items():
+        got = actual["collected"].get(key)
+        if not isinstance(got, list) or sorted(got, key=str) != sorted(value, key=str):
+            failures.append(f"collected.{key} expected {value!r} in any order, got {got!r}")
     missing = set(actual["missing"])
     for key in expected.get("missing_includes", []):
         if key not in missing:
@@ -52,6 +56,7 @@ def validate_expectations(cases):
     chat_keys = {
         "http", "phase", "task_type", "dialogue_mode", "emergency", "done",
         "hard", "soft", "file_count", "intent_valid", "intent_depths", "same_intents", "collected",
+        "collected_unordered",
         "missing_includes", "missing_excludes", "all_missing_listed",
         "reply_contains", "reply_forbids",
     }
@@ -63,3 +68,6 @@ def validate_expectations(cases):
                     raise ValueError(f"{case['id']} requires exactly status, hard and soft assertions")
             elif "http" not in expected or set(expected) - chat_keys:
                 raise ValueError(f"{case['id']} has unknown assertions or is missing the HTTP assertion")
+            for key, value in expected.get("collected_unordered", {}).items():
+                if not isinstance(value, list) or key in expected.get("collected", {}):
+                    raise ValueError(f"{case['id']} requires a single list expectation for {key}")

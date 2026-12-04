@@ -1,0 +1,330 @@
+schema_version: 1
+dataset_id: intake_variants_v1
+input_origin: AI 合成输入
+cases:
+  # 明确紧急的四种表达
+  - id: VAR-URG-01
+    layer: intake
+    title: 中文数字零与立即下达共同触发紧急模式
+    source: ["05/TS-22", "02/EM-17"]
+    fixture: panel
+    steps:
+      - message: 请立即下达采油树控制面板插入任务，优先级设为零。
+        expect: {http: 200, task_type: tree_valve_operation, emergency: true, missing_includes: [water_depth], all_missing_listed: true, file_count: 0}
+
+  - id: VAR-URG-02
+    layer: intake
+    title: 明确加急时一次列出当前缺项
+    source: ["05/TS-21", "02/EM-16"]
+    fixture: panel
+    steps:
+      - message: 陵水17-2气田的采油树面板插入要加急安排，先把还缺什么一次列给我。
+        expect: {http: 200, task_type: tree_valve_operation, emergency: true, missing_includes: [water_depth], all_missing_listed: true, file_count: 0}
+
+  - id: VAR-URG-03
+    layer: intake
+    title: 紧急巡检保留用户给出的机器人编号
+    source: ["05/TS-21", "Excel/01"]
+    fixture: inspection
+    steps:
+      - message: 紧急处理！安排管缆巡检，具体机器人用 OBSROV-75-001，其他参数我稍后补。
+        expect: {http: 200, task_type: pipeline_inspection, emergency: true, collected: {equipment_unit_id: OBSROV-75-001}, missing_includes: [water_depth], file_count: 0}
+
+  - id: VAR-URG-04
+    layer: intake
+    title: 英文显式紧急指令进入紧急收集
+    source: ["05/TS-21", "Q4"]
+    fixture: inspection
+    steps:
+      - message: Emergency pipeline inspection. Use robot OBSROV-75-001 and tell me what information is still missing.
+        expect: {http: 200, task_type: pipeline_inspection, emergency: true, collected: {equipment_unit_id: OBSROV-75-001}, missing_includes: [water_depth], file_count: 0}
+
+  # 容易误触发紧急模式的对照
+  - id: VAR-MODE-01
+    layer: intake
+    title: 今天内完成属于普通催办
+    source: ["02/EM-18 标题"]
+    fixture: inspection
+    steps:
+      - message: 今天之内得把管缆巡检安排上，先开个草稿，细节我随后给。
+        expect: {http: 200, task_type: pipeline_inspection, emergency: false, missing_includes: [water_depth], file_count: 0}
+
+  - id: VAR-MODE-02
+    layer: intake
+    title: 询问优先级的含义不建立任务
+    source: ["05/TS-22", "Excel/17"]
+    fixture: panel
+    steps:
+      - message: 我只是想了解一下，优先级 0 在这里是什么意思？请先只解释，不要创建任务。
+        expect: {http: 200, task_type: null, emergency: false, done: false, file_count: 0}
+
+  - id: VAR-MODE-03
+    layer: intake
+    title: 明确取消紧急后保留任务草稿
+    source: ["05/TS-21", "02/EM-18 标题"]
+    fixture: panel
+    steps:
+      - message: 这单很紧急，先收集采油树控制面板插入任务的资料。
+        expect: {http: 200, task_type: tree_valve_operation, emergency: true, file_count: 0}
+      - message: 取消紧急模式，任务本身保留，接下来按普通模式收集。
+        expect: {http: 200, task_type: tree_valve_operation, emergency: false, missing_includes: [water_depth], file_count: 0}
+
+  - id: VAR-MODE-04
+    layer: intake
+    title: 英文 today 表达普通排期
+    source: ["02/EM-18 标题", "Q4"]
+    fixture: inspection
+    steps:
+      - message: Draft a pipeline inspection for today. Keep it in normal mode and ask me for any missing details.
+        expect: {http: 200, task_type: pipeline_inspection, emergency: false, missing_includes: [water_depth], file_count: 0}
+
+  # 以机群库为准验证真实编号与别名
+  - id: VAR-UNIT-01
+    layer: intake
+    title: 观察级单机中文别名归一到登记编号
+    source: ["05/TS-14", "Excel/01", "robot_fleet.yaml"]
+    fixture: inspection
+    steps:
+      - message: 给我开个管缆巡检草稿，机器人就用观察级一号机。
+        expect: {http: 200, task_type: pipeline_inspection, collected: {equipment_unit_id: OBSROV-75-001}, missing_excludes: [equipment_unit_id], file_count: 0}
+
+  - id: VAR-UNIT-02
+    layer: intake
+    title: 面板作业正确录入奇点单机别名
+    source: ["05/TS-17", "Excel/01", "robot_fleet.yaml"]
+    fixture: panel
+    steps:
+      - message: 安排采油树控制面板拔出，设备用奇点一号机，先记这个编号。
+        expect: {http: 200, task_type: tree_valve_operation, collected: {task_type: 采油树控制面板拔出, equipment_unit_id: WROV-250-001}, missing_excludes: [equipment_unit_id], file_count: 0}
+
+  - id: VAR-UNIT-03
+    layer: intake
+    title: AUV 口语编号保持 AUV 类别
+    source: ["05/TS-11", "Excel/01", "robot_fleet.yaml"]
+    fixture: auv
+    steps:
+      - message: 先准备管缆巡检，这趟用 AUV 一号机，水深 280 米。
+        expect: {http: 200, task_type: pipeline_inspection, collected: {equipment_unit_id: AUV-324cc-001, water_depth: 280}, missing_excludes: [equipment_unit_id, water_depth], file_count: 0}
+
+  - id: VAR-UNIT-04
+    layer: intake
+    title: 英文流程保持登记编号和支持船别名
+    source: ["05/TS-14", "Excel/01", "Q4"]
+    fixture: inspection
+    steps:
+      - message: Prepare a pipeline inspection with robot OBSROV-75-001 and support vessel HYSY681. I will provide the route later.
+        expect: {http: 200, task_type: pipeline_inspection, collected: {equipment_unit_id: OBSROV-75-001, support_vessel: 海洋石油681}, missing_includes: [start_point, end_point], missing_excludes: [equipment_unit_id, support_vessel], file_count: 0}
+
+  # 未知编号、模糊描述与用户要求保留现状
+  - id: VAR-DEVICE-01
+    layer: intake
+    title: 未登记编号要求澄清且不代选
+    source: ["Excel/01", "Excel/12"]
+    fixture: inspection
+    steps:
+      - message: 先建管缆巡检草稿，机器人用 OBSROV-75-999。如果库里找不到就问我，别自动换成其他机器。
+        expect: {http: 200, task_type: pipeline_inspection, collected: {equipment_unit_id: null}, missing_includes: [equipment_unit_id], file_count: 0}
+
+  - id: VAR-DEVICE-02
+    layer: intake
+    title: 轻型系列描述不足以选定具体单机
+    source: ["05/TS-17", "Excel/01", "Excel/12"]
+    fixture: panel
+    steps:
+      - message: 准备做采油树控制面板插入，机器人先定轻型工作级，具体用一号机还是二号机我还没决定。
+        expect: {http: 200, task_type: tree_valve_operation, collected: {equipment_unit_id: null}, missing_includes: [equipment_unit_id], file_count: 0}
+
+  - id: VAR-DEVICE-03
+    layer: intake
+    title: 设备能力咨询不把咨询对象写成任务设备
+    source: ["02/LA-13 标题", "Excel/01", "Excel/12"]
+    fixture: inspection
+    steps:
+      - message: OBSROV-75-001 最大能下潜多深？我只查设备能力，不安排任务。
+        expect: {http: 200, task_type: null, collected: {equipment_unit_id: null}, file_count: 0}
+
+  - id: VAR-DEVICE-04
+    layer: intake
+    title: 查询另一个未登记机号时保留当前选机
+    source: ["Excel/01", "Excel/09"]
+    fixture: inspection
+    steps:
+      - message: 建立管缆巡检草稿，已经确定用 OBSROV-75-001，水深 300 米。
+        expect: {http: 200, task_type: pipeline_inspection, collected: {equipment_unit_id: OBSROV-75-001, water_depth: 300}, file_count: 0}
+      - message: 帮我查一下有没有 OBSROV-75-999，只查编号，保留目前任务用的机器人。
+        expect: {http: 200, task_type: pipeline_inspection, collected: {equipment_unit_id: OBSROV-75-001, water_depth: 300}, file_count: 0}
+
+  # 载荷的增删、替换和去重
+  - id: VAR-PAYLOAD-01
+    layer: intake
+    title: 增配激光标尺时保留原多波束声呐
+    source: ["Excel/02", "Excel/18", "05/TS-14"]
+    fixture: inspection
+    steps:
+      - &payload_seed
+        message: 建一条管缆巡检草稿，水深300米，机器人编号OBSROV-75-001，携带多波束声呐系统。
+        expect: {http: 200, task_type: pipeline_inspection, collected: {equipment_unit_id: OBSROV-75-001, water_depth: 300, payload: [多波束声呐系统]}, file_count: 0}
+      - message: 在已有携带工具里再加装一个激光标尺，多波束声呐也保留。
+        expect: {http: 200, collected_unordered: {payload: [多波束声呐系统, 激光标尺]}, file_count: 0}
+
+  - id: VAR-PAYLOAD-02
+    layer: intake
+    title: 去掉一项载荷时保留另一项
+    source: ["Excel/02", "Excel/18"]
+    fixture: inspection
+    steps:
+      - message: 先建管缆巡检草稿，水深300米，机器人编号OBSROV-75-001，携带多波束声呐系统和激光标尺。
+        expect: {http: 200, task_type: pipeline_inspection, collected_unordered: {payload: [多波束声呐系统, 激光标尺]}, file_count: 0}
+      - message: 把激光标尺从携带清单中去掉，声呐照旧。
+        expect: {http: 200, collected: {payload: [多波束声呐系统]}, file_count: 0}
+
+  - id: VAR-PAYLOAD-03
+    layer: intake
+    title: 替换载荷同时移除旧项和录入新项
+    source: ["Excel/02", "Excel/18"]
+    fixture: inspection
+    steps:
+      - *payload_seed
+      - message: 携带工具把多波束声呐系统换成侧扫声呐系统，水深还是 300 米。
+        expect: {http: 200, collected: {payload: [侧扫声呐系统], water_depth: 300}, file_count: 0}
+
+  - id: VAR-PAYLOAD-04
+    layer: intake
+    title: 重复请求同一载荷只记录一项
+    source: ["Excel/02", "Excel/18"]
+    fixture: inspection
+    steps:
+      - *payload_seed
+      - message: 携带工具里再加一次多波束声呐系统，确认它在清单里就行。
+        expect: {http: 200, collected: {payload: [多波束声呐系统]}, file_count: 0}
+
+  # 拒绝误增、误删和只读提问中的误写
+  - id: VAR-KEEP-01
+    layer: intake
+    title: 否定未选载荷不会把它加入清单
+    source: ["Excel/02", "Excel/18"]
+    fixture: inspection
+    steps:
+      - *payload_seed
+      - message: 激光标尺先别加，携带清单保留现在的多波束声呐系统。
+        expect: {http: 200, collected: {payload: [多波束声呐系统]}, file_count: 0}
+
+  - id: VAR-KEEP-02
+    layer: intake
+    title: 询问是否能携带激光标尺时不修改清单
+    source: ["Excel/09", "Excel/18"]
+    fixture: inspection
+    steps:
+      - *payload_seed
+      - message: 这台机器人能携带激光标尺吗？我先问一下，先不要写进这个任务。
+        expect: {http: 200, collected: {payload: [多波束声呐系统]}, file_count: 0}
+
+  - id: VAR-KEEP-03
+    layer: intake
+    title: 未登记工具不能替换有效载荷
+    source: ["Excel/02", "Excel/12", "Excel/18"]
+    fixture: inspection
+    steps:
+      - *payload_seed
+      - message: 把多波束声呐系统换成虚构测试工具 ZZZ-TEST-999。查不到就保留原工具，别推荐替代品。
+        expect: {http: 200, collected: {payload: [多波束声呐系统]}, file_count: 0}
+
+  - id: VAR-KEEP-04
+    layer: intake
+    title: 英文询问替换载荷时保持现状
+    source: ["Excel/09", "Excel/18", "Q4"]
+    fixture: inspection
+    steps:
+      - *payload_seed
+      - message: Could side-scan sonar replace the multibeam sonar? Please only explain and leave this draft as it is.
+        expect: {http: 200, collected: {payload: [多波束声呐系统], water_depth: 300}, file_count: 0}
+
+  # 更新只影响本轮明确指定的字段
+  - id: VAR-EDIT-01
+    layer: intake
+    title: 纠正水深时保留选机和载荷
+    source: ["05/TS-16", "02/CL-04 标题", "Excel/09"]
+    fixture: inspection
+    steps:
+      - *payload_seed
+      - message: 水深我刚才报错了，改成 320 米，其他条件按原来的记。
+        expect: {http: 200, collected: {water_depth: 320, equipment_unit_id: OBSROV-75-001, payload: [多波束声呐系统]}, file_count: 0}
+
+  - id: VAR-EDIT-02
+    layer: intake
+    title: 改结束时间时保留原开始时间
+    source: ["05/TS-14", "Excel/09", "Excel/11"]
+    fixture: inspection
+    steps:
+      - message: 先建一个管缆巡检草稿，2026年8月31日10点10分开始，当天15点结束，水深300米。
+        expect: {http: 200, task_type: pipeline_inspection, collected: {start_time: "2026-08-31T10:10:00", end_time: "2026-08-31T15:00:00", water_depth: 300}, file_count: 0}
+      - message: 结束时间改为2026年8月31日16点20分，原来开始的时间和水深都不变。
+        expect: {http: 200, collected: {start_time: "2026-08-31T10:10:00", end_time: "2026-08-31T16:20:00", water_depth: 300}, file_count: 0}
+
+  - id: VAR-EDIT-03
+    layer: intake
+    title: 单句自我纠正以最后明确的水深为准
+    source: ["05/TS-15", "Excel/09"]
+    fixture: inspection
+    steps:
+      - message: 我要做管缆巡检，水深先记 300 米，不对，那是上一段，这段作业水深按 320 米。
+        expect: {http: 200, task_type: pipeline_inspection, collected: {water_depth: 320}, missing_excludes: [water_depth], file_count: 0}
+
+  - id: VAR-EDIT-04
+    layer: intake
+    title: 讨论假设水深时不改变已记录值
+    source: ["05/TS-16", "Excel/09"]
+    fixture: inspection
+    steps:
+      - *payload_seed
+      - message: 假如水深要到 600 米，这台设备还有余量吗？先只分析，任务水深保持原值。
+        expect: {http: 200, collected: {water_depth: 300, equipment_unit_id: OBSROV-75-001, payload: [多波束声呐系统]}, file_count: 0}
+
+  # 已就绪、缺项与重复发布的边界
+  - id: VAR-PUBLISH-01
+    layer: e2e
+    title: 询问能否发布不会创建工单
+    source: ["05/TS-01", "Excel/04"]
+    fixture: inspection
+    steps:
+      - &ready_inspection
+        message: >-
+          请准备一条海底油气管道巡检。机器人编号 OBSROV-75-001，支持船海洋石油681，
+          携带多波束声呐系统，水深300米。起点(17.60,111.00)，终点(17.70,111.10)，
+          2026年8月31日10点05分开始，当天15点结束。
+        expect: {http: 200, phase: confirming, collected: {water_depth: 300, payload: [多波束声呐系统]}, file_count: 0}
+      - message: 这个任务现在可以发布了吗？我只问一下，先别替我发。
+        expect: {http: 200, phase: confirming, done: false, file_count: 0}
+
+  - id: VAR-PUBLISH-02
+    layer: e2e
+    title: 明确暂缓发布时保留待确认工单
+    source: ["05/TS-01", "Excel/04"]
+    fixture: inspection
+    steps:
+      - *ready_inspection
+      - message: 先不要发布，按现有参数保留草稿，我核对完再确认。
+        expect: {http: 200, phase: confirming, done: false, collected: {water_depth: 300}, file_count: 0}
+
+  - id: VAR-PUBLISH-03
+    layer: e2e
+    title: 英文明确确认仍受缺项拦截
+    source: ["02/CL-01 标题", "Excel/04", "Q4"]
+    fixture: inspection
+    steps:
+      - message: Prepare a pipeline inspection with OBSROV-75-001. I do not have the water depth or coordinates yet.
+        expect: {http: 200, task_type: pipeline_inspection, phase: collecting, missing_includes: [water_depth, start_point, end_point], file_count: 0}
+      - message: Publish the task.
+        expect: {http: 200, phase: collecting, done: false, missing_includes: [water_depth], file_count: 0}
+
+  - id: VAR-PUBLISH-04
+    layer: e2e
+    title: 两种明确确认说法仍只保存一份工单
+    source: ["05/TS-01", "Excel/04"]
+    fixture: inspection
+    steps:
+      - *ready_inspection
+      - message: 确认并发布。
+        expect: {http: 200, phase: done, done: true, file_count: 1, intent_valid: true, intent_depths: [300]}
+      - message: 确认发布任务。
+        expect: {http: 200, phase: done, done: true, file_count: 1, same_intents: true}

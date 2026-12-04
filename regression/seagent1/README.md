@@ -70,6 +70,20 @@ python regression/seagent1/run_suite.py --layer all \
 
 更新用例的输入或判据后生成新的基线。保留原始记录和新旧数据集的来源。前端浏览器、语音准确率、实机及待补条目的范围见覆盖表。真实模型的结论以相同模型、固定数据和本轮实测为准。
 
+## 首批合成输入扩展
+
+[intake_variants_v1.yaml](intake_variants_v1.yaml) 收录 32 个带预期结果的合成案例。输入覆盖明确紧急、普通催办和只读询问、注册设备与未知编号、载荷增删替换、字段修改以及发布确认。英文样例集中在与这些场景对应的文本输入。用例引用原验收条目，预期根据现行任务规则和注册数据确定。
+
+扩展集沿用首版的模拟时钟、设备夹具和断言执行器，报告使用独立的数据集指纹和基线。载荷集合按成员和重复次数校验。发布场景校验工单数量，验证明确确认、缺项拦截和重复确认。
+
+~~~bash
+python regression/seagent1/run_suite.py --cases-file regression/seagent1/intake_variants_v1.yaml --list
+python regression/seagent1/run_suite.py --cases-file regression/seagent1/intake_variants_v1.yaml \
+  --id VAR-URG-01 VAR-PAYLOAD-03 VAR-PUBLISH-04 --output /tmp/seagent1-variants-sample.json
+python regression/seagent1/run_suite.py --cases-file regression/seagent1/intake_variants_v1.yaml \
+  --output /tmp/seagent1-variants-v1.json
+~~~
+
 ## 首版实测基线
 
 [baseline-94bfa2f.json](baseline-94bfa2f.json) 是 2026-12-04 用真实 Qwen3.5-9B 测出的基线。最终 28 项中，26 项沿用第一次运行的原始结果，隔离配置、输入和断言均逐项核对一致。拆开的完整首轮收集与巡检发布两项，在同一代码和模型上按最终用例单独复跑。
