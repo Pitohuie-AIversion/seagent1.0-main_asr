@@ -3,10 +3,11 @@ history_manager.py — 对话历史快照的保存与加载
 """
 
 import copy
+import fcntl
 import json
 import logging
 import os
-import uuid
+import tempfile
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -107,9 +108,6 @@ def save_conversation(
         filename = f"{safe_session_id}_{timestamp}.json"
 
     filepath = history_dir / filename
-    if filepath.is_symlink():
-        raise ValueError("Refusing to overwrite a symbolic-link history file")
-
     snapshot = {
         "snapshot_version": SNAPSHOT_VERSION,
         "session_id": session_id,
@@ -129,20 +127,29 @@ def save_conversation(
         "task_type": task_state.get("task_type_key", "unknown"),
         "intent_id": intent_id,
     }
-    tmp_filepath = filepath.with_suffix(f".tmp_{uuid.uuid4().hex[:8]}")
+    # Writers serialize on a stable lock file. Readers see a complete snapshot
+    # through atomic replacement, including when reading older history files.
+    flags = os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW
+    lock_fd = os.open(history_dir / ".history_manager.lock", flags, 0o600)
     try:
-        with open(tmp_filepath, "w", encoding="utf-8") as file:
-            json.dump(snapshot, file, ensure_ascii=False, indent=2)
-            file.flush()
-            os.fsync(file.fileno())
-        tmp_filepath.replace(filepath)
-    except Exception:
-        if tmp_filepath.exists():
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        if filepath.is_symlink():
+            raise ValueError("Refusing to overwrite a symbolic-link history file")
+
+        with tempfile.TemporaryDirectory(prefix=".history-write-", dir=history_dir) as tmp_dir:
+            tmp_filepath = Path(tmp_dir) / filename
+            with tmp_filepath.open("x", encoding="utf-8") as file:
+                json.dump(snapshot, file, ensure_ascii=False, indent=2)
+                file.flush()
+                os.fsync(file.fileno())
+            tmp_filepath.replace(filepath)
+            directory_fd = os.open(history_dir, os.O_RDONLY | os.O_DIRECTORY)
             try:
-                tmp_filepath.unlink()
-            except OSError:
-                pass
-        raise
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
+    finally:
+        os.close(lock_fd)
     return filename
 
 
