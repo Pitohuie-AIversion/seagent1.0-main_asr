@@ -8,6 +8,7 @@ test_run_startup.py
 """
 
 import os
+import socket
 import sys
 import time
 import unittest
@@ -73,6 +74,25 @@ class TestRunStartupMCP(unittest.TestCase):
                 bridge.stop()
             external_rosbridge.stop()
             web_backend.init_mcp_bridge_service(None)
+
+
+class TestRunPortCheck(unittest.TestCase):
+    def test_occupied_port_leaves_existing_listener_alive(self):
+        from run import check_port_available
+
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            port = listener.getsockname()[1]
+            with self.assertRaisesRegex(RuntimeError, str(port)):
+                check_port_available(port)
+            with socket.create_connection(("127.0.0.1", port), timeout=1):
+                pass
+
+    def test_available_port_can_be_checked(self):
+        from run import check_port_available
+
+        check_port_available(0, "127.0.0.1")
 
 
 if __name__ == "__main__":

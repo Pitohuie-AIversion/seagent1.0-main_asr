@@ -3,10 +3,9 @@ run.py - 应用启动入口（完全离线版本）
 """
 
 import os
+import socket
 
 from backend_logging import setup_backend_logging
-
-BACKEND_LOG_FILE = setup_backend_logging()
 
 
 def _ensure_positive_int_env(name: str, default: str) -> None:
@@ -48,56 +47,16 @@ PORT = int(os.environ.get("PORT", "8890"))
 CONFIG_DIR = Path(__file__).parent / "config"
 # ======================================================================
 
-def cleanup_port(port: int) -> None:
-    """清理指定 TCP 端口的占用进程（纯 Python /proc fallback 兼容无 fuser 环境）"""
-    if os.system(f"fuser -k {port}/tcp 2>/dev/null") == 0:
-        return
-
-    hex_port = f"{port:04X}"
-    inodes = set()
-    for net_file in ["/proc/net/tcp", "/proc/net/tcp6"]:
-        if not os.path.exists(net_file):
-            continue
+def check_port_available(port: int, host: str = "0.0.0.0") -> None:
+    """Start model initialization only if the web address can be bound."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
-            with open(net_file, "r", encoding="utf-8") as f:
-                for line in f:
-                    parts = line.strip().split()
-                    if len(parts) > 9:
-                        local_addr = parts[1]
-                        state = parts[3]
-                        inode = parts[9]
-                        if local_addr.endswith(":" + hex_port) and state == "0A":
-                            inodes.add(inode)
-        except Exception:
-            pass
-
-    if not inodes:
-        return
-
-    import glob
-    import signal
-    current_pid = str(os.getpid())
-    for p in glob.glob("/proc/[0-9]*/fd/*"):
-        try:
-            link = os.readlink(p)
-            for inode in inodes:
-                if f"socket:[{inode}]" in link:
-                    pid_str = p.split("/")[2]
-                    if pid_str != current_pid:
-                        pid = int(pid_str)
-                        print(f"🧹 清理端口 {port} 占用进程 (PID: {pid})...")
-                        try:
-                            os.kill(pid, signal.SIGKILL)
-                        except OSError:
-                            pass
-        except Exception:
-            pass
-
-
-cleanup_port(PORT)
-
-if not (os.environ.get("OFFLINE_MOCK") == "1" or os.environ.get("SEAGENT_OFFLINE_MOCK") == "1"):
-    os.system("pkill -f VLLM::EngineCore 2>/dev/null")
+            probe.bind((host, port))
+        except OSError as exc:
+            raise RuntimeError(
+                f"无法绑定 Web 地址 {host}:{port}。请检查占用或权限，或使用 PORT 选择其他端口。"
+            ) from exc
 
 
 
@@ -280,6 +239,8 @@ def _init_mcp_service_if_requested(kb, is_mock: bool = False):
 
 
 if __name__ == "__main__":
+    check_port_available(PORT)
+    setup_backend_logging()
     startup()
     print(f"🌐 Server running at http://localhost:{PORT}")
     app.run(host="0.0.0.0", port=PORT, debug=False, threaded=True)
