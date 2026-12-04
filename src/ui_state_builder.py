@@ -13,6 +13,7 @@ from contextlib import nullcontext
 import logging
 from typing import TYPE_CHECKING, Any
 from . import coord_parser
+from .mission_language import EN_CONSTRAINT_MESSAGES
 
 if TYPE_CHECKING:
     from .dialogue_manager import DialogueManager
@@ -258,12 +259,15 @@ def _serialize_violation(v: Any) -> dict[str, Any] | None:
         related_fields = list(raw.get("related_fields") or [])
         code = str(raw.get("code") or raw.get("constraint_id") or "")
         field = str(raw.get("field") or (related_fields[0] if related_fields else ""))
+        constraint_id = str(raw.get("constraint_id") or code)
+        message_en = EN_CONSTRAINT_MESSAGES.get(constraint_id)
 
         return {
             "code": code,
-            "constraint_id": str(raw.get("constraint_id") or code),
+            "constraint_id": constraint_id,
             "constraint_name": str(raw.get("constraint_name") or ""),
             "message": str(raw.get("message") or ""),
+            **({"message_en": message_en} if message_en else {}),
             "severity": str(raw.get("severity") or "warning"),
             "field": field,
             "related_fields": related_fields,

@@ -12,6 +12,7 @@ from .duration_parser import (
     parse_chinese_number,
     parse_duration_spec,
 )
+from .english_operation_window import extract_english_window
 from .llm_client import LLMClient
 from .model_profile import ModelRole, _is_unsupported_role_keyword_error
 from .normalizer import FieldNormalizer
@@ -310,19 +311,37 @@ class ParameterExtractor:
         if not isinstance(unresolved, list):
             unresolved = []
 
-        time_relation = result.get("time_relation")
-        if time_relation is None and "end_time" in allowed_keys:
-            time_relation = self._extract_temporal_relation(
-                user_message,
-                current_state,
+        window = None
+        if {"start_time", "end_time"} <= allowed_keys:
+            from .simulated_time import get_business_timezone
+            window = extract_english_window(user_message, get_business_timezone())
+        if window is None:
+            time_relation = result.get("time_relation")
+            if time_relation is None and "end_time" in allowed_keys:
+                time_relation = self._extract_temporal_relation(user_message, current_state)
+            raw_candidates, time_unresolved = self._materialize_time_relation(
+                raw_candidates, time_relation, current_state, allowed_keys, user_message=user_message,
             )
-        raw_candidates, time_unresolved = self._materialize_time_relation(
-            raw_candidates,
-            time_relation,
-            current_state,
-            allowed_keys,
-            user_message=user_message,
-        )
+        else:
+            match, points = window
+            raw_candidates = [
+                candidate for candidate in raw_candidates
+                if not isinstance(candidate, dict)
+                or candidate.get("canonical_key") not in {"start_time", "end_time"}
+            ]
+            time_unresolved = []
+            if points is None:
+                time_unresolved.append("Specify a valid start and end time with an unambiguous time zone, such as UTC.")
+            else:
+                for field, source, point in zip(("start_time", "end_time"), match.group("start", "end"), points):
+                    raw_candidates.append({
+                        "raw_key": field,
+                        "canonical_key": field,
+                        "raw_value": source,
+                        "normalized_value": point.isoformat(timespec="seconds"),
+                        "confidence": 1.0,
+                        "resolution_method": "rule_parser",
+                    })
 
         normalized_candidates, resolver_unresolved = self._normalize_candidates(
             raw_candidates,

@@ -67,6 +67,14 @@ from .normalization_contract import (
 from .task_patch import build_task_patch, task_patch_to_legacy_updates
 from .knowledge_retriever import KnowledgeBase, RobotSelectionDataError
 from .extractor import ParameterExtractor
+from .mission_language import (
+    EN_FIELD_LABELS,
+    EN_MISSION_VALUES,
+    english_command,
+    english_constraint_message,
+    is_chinese_prose,
+    wants_english_reply,
+)
 from .task_slot_filter import TaskSlotFilter
 from .task_capability_adapter import TaskCapabilityAdapter
 
@@ -507,7 +515,7 @@ class DialogueManager:
     # 主入口
     # --------------------------------------------------------------------------
 
-    def process(self, user_message: str, request_id: str = "req_default") -> str:
+    def process(self, user_message: str, request_id: str = "req_default", language: str | None = None) -> str:
         with self._session_lock:
             if getattr(self.slot_store, "validation_result", None) is not None or self.task_state.get("task_type_key"):
                 if self._is_state_snapshot_stale():
@@ -515,7 +523,11 @@ class DialogueManager:
                         self.refresh_external_state_constraints()
                     except Exception as exc:
                         logger.warning("[DialogueManager] 自动刷新外部状态失败: %s", exc)
-            reply = self._process_internal(user_message, request_id)
+            self._reply_in_english = wants_english_reply(user_message, language)
+            try:
+                reply = self._process_internal(user_message, request_id)
+            finally:
+                self._reply_in_english = False
             self._run_session_state_shadow_check(checkpoint="process", request_id=request_id)
             return reply
 
@@ -1037,6 +1049,16 @@ class DialogueManager:
         max_tokens: int = 1500,
         role: ModelRole | str | None = None,
     ) -> str:
+        if getattr(self, "_reply_in_english", False) and messages and messages[0]["role"] == "system":
+            messages = [
+                {**messages[0], "content": messages[0]["content"] + (
+                    "\nReply in English. Preserve registered IDs and canonical values when quoting them. "
+                    "When awaiting final publication confirmation, say 'Confirm and publish'. "
+                    "For a pending soft warning, use 'Acknowledge risk and continue checks'. "
+                    "Respect the supplied validation status and never claim publication before confirmation."
+                )},
+                *messages[1:],
+            ]
         try:
             return self.llm.chat(messages, temperature=temperature, max_tokens=max_tokens, role=role)
         except TypeError as exc:
@@ -1701,7 +1723,17 @@ class DialogueManager:
             else:
                 self._transition_phase("collecting", reason="task_type_missing")
 
-        if remaining_hard:
+        if getattr(self, "_reply_in_english", False):
+            if remaining_hard or remaining_soft:
+                reply = "The task is still blocked. Resolve the remaining checks before publication.\n" + "\n".join(
+                    english_constraint_message(v) for v in remaining_hard + remaining_soft
+                )
+            elif self.phase == "confirming":
+                reply = "Risk acknowledged. The task is ready for review. To publish it, say 'Confirm and publish'."
+            else:
+                labels = [EN_FIELD_LABELS.get(field["key"], field["key"]) for field in missing]
+                reply = "Risk acknowledged. Please provide: " + ", ".join(labels) + "."
+        elif remaining_hard:
             reply = (
                 "未能继续：重新校验发现硬约束，软警告确认不能绕过硬约束。"
                 "任务尚未发布，请先修改相关参数。"
@@ -1944,7 +1976,10 @@ class DialogueManager:
         self.task_start_now = self.is_start_time_near_now()
         
         user_facing_built = sanitize_user_facing_json(cand_built)
-        if self.task_start_now:
+        if getattr(self, "_reply_in_english", False):
+            text = "Task published." if self.task_start_now else "Task published for future execution."
+            reply = f"{text}\n{json.dumps(user_facing_built, ensure_ascii=False, indent=2)}"
+        elif self.task_start_now:
             reply = (f"✅ 信息收集完成，当前为【立即执行任务】，任务已生成并下发。\n"
                      f"{json.dumps(user_facing_built, ensure_ascii=False, indent=2)}")
         else:
@@ -2074,6 +2109,8 @@ class DialogueManager:
             intent_id = self.task_state.get("intent_id") or self._last_built_json.get("intent_id")
             intent_detail = f"（intent_id: {intent_id}）" if intent_id else ""
             reply = f"任务已发布成功{intent_detail}，无需重复发布。"
+            if getattr(self, "_reply_in_english", False):
+                reply = f"The task is already published (intent ID: {intent_id})." if intent_id else "The task is already published."
             self.conversation_history.append({"role": "user", "content": user_message})
             self.conversation_history.append({"role": "assistant", "content": reply})
             return reply
@@ -2115,6 +2152,8 @@ class DialogueManager:
 
         if self.phase == "blocked_soft" and self._is_final_publish_confirmation(user_message):
             reply = "当前仍存在软警告。请先修改相关参数，或明确接受当前软警告后继续。"
+            if getattr(self, "_reply_in_english", False):
+                reply = "A soft warning is pending. Correct the relevant inputs or say 'Acknowledge risk and continue checks'."
             self.conversation_history.append({"role": "user", "content": user_message})
             self.conversation_history.append({"role": "assistant", "content": reply})
             return reply
@@ -2124,6 +2163,8 @@ class DialogueManager:
                 return self._handle_task_confirm(user_message, request_id)
             elif self._is_confirmation_only(user_message):
                 reply = "当前任务尚未发布。如确认无误，请回复‘确认发布’；如需调整，可直接说明要修改的参数。"
+                if getattr(self, "_reply_in_english", False):
+                    reply = "The task is awaiting publication. Say 'Confirm and publish' or provide the changes you want."
                 self.conversation_history.append({"role": "user", "content": user_message})
                 self.conversation_history.append({"role": "assistant", "content": reply})
                 return reply
@@ -2164,8 +2205,9 @@ class DialogueManager:
 
         plan = route.interaction_plan
         is_ignore_warning_cmd = self._is_ignore_warning(user_message)
+        english_question = getattr(self, "_reply_in_english", False) and bool(re.search(r"[?？]", user_message))
         has_acknowledge_action = bool(
-            (plan and plan.warning_action == "acknowledge")
+            (plan and plan.warning_action == "acknowledge" and not english_question)
             or (self.phase == "blocked_soft" and is_ignore_warning_cmd)
         )
 
@@ -2315,6 +2357,7 @@ class DialogueManager:
                 slot_snapshot=self.slot_store.get_slot_snapshot(),
                 accepted_updates={},
                 unresolved_inputs=unresolved,
+                english=getattr(self, "_reply_in_english", False),
             )
             model_reply = self._safe_llm_chat(
                 messages,
@@ -3327,6 +3370,7 @@ class DialogueManager:
             slot_snapshot=self.slot_store.get_slot_snapshot(),
             accepted_updates=accepted_updates,
             unresolved_inputs=turn_unresolved,
+            english=getattr(self, "_reply_in_english", False),
         )
         reply = self._safe_llm_chat(messages, temperature=0.7, max_tokens=1500, role=ModelRole.TASK_RESPONDER)
         reply = self._safe_llm_filter_reply(reply, role=ModelRole.FILTER_REPLY)
@@ -3380,15 +3424,17 @@ class DialogueManager:
         else:
             self_obj = self_or_reply
             actual_model_reply = model_reply
+        english_reply = self_obj is not None and getattr(self_obj, "_reply_in_english", False)
+        field_labels = EN_FIELD_LABELS if english_reply else FIELD_LABELS
 
         # 只展示 FIELD_LABELS 中有中文标签的用户可见字段
         user_visible_updates = {
             key: value
             for key, value in accepted_updates.items()
-            if key in FIELD_LABELS
+            if key in field_labels
         }
         resolved_labels = {
-            FIELD_LABELS[key]
+            field_labels[key]
             for key in user_visible_updates
         }
         unresolved = []
@@ -3407,25 +3453,40 @@ class DialogueManager:
         if user_visible_updates:
             committed = []
             for key, value in user_visible_updates.items():
-                label = FIELD_LABELS[key]
+                label = field_labels[key]
                 display_value = (display_updates or {}).get(key, value)
-                rendered = coord_parser.format_slot_display_value(key, display_value)
-                committed.append(f"{label}：{rendered}")
-            suffix_parts.append("✅ 已记录：" + "；".join(committed) + "。")
+                if english_reply:
+                    if isinstance(value, dict) and {"lat", "lon"} <= value.keys():
+                        rendered = f"{value['lat']}, {value['lon']}"
+                    elif isinstance(value, list):
+                        rendered = ", ".join(EN_MISSION_VALUES.get(str(item), str(item)) for item in value)
+                    else:
+                        rendered = EN_MISSION_VALUES.get(str(value), str(value))
+                    committed.append(f"{label}: {rendered}")
+                else:
+                    rendered = coord_parser.format_slot_display_value(key, display_value)
+                    committed.append(f"{label}：{rendered}")
+            suffix_parts.append(("Recorded: " + "; ".join(committed) + ".") if english_reply else ("✅ 已记录：" + "；".join(committed) + "。"))
 
         if unresolved:
-            suffix_parts.append("⚠️ 未写入或仍需确认：" + "；".join(unresolved) + "。")
+            if english_reply:
+                untranslated = [item for item in unresolved if not is_chinese_prose(item)]
+                if len(untranslated) < len(unresolved):
+                    untranslated.append("Some inputs still need clarification. Check the recorded fields below the reply.")
+                suffix_parts.append("Still to clarify: " + "; ".join(untranslated))
+            else:
+                suffix_parts.append("⚠️ 未写入或仍需确认：" + "；".join(unresolved) + "。")
 
         if missing_fields is not None:
             labels = [
-                str(item.get("label") or item.get("key"))
+                str(field_labels.get(item.get("key"), item.get("key")) if english_reply else item.get("label") or item.get("key"))
                 for item in missing_fields
                 if isinstance(item, dict) and (item.get("label") or item.get("key"))
             ]
             if labels:
                 next_labels = labels if list_all_missing else labels[:3]
-                suffix_parts.append("仍需补充：" + "、".join(next_labels) + "。")
-                if any(isinstance(item, dict) and item.get("key") == "payload" for item in missing_fields[:3]):
+                suffix_parts.append(("Still required: " + ", ".join(next_labels) + ".") if english_reply else ("仍需补充：" + "、".join(next_labels) + "。"))
+                if not english_reply and any(isinstance(item, dict) and item.get("key") == "payload" for item in missing_fields[:3]):
                     eq_type = str(
                         (accepted_updates or {}).get("equipment_type")
                         or ((display_updates or {}).get("equipment_type"))
@@ -3447,7 +3508,19 @@ class DialogueManager:
                                 )
                                 suffix_parts.append(guidance_msg)
             elif user_visible_updates:
-                suffix_parts.append("所有必填字段已收集完成，任务尚未发布。")
+                suffix_parts.append("All required fields are recorded. The task has not been published." if english_reply else "所有必填字段已收集完成，任务尚未发布。")
+
+        if english_reply:
+            if not accepted_updates:
+                suffix_parts.insert(0, "No task fields were recorded in this turn.")
+            model_text = str(actual_model_reply or "").strip()
+            if is_chinese_prose(model_text):
+                model_text = ""
+            model_text = re.sub(
+                r"\b(?:the |your )?(?:task|mission)(?: has been| was| is) (?:successfully )?(?:published|dispatched)\b",
+                "The task has not been published", model_text, flags=re.I,
+            )
+            return "\n".join(part for part in [model_text, *suffix_parts] if part)
 
         suffix = "\n".join(suffix_parts)
 
@@ -3462,8 +3535,6 @@ class DialogueManager:
             return suffix if suffix else "已写入本轮通过验证的字段。"
 
         # 2. 若有 LLM 回复，以 LLM 自然语言回复为主体，末尾追加规则生成的客观校验/记录摘要。
-        import re
-
         model_reply_str = str(actual_model_reply)
         if not accepted_updates:
             for false_claim in ("已创建", "指令已下发", "已经设置"):
@@ -6916,6 +6987,11 @@ class DialogueManager:
     @staticmethod
     def _is_final_publish_confirmation(message: str) -> bool:
         """仅识别明确具有‘发布/提交当前任务’语义的独立指令。"""
+        if english_command(message) in {
+            "confirm and publish", "confirm publish", "confirm publication",
+            "publish", "publish task", "publish the task", "submit task",
+        }:
+            return True
         text = re.sub(r"[\s，,。.!！?？、；;：:]+", "", message).lower()
         return text in {
             "确认发布",
@@ -6936,6 +7012,8 @@ class DialogueManager:
     @staticmethod
     def _is_confirmation_only(message: str) -> bool:
         """仅识别不携带参数更新的独立泛确认/认可指令。"""
+        if english_command(message) in {"confirm", "yes", "okay", "looks good", "go ahead", "continue"}:
+            return True
         text = re.sub(r"[\s，,。.!！?？、；;：:]+", "", message).lower()
         return text in {
             "确认",
@@ -6954,6 +7032,12 @@ class DialogueManager:
     @staticmethod
     def _is_ignore_warning(message: str) -> bool:
         """仅识别明确具有忽略/无视软警告语义的独立控制指令。"""
+        if english_command(message) in {
+            "acknowledge risk and continue checks", "acknowledge the risk and continue checks",
+            "acknowledge risk", "accept the risk", "accept risk", "ignore warning", "ignore the warning",
+            "ignore soft warning", "ignore soft warnings",
+        }:
+            return True
         text = re.sub(r"[\s，,。.!！?？、；;：:]+", "", message).lower()
         negated = ["不忽略", "不要忽略", "不能忽略", "别忽略", "不无视", "不要无视", "不是忽略"]
         if any(neg in text for neg in negated):
@@ -6980,6 +7064,17 @@ class DialogueManager:
     def _ensure_constraint_details(self, reply: str, constraint_context: dict) -> str:
         """Append canonical hard-blocking details omitted or paraphrased by the LLM."""
         context_type = str((constraint_context or {}).get("type") or "")
+        if getattr(self, "_reply_in_english", False) and context_type.startswith(("soft", "hard")):
+            details = [
+                english_constraint_message(violation) for violation in constraint_context.get("violations", [])
+                if violation.severity in {"hard", "soft"}
+            ]
+            if details:
+                if context_type.startswith("soft"):
+                    details.append("Correct the inputs or say 'Acknowledge risk and continue checks'.")
+                return "\n\n".join([reply.rstrip(), "\n".join(details)])
+        if getattr(self, "_reply_in_english", False) and self.phase == "confirming":
+            return reply.rstrip() + "\n\nReview the draft, then say 'Confirm and publish'."
         if not context_type.startswith("hard"):
             return reply
 
@@ -7041,8 +7136,11 @@ class DialogueManager:
             ]
 
         reply = "硬性约束不能通过确认或忽略警告绕过。请先修正以下问题后再发布任务。"
+        if getattr(self, "_reply_in_english", False):
+            reply = "Publication is blocked. Correct the hard constraints below before publishing."
         if violations:
-            reply = f"{reply}\n\n{self.validator.format_violations(violations)}"
+            detail = "\n".join(english_constraint_message(v) for v in violations) if getattr(self, "_reply_in_english", False) else self.validator.format_violations(violations)
+            reply = f"{reply}\n\n{detail}"
             self._blocking_violations = violations
 
         self.conversation_history.append({"role": "user", "content": user_message})
@@ -7104,23 +7202,33 @@ class DialogueManager:
 
         # Limit recovery to literal additions. Corrections, questions and
         # ambiguous names still go through the normal extraction flow.
-        if re.search(r"[?？]|不携带|不要|不用|不带|去掉|移除|删除|替换|换成|取消|清空|如果|是否", user_message):
+        if re.search(
+            r"[?？]|不携带|不要|不用|不带|去掉|移除|删除|替换|换成|取消|清空|如果|是否|"
+            r"\b(?:do not|don't|without|instead of|remove|replace|cancel|if)\b", user_message, re.I,
+        ):
             return
         clauses = re.findall(
-            r"(?:^|[，,；;。])\s*(?:携带|带上|加装)\s*([^，,；;。！？!?\n]+)",
-            user_message,
+            r"(?:^|[，,；;。])\s*(?:携带|带上|加装)\s*([^，,；;。！？!?\n]+)|"
+            r"(?:^|[,;.]\s+)\s*(?:carry|bring|add)\s+(?:the\s+)?([^,;.!?\n]+)",
+            user_message, re.I,
         )
         if len(clauses) != 1:
             return
-        items = [item.strip() for item in clauses[0].split("、")]
-        if any(item not in payload_field["allowed_values"] for item in items):
+        clause = clauses[0][0] or clauses[0][1]
+        by_label = {label.casefold(): label for label in payload_field["allowed_values"]}
+        by_label.update({
+            alias.casefold(): canonical for alias, canonical in payload_field.get("alias_mappings", {}).items()
+            if canonical in payload_field["allowed_values"]
+        })
+        items = [by_label.get(item.strip().casefold()) for item in re.split(r"、|\s+and\s+", clause, flags=re.I)]
+        if any(item is None for item in items):
             return
 
         extraction_res.setdefault("list_mutations", []).append({
             "field": "payload",
             "operation": "add",
             "items": items,
-            "raw_text": clauses[0],
+            "raw_text": clause,
             "confidence": 1.0,
             "source": "rule_parser",
         })

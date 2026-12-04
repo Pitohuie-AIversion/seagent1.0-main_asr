@@ -59,6 +59,7 @@ cable_types:
       - 油管
       - 气管
       - submarine pipeline
+      - subsea oil and gas pipeline
   - id: power_cable
     label: 电力电缆
     aliases:
@@ -399,6 +400,8 @@ payload_catalog:
       - 多波束声呐
       - 多波束声纳
       - 多波束测深声呐
+      - multibeam sonar
+      - multibeam sonar system
     description: 通过多个声学波束对海床和水下目标进行条带式测量与成像，用于地形测绘、目标轮廓获取和管缆路由调查。
     capabilities:
       - 海床测绘
@@ -1052,6 +1055,8 @@ payload_catalog:
     aliases:
       - 多波束测深声呐
       - 多波束测深声纳
+      - multibeam sonar
+      - multibeam sonar system
     description: 通过多个声学波束对海床和水下目标进行高精度条带式测深与三维地形测绘的多波束声呐系统。
     capabilities:
       - 海床测绘

@@ -14,6 +14,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from .coord_parser import parse_coord_value
 from .exceptions import (
     StateSelectorError,
     StateSnapshotValidationError,
@@ -145,6 +146,7 @@ _CHECK_FIELDS: dict[str, list[str]] = {
     "depth_vs_rov_limit":          [*_EQUIPMENT_FIELDS, "water_depth"],
     "vessel_availability":         ["support_vessel"],
     "forbidden_area":              ["start_point", "end_point", "oilfield_coordinates", "cable_position"],
+    "start_end_points_distinct":   ["start_point", "end_point"],
     "dvl_high_risk":               ["start_point", "oilfield_coordinates", "cable_position"],
     "seabed_compatibility":        [*_EQUIPMENT_FIELDS, "start_point", "oilfield_coordinates"],
     "obstacle_dense":              [*_EQUIPMENT_FIELDS, "start_time"],
@@ -1291,6 +1293,30 @@ class TaskValidator:
                 return Violation(
                     c["id"], c["name"], msg.strip(), c["severity"],
                     rel_fields, check_type=check, observed_value=vessel_id
+                )
+
+        elif check == "start_end_points_distinct":
+            points = []
+            for field in ("start_point", "end_point"):
+                raw = task_state.get(field)
+                if not isinstance(raw, dict):
+                    return None
+                point = parse_coord_value({
+                    "lat": raw.get("lat", raw.get("latitude")),
+                    "lon": raw.get("lon", raw.get("longitude")),
+                })
+                if point is None:
+                    return None
+                points.append(point)
+            start, end = points
+            if all(abs(start[axis] - end[axis]) < 1e-5 for axis in ("lat", "lon")):
+                msg = c["violation_message"].format(
+                    start_point=f"({start['lat']:.6f}, {start['lon']:.6f})",
+                    end_point=f"({end['lat']:.6f}, {end['lon']:.6f})",
+                )
+                return Violation(
+                    c["id"], c["name"], msg.strip(), c["severity"], rel_fields,
+                    check_type=check, observed_value={"start_point": start, "end_point": end},
                 )
 
         elif check == "forbidden_area":

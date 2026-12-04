@@ -517,22 +517,21 @@ def api_asr():
             result = _shared_asr.transcribe_file(audio_path, language=language)
             
             raw_text = result["text"]
-            if language.lower() == "english" and raw_text.strip():
-                try:
-                    translated_text = _translate_text_internal(raw_text, "Chinese")
-                except Exception as translate_err:
-                    logging.error(f"Failed to translate English ASR to Chinese: {translate_err}")
-                    translated_text = raw_text
+            if language.lower() == "english":
+                normalization = {
+                    "corrected_text": raw_text,
+                    "normalization_changed": False,
+                    "replacements": [],
+                    "warnings": [],
+                }
             else:
-                translated_text = raw_text
-
-            normalization = normalize_terminology(translated_text)
+                normalization = normalize_terminology(raw_text)
 
         return jsonify({
             "code": 200,
             "text": result["text"],
             "corrected_text": normalization["corrected_text"],
-            "normalization_changed": normalization["normalization_changed"] or (translated_text != raw_text),
+            "normalization_changed": normalization["normalization_changed"],
             "replacements": normalization["replacements"],
             "warnings": normalization["warnings"],
             "transcript": result["text"],
@@ -630,10 +629,11 @@ def api_chat():
                 if sid not in _sessions:
                     _sessions[sid] = Session(sid)
             phase_before = mgr.phase
-            reply = mgr.process(
-                msg,
-                request_id=request_id,
-            )
+            language = data.get("language")
+            if language in ("en", "zh"):
+                reply = mgr.process(msg, request_id=request_id, language=language)
+            else:
+                reply = mgr.process(msg, request_id=request_id)
             print_status(mgr)
             ros2_dispatch = None
             if mgr.phase == "done":

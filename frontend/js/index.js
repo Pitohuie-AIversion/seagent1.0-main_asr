@@ -1114,11 +1114,11 @@ Please describe your operational requirements directly, or ask the question you 
 
         const cs = uiState.constraint_state || {};
         if (cs.hard_violations && cs.hard_violations.length > 0) {
-          constraintHtml += `<div class="constraint-block hard" style="background: rgba(255,77,77,0.1); border: 1px solid rgba(255,77,77,0.4); border-radius:6px; padding:8px; margin-bottom:6px;"><div style="color:#ff4d4d; font-weight:600; margin-bottom:4px;">⛔ 硬约束</div>`;
+          constraintHtml += `<div class="constraint-block hard" style="background: rgba(255,77,77,0.1); border: 1px solid rgba(255,77,77,0.4); border-radius:6px; padding:8px; margin-bottom:6px;"><div style="color:#ff4d4d; font-weight:600; margin-bottom:4px;">${currentLang === 'zh' ? '⛔ 硬约束' : '⛔ Hard constraint'}</div>`;
           for (const v of cs.hard_violations) {
             const nameEl = document.createElement('div');
             nameEl.style.cssText = 'font-size:0.85em; margin-bottom:2px;';
-            nameEl.textContent = `[${v.code || ''}] ${v.message || ''}`;
+            nameEl.textContent = `[${v.code || ''}] ${(currentLang === 'en' && v.message_en) || v.message || ''}`;
             constraintHtml += nameEl.outerHTML;
           }
           constraintHtml += '</div>';
@@ -1133,18 +1133,20 @@ Please describe your operational requirements directly, or ask the question you 
           v => !ignoredCids.has(v.constraint_id)
         );
         if (visibleSoftWarnings.length > 0) {
-          constraintHtml += `<div class="constraint-block soft" style="background: rgba(255,190,0,0.1); border: 1px solid rgba(255,190,0,0.4); border-radius:6px; padding:8px; margin-bottom:6px;"><div style="color:#ffbe00; font-weight:600; margin-bottom:4px;">⚠️ 软警告</div>`;
+          constraintHtml += `<div class="constraint-block soft" style="background: rgba(255,190,0,0.1); border: 1px solid rgba(255,190,0,0.4); border-radius:6px; padding:8px; margin-bottom:6px;"><div style="color:#ffbe00; font-weight:600; margin-bottom:4px;">${currentLang === 'zh' ? '⚠️ 软警告' : '⚠️ Soft warning'}</div>`;
           for (const v of visibleSoftWarnings) {
             const nameEl = document.createElement('div');
             nameEl.style.cssText = 'font-size:0.85em; margin-bottom:2px;';
-            nameEl.textContent = `[${v.code || ''}] ${v.message || ''}`;
+            nameEl.textContent = `[${v.code || ''}] ${(currentLang === 'en' && v.message_en) || v.message || ''}`;
             constraintHtml += nameEl.outerHTML;
           }
           if (uiState.actions && uiState.actions.can_ignore_soft_warning) {
-            const ignoreBtnText = currentLang === 'zh' ? '⚠️ 忽略软警告' : '⚠️ Ignore Warning';
+            const warningCommand = currentLang === 'zh' ? '忽略警告' : 'Acknowledge risk and continue checks';
+            const ignoreBtnText = currentLang === 'zh' ? '⚠️ 忽略软警告' : '⚠️ Acknowledge risk';
+            const warningHint = currentLang === 'zh' ? '输入"忽略警告"或点击：' : 'Review the warning before acknowledging it.';
             constraintHtml += `<div style="margin-top:8px; display:flex; align-items:center; justify-content:space-between; gap:6px;">
-              <span style="font-size:0.8em; opacity:0.7;">输入"忽略警告"或点击：</span>
-              <button type="button" class="btn-ignore-warning-action" onclick="window.sendMessage('忽略警告')" style="background: rgba(255,190,0,0.18); border: 1px solid #ffbe00; color: #ffbe00; border-radius: 4px; padding: 4px 10px; font-size: 0.8em; font-weight: 500; cursor: pointer; transition: all 0.2s ease;">${ignoreBtnText}</button>
+              <span style="font-size:0.8em; opacity:0.7;">${warningHint}</span>
+              <button type="button" class="btn-ignore-warning-action" onclick="window.sendMessage('${warningCommand}')" style="background: rgba(255,190,0,0.18); border: 1px solid #ffbe00; color: #ffbe00; border-radius: 4px; padding: 4px 10px; font-size: 0.8em; font-weight: 500; cursor: pointer; transition: all 0.2s ease;">${ignoreBtnText}</button>
             </div>`;
           }
           constraintHtml += '</div>';
@@ -2183,7 +2185,7 @@ Please describe your operational requirements directly, or ask the question you 
         const res = await fetch(API_BASE + '/api/chat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ session_id: sessionId, message: msg, source }),
+          body: JSON.stringify({ session_id: sessionId, message: msg, source, language: currentLang }),
           signal: currentAbortController.signal,
         });
 

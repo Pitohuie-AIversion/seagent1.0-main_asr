@@ -105,14 +105,30 @@ def run_dialogue(case, kb, llm):
     previous_digests = []
     try:
         for index, step in enumerate(case["steps"], 1):
+            message = step.get("message")
+            asr = None
+            if "audio" in step:
+                with Path(step["audio"]).open("rb") as audio:
+                    transcription = client.post("/api/asr", data={
+                        "audio": (audio, "voice_input.wav"), "language": step.get("asr_language", "English"),
+                    })
+                asr = transcription.get_json(silent=True) or {}
+                message = asr.get("corrected_text") or ""
+                if transcription.status_code != 200 or not message or message != asr.get("transcript") or asr.get("normalization_changed"):
+                    records.append({"step": index, "input": step["audio"], "actual": {"asr": asr},
+                                    "failures": ["ASR did not preserve the original transcript"]})
+                    break
             response = client.post("/api/chat", json={
-                "session_id": session_id, "request_id": f"{session_id}-{index}", "message": step["message"],
+                "session_id": session_id, "request_id": f"{session_id}-{index}", "message": message,
+                **({"source": "voice", "language": "en"} if asr else {}),
             })
             actual = response_contract(response, kb, session_id)
+            if asr is not None:
+                actual["asr"] = asr
             actual["same_intents"] = bool(previous_digests) and actual["intent_digests"] == previous_digests
             previous_digests = actual["intent_digests"]
             failures = response_failures(step["expect"], actual)
-            records.append({"step": index, "input": step["message"], "actual": actual, "failures": failures})
+            records.append({"step": index, "input": message, "actual": actual, "failures": failures})
             if response.status_code != step["expect"]["http"]:
                 break
     finally:

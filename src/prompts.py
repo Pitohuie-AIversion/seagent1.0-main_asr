@@ -324,6 +324,7 @@ def build_responder_messages(
     accepted_updates: dict | None = None,
     unresolved_inputs: list[str] | None = None,
     slot_snapshot: dict = None,
+    english: bool = False,
 ) -> list[dict]:
     now = get_current_datetime()
     today_str = now.strftime("%Y年%m月%d日（%A）")
@@ -539,15 +540,24 @@ def build_responder_messages(
             ensure_ascii=False,
             indent=2,
         )
-        turn_message = (
-            "【用户本轮原始请求】\n"
-            f"{latest_user_message}\n\n"
-            "【本轮后端处理结果】\n"
-            f"已提交字段更新：\n{accepted_json}\n"
-            f"未解析内容：\n{unresolved_json}\n"
-            "只有上面非空的已提交字段才可描述为本轮已设置或已修改；"
-            "若为空，必须明确说明本轮未写入任何字段。"
-        )
+        if english:
+            turn_message = (
+                f"[Original user request]\n{latest_user_message}\n\n"
+                f"[Committed field updates]\n{accepted_json}\n"
+                f"[Unresolved inputs]\n{unresolved_json}\n"
+                "Reply entirely in English. Describe only committed fields as recorded this turn. "
+                "Retain exact registered identifiers."
+            )
+        else:
+            turn_message = (
+                "【用户本轮原始请求】\n"
+                f"{latest_user_message}\n\n"
+                "【本轮后端处理结果】\n"
+                f"已提交字段更新：\n{accepted_json}\n"
+                f"未解析内容：\n{unresolved_json}\n"
+                "只有上面非空的已提交字段才可描述为本轮已设置或已修改；"
+                "若为空，必须明确说明本轮未写入任何字段。"
+            )
     clean_history = _sanitize_history_for_task_responder(conversation_history)
     recent_history = clean_history[-8:] if len(clean_history) > 8 else clean_history
     return [

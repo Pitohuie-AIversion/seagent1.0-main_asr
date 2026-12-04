@@ -1,0 +1,63 @@
+"""Deterministic checks for English input and its relationship to mission state."""
+
+from datetime import datetime
+from types import SimpleNamespace
+import unittest
+from zoneinfo import ZoneInfo
+
+from src.coord_parser import parse_coordinate_updates
+from src.dialogue_manager import DialogueManager
+from src.english_operation_window import extract_english_window
+
+
+class EnglishMissionTest(unittest.TestCase):
+    def test_shared_utc_window_rolls_over_in_the_source_zone(self):
+        _, points = extract_english_window(
+            "Schedule a pipeline inspection on 31 August 2026 from 23:00 to 01:00 UTC.",
+            ZoneInfo("Asia/Shanghai"),
+        )
+        self.assertEqual(points, (datetime(2026, 9, 1, 7), datetime(2026, 9, 1, 9)))
+
+    def test_ambiguous_time_zone_is_reported_and_historical_window_is_ignored(self):
+        zone = ZoneInfo("Asia/Shanghai")
+        _, points = extract_english_window("Schedule it on 31 August 2026 from 11:00 to 15:00 CST.", zone)
+        self.assertIsNone(points)
+        self.assertIsNone(extract_english_window(
+            "The previous inspection ran on 31 August 2026 from 11:00 to 15:00 UTC.", zone,
+        ))
+
+    def test_labeled_coordinate_order_is_independent_of_message_order(self):
+        points = parse_coordinate_updates(
+            "End point: 111.10 E, 17.70 N. Start point: 17.60 S, 111.00 W.",
+            {"start_point", "end_point"},
+        )
+        self.assertEqual(points, {
+            "start_point": {"lat": -17.6, "lon": -111.0},
+            "end_point": {"lat": 17.7, "lon": 111.1},
+        })
+
+    def test_soft_warning_and_publication_commands_are_separate(self):
+        acknowledge = DialogueManager._is_ignore_warning
+        publish = DialogueManager._is_final_publish_confirmation
+        self.assertTrue(acknowledge("Acknowledge risk and continue checks."))
+        self.assertFalse(publish("Acknowledge risk and continue checks."))
+        self.assertFalse(acknowledge("Acknowledge risk?"))
+        self.assertFalse(acknowledge("Do not acknowledge risk."))
+        self.assertTrue(publish("Confirm and publish."))
+        self.assertFalse(publish("Confirm and publish?"))
+        self.assertFalse(publish("Do not publish."))
+        self.assertTrue(publish("确认发布"))
+
+    def test_english_receipt_uses_current_field_state(self):
+        reply = DialogueManager._ground_write_reply(
+            SimpleNamespace(_reply_in_english=True), "The task has been published.",
+            accepted_updates={}, unresolved_inputs=[], missing_fields=[{"key": "water_depth"}],
+        )
+        self.assertIn("The task has not been published", reply)
+        self.assertIn("Still required: Water depth (m).", reply)
+        fallback = DialogueManager._ground_write_reply(
+            SimpleNamespace(_reply_in_english=True), "您好，系统正在准备并校验您的作业任务。",
+            accepted_updates={}, unresolved_inputs=[], missing_fields=[{"key": "water_depth"}],
+        )
+        self.assertNotIn("您好", fallback)
+        self.assertIn("Still required: Water depth (m).", fallback)

@@ -26,6 +26,11 @@ FIELD_ALIASES: dict[str, tuple[str, ...]] = {
     "end_point": ("结束点", "终止点", "终点", "结束坐标", "终止坐标", "结束位置", "终止端"),
     "oilfield_coordinates": ("油田经纬度坐标", "油田经纬度", "油田坐标", "油田位置"),
 }
+ENGLISH_COORD_ANCHORS = {
+    "start_point": r"\b(?:start(?:ing)?\s+(?:point|coordinates?|position)|from(?=\s*\())\b",
+    "end_point": r"\b(?:end(?:ing)?\s+(?:point|coordinates?|position)|to(?=\s*\())\b",
+    "oilfield_coordinates": r"\boilfield\s+(?:coordinates?|location)\b",
+}
 
 _ARABIC_NUM = r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)"
 _CHINESE_NUM = r"[负零〇一二两三四五六七八九十百千万点]+"
@@ -47,6 +52,10 @@ _LON_LAT_RE = re.compile(
     rf".{{0,30}}?"
     rf"(?:纬度|北纬|lat(?:itude)?)\s*[:：=为是]?\s*({_VALUE})",
     re.IGNORECASE,
+)
+_HEMISPHERE_COORD_RE = re.compile(
+    rf"(?<![\w.+-])({_ARABIC_NUM})\s*°?\s*([NSEW])\b\s*[,，/ ]*\s*"
+    rf"({_ARABIC_NUM})\s*°?\s*([NSEW])\b", re.IGNORECASE,
 )
 
 _CN_DIGITS = {
@@ -149,6 +158,11 @@ def _find_anchors(text: str, fields: set[str]) -> list[tuple[str, int, int]]:
             if match:
                 anchors.append((field, match.start(), match.end()))
                 break
+        else:
+            pattern = ENGLISH_COORD_ANCHORS.get(field)
+            match = re.search(pattern, text, re.IGNORECASE) if pattern else None
+            if match:
+                anchors.append((field, match.start(), match.end()))
     anchors.sort(key=lambda item: item[1])
     return anchors
 
@@ -165,6 +179,20 @@ def _next_anchor_start(
 
 
 def _extract_first_coord(text: str) -> dict[str, float] | None:
+    match = _HEMISPHERE_COORD_RE.search(text)
+    if match:
+        first, first_dir, second, second_dir = match.groups()
+        first_dir, second_dir = first_dir.upper(), second_dir.upper()
+        if float(first) >= 0 and float(second) >= 0 and (first_dir in "NS") != (second_dir in "NS"):
+            signed = {
+                first_dir: float(first) * (-1 if first_dir in "SW" else 1),
+                second_dir: float(second) * (-1 if second_dir in "SW" else 1),
+            }
+            lat = signed.get("N", signed.get("S"))
+            lon = signed.get("E", signed.get("W"))
+            return _normalize_coord(lat, lon)
+        return None
+
     match = _LAT_LON_RE.search(text)
     if match:
         return _normalize_coord(match.group(1), match.group(2))
