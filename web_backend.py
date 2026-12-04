@@ -13,10 +13,9 @@ import yaml
 import logging
 from pathlib import Path
 from flask import Flask, request, jsonify, render_template
-from datetime import datetime, timezone
+from datetime import datetime
 from zoneinfo import ZoneInfo
 import tempfile
-from werkzeug.utils import secure_filename
 
 from session import Session
 from src.dialogue_manager import DialogueManager
@@ -24,7 +23,7 @@ from src.simulated_time import get_simulated_time
 from src.history_manager import save_conversation, list_history, load_history
 from src.result_paths import get_result_dir
 from src.asr_normalizer import normalize_terminology
-from src.asr_service import ASRUnavailableError
+from src.asr_service import ASRInputError, ASRUnavailableError
 from src.ui_state_builder import build_frontend_ui_state
 from src.exceptions import (
     StatePersistenceError,
@@ -495,32 +494,20 @@ def api_asr():
         }), 400
 
     original_filename = audio.filename
-    filename = secure_filename(original_filename)
-    content_length = request.content_length
-    audit_ip = request.remote_addr or "UNKNOWN"
-    audit_ua = (request.headers.get('User-Agent') or '')[:200]
-    audit_ts = datetime.now(timezone.utc).isoformat()
-    audit_size = content_length if content_length is not None else -1
-    logger.info(
-        "[SECURITY_ASR_AUDIT] sanitization orig_filename=%r safe_filename=%r size_bytes=%s remote_ip=%s user_agent=%r utc_time=%s request_id=%s",
-        original_filename, filename, audit_size, audit_ip, audit_ua, audit_ts, req_id,
-    )
-    if filename != original_filename:
-        logger.warning(
-            "[SECURITY_ASR_SANITIZED] Filename was changed by secure_filename(). orig=%r safe=%r ip=%s ua=%r time=%s request_id=%s",
-            original_filename, filename, audit_ip, audit_ua[:100], audit_ts, req_id,
-        )
-    if not _is_allowed_audio(filename):
+    suffix = Path(original_filename).suffix.lower()
+    if not _is_allowed_audio(original_filename):
         return jsonify({
             "ok": False,
             "code": 400,
             "error": "unsupported_format",
-            "msg": f"unsupported audio format: {Path(filename).suffix}",
+            "msg": f"unsupported audio format: {suffix}",
             "allowed_extensions": sorted(_allowed_audio_extensions),
             "request_id": req_id,
             "retryable": False
         }), 400
 
+    filename = f"audio_{uuid.uuid4().hex}{suffix}"
+    logger.info("ASR upload format=%s size_bytes=%s request_id=%s", suffix, request.content_length, req_id)
     language = (request.form.get("language") or _asr_api_config.get("language") or "Chinese").strip()
 
     try:
@@ -555,6 +542,15 @@ def api_asr():
             "elapsed_ms": result["elapsed_ms"],
             "segments": result["segments"],
         })
+    except ASRInputError as exc:
+        return jsonify({
+            "ok": False,
+            "code": 400,
+            "error": "invalid_audio",
+            "msg": str(exc),
+            "request_id": req_id,
+            "retryable": False,
+        }), 400
     except ASRUnavailableError as e:
         logging.error("ASR service unavailable: %s", e)
         return jsonify({
