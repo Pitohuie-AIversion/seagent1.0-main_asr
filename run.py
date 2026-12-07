@@ -31,7 +31,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 from src.llm_client import LLMClient
 from src.knowledge_retriever import KnowledgeBase
 from src.dialogue_manager import DialogueManager
-from src.result_paths import get_result_dir
+from src.dispatch_journal import DispatchJournal
+from src.result_paths import get_result_dir, get_task_dir
 from src.runtime_config import llm_model_path, load_asr_config
 from src.simulated_time import get_simulated_time
 from src.asr_service import ASRConfig, ASRService
@@ -223,6 +224,7 @@ def _init_mcp_service_if_requested(kb, is_mock: bool = False):
             port=mcp_port,
             state_info=getattr(kb, "state_info", None),
             connect_timeout=3.0,
+            journal=DispatchJournal(get_task_dir(create=True)),
         )
         mcp_bridge.start()
         web_backend.init_mcp_bridge_service(mcp_bridge)

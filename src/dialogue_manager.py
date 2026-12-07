@@ -1982,7 +1982,7 @@ class DialogueManager:
             text = "Task published." if self.task_start_now else "Task published for future execution."
             reply = f"{text}\n{json.dumps(user_facing_built, ensure_ascii=False, indent=2)}"
         elif self.task_start_now:
-            reply = (f"✅ 信息收集完成，当前为【立即执行任务】，任务已生成并下发。\n"
+            reply = (f"✅ 信息收集完成，当前为【立即执行任务】，工单已发布归档。\n"
                      f"{json.dumps(user_facing_built, ensure_ascii=False, indent=2)}")
         else:
             reply = (f"✅ 信息收集完成，当前为【未来规划任务】，已加入计划池。\n"

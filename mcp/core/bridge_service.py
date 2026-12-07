@@ -14,6 +14,9 @@ import threading
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
+from src.dispatch_journal import DispatchJournal, DispatchOutcomeUnknown, DispatchStateError
+from src.task_intent_builder import needs_runtime_validation
+
 from .rosbridge_client import (
     PilotMode,
     RosbridgeClient,
@@ -37,11 +40,13 @@ class SEAgentMCPBridgeService:
         port: int = 9090,
         state_info: Optional[Any] = None,
         connect_timeout: float = 5.0,
+        journal: DispatchJournal | None = None,
     ):
         self.host = host
         self.port = port
         self.state_info = state_info
         self.connect_timeout = connect_timeout
+        self.journal = journal
         self.client = RosbridgeClient(host=host, port=port, connect_timeout=connect_timeout)
         self.tracker = TaskStatusTracker(self.client)
         self._running = False
@@ -145,10 +150,22 @@ class SEAgentMCPBridgeService:
         use_geodetic: bool = False,
         origin: Optional[Any] = None,
     ) -> int:
-        """Send one finalized intent at most once per bridge process.
+        """Send a finalized intent using the configured handoff journal.
 
-        A failed transport attempt keeps the same ROS task ID for an explicit retry.
+        Adapter-only callers without a journal retain process-local dispatch records.
         """
+        if self.journal is not None:
+            return self._dispatch_registered_intent(task_intent, task_id, use_geodetic, origin)
+        return self.dispatch_unmanaged_intent(task_intent, task_id, use_geodetic, origin)
+
+    def dispatch_unmanaged_intent(
+        self,
+        task_intent: Dict[str, Any],
+        task_id: Optional[int] = None,
+        use_geodetic: bool = False,
+        origin: Optional[Any] = None,
+    ) -> int:
+        """Send an adapter/debug intent in the process-local namespace."""
         if not self.is_healthy():
             raise RuntimeError(
                 f"MCPBridgeService 未连接到支持船网关 (ws://{self.host}:{self.port})"
@@ -203,6 +220,57 @@ class SEAgentMCPBridgeService:
                 assigned_task_id,
             )
             return assigned_task_id
+
+    def _dispatch_registered_intent(self, intent, task_id, use_geodetic, origin) -> int:
+        journal = self.journal
+        if needs_runtime_validation(intent):
+            raise DispatchStateError("该工单仍需完成执行前准入，暂不能下发")
+
+        record = journal.reserve(intent, self._task_type_code(intent),
+                                 generate_task_id if task_id is None else lambda: int(task_id))
+        assigned = int(record["task_id"])
+        if record["state"] in {"SENT", "CONFIRMED"}:
+            return assigned
+        if record["state"] in {"SENDING", "UNKNOWN"}:
+            raise DispatchOutcomeUnknown(f"下发结果待确认 (task_id=0x{assigned:X})，请核对机器人遥测")
+
+        with self._lock:
+            client = self.client
+            gateway = f"ws://{self.host}:{self.port}"
+            connected = self._running and client.is_connected()
+        if not connected:
+            raise ConnectionError("MCP 桥接服务未连接，工单仍待下发")
+
+        intent_id = record["intent_id"]
+        attempted = False
+
+        def before_send() -> None:
+            nonlocal attempted
+            journal.begin(intent_id, gateway)
+            attempted = True
+
+        try:
+            sent_id = client.publish_task_cmd(intent, task_id=assigned, use_geodetic=use_geodetic,
+                                              origin=origin, before_send=before_send)
+            if not attempted or sent_id != assigned:
+                raise RuntimeError("ROS 2 适配器返回了不一致的下发结果")
+            journal.finish(intent_id, sent=True)
+        except DispatchOutcomeUnknown:
+            raise
+        except Exception as exc:
+            self._last_error = str(exc)
+            if not attempted:
+                journal.note_preflight_failure(intent_id, str(exc))
+                raise
+            try:
+                journal.finish(intent_id, sent=False, error=str(exc))
+            except Exception:
+                logger.exception("[MCPBridgeService] Could not record uncertain dispatch for %s", intent_id)
+            raise DispatchOutcomeUnknown(f"下发结果待确认 (task_id=0x{assigned:X})，请核对机器人遥测") from exc
+
+        self._last_error = None
+        logger.info("[MCPBridgeService] TaskIntent 已写入 ROS 2 传输: intent_id=%s task_id=0x%X", intent_id, assigned)
+        return assigned
 
     def suspend_task(self, task_id: int) -> int:
         return self.client.suspend_task(task_id)
@@ -259,11 +327,23 @@ class SEAgentMCPBridgeService:
         except (TypeError, ValueError):
             return False
 
+    def refresh_dispatch_evidence(self) -> tuple[str, Optional[ROVTelemetry]]:
+        """Reconcile recent telemetry from the same gateway as the send."""
+        with self._lock:
+            gateway = f"ws://{self.host}:{self.port}"
+            telemetry = self.tracker.latest_telemetry()
+        if self.journal is not None and self._telemetry_is_fresh(telemetry):
+            self.journal.reconcile(gateway, [(item.task_id, item.task_type) for item in telemetry.task_list])
+        return gateway, telemetry
+
     def runtime_snapshot(self) -> Dict[str, Any]:
-        """Build the dashboard view solely from dispatch memory and ROS telemetry."""
-        telemetry = self.tracker.latest_telemetry()
+        """Build the dashboard view from transport records and ROS telemetry."""
+        gateway, telemetry = self.refresh_dispatch_evidence()
         with self._dispatch_lock:
             records = [dict(record) for record in self._dispatch_records.values()]
+        if self.journal is not None:
+            records.extend({**row, "dispatch_state": "UNKNOWN" if row["state"] == "SENDING" else row["state"]}
+                           for row in self.journal.records() if row["gateway"] == gateway)
 
         by_task_id = {int(record["task_id"]): record for record in records}
         tasks = []

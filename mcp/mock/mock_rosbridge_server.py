@@ -255,9 +255,10 @@ async def _advance_task_status(task_id, websocket, subscriptions):
 # 服务端入口
 # ============================================================================
 
-async def _run_server(port: int, stop_event: asyncio.Event):
+async def _run_server(port: int, stop_event: asyncio.Event, on_ready):
     import websockets
-    async with websockets.serve(handle_client, "127.0.0.1", port):
+    async with websockets.serve(handle_client, "127.0.0.1", port) as server:
+        on_ready(server.sockets[0].getsockname()[1])
         await stop_event.wait()
         pending = list(_background_tasks)
         for task in pending:
@@ -281,25 +282,38 @@ class MockRosbridgeServer:
         _pending_status_steps.clear()
         _background_tasks.clear()
         ready = threading.Event()
+        errors = []
+
+        def bound(port):
+            self.port = port
+            ready.set()
 
         def _run():
             self._loop = asyncio.new_event_loop()
             asyncio.set_event_loop(self._loop)
             self._stop_event = asyncio.Event()
 
-            async def _main():
+            try:
+                self._loop.run_until_complete(_run_server(self.port, self._stop_event, bound))
+            except Exception as exc:
+                errors.append(exc)
+            finally:
                 ready.set()
-                await _run_server(self.port, self._stop_event)
-
-            self._loop.run_until_complete(_main())
+                self._loop.close()
 
         self._thread = threading.Thread(target=_run, daemon=True)
         self._thread.start()
-        ready.wait(timeout=3.0)
+        if not ready.wait(timeout=5.0):
+            self.stop()
+            raise RuntimeError("Mock rosbridge startup timed out")
+        if errors:
+            raise RuntimeError("Mock rosbridge failed to bind") from errors[0]
 
     def stop(self):
-        if self._loop and self._stop_event:
+        if self._loop and self._stop_event and not self._loop.is_closed():
             self._loop.call_soon_threadsafe(self._stop_event.set)
+        if self._thread and self._thread is not threading.current_thread():
+            self._thread.join(timeout=5.0)
 
     def get_received_publishes(self):
         return list(received_publishes)

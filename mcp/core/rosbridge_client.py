@@ -664,11 +664,14 @@ class RosbridgeClient:
     # 底层 rosbridge v2.0 发送
     # ------------------------------------------------------------------
 
-    def _send(self, message: dict) -> None:
+    def _send(self, message: dict, *, before_send: Callable[[], None] | None = None) -> None:
         with self._lock:
             if not self._ws or not self._ws.connected:
                 raise ConnectionError(f"rosbridge 未连接: {self._url}")
-            self._ws.send(json.dumps(message))
+            frame = json.dumps(message)
+            if before_send is not None:
+                before_send()
+            self._ws.send(frame)
 
     def call_service(
         self,
@@ -743,15 +746,19 @@ class RosbridgeClient:
         )
         raise RuntimeError(self._last_transport_error)
 
-    def publish(self, topic: str, msg_type: str, payload: dict) -> None:
+    def publish(self, topic: str, msg_type: str, payload: dict, *, before_send: Callable[[], None] | None = None) -> None:
         """在 typesupport 预检通过后发布 ROS 消息。"""
         self.advertise(topic, msg_type)
-        self._send({
+        message = {
             "op": "publish",
             "topic": topic,
             "type": msg_type,
             "msg": payload,
-        })
+        }
+        if before_send is None:
+            self._send(message)
+        else:
+            self._send(message, before_send=before_send)
 
     # ------------------------------------------------------------------
     # 任务下发接口
@@ -763,17 +770,16 @@ class RosbridgeClient:
         task_id: Optional[int] = None,
         use_geodetic: bool = False,
         origin: Optional[LocalOrigin] = None,
+        *,
+        before_send: Callable[[], None] | None = None,
     ) -> int:
         """
         将 SEAgent TaskIntent v2 转换为 SysTaskCmd 并发布到 /task_cmd。
         返回实际使用的 task_id。
         """
         cmd = intent_to_syscmd(task_intent, task_id=task_id, use_geodetic=use_geodetic, origin=origin)
-        self.publish(
-            TASK_TOPIC,
-            TASK_MESSAGE_TYPE,
-            cmd.to_dict(),
-        )
+        options = {"before_send": before_send} if before_send is not None else {}
+        self.publish(TASK_TOPIC, TASK_MESSAGE_TYPE, cmd.to_dict(), **options)
         logger.info(
             f"[RosbridgeClient] 下发任务: task_type={cmd.task_type} "
             f"task_id=0x{cmd.task_id:X} depth={-cmd.pos_target[0].z if cmd.pos_target else 'N/A'}m"

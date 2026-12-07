@@ -12,12 +12,23 @@ if str(MOCK_DIR) not in sys.path:
     sys.path.insert(0, str(MOCK_DIR))
 
 from .mock_rosbridge_server import MockRosbridgeServer
-try:
-    from .mock_ros2_mcp_server import mcp as mock_ros2_mcp_app
-except Exception:
-    mock_ros2_mcp_app = None
-from .seagent_mcp_adapter import SeagentROS2MCPAdapter, TASK_TYPE_MAPPING
-from .run_mcp_bridge import main as run_mcp_bridge_main
+
+
+def __getattr__(name):
+    """Load optional MCP tooling only when a caller requests it."""
+    if name == "mock_ros2_mcp_app":
+        try:
+            from .mock_ros2_mcp_server import mcp
+        except ImportError:
+            return None
+        return mcp
+    if name in {"SeagentROS2MCPAdapter", "TASK_TYPE_MAPPING"}:
+        from . import seagent_mcp_adapter
+        return getattr(seagent_mcp_adapter, name)
+    if name == "run_mcp_bridge_main":
+        from .run_mcp_bridge import main
+        return main
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 __all__ = [
     "MockRosbridgeServer",
