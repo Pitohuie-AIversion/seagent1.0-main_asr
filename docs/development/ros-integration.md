@@ -18,7 +18,9 @@ SEAGENT_OFFLINE_MOCK=1 ENABLE_MCP=1 python run.py
 python dashboard_server.py
 ```
 
-应用默认使用 `http://127.0.0.1:8890/dashboard`，独立联调页面默认绑定 `127.0.0.1:8088`。内置 Mock rosbridge 默认使用 `127.0.0.1:9091`。若验证端侧测试网关，设置 `SEAGENT_ROS2_RUNTIME_CONFIG` 指向现场副本，并按需设置 `MCP_HOST`、`MCP_PORT`、`MCP_MODE`。连接外置模拟网关时设置 `MCP_EMBEDDED_MOCK=0`。如需浏览器外置看板，`SEAGENT_BACKEND_URL` 指向同一后端。
+应用默认使用 `http://127.0.0.1:8890/dashboard`，独立联调页面默认绑定 `127.0.0.1:8088`。内置 Mock rosbridge 固定使用环回地址和 `mock` 模式，端口默认为 `9091`，可在启动前用 `MCP_PORT` 指定。连接外置模拟网关时设置 `MCP_EMBEDDED_MOCK=0`。如需浏览器外置看板，`SEAGENT_BACKEND_URL` 指向同一后端。
+
+若需要从看板切换端侧网关，设置 `SEAGENT_ROS2_RUNTIME_CONFIG` 指向现场 YAML 副本，在其中配置地址、端口和模式。`MCP_HOST`、`MCP_PORT`、`MCP_MODE` 分别覆盖且锁定各自字段，其余字段仍可通过 YAML 热加载或从看板修改。看板会标明锁定字段。接口收到修改锁定字段的请求时返回 HTTP 409。保存其它字段时，YAML 中的原始默认值会保留，移除环境变量并重启后重新生效。
 
 网关操作环境设定 `SEAGENT_ROS_OPERATOR_TOKEN`，操作页转发 `X-ROS-Operator-Token`。按归档编号执行复检或补发时，同时要求独立的 `SEAGENT_DISPATCH_RECOVERY_TOKEN`。建议通过部署环境注入令牌。真实网关和非环回地址的写操作走运维凭据。
 

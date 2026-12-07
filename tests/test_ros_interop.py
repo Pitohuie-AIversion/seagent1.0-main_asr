@@ -5,7 +5,7 @@ from pathlib import Path
 import stat
 import time
 
-from pytest import mark, raises
+from pytest import fixture, mark, raises
 import yaml
 
 from mcp.core.bridge_service import SEAgentMCPBridgeService
@@ -18,6 +18,94 @@ from src.robot_gateway import ROS2BridgeDriver, RobotGateway
 from src.task_intent_builder import TaskIntentBuilder
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+@fixture
+def external_gateway_startup(tmp_path, monkeypatch):
+    import run
+    import web_backend
+
+    runtime = tmp_path / "ros2_runtime.yaml"
+    config = yaml.safe_load((ROOT / "config/ros2_runtime.yaml").read_text())
+    config["reload"]["mode"] = "manual"
+    for name in ("MCP_HOST", "MCP_PORT", "MCP_MODE", "SEAGENT_ROS_SITE_MODE", "SEAGENT_ROS_OPERATOR_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ENABLE_MCP", "1")
+    monkeypatch.setenv("MCP_EMBEDDED_MOCK", "0")
+    monkeypatch.setenv("SEAGENT_ROS2_RUNTIME_CONFIG", str(runtime))
+    monkeypatch.setenv("SEAGENT_RESULT_DIR", str(tmp_path))
+    monkeypatch.setenv("SEAGENT_ROS2_ID_DIR", str(tmp_path))
+    monkeypatch.setattr(web_backend, "_shared_mcp_bridge", None)
+
+    def restart():
+        current = web_backend.get_mcp_bridge()
+        if current is not None:
+            current.stop()
+            web_backend.init_mcp_bridge_service(None)
+        run._init_mcp_service_if_requested(None, is_mock=True)
+        bridge = web_backend.get_mcp_bridge()
+        assert bridge is not None and bridge.is_healthy()
+        return bridge
+
+    first, second = MockRosbridgeServer(0), MockRosbridgeServer(0)
+    try:
+        first.start()
+        second.start()
+        yield web_backend.app.test_client(), restart, runtime, config, first.port, second.port
+    finally:
+        current = web_backend.get_mcp_bridge()
+        if current is not None:
+            current.stop()
+            web_backend.init_mcp_bridge_service(None)
+        second.stop()
+        first.stop()
+
+
+def test_gateway_port_override_rejects_changes_and_keeps_yaml_default(external_gateway_startup, monkeypatch):
+    client, restart, runtime, config, first, second = external_gateway_startup
+    default = {"host": "127.0.0.1", "port": second, "mode": "mock"}
+    runtime.write_text(yaml.safe_dump({**config, "gateway": default}))
+    monkeypatch.setenv("MCP_PORT", str(first))
+    bridge = restart()
+    original_client = bridge.client
+    before = runtime.read_bytes()
+
+    rejected = client.post("/api/mcp/gateway", json=default)
+    assert rejected.status_code == 409, rejected.get_json()
+    assert rejected.get_json()["locked_fields"] == ["port"]
+    assert client.get("/api/mcp/gateway").get_json()["gateway"]["locked_fields"] == ["port"]
+    assert bridge.port == first and bridge.client is original_client
+    assert runtime.read_bytes() == before
+
+    allowed = client.post("/api/mcp/gateway", json={**default, "host": "localhost", "port": first})
+    assert allowed.status_code == 200, allowed.get_json()
+    assert yaml.safe_load(runtime.read_bytes())["gateway"] == {**default, "host": "localhost"}
+    restarted = restart()
+    assert (restarted.host, restarted.port) == ("localhost", first)
+    monkeypatch.delenv("MCP_PORT")
+    assert restart().port == second
+
+
+def test_gateway_mode_override_leaves_yaml_address_reloadable(external_gateway_startup, monkeypatch):
+    client, restart, runtime, config, first, second = external_gateway_startup
+    default = {"host": "127.0.0.1", "port": first, "mode": "real"}
+    runtime.write_text(yaml.safe_dump({**config, "gateway": default}))
+    monkeypatch.setenv("MCP_MODE", "mock")
+    bridge = restart()
+    assert bridge.gateway_mode == "mock"
+
+    runtime.write_text(yaml.safe_dump({**config, "gateway": {**default, "port": second}}))
+    reloaded = client.post("/api/mcp/runtime/reload")
+    assert reloaded.status_code == 200, reloaded.get_json()
+    assert reloaded.get_json()["changed"] is True
+    assert bridge.port == second and bridge.gateway_mode == "mock"
+
+    saved = client.post("/api/mcp/gateway", json={**default, "mode": "mock"})
+    assert saved.status_code == 200, saved.get_json()
+    assert saved.get_json()["gateway"]["locked_fields"] == ["mode"]
+    assert yaml.safe_load(runtime.read_bytes())["gateway"] == default
+    restarted = restart()
+    assert restarted.port == first and restarted.gateway_mode == "mock"
 
 
 def test_runtime_sensor_subscription_and_failed_reload_preserves_gateway(tmp_path):

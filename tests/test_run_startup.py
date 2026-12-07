@@ -41,6 +41,8 @@ class TestRunStartupMCP(unittest.TestCase):
         self.assertIsNotNone(bridge)
         self.assertTrue(bridge.is_healthy())
         self.assertEqual(bridge.port, 9100)
+        gateway = web_backend.app.test_client().get("/api/mcp/gateway").get_json()["gateway"]
+        self.assertEqual(gateway["locked_fields"], ["host", "port", "mode"])
 
         # 清理
         bridge.stop()

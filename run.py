@@ -173,25 +173,27 @@ def _init_mcp_service_if_requested(kb, is_mock: bool = False):
         return
 
     from mcp.core.bridge_service import SEAgentMCPBridgeService
-    from mcp.core.runtime_config import GatewayConfig, load_ros2_runtime_config
+    from mcp.core.runtime_config import GatewayOverride, load_ros2_runtime_config
     from mcp.mock.mock_rosbridge_server import MockRosbridgeServer
 
     runtime = Path(os.environ.get("SEAGENT_ROS2_RUNTIME_CONFIG") or CONFIG_DIR / "ros2_runtime.yaml")
     protocol = CONFIG_DIR / "ros2_protocol_spec.yaml"
     try:
         config = load_ros2_runtime_config(runtime, protocol)
-        override = None
         embedded = is_mock and os.environ.get("MCP_EMBEDDED_MOCK", "1") != "0"
-        if embedded or any(name in os.environ for name in ("MCP_HOST", "MCP_PORT", "MCP_MODE")):
-            host = "127.0.0.1" if embedded else os.environ.get("MCP_HOST", config.gateway.host)
-            default_port = 9091 if embedded else config.gateway.port
-            port = int(os.environ.get("MCP_PORT", default_port))
-            mode = "mock" if embedded else os.environ.get("MCP_MODE", config.gateway.mode)
-            if not host or any(char.isspace() for char in host) or not 1 <= port <= 65535 or mode not in {"real", "mock"}:
-                raise ValueError("MCP_HOST、MCP_PORT 或 MCP_MODE 非法")
-            override = GatewayConfig(host, port, mode)
+        port = os.environ.get("MCP_PORT")
+        if embedded:
+            override = GatewayOverride("127.0.0.1", 9091 if port is None else int(port), "mock")
+        else:
+            override = GatewayOverride(
+                host=os.environ.get("MCP_HOST"), port=None if port is None else int(port), mode=os.environ.get("MCP_MODE"),
+            )
+        gateway = override.apply(config.gateway)
+        if (not gateway.host or len(gateway.host) > 253 or any(char.isspace() for char in gateway.host)
+                or not 1 <= gateway.port <= 65535 or gateway.mode not in {"real", "mock"}):
+            raise ValueError("MCP_HOST、MCP_PORT 或 MCP_MODE 非法")
         if embedded and _mock_rosbridge_srv is None:
-            server = MockRosbridgeServer(port=override.port)
+            server = MockRosbridgeServer(port=gateway.port)
             server.start()
             _mock_rosbridge_srv = server
         os.environ.setdefault("SEAGENT_ROS2_ID_DIR", str(get_result_dir(create=True)))

@@ -1681,7 +1681,7 @@ def reconcile_mcp_execution_control():
 @app.route("/api/mcp/gateway", methods=["GET", "POST"])
 def mcp_gateway():
     """Read or atomically switch the live rosbridge gateway."""
-    from mcp.core.runtime_config import GatewayConfig, persist_runtime_gateway
+    from mcp.core.runtime_config import GatewayConfig, GatewayOverrideConflict, persist_runtime_gateway
 
     bridge = get_mcp_bridge()
     if bridge is None:
@@ -1693,6 +1693,7 @@ def mcp_gateway():
                 "host": bridge.host,
                 "port": bridge.port,
                 "mode": bridge.gateway_mode,
+                "locked_fields": bridge.gateway_locked_fields,
                 "ws_url": f"ws://{bridge.host}:{bridge.port}",
                 "connected": bridge.is_healthy(),
             },
@@ -1716,8 +1717,14 @@ def mcp_gateway():
         return jsonify({"code": 403, "msg": "切换网关需要 ROS 运维凭据"}), 403
     runtime_path = bridge.runtime_config_path or CONFIG_DIR / "ros2_runtime.yaml"
     gateway = GatewayConfig(host, port, mode)
+    locked_fields = bridge.gateway_locked_fields
     try:
-        bridge.reconnect(host, port, mode, before_activation=lambda: persist_runtime_gateway(runtime_path, gateway))
+        bridge.reconnect(
+            host, port, mode,
+            before_activation=lambda: persist_runtime_gateway(runtime_path, gateway, locked_fields=locked_fields),
+        )
+    except GatewayOverrideConflict as exc:
+        return jsonify({"code": 409, "msg": str(exc), "locked_fields": exc.fields}), 409
     except Exception as exc:
         logging.error("切换 ROS 2 网关失败: %s", exc, exc_info=True)
         return jsonify({"code": 502, "msg": f"网关切换失败: {exc}"}), 502
@@ -1727,6 +1734,7 @@ def mcp_gateway():
             "host": host,
             "port": port,
             "mode": mode,
+            "locked_fields": locked_fields,
             "ws_url": f"ws://{host}:{port}",
             "connected": True,
         },

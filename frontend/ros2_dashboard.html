@@ -262,8 +262,9 @@
         <div class="field"><label for="gatewayHost">Host</label><input id="gatewayHost" name="host" autocomplete="off" required></div>
         <div class="field"><label for="gatewayPort">Port</label><input id="gatewayPort" name="port" type="number" min="1" max="65535" required></div>
         <div class="field"><label for="gatewayMode">Mode</label><select id="gatewayMode" name="mode"><option value="real">Real</option><option value="mock">Mock</option></select></div>
+        <p id="gatewayLockedNotice" hidden></p>
       </div>
-      <div class="dialog-actions"><button class="btn" id="cancelDialog" type="button">取消</button><button class="btn primary" type="submit">连接并保存</button></div>
+      <div class="dialog-actions"><button class="btn" id="cancelDialog" type="button">取消</button><button class="btn primary" id="saveGatewayButton" type="submit">连接并保存</button></div>
     </form>
   </dialog>
 
@@ -459,9 +460,23 @@
       const data = await response.json();
       if (!response.ok) throw new Error(data.msg || '读取网关失败');
       const gateway = data.gateway || {};
-      document.getElementById('gatewayHost').value = gateway.host || '127.0.0.1';
-      document.getElementById('gatewayPort').value = gateway.port || 9090;
-      document.getElementById('gatewayMode').value = gateway.mode || 'real';
+      const locked = new Set(gateway.locked_fields || []);
+      const fields = [
+        ['host', 'gatewayHost', '地址', '127.0.0.1'],
+        ['port', 'gatewayPort', '端口', 9090],
+        ['mode', 'gatewayMode', '模式', 'real'],
+      ];
+      const lockedLabels = [];
+      for (const [key, id, label, fallback] of fields) {
+        const field = document.getElementById(id);
+        field.value = gateway[key] ?? fallback;
+        field.disabled = locked.has(key);
+        if (field.disabled) lockedLabels.push(label);
+      }
+      const notice = document.getElementById('gatewayLockedNotice');
+      notice.hidden = lockedLabels.length === 0;
+      notice.textContent = `${lockedLabels.join('、')}由启动配置锁定。修改启动配置后重启服务。`;
+      document.getElementById('saveGatewayButton').disabled = lockedLabels.length === fields.length;
     }
 
     document.getElementById('refreshButton').addEventListener('click', refreshStatus);

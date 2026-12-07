@@ -11,7 +11,7 @@ import re
 import stat
 import tempfile
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Optional
@@ -28,6 +28,25 @@ class GatewayConfig:
     host: str
     port: int
     mode: str
+
+
+@dataclass(frozen=True)
+class GatewayOverride:
+    host: str | None = None
+    port: int | None = None
+    mode: str | None = None
+
+    def values(self) -> dict[str, str | int]:
+        return {key: value for key, value in asdict(self).items() if value is not None}
+
+    def apply(self, gateway: GatewayConfig) -> GatewayConfig:
+        return replace(gateway, **self.values())
+
+
+class GatewayOverrideConflict(Ros2RuntimeConfigError):
+    def __init__(self, fields: list[str]):
+        super().__init__("网关字段由启动配置锁定。请修改启动配置并重启服务。")
+        self.fields = fields
 
 
 @dataclass(frozen=True)
@@ -240,8 +259,13 @@ def _replace_runtime_bytes(path: Path, contents: bytes, mode: int) -> None:
             temporary.unlink(missing_ok=True)
 
 
-def persist_runtime_gateway(runtime_path: Path, gateway: GatewayConfig) -> None:
+def persist_runtime_gateway(
+    runtime_path: Path, gateway: GatewayConfig, *, locked_fields: tuple[str, ...] = (),
+) -> None:
     """Commit a gateway selection and keep the last approved config readable on failure."""
+    updates = {key: value for key, value in asdict(gateway).items() if key not in locked_fields}
+    if not updates:
+        return
     path = runtime_path.resolve()
     rollback = _gateway_rollback_path(path)
     with _runtime_directory_lock(path, fcntl.LOCK_EX) as directory_fd:
@@ -254,7 +278,7 @@ def persist_runtime_gateway(runtime_path: Path, gateway: GatewayConfig) -> None:
 
         previous = path.read_bytes()
         data = dict(_mapping(yaml.safe_load(previous) or {}, str(path)))
-        data["gateway"] = {"host": gateway.host, "port": gateway.port, "mode": gateway.mode}
+        data["gateway"] = {**_mapping(data.get("gateway"), "gateway"), **updates}
         candidate = yaml.safe_dump(data, allow_unicode=True, sort_keys=False).encode("utf-8")
         _replace_runtime_bytes(rollback, previous, mode)
         os.fsync(directory_fd)

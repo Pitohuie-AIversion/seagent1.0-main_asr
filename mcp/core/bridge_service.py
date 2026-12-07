@@ -33,7 +33,8 @@ from .rosbridge_client import (
     generate_task_id,
 )
 from .runtime_config import (
-    GatewayConfig, Ros2RuntimeConfig, Ros2RuntimeConfigError, SubscriptionConfig, load_ros2_runtime_config,
+    GatewayConfig, GatewayOverride, GatewayOverrideConflict, Ros2RuntimeConfig, Ros2RuntimeConfigError,
+    SubscriptionConfig, load_ros2_runtime_config,
 )
 from .task_status_tracker import ROVTelemetry, TaskStatusItem, TaskStatusTracker
 
@@ -55,7 +56,7 @@ class SEAgentMCPBridgeService:
         journal: DispatchJournal | None = None,
         runtime_config_path: str | Path | None = None,
         protocol_config_path: str | Path | None = None,
-        gateway_override: GatewayConfig | None = None,
+        gateway_override: GatewayOverride | GatewayConfig | None = None,
     ):
         self._runtime_config_path = (
             Path(runtime_config_path) if runtime_config_path is not None else None
@@ -65,15 +66,18 @@ class SEAgentMCPBridgeService:
             if protocol_config_path is not None
             else Path(__file__).resolve().parents[2] / "config" / "ros2_protocol_spec.yaml"
         )
+        if isinstance(gateway_override, GatewayConfig):
+            gateway_override = GatewayOverride(gateway_override.host, gateway_override.port, gateway_override.mode)
+        self._gateway_override = gateway_override or GatewayOverride()
         self._runtime_config: Optional[Ros2RuntimeConfig] = None
         if self._runtime_config_path is not None:
             self._runtime_config = load_ros2_runtime_config(
                 self._runtime_config_path, self._protocol_config_path
             )
-            if gateway_override is not None:
-                self._runtime_config = replace(self._runtime_config, gateway=gateway_override)
+            self._runtime_config = replace(
+                self._runtime_config, gateway=self._gateway_override.apply(self._runtime_config.gateway),
+            )
             host, port = self._runtime_config.gateway.host, self._runtime_config.gateway.port
-        self._gateway_override = gateway_override
         self.host = host
         self.port = port
         self.state_info = state_info
@@ -282,11 +286,16 @@ class SEAgentMCPBridgeService:
     ) -> None:
         with self._runtime_lock:
             config = self._runtime_config
+            gateway = GatewayConfig(host, port, mode or self.gateway_mode)
+            conflicts = [
+                key for key, value in self._gateway_override.values().items()
+                if getattr(gateway, key) != value
+            ]
+            if conflicts:
+                raise GatewayOverrideConflict(conflicts)
             if config is not None:
-                config = replace(config, gateway=GatewayConfig(host, port, mode or config.gateway.mode))
+                config = replace(config, gateway=gateway)
             self._replace_connection(host, port, config, before_activation=before_activation)
-            if self._gateway_override is not None:
-                self._gateway_override = GatewayConfig(host, port, mode or self.gateway_mode)
             # Initial startup may have failed before the config watcher could start.
             self._start_watcher()
         logger.info("[MCPBridgeService] 已切换网关至 ws://%s:%s", host, port)
@@ -297,6 +306,10 @@ class SEAgentMCPBridgeService:
         if config is not None:
             return config.gateway.mode
         return "real" if self.port == 9090 else "mock"
+
+    @property
+    def gateway_locked_fields(self) -> tuple[str, ...]:
+        return tuple(self._gateway_override.values())
 
     def reload_runtime_config(self) -> bool:
         with self._runtime_lock:
@@ -310,8 +323,7 @@ class SEAgentMCPBridgeService:
             candidate = load_ros2_runtime_config(
                 self._runtime_config_path, self._protocol_config_path
             )
-            if self._gateway_override is not None:
-                candidate = replace(candidate, gateway=self._gateway_override)
+            candidate = replace(candidate, gateway=self._gateway_override.apply(candidate.gateway))
         except (OSError, ValueError) as exc:
             self._runtime_config_error = str(exc)
             raise
