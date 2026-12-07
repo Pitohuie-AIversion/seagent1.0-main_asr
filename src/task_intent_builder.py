@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+from .dispatch_journal import DispatchJournal
 from .exceptions import IntentIdConflict, TaskPersistenceError
 from .id_sequence import next_daily_id, validate_intent_id, validate_task_id, validate_task_id_for_task_type
 from .knowledge_retriever import KnowledgeBase
@@ -323,6 +324,33 @@ def validate_task_intent(intent: Any, task_schemas: dict | None = None) -> bool:
     elif _is_exact_schema_version(ver, 2):
         return validate_task_intent_v2(intent, task_schemas)
     return False
+
+
+def load_published_intent(intent_id: str, task_schemas: dict) -> dict:
+    """Read only a complete official artifact under the existing publish lock."""
+    if not validate_intent_id(intent_id):
+        raise ValueError("无效的正式工单编号")
+    task_dir = get_task_dir(create=False)
+    if not task_dir.is_dir():
+        raise FileNotFoundError(intent_id)
+    with TaskPublishLock(task_dir):
+        path = task_dir / f"task_intent_{intent_id}.json"
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "r", encoding="utf-8") as artifact:
+            if not stat.S_ISREG(os.fstat(artifact.fileno()).st_mode):
+                raise ValueError("工单归档不是普通文件")
+            intent = json.load(artifact)
+    if not validate_task_intent(intent, task_schemas) or intent.get("intent_id") != intent_id:
+        raise ValueError("工单归档内容或编号不一致")
+    return intent
+
+
+def needs_runtime_validation(intent: dict) -> bool:
+    conditions = intent.get("conditions") or {}
+    if not isinstance(conditions, dict):
+        return True
+    runtime = conditions.get("runtime_validation") or {}
+    return not isinstance(runtime, dict) or runtime.get("required") is True or runtime.get("status") == "pending_runtime_validation"
 
 
 class TaskIntentBuilder:
@@ -636,6 +664,8 @@ class TaskIntentBuilder:
                     raise TaskPersistenceError("Temp file written content mismatch")
 
                 # 6. 原子 no-overwrite 提交正式文件
+                # Register before linking the archive so a crash after the link leaves a recoverable handoff.
+                DispatchJournal(task_dir).register(intent, replace_unpublished=True)
                 _atomic_commit_noreplace(tmp_file, final_file)
 
                 # 7. 强制执行文件与目录 fsync，异常时 fail closed 抛出 TaskPersistenceError
