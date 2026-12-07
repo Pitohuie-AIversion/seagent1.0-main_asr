@@ -9,6 +9,8 @@ from src.coord_parser import parse_coordinate_updates
 from src.dialogue_manager import DialogueManager
 from src.english_operation_window import extract_english_window
 from src.extractor import ParameterExtractor
+from src.knowledge_retriever import KnowledgeBase
+from src.output_builder import OutputBuilder
 
 
 class EnglishMissionTest(unittest.TestCase):
@@ -73,3 +75,15 @@ class EnglishMissionTest(unittest.TestCase):
         self.assertEqual(entry["normalized_value"], "海底油气管道")
         self.assertIsNone(resolve("Do not use a subsea oil and gas pipeline.", required))
         self.assertIsNone(resolve("Use a subsea pipeline of unknown type.", required))
+
+    def test_pipeline_schema_exposes_registered_aliases_to_literal_recovery(self):
+        fields = OutputBuilder(KnowledgeBase()).get_required("pipeline_inspection")
+        cable = next(field for field in fields if field["key"] == "cable_type")
+        alias = "subsea oil and gas pipeline"
+        self.assertNotIn(alias, cable["allowed_values"])
+        applied = ParameterExtractor._literal_cable_type(
+            f"Schedule a pipeline inspection. Use a {alias}, start point (17.60,111.00).",
+            fields,
+        )
+        self.assertIsNotNone(applied)
+        self.assertEqual(applied["normalized_value"], "海底油气管道")

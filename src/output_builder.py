@@ -501,10 +501,17 @@ class OutputBuilder:
         catalog: list[dict] = []
 
         if field_def.get("type") == "tasktype" or "allowed_values" in field_def or not ref:
+            aliases_by_value = {}
+            if field_def.get("key") == "cable_type":
+                assets = getattr(self.kb, "assets", {}) or {}
+                aliases_by_value = {
+                    item["label"]: list(item.get("aliases") or [])
+                    for item in assets.get("cable_types", []) if item.get("label")
+                }
             return [
                 {
                     "canonical_value": value,
-                    "aliases": [],
+                    "aliases": aliases_by_value.get(value, []),
                     "display_name": None,
                     "parent": None,
                 }
