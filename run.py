@@ -32,6 +32,7 @@ from src.llm_client import LLMClient
 from src.knowledge_retriever import KnowledgeBase
 from src.dialogue_manager import DialogueManager
 from src.result_paths import get_result_dir
+from src.runtime_config import llm_model_path, load_asr_config
 from src.simulated_time import get_simulated_time
 from src.asr_service import ASRConfig, ASRService
 
@@ -40,7 +41,7 @@ os.environ["TRANSFORMERS_OFFLINE"] = "1"
 os.environ["HF_HUB_OFFLINE"] = "1"
 os.environ["HF_ENDPOINT"] = "https://hf-mirror.com"
 
-LOCAL_MODEL_PATH = "/root/autodl-tmp/model/Qwen3.5-9B"
+LOCAL_MODEL_PATH = str(llm_model_path())
 PORT = int(os.environ.get("PORT", "8890"))
 
 # ====================== 配置路径（与你的代码一致）======================
@@ -61,15 +62,7 @@ def check_port_available(port: int, host: str = "0.0.0.0") -> None:
 
 
 def load_asr_service() -> ASRService:
-    cfg_path = CONFIG_DIR / "asr.yaml"
-    cfg = {}
-    if cfg_path.exists():
-        with open(cfg_path, "r", encoding="utf-8") as f:
-            cfg = yaml.safe_load(f) or {}
-
-    raw_model_path = Path(cfg.get("model_path", "model/Qwen3-ASR-0.6B"))
-    if not raw_model_path.is_absolute():
-        raw_model_path = Path(__file__).parent / raw_model_path
+    cfg, raw_model_path = load_asr_config(CONFIG_DIR)
 
     asr = ASRService(
         ASRConfig(

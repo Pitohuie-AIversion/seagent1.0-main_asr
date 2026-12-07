@@ -1,3 +1,19 @@
-PyYAML>=6.0.1
-Flask>=3.0.0
-Werkzeug>=3.0.0
+# CPU runtime and transitive dependencies for Python 3.12 on Linux.
+blinker==1.9.0
+click==8.3.2
+cn2an==0.5.24
+dateparser==1.4.2
+Flask==3.1.3
+itsdangerous==2.2.0
+Jinja2==3.1.6
+MarkupSafe==3.0.3
+networkx==3.6.1
+numpy==2.2.6
+proces==0.1.7
+python-dateutil==2.9.0.post0
+pytz==2026.2
+PyYAML==6.0.3
+regex==2026.4.4
+six==1.17.0
+tzlocal==5.4.4
+Werkzeug==3.1.8

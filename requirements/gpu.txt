@@ -1,5 +1,16 @@
-# Optional GPU & ASR dependencies
-torch
-transformers
-accelerate
-vllm
+# Python 3.12, Linux x86_64, PyTorch CUDA 12.8 wheels.
+-r base.txt
+accelerate==1.12.0
+librosa==0.11.0
+opentelemetry-api==1.44.0
+opentelemetry-sdk==1.44.0
+opentelemetry-exporter-otlp==1.44.0
+qwen-asr==0.0.6
+soundfile==0.14.0
+starlette==0.52.1
+torch==2.10.0
+torchaudio==2.10.0
+torchvision==0.25.0
+transformers==4.57.6
+vllm==0.18.1
+xgrammar==0.1.33
