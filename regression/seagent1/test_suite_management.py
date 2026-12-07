@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from checks import response_failures, validate_expectations
-from run_suite import SUITE, SUPPLEMENTS, load_dataset
+from run_suite import SUITE, SUPPLEMENTS, load_dataset, reference_statuses
 
 
 class SuiteManagementTest(unittest.TestCase):
@@ -50,3 +50,12 @@ class SuiteManagementTest(unittest.TestCase):
         actual = {"http": 200, "collected": {}, "missing": [], "same_collected": False}
         self.assertEqual(response_failures(expected, actual), ["same_collected expected True, got False"])
         self.assertEqual(response_failures(expected, {**actual, "same_collected": True}), [])
+
+    def test_interrupted_run_is_rejected_as_a_reference(self):
+        source = {"dataset_sha256": "unchanged"}
+        cases = [{"id": "case-01"}]
+        partial = {"source": source, "complete": False, "cases": [{"id": "case-01", "status": "pass"}]}
+
+        with self.assertRaisesRegex(ValueError, "incomplete run"):
+            reference_statuses(source, cases, partial)
+        self.assertEqual(reference_statuses(source, cases, {**partial, "complete": True}), {"case-01": "pass"})

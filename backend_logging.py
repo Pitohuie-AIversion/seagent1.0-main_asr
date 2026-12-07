@@ -5,6 +5,7 @@ from __future__ import annotations
 import atexit
 from datetime import datetime
 import logging
+import os
 from pathlib import Path
 import sys
 import threading
@@ -49,7 +50,7 @@ class TeeStream:
 
 
 def setup_backend_logging(
-    log_dir: str | Path = DEFAULT_LOG_DIR,
+    log_dir: str | Path | None = None,
     app_name: str = DEFAULT_APP_NAME,
 ) -> Path:
     """Write backend stdout/stderr and logging output to a timestamped log file.
@@ -59,11 +60,11 @@ def setup_backend_logging(
     file while preserving console output for interactive runs.
     """
 
-    target_dir = Path(log_dir)
+    target_dir = Path(log_dir or os.environ.get("SEAGENT_LOG_DIR") or DEFAULT_LOG_DIR)
     target_dir.mkdir(parents=True, exist_ok=True)
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    log_path = target_dir / f"{app_name}_{timestamp}.log"
+    log_path = target_dir / f"{app_name}_{timestamp}_{os.getpid()}.log"
     log_file = log_path.open("a", encoding="utf-8", buffering=1)
 
     original_stdout = sys.stdout

@@ -12,8 +12,9 @@ import yaml
 
 import logging
 from pathlib import Path
-from flask import Flask, request, jsonify, render_template
+from flask import Flask, g, request, jsonify, render_template
 from datetime import datetime
+from time import perf_counter
 from zoneinfo import ZoneInfo
 import tempfile
 
@@ -182,6 +183,49 @@ app = Flask(
 def _hot_reload_check_before_request():
     check_and_hot_reload_modules()
 
+
+_OBSERVED_APIS = {"api_chat", "api_asr", "api_translate", "set_robot_state_info"}
+
+
+def _api_request_id(supplied=None) -> str:
+    for candidate in (supplied, getattr(g, "seagent_request_id", None), request.headers.get("X-Request-ID")):
+        if isinstance(candidate, str) and re.fullmatch(r"[A-Za-z0-9_.:-]{1,64}", candidate):
+            g.seagent_request_id = candidate
+            return candidate
+    g.seagent_request_id = f"req_{uuid.uuid4().hex[:12]}"
+    return g.seagent_request_id
+
+
+@app.before_request
+def _begin_api_observation():
+    if request.endpoint in _OBSERVED_APIS:
+        g.seagent_request_started = perf_counter()
+        _api_request_id()
+
+
+@app.after_request
+def _log_api_outcome(response):
+    started = getattr(g, "seagent_request_started", None)
+    if started is None:
+        return response
+    request_id = _api_request_id()
+    response.headers["X-Request-ID"] = request_id
+    event = {
+        "request_id": request_id,
+        "route": request.url_rule.rule,
+        "method": request.method,
+        "status": response.status_code,
+        "elapsed_ms": round((perf_counter() - started) * 1000, 2),
+        **getattr(g, "seagent_task_event", {}),
+    }
+    if response.status_code >= 400 and response.is_json:
+        body = response.get_json(silent=True)
+        if isinstance(body, dict) and isinstance(body.get("error"), str):
+            event["error_code"] = body["error"]
+    logger.info("api_request %s", json.dumps(event, ensure_ascii=False))
+    return response
+
+
 @app.after_request
 def _disable_static_cache_after_request(response):
     """Disable browser static caching during development to ensure instant frontend JS/CSS updates."""
@@ -282,12 +326,7 @@ def dev_reload_events():
 
 @app.route("/api/robot/set-state-info", methods=["POST"])
 def set_robot_state_info():
-    supplied_request_id = request.headers.get("X-Request-ID", "")
-    request_id = (
-        supplied_request_id
-        if re.fullmatch(r"[A-Za-z0-9_.:-]{1,64}", supplied_request_id)
-        else f"req_{uuid.uuid4().hex[:12]}"
-    )
+    request_id = _api_request_id()
     if _shared_kb is None:
         return jsonify({
             "ok": False,
@@ -471,7 +510,7 @@ def favicon():
 
 @app.route("/api/asr", methods=["POST"])
 def api_asr():
-    req_id = f"req_{uuid.uuid4().hex[:8]}"
+    req_id = _api_request_id()
     if _shared_asr is None:
         return jsonify({
             "ok": False,
@@ -597,10 +636,11 @@ def _dispatch_ros2_on_done_transition(mgr, phase_before):
 
 @app.route("/api/chat", methods=["POST"])
 def api_chat():
+    request_id = _api_request_id()
     try:
         data = request.json or {}
         sid = data.get("session_id") or str(uuid.uuid4())
-        request_id = data.get("request_id") or f"req_{uuid.uuid4().hex[:8]}"
+        request_id = _api_request_id(data.get("request_id"))
         msg = data.get("message", "").strip()
         if not msg:
             return jsonify({
@@ -629,12 +669,15 @@ def api_chat():
                 if sid not in _sessions:
                     _sessions[sid] = Session(sid)
             phase_before = mgr.phase
+            g.seagent_task_event = {"phase_from": phase_before}
             language = data.get("language")
             if language in ("en", "zh"):
                 reply = mgr.process(msg, request_id=request_id, language=language)
             else:
                 reply = mgr.process(msg, request_id=request_id)
-            print_status(mgr)
+            g.seagent_task_event["phase_to"] = mgr.phase
+            if os.environ.get("SEAGENT_LOG_TASK_FIELDS") == "1":
+                print_status(mgr)
             ros2_dispatch = None
             if mgr.phase == "done":
                 try:
@@ -660,6 +703,15 @@ def api_chat():
                 ros2_dispatch = _dispatch_ros2_on_done_transition(mgr, phase_before)
 
             ui_state = build_frontend_ui_state(mgr)
+            constraints = ui_state.get("constraint_state") or {}
+            g.seagent_task_event.update(
+                task_type=mgr.task_state.get("task_type_key"),
+                constraint_ids=sorted({
+                    item["constraint_id"]
+                    for group in ("hard_violations", "soft_warnings") for item in constraints.get(group, [])
+                    if item.get("constraint_id")
+                }),
+            )
             resp_data = {
                 "code": 200,
                 "session_id": sid,
@@ -996,7 +1048,7 @@ def _translate_text_internal(text: str, target_lang: str) -> str:
 
 @app.route("/api/translate", methods=["POST"])
 def api_translate():
-    req_id = f"req_{uuid.uuid4().hex[:8]}"
+    req_id = _api_request_id()
     data = request.json or {}
     text = data.get("text", "").strip()
 

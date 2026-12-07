@@ -91,6 +91,8 @@ def source_metadata(source, dataset):
 
 
 def reference_statuses(source, cases, reference):
+    if reference.get("complete") is False:
+        raise ValueError("reference is an incomplete run")
     if reference["source"]["dataset_sha256"] != source["dataset_sha256"]:
         raise ValueError("reference uses a different dataset revision")
     old = {row["id"]: row["status"] for row in reference["cases"]}
@@ -120,6 +122,10 @@ def execute(source, plan, output):
     environment.pop("SEAGENT_HISTORY_DIR", None)
     for key in ("SEAGENT_STATE_DIR", "SEAGENT_STATE_FILE"):
         environment.pop(key, None)
+    for key in ("SEAGENT_LLM_MODEL_PATH", "SEAGENT_ASR_MODEL_PATH"):
+        if environment.get(key):
+            path = Path(environment[key]).expanduser()
+            environment[key] = str(path if path.is_absolute() else source / path)
     environment.update(ENABLE_MCP="0", TRANSFORMERS_OFFLINE="1", HF_HUB_OFFLINE="1",
                        PYTHONUNBUFFERED="1", PYTHONDONTWRITEBYTECODE="1")
     with tempfile.TemporaryDirectory(prefix="seagent1-regression-") as temporary:

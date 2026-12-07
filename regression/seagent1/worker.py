@@ -3,6 +3,7 @@ import json
 import os
 import shutil
 import sys
+from tempfile import NamedTemporaryFile
 from collections import Counter
 from datetime import datetime, timedelta
 from hashlib import sha256
@@ -81,6 +82,7 @@ def response_contract(response, kb, session_id):
     recorded_task = body.get("collected") or {}
     return {
         "session_id": session_id, "http": response.status_code, "error": body.get("error"),
+        "request_id": response.headers.get("X-Request-ID") or body.get("request_id"),
         "phase": ui.get("phase"), "task_type": body.get("task_type"),
         "dialogue_mode": ui.get("dialogue_mode"), "emergency": body.get("emergency"),
         "done": body.get("done"), "collected": recorded_task, "missing": body.get("missing") or [],
@@ -114,6 +116,8 @@ def run_dialogue(case, kb, llm):
                         "audio": (audio, "voice_input.wav"), "language": step.get("asr_language", "English"),
                     })
                 asr = transcription.get_json(silent=True) or {}
+                if transcription.headers.get("X-Request-ID"):
+                    asr["request_id"] = transcription.headers["X-Request-ID"]
                 message = asr.get("corrected_text") or ""
                 if transcription.status_code != 200 or not message or message != asr.get("transcript") or asr.get("normalization_changed"):
                     records.append({"step": index, "input": step["audio"], "actual": {"asr": asr},
@@ -182,12 +186,16 @@ def main():
         model = {"name": Path(run.LOCAL_MODEL_PATH).name, "vllm": version("vllm"),
                  "xgrammar": version("xgrammar")}
     report = {"schema_version": 1, "source": plan["source"], "model": model,
-              "clock": plan["clock"], "cases": []}
-    for case in cases:
+              "clock": plan["clock"], "expected_cases": len(cases), "complete": False, "cases": []}
+    for index, case in enumerate(cases, 1):
         row = run_case(plan, case, runtime, llm)
         report["cases"].append(row)
         report["counts"] = dict(Counter(item["status"] for item in report["cases"]))
-        output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
+        report["complete"] = index == len(cases)
+        with NamedTemporaryFile("w", encoding="utf-8", dir=output.parent, delete=False) as pending:
+            json.dump(report, pending, ensure_ascii=False, indent=2)
+            pending.write("\n")
+        Path(pending.name).replace(output)
         print(f"{row['status'].upper()} {row['id']} {row['seconds']}s", *row["failures"], flush=True)
 
 
