@@ -4,7 +4,7 @@
 
 | 交接范围 | 对应落点 |
 | --- | --- |
-| Q2 通信 | rosbridge WebSocket 连接、自动或手动重载、动态订阅、8000 系列任务 ID 以协议预留区 `0x80000..0x8FFFF` 为准 |
+| Q2 通信 | rosbridge WebSocket 连接、自动或手动重载、动态订阅、任务 ID 沿用协议预留区 `0x80000..0x8FFFF` 为准 |
 | Q2 复检 | 工单到点后显式复检。硬约束拦截，软告警通过独立操作确认。发送前再校验一次，确认结果绑定当前证据 |
 | Q2 插拔 | `task.details.operation` 保存 `insert` 或 `withdraw`。插入沿用 SysTaskCmd 指令 4 和空 params。拔出可以归档，执行拦截等待接收端定义指令 |
 | D2/D3 联调 | ROS 适配器、状态接口、网关地址配置和联调页面接入现有 Flask 与任务流程 |

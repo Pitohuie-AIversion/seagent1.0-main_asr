@@ -13,7 +13,7 @@ import yaml
 
 import logging
 from pathlib import Path
-from flask import Flask, g, request, jsonify, render_template
+from flask import Flask, g, request, jsonify, render_template, has_request_context
 from datetime import datetime
 from time import perf_counter
 from zoneinfo import ZoneInfo
@@ -23,6 +23,11 @@ from session import Session
 from src.dialogue_manager import DialogueManager
 from src.dispatch_journal import (
     DispatchArchiveUnconfirmed, DispatchJournal, DispatchOutcomeUnknown, DispatchPreflightBlocked, DispatchStateError,
+    intent_digest,
+)
+from src.ros_lab import create_ros_lab
+from src.ros_execution import (
+    ExecutionReviewRequired, check_review_token, check_schedule, review_scheduled, validate_current_intent,
 )
 from src.simulated_time import get_simulated_time
 from src.history_manager import save_conversation, list_history, load_history
@@ -630,11 +635,20 @@ def _dispatch_ros2_on_done_transition(mgr, phase_before):
     task_intent = getattr(mgr, "final_result", None)
     if phase_before == "done" or mgr.phase != "done" or not task_intent:
         return None
+    now = get_simulated_time().get_current_time()
+    try:
+        check_schedule(task_intent, now)
+    except ExecutionReviewRequired as exc:
+        if exc.details["state"] != "BLOCKED" or "时间窗口" not in str(exc):
+            return exc.details
+        return {"state": "PENDING", "error": str(exc)}
     if needs_runtime_validation(task_intent):
-        return {"state": "DEFERRED", "reason": "执行前准入待完成"}
+        return {"state": "DEFERRED", "reason": "执行前准入待完成", "retry_allowed": True}
     bridge = get_mcp_bridge()
     if bridge is None or not bridge.is_healthy():
         return {"state": "PENDING", "error": "ROS 2 MCP 桥接服务未连接"}
+    if has_request_context() and not _ros_operator_allowed(bridge):
+        return {"state": "BLOCKED", "error": "真实网关下发需要运维凭据"}
     try:
         sent_id = _send_finalized_intent(bridge, task_intent)
         logging.info("TaskIntent 已写入 ROS 2 传输 (task_id=0x%X)", sent_id)
@@ -698,7 +712,10 @@ def api_chat():
             if os.environ.get("SEAGENT_LOG_TASK_FIELDS") == "1":
                 print_status(mgr)
             ros2_dispatch = None
+            ros2_control = None
             if mgr.phase == "done":
+                if phase_before == "done":
+                    ros2_control = _apply_dialogue_control(mgr, msg)
                 try:
                     save_conversation(
                         session_id=sid,
@@ -751,6 +768,7 @@ def api_chat():
                 "emergency": mgr.mode == "emergency",
                 "final_json": mgr._last_built_json if mgr.phase == "done" else None,
                 "ros2_dispatch": ros2_dispatch,
+                "ros2_control": ros2_control,
             }
         for k, v in resp_data.items():
             try:
@@ -1269,6 +1287,44 @@ def get_mcp_status():
     return resp
 
 
+def _ros_operator_allowed(bridge=None, *, selecting_real=False) -> bool:
+    """Apply the configured operator credential to ROS writes."""
+    token = os.environ.get("SEAGENT_ROS_OPERATOR_TOKEN")
+    mode = getattr(bridge, "gateway_mode", None)
+    loopback = getattr(bridge, "host", None) in {None, "127.0.0.1", "localhost", "::1"}
+    if not token:
+        return not selecting_real and mode != "real" and loopback
+    return compare_digest(token.encode(), request.headers.get("X-ROS-Operator-Token", "").encode())
+
+
+def _recovery_operator_allowed() -> bool:
+    token = os.environ.get("SEAGENT_DISPATCH_RECOVERY_TOKEN")
+    return bool(token and compare_digest(token.encode(), request.headers.get("X-Dispatch-Recovery-Token", "").encode()))
+
+
+def _execution_error(error: ExecutionReviewRequired):
+    state = error.details["state"]
+    return jsonify({"code": 409, "dispatch_state": state, "msg": str(error), "ros2_dispatch": error.details}), 409
+
+
+def _send_scheduled_intent(bridge, intent: dict, expected_token: str | None) -> int:
+    check_review_token(intent, expected_token)
+    journal = bridge.journal
+
+    def recheck(original: dict):
+        review = review_scheduled(original, _shared_kb, get_simulated_time().get_current_time())
+        risk = review["risk_token"]
+        if risk and journal.execution_record(original).get("risk_token") != risk:
+            raise ExecutionReviewRequired(
+                "执行条件存在未确认的软告警，请先核对并确认风险",
+                review=review["review"], risk_token=risk, retry_allowed=True,
+            )
+        return risk
+
+    recheck(intent)
+    return bridge.dispatch_intent(intent, recheck_scheduled=recheck)
+
+
 @app.route("/api/mcp/dispatch", methods=["POST"])
 def dispatch_mcp_task():
     """下发指定 TaskIntent 或当前会话完成的任务到 ROS 2 控制系统"""
@@ -1280,29 +1336,30 @@ def dispatch_mcp_task():
     custom_intent = data.get("task_intent")
     archived_id = data.get("intent_id")
     durable_bridge = isinstance(getattr(bridge, "journal", None), DispatchJournal)
-    if sum(bool(value) for value in (sid, custom_intent, archived_id)) > 1:
+    if archived_id and (sid or custom_intent):
         return jsonify({"code": 400, "msg": "只可指定一种正式工单来源"}), 400
     if not archived_id and (bridge is None or not bridge.is_healthy()):
         return jsonify({"code": 503, "msg": "MCP 桥接服务未初始化或连接断开"}), 503
-    if archived_id:
-        recovery_token = os.environ.get("SEAGENT_DISPATCH_RECOVERY_TOKEN")
-        supplied_token = request.headers.get("X-Dispatch-Recovery-Token", "")
-        if not recovery_token or not compare_digest(recovery_token.encode(), supplied_token.encode()):
-            return jsonify({"code": 403, "msg": "按工单编号恢复下发需要运维凭据"}), 403
+    if not _ros_operator_allowed(bridge):
+        return jsonify({"code": 403, "msg": "下发需要 ROS 运维凭据"}), 403
+    if archived_id and not _recovery_operator_allowed():
+        return jsonify({"code": 403, "msg": "按工单编号恢复下发需要运维凭据"}), 403
 
     allow_custom = bool(app.config.get("ALLOW_MCP_CUSTOM_INTENT", False))
-    if custom_intent and isinstance(custom_intent, dict) and allow_custom:
-        intent_to_send = custom_intent
-    elif custom_intent:
+    if custom_intent and (not allow_custom or not durable_bridge or not sid or not isinstance(custom_intent, dict)):
         return jsonify({
             "code": 403,
             "msg": "禁止绕过 SEAgent 会话确认与约束校验直接下发 task_intent",
         }), 403
-    elif sid:
+    if sid:
+        if not isinstance(sid, str):
+            return jsonify({"code": 400, "msg": "session_id 必须是字符串"}), 400
         mgr = get_or_create_manager(sid)
         if mgr.phase != "done" or not mgr.final_result:
             return jsonify({"code": 400, "msg": f"当前会话 {sid} 尚未处于 done 阶段，无可下发的任务"}), 400
         intent_to_send = mgr.final_result
+        if custom_intent and custom_intent != intent_to_send:
+            return jsonify({"code": 403, "msg": "自定义工单必须与会话中已确认的归档一致"}), 403
         if durable_bridge:
             archived_id = intent_to_send.get("intent_id")
             if not archived_id:
@@ -1322,11 +1379,33 @@ def dispatch_mcp_task():
             return jsonify({"code": 409, "dispatch_state": state, "msg": "工单缺少可信的归档或下发记录，请人工核查"}), 409
         if state in {"SENT", "CONFIRMED"}:
             return _dispatch_receipt(record["task_id"], state)
+        if state == "BLOCKED":
+            try:
+                check_schedule(intent_to_send, get_simulated_time().get_current_time())
+            except ExecutionReviewRequired as exc:
+                return _execution_error(exc)
         if state == "UNKNOWN":
             return jsonify({"code": 409, "dispatch_state": state, "task_id": record["task_id"],
                             "msg": "下发结果待确认，请核对机器人遥测"}), 409
+        if state in {"DEFERRED", "SCHEDULED"}:
+            try:
+                check_schedule(intent_to_send, get_simulated_time().get_current_time())
+                if not (intent_to_send["conditions"]["runtime_validation"].get("task_state")):
+                    raise ExecutionReviewRequired("历史工单缺少可核验的执行上下文", state="DEFERRED", retry_allowed=False)
+                if not durable_bridge or not bridge.is_healthy():
+                    return jsonify({"code": 503, "dispatch_state": "DEFERRED", "msg": "下发桥接暂不可用"}), 503
+                task_id = _send_scheduled_intent(bridge, intent_to_send, data.get("expected_confirmation_token"))
+                return _dispatch_receipt(task_id, "SENT")
+            except ExecutionReviewRequired as exc:
+                return _execution_error(exc)
+            except DispatchOutcomeUnknown as exc:
+                return jsonify({"code": 409, "dispatch_state": "UNKNOWN", "msg": str(exc)}), 409
+            except (ConnectionError, DispatchStateError) as exc:
+                return jsonify({"code": 409, "dispatch_state": "DEFERRED", "msg": str(exc)}), 409
         try:
             _check_dispatch_window(intent_to_send)
+        except ExecutionReviewRequired as exc:
+            return _execution_error(exc)
         except DispatchStateError as exc:
             return jsonify({"code": 409, "dispatch_state": state, "msg": str(exc)}), 409
         if not durable_bridge or not bridge.is_healthy():
@@ -1335,9 +1414,6 @@ def dispatch_mcp_task():
     if needs_runtime_validation(intent_to_send):
         return jsonify({"code": 409, "dispatch_state": "DEFERRED", "msg": "执行前准入待完成"}), 409
     try:
-        if custom_intent:
-            send = bridge.dispatch_unmanaged_intent if durable_bridge else bridge.dispatch_intent
-            return _dispatch_receipt(send(intent_to_send), "SENT")
         return _dispatch_receipt(_send_finalized_intent(bridge, intent_to_send), "SENT")
     except DispatchOutcomeUnknown as exc:
         return jsonify({"code": 409, "dispatch_state": "UNKNOWN", "msg": str(exc)}), 409
@@ -1374,8 +1450,13 @@ def _dispatch_state(record: dict | None, intent: dict) -> str:
     state = record["state"]
     if state == "SENDING":
         return "UNKNOWN"
-    if state == "PENDING" and needs_runtime_validation(intent):
-        return "DEFERRED"
+    if state == "PENDING":
+        try:
+            check_schedule(intent, get_simulated_time().get_current_time())
+        except ExecutionReviewRequired as exc:
+            return exc.details["state"]
+        if needs_runtime_validation(intent):
+            return "DEFERRED"
     return state
 
 
@@ -1387,38 +1468,7 @@ def _send_finalized_intent(bridge, intent: dict) -> int:
 
 
 def _check_dispatch_window(intent: dict) -> None:
-    if needs_runtime_validation(intent):
-        raise DispatchPreflightBlocked("执行前准入待完成")
-    now = get_simulated_time().get_current_time()
-    end = (intent.get("time") or {}).get("end")
-    if end:
-        end_time = datetime.fromisoformat(end)
-        if end_time.tzinfo is None:
-            end_time = end_time.replace(tzinfo=BEIJING_TZ)
-        if end_time <= now:
-            raise DispatchPreflightBlocked("任务时间窗口已经结束，请重新规划")
-    validated = ((intent.get("conditions") or {}).get("validation") or {}).get("state_snapshot") or {}
-    unit_id = validated.get("unit_id")
-    if unit_id and validated.get("state_version") is not None:
-        try:
-            current = _shared_kb.get_unit_state_snapshot(unit_id) or {}
-        except (OSError, StateSelectorError, StateSnapshotValidationError) as exc:
-            raise DispatchStateError("无法核对单机遥测，请重新校验任务后下发") from exc
-        if (current.get("status_ref"), current.get("state_version")) != (validated.get("status_ref"), validated["state_version"]):
-            raise DispatchPreflightBlocked("单机遥测已变更，请重新校验任务后下发")
-        if validated.get("updated_at") and current.get("updated_at") != validated["updated_at"]:
-            raise DispatchPreflightBlocked("单机遥测时间戳已变更，请重新校验任务后下发")
-        max_age = next((constraint.get("thresholds", {}).get("max_age_seconds")
-                        for constraint in _shared_kb.constraints if constraint.get("id") == "C019"), None)
-        if max_age is not None:
-            try:
-                updated_at = datetime.fromisoformat(current["updated_at"])
-            except (KeyError, TypeError, ValueError) as exc:
-                raise DispatchPreflightBlocked("缺少有效的单机遥测时间戳，请重新校验任务后下发") from exc
-            if updated_at.tzinfo is None:
-                updated_at = updated_at.replace(tzinfo=BEIJING_TZ)
-            if (now - updated_at).total_seconds() > max_age:
-                raise DispatchPreflightBlocked("单机遥测已过期，请重新校验任务后下发")
+    validate_current_intent(intent, _shared_kb, get_simulated_time().get_current_time())
 
 
 @app.route("/api/mcp/dispatch", methods=["GET"])
@@ -1435,19 +1485,111 @@ def get_mcp_dispatch_state():
         return jsonify({"code": 409, "msg": f"无法安全读取下发记录: {exc}"}), 409
     if record is None:
         return jsonify({"code": 200, "intent_id": intent_id, "dispatch_state": "UNTRACKED", "task_id": None})
-    return jsonify({"code": 200, "intent_id": intent_id, "dispatch_state": _dispatch_state(record, intent),
-                    "task_id": record["task_id"], "updated_at": record["updated_at"]})
+    dispatch_state = _dispatch_state(record, intent)
+    response = {"code": 200, "intent_id": intent_id, "dispatch_state": dispatch_state,
+                "task_id": record["task_id"], "updated_at": record["updated_at"]}
+    if (_recovery_operator_allowed() and _ros_operator_allowed(get_mcp_bridge())
+            and dispatch_state in {"PENDING", "SCHEDULED", "DEFERRED", "SENT", "CONFIRMED"}):
+        response["summary"] = {key: intent.get(key) for key in ("task_id", "task", "time", "location", "equipment")}
+        response["confirmation_token"] = intent_digest(intent)
+        response["scheduled_for"] = (intent.get("time") or {}).get("start")
+        response["execution_control"] = DispatchJournal(get_task_dir()).execution_record(intent).get("control")
+    return jsonify(response)
 
 
-def _persist_active_gateway(host: str, port: int, mode: str) -> None:
+@app.post("/api/mcp/execution-review")
+def mcp_execution_review():
+    """Review or acknowledge current soft risks without transmitting a frame."""
+    bridge = get_mcp_bridge()
+    if not _recovery_operator_allowed() or not _ros_operator_allowed(bridge):
+        return jsonify({"code": 403, "msg": "执行复检需要运维凭据"}), 403
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"code": 400, "msg": "请求必须是 JSON 对象"}), 400
+    try:
+        intent, record = _archived_dispatch_record(data.get("intent_id", ""))
+        if record is None or not record["archive_confirmed"] or record["state"] != "PENDING":
+            raise ExecutionReviewRequired("工单归档或待发状态无法确认", retry_allowed=False)
+        if not needs_runtime_validation(intent):
+            raise ExecutionReviewRequired("该工单不需要未来任务执行复检", retry_allowed=False)
+        check_review_token(intent, data.get("expected_confirmation_token"))
+        result = review_scheduled(intent, _shared_kb, get_simulated_time().get_current_time())
+        supplied = data.get("acknowledge_risk_token")
+        if supplied is not None:
+            if not result["risk_token"] or not isinstance(supplied, str) or supplied != result["risk_token"]:
+                raise ExecutionReviewRequired("告警证据已变化，请核对最新复检结果", **result)
+            DispatchJournal(get_task_dir()).acknowledge_risk(intent, supplied)
+        return jsonify({"code": 200, "acknowledged": supplied is not None, **result})
+    except ExecutionReviewRequired as exc:
+        return _execution_error(exc)
+    except FileNotFoundError:
+        return jsonify({"code": 404, "msg": "未找到正式工单归档"}), 404
+    except (OSError, ValueError, DispatchStateError) as exc:
+        return jsonify({"code": 409, "msg": str(exc)}), 409
+
+
+def _control_archived_intent(bridge, intent: dict, record: dict | None, action: str) -> dict:
+    if record is None:
+        raise ExecutionReviewRequired("工单下发状态需要人工核对", retry_allowed=False)
+    if record["state"] == "PENDING":
+        DispatchJournal(get_task_dir()).control_pending(intent, action)
+        return {"action": action, "outcome": "not_sent"}
+    if bridge is None or not isinstance(bridge.journal, DispatchJournal):
+        raise DispatchStateError("持久化下发桥接暂不可用")
+    return bridge.control_archived_task(intent, action)
+
+
+def _apply_dialogue_control(manager, message: str) -> dict | None:
+    """Only explicit, targeted control utterances enter the operator path."""
+    control = getattr(manager, "last_control_request", None)
+    if not control or not getattr(manager, "final_result", None):
+        return None
+    direct = {"暂停当前任务": "pause", "停止当前任务": "stop", "取消当前任务": "cancel", "终止当前任务": "abort",
+              "pause this task": "pause", "stop this task": "stop", "cancel this task": "cancel", "abort this task": "abort"}
+    action = direct.get(message.strip().rstrip("。.!！").lower())
+    if not action or action != control.get("action") or control.get("target_intent_id") != manager.final_result["intent_id"]:
+        return None
+    bridge = get_mcp_bridge()
+    if not _ros_operator_allowed(bridge):
+        return {"action": action, "outcome": "blocked", "message": "控制需要 ROS 运维凭据"}
+    try:
+        intent, record = _archived_dispatch_record(control["target_intent_id"])
+        return _control_archived_intent(bridge, intent, record, action)
+    except DispatchOutcomeUnknown as exc:
+        return {"action": action, "outcome": "unknown", "message": str(exc)}
+    except (DispatchStateError, ValueError, OSError) as exc:
+        return {"action": action, "outcome": "blocked", "message": str(exc)}
+
+
+@app.post("/api/mcp/execution-control")
+def mcp_execution_control():
+    bridge = get_mcp_bridge()
+    if not _recovery_operator_allowed() or not _ros_operator_allowed(bridge):
+        return jsonify({"code": 403, "msg": "执行控制需要运维凭据"}), 403
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or data.get("action") not in ("pause", "resume", "cancel", "stop", "abort"):
+        return jsonify({"code": 400, "msg": "请选择有效执行控制动作"}), 400
+    action = data["action"]
+    try:
+        intent, record = _archived_dispatch_record(data.get("intent_id", ""))
+        check_review_token(intent, data.get("expected_confirmation_token"))
+        return jsonify({"code": 200, **_control_archived_intent(bridge, intent, record, action)})
+    except DispatchOutcomeUnknown as exc:
+        return jsonify({"code": 409, "action": action, "outcome": "unknown", "msg": str(exc)}), 409
+    except ExecutionReviewRequired as exc:
+        return _execution_error(exc)
+    except FileNotFoundError:
+        return jsonify({"code": 404, "msg": "未找到正式工单归档"}), 404
+    except (OSError, ValueError, DispatchStateError) as exc:
+        return jsonify({"code": 409, "msg": str(exc)}), 409
+
+
+def _persist_active_gateway(host: str, port: int, mode: str, runtime_path: Path | None = None) -> None:
     """Persist gateway configuration atomically after a successful reconnect."""
-    spec_file = CONFIG_DIR / "ros2_protocol_spec.yaml"
+    spec_file = runtime_path or CONFIG_DIR / "ros2_runtime.yaml"
     with open(spec_file, "r", encoding="utf-8") as config_handle:
         data = yaml.safe_load(config_handle) or {}
-    gateway = data.setdefault("websocket_gateway", {})
-    gateway["active_host"] = host
-    gateway["active_port"] = port
-    gateway["active_mode"] = mode
+    data["gateway"] = {"host": host, "port": port, "mode": mode}
 
     temporary_file = spec_file.with_suffix(
         f".gateway_tmp_{os.getpid()}_{threading.get_ident()}"
@@ -1479,7 +1621,7 @@ def mcp_gateway():
             "gateway": {
                 "host": bridge.host,
                 "port": bridge.port,
-                "mode": "real" if bridge.port == 9090 else "mock",
+                "mode": bridge.gateway_mode,
                 "ws_url": f"ws://{bridge.host}:{bridge.port}",
                 "connected": bridge.is_healthy(),
             },
@@ -1497,13 +1639,17 @@ def mcp_gateway():
     if not 1 <= port <= 65535:
         return jsonify({"code": 400, "msg": "port 必须在 1..65535 范围内"}), 400
 
-    old_host, old_port = bridge.host, bridge.port
+    if mode not in {"real", "mock"}:
+        return jsonify({"code": 400, "msg": "mode 必须是 real 或 mock"}), 400
+    if not _ros_operator_allowed(bridge, selecting_real=mode == "real" or host not in {"127.0.0.1", "localhost", "::1"}):
+        return jsonify({"code": 403, "msg": "切换网关需要 ROS 运维凭据"}), 403
+    old_host, old_port, old_mode = bridge.host, bridge.port, bridge.gateway_mode
     try:
-        bridge.reconnect(host, port)
+        bridge.reconnect(host, port, mode)
         try:
-            _persist_active_gateway(host, port, mode)
+            _persist_active_gateway(host, port, mode, bridge.runtime_config_path)
         except Exception:
-            bridge.reconnect(old_host, old_port)
+            bridge.reconnect(old_host, old_port, old_mode)
             raise
     except Exception as exc:
         logging.error("切换 ROS 2 网关失败: %s", exc, exc_info=True)
@@ -1520,10 +1666,26 @@ def mcp_gateway():
     })
 
 
+@app.post("/api/mcp/runtime/reload")
+def reload_mcp_runtime():
+    bridge = get_mcp_bridge()
+    if not _ros_operator_allowed(bridge):
+        return jsonify({"code": 403, "msg": "ROS 操作需要运维凭据"}), 403
+    if bridge is None:
+        return jsonify({"code": 503, "msg": "MCP 桥接服务未初始化"}), 503
+    try:
+        changed = bridge.reload_runtime_config()
+    except (ValueError, OSError, RuntimeError) as exc:
+        return jsonify({"code": 409, "msg": str(exc)}), 409
+    return jsonify({"code": 200, "changed": changed, "runtime_config": bridge.runtime_config_payload()})
+
+
 @app.route("/api/mcp/task-manage", methods=["POST"])
 def mcp_task_manage():
     """发送任务管理指令 (suspend, resume, delete, clear_block)"""
     bridge = get_mcp_bridge()
+    if not _ros_operator_allowed(bridge):
+        return jsonify({"code": 403, "msg": "ROS 操作需要运维凭据"}), 403
     if bridge is None or not bridge.is_healthy():
         return jsonify({"code": 503, "msg": "MCP 桥接服务未连接"}), 503
 
@@ -1563,6 +1725,8 @@ def mcp_task_manage():
 def mcp_ctrl_task():
     """设备控制指令（开关灯、继电器等）"""
     bridge = get_mcp_bridge()
+    if not _ros_operator_allowed(bridge):
+        return jsonify({"code": 403, "msg": "ROS 操作需要运维凭据"}), 403
     if bridge is None or not bridge.is_healthy():
         return jsonify({"code": 503, "msg": "MCP 桥接服务未连接"}), 503
 
@@ -1583,3 +1747,6 @@ def mcp_ctrl_task():
     except Exception as exc:
         logging.error("MCP 设备控制下发失败: %s", exc, exc_info=True)
         return jsonify({"code": 500, "msg": f"控制下发失败: {exc}"}), 500
+
+
+app.register_blueprint(create_ros_lab(get_mcp_bridge, _ros_operator_allowed))
