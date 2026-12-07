@@ -7319,6 +7319,18 @@ class DialogueManager:
         })
 
     @staticmethod
+    def _selected_payload_matches(label: str, payload_slot: Slot, catalog: dict) -> bool:
+        key = normalize_payload_match_key(label)
+        selected = {normalize_payload_match_key(item) for item in payload_slot.value}
+        if key in selected:
+            return True
+        for entry in catalog.values():
+            aliases = {normalize_payload_match_key(name) for name in [entry.get("name"), *(entry.get("aliases") or [])]}
+            if key in aliases and selected & aliases:
+                return True
+        return False
+
+    @staticmethod
     def _explicit_payload_replacement(message: str, payload_slot: Slot | None, catalog: dict) -> dict | None:
         if not payload_slot or payload_slot.status != "valid" or not isinstance(payload_slot.value, list):
             return None
@@ -7334,18 +7346,38 @@ class DialogueManager:
             return None
 
         old, new = (part.strip() for part in terms[0])
-        old_key = normalize_payload_match_key(old)
-        selected = {normalize_payload_match_key(item) for item in payload_slot.value}
-        if old_key not in selected:
-            for entry in catalog.values():
-                aliases = {normalize_payload_match_key(label) for label in [entry.get("name"), *(entry.get("aliases") or [])]}
-                if old_key in aliases and selected & aliases:
-                    break
-            else:
-                return None
+        if not DialogueManager._selected_payload_matches(old, payload_slot, catalog):
+            return None
 
         return {
             "field": "payload", "operation": "replace", "target_items": [old], "items": [new],
+            "raw_text": message, "confidence": 1.0, "source": "rule_parser",
+        }
+
+    @staticmethod
+    def _explicit_payload_removal(message: str, payload_slot: Slot | None, catalog: dict) -> dict | None:
+        if not payload_slot or payload_slot.status != "valid" or not isinstance(payload_slot.value, list):
+            return None
+        if re.search(
+            r"[？?]|如果|假如|假设|能否|是否|(?:别|不要|取消)(?:去掉|移除|删除)|(?:还是|先)(?:留着|保留)",
+            message,
+        ):
+            return None
+        clauses = [part.strip() for part in re.split(r"[，,；;。！!\n]", message) if part.strip()]
+        removals = []
+        for clause in clauses:
+            match = re.fullmatch(
+                r"(?:请\s*)?(?:(?:把|将)\s*(.+?)\s*(?:从(?:携带|载荷|工具)?清单(?:中|里)?\s*)?"
+                r"(?:去掉|移除|删除)|(?:去掉|移除|删除)\s*(.+))", clause,
+            )
+            if match:
+                removals.append((match[1] or match[2]).strip())
+            elif re.search(r"^(?:请\s*)?(?:携带|加装|添加|加上|再带|带上)|换成|替换|清空", clause):
+                return None
+        if len(removals) != 1 or not DialogueManager._selected_payload_matches(removals[0], payload_slot, catalog):
+            return None
+        return {
+            "field": "payload", "operation": "remove", "items": removals,
             "raw_text": message, "confidence": 1.0, "source": "rule_parser",
         }
 
@@ -7355,7 +7387,7 @@ class DialogueManager:
         user_message: str,
         current_slots: dict,
     ) -> None:
-        """Restore explicit replacement and protect incremental payload updates."""
+        """Restore explicit list edits and protect incremental payload updates."""
         mutations = extraction_res.get("list_mutations")
         if not isinstance(mutations, list):
             mutations = []
@@ -7367,10 +7399,20 @@ class DialogueManager:
         ]
         msg = str(user_message or "")
         payload_slot = current_slots.get("payload")
-        replacement = DialogueManager._explicit_payload_replacement(
-            msg, payload_slot, self.kb.assets.get("payload_catalog", {}),
-        )
+        catalog = self.kb.assets.get("payload_catalog", {})
+        replacement = DialogueManager._explicit_payload_replacement(msg, payload_slot, catalog)
         candidates = extraction_res.get("slot_candidates")
+        removal = DialogueManager._explicit_payload_removal(msg, payload_slot, catalog) if not replacement else None
+        if removal and len(payload_mutations) <= 1:
+            if payload_mutations:
+                mutations[payload_mutations[0][0]] = removal
+            else:
+                mutations.append(removal)
+            if isinstance(candidates, list):
+                extraction_res["slot_candidates"] = [
+                    cand for cand in candidates if not isinstance(cand, dict) or cand.get("canonical_key") != "payload"
+                ]
+            return
         if replacement:
             if not payload_mutations:
                 mutations.append(replacement)

@@ -93,3 +93,41 @@ class PayloadReplacementTest(unittest.TestCase):
                 extraction = {"slot_candidates": [], "list_mutations": []}
                 DialogueManager._normalize_payload_list_mutations(SimpleNamespace(kb=self.kb), extraction, message, slots)
                 self.assertEqual(extraction["list_mutations"], [])
+
+    def test_explicit_removal_wins_over_carry_keyword_and_preserves_other_payloads(self):
+        keep, remove = "多波束声呐系统", "激光标尺"
+        depth = {"canonical_key": "water_depth", "normalized_value": 300}
+        for candidates, changes in (
+            ([], []),
+            ([{"canonical_key": "payload", "normalized_value": [remove]}], []),
+            ([], [{"field": "payload", "operation": "add", "items": [remove]}]),
+        ):
+            with self.subTest(candidates=candidates, changes=changes):
+                slots = {"payload": Slot("payload", [keep, remove], "list", status="valid")}
+                extraction = {"slot_candidates": [depth, *candidates], "list_mutations": list(changes)}
+                DialogueManager._normalize_payload_list_mutations(
+                    SimpleNamespace(kb=self.kb), extraction, "把激光标尺从携带清单中去掉，声呐照旧。", slots,
+                )
+                self.assertEqual(extraction["slot_candidates"], [depth])
+                self.assertEqual(len(extraction["list_mutations"]), 1)
+                mutation = extraction["list_mutations"][0]
+                self.assertEqual(mutation["operation"], "remove")
+                result = SlotStore(self.kb).apply_list_mutation(
+                    slots, mutation, [{"key": "payload", "allowed_values": [keep, remove]}],
+                )
+                self.assertTrue(result["success"], result)
+                self.assertEqual(slots["payload"].value, [keep])
+
+    def test_removal_recovery_does_not_invent_edits_for_ambiguous_or_compound_requests(self):
+        slots = {"payload": Slot("payload", ["激光标尺", "多波束声呐系统"], "list", status="valid")}
+        for message in (
+            "把激光标尺从携带清单中去掉？",
+            "不要把激光标尺从携带清单中去掉。",
+            "把激光标尺去掉，还是留着吧。",
+            "把激光标尺去掉，加装腐蚀检测探头。",
+            "去掉未配置的工具。",
+        ):
+            with self.subTest(message=message):
+                extraction = {"slot_candidates": [], "list_mutations": []}
+                DialogueManager._normalize_payload_list_mutations(SimpleNamespace(kb=self.kb), extraction, message, slots)
+                self.assertEqual(extraction["list_mutations"], [])
