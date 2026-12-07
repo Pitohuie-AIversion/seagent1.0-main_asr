@@ -117,3 +117,9 @@ python regression/seagent1/run_suite.py --suite variants \
 - INT-18 的混合域内外请求调用缺失的 get_missing_fields，HTTP 500。
 - INT-22 没识别为紧急模式，回复也没一次列全缺项。
 - INT-25 的完整巡检首轮漏写多波束声呐系统，停在收集阶段。
+
+## 2026-12-07 工程化首批结果
+
+同一份 32 条扩展集在 `00eb6b7` 通过 25 条，在工程化分支通过 30 条。两次使用相同的 Qwen3.5-9B、数据指纹和模拟时钟。`VAR-PAYLOAD-03`、`VAR-KEEP-03`、`VAR-PUBLISH-01`、`VAR-PUBLISH-02` 和 `VAR-PUBLISH-04` 恢复通过。`VAR-DEVICE-02` 和 `VAR-PAYLOAD-02` 在两版均复现，分别涉及用户尚未选定单机却填入编号，以及指令要求去掉载荷但原项仍留在草稿。
+
+在 `seagent1-engineering-p1-20261207` 的应用代码上，67 条业务用例分批执行，通过 65 条。准入通过 17/17，任务收集通过 37/39，端到端通过 11/11。其中原始回归集 28/28，Q1/Q4 4/4，工程化新增的 YAML 用例 3/3。`regression/seagent1` 中的 21 项确定性测试全部通过。

@@ -93,4 +93,3 @@ class PayloadReplacementTest(unittest.TestCase):
                 extraction = {"slot_candidates": [], "list_mutations": []}
                 DialogueManager._normalize_payload_list_mutations(SimpleNamespace(kb=self.kb), extraction, message, slots)
                 self.assertEqual(extraction["list_mutations"], [])
-
