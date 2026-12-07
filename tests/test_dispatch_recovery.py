@@ -57,7 +57,7 @@ def intent():
 
 
 def _bridge(task_dir, host="127.0.0.1"):
-    service = SEAgentMCPBridgeService(host=host, journal=DispatchJournal(task_dir))
+    service = SEAgentMCPBridgeService(host=host, port=9091, journal=DispatchJournal(task_dir))
     service._running = True
     service.client.is_connected = Mock(return_value=True)
     service.client._ws = Mock(connected=True)
@@ -486,3 +486,135 @@ def test_loopback_gateway_observes_one_task_frame_across_bridge_restart(archive,
         assert len(task_frames) == 1
     finally:
         gateway.stop()
+
+
+def _scheduled_archive(archive, intent, monkeypatch):
+    builder, task_dir = archive
+    intent["time"] = {"start": "2026-08-31T10:00:00+08:00", "end": "2026-08-31T12:00:00+08:00"}
+    intent["conditions"]["runtime_validation"] = {
+        "required": True, "status": "pending_runtime_validation",
+        "task_state": {"equipment_unit_id": "OBSROV-75-001"},
+    }
+    builder.persist(intent)
+    bridge = _bridge(task_dir)
+    monkeypatch.setattr(web_backend, "_shared_mcp_bridge", bridge)
+    clock = SimpleNamespace(get_current_time=Mock())
+    monkeypatch.setattr(web_backend, "get_simulated_time", lambda: clock)
+    client = _operator_client()
+    reference = {"intent_id": intent["intent_id"]}
+    return bridge, clock, client, reference
+
+
+def test_future_archive_requires_explicit_recheck_at_start(archive, intent, monkeypatch):
+    bridge, clock, client, ref = _scheduled_archive(archive, intent, monkeypatch)
+    clock.get_current_time.return_value = datetime.fromisoformat("2026-08-31T09:59:59+08:00")
+    auto = web_backend._dispatch_ros2_on_done_transition(
+        SimpleNamespace(phase="done", final_result=intent), "confirming")
+    assert auto["state"] == "SCHEDULED"
+    assert client.post("/api/mcp/dispatch", json=ref).get_json()["dispatch_state"] == "SCHEDULED"
+    bridge.client._ws.send.assert_not_called()
+
+    clock.get_current_time.return_value += timedelta(seconds=1)
+    status = client.get("/api/mcp/dispatch", query_string=ref).get_json()
+    assert status["dispatch_state"] == "DEFERRED"
+    assert client.post("/api/mcp/dispatch", json=ref).status_code == 409
+    monkeypatch.setattr(web_backend, "review_scheduled", Mock(return_value={"risk_token": None, "review": {}}))
+    ref["expected_confirmation_token"] = status["confirmation_token"]
+    response = client.post("/api/mcp/dispatch", json=ref)
+    assert response.status_code == 200, response.get_json()
+    assert web_backend.review_scheduled.call_count == 2
+    bridge.client._ws.send.assert_called_once()
+    assert client.post("/api/mcp/dispatch", json=ref).get_json()["task_id"] == response.get_json()["task_id"]
+    bridge.client._ws.send.assert_called_once()
+
+
+def test_soft_risk_acknowledgement_is_separate_and_expires_with_changed_evidence(archive, intent, monkeypatch):
+    bridge, clock, client, ref = _scheduled_archive(archive, intent, monkeypatch)
+    clock.get_current_time.return_value = datetime.fromisoformat("2026-08-31T10:30:00+08:00")
+    ref["expected_confirmation_token"] = client.get("/api/mcp/dispatch", query_string=ref).get_json()["confirmation_token"]
+    review = Mock(return_value={"risk_token": "risk-a", "review": {"version": 1}})
+    monkeypatch.setattr(web_backend, "review_scheduled", review)
+    blocked = client.post("/api/mcp/dispatch", json=ref)
+    assert blocked.status_code == 409
+    assert blocked.get_json()["ros2_dispatch"]["risk_token"] == "risk-a"
+    acknowledged = client.post("/api/mcp/execution-review", json={**ref, "acknowledge_risk_token": "risk-a"})
+    assert acknowledged.get_json()["acknowledged"] is True
+    bridge.client._ws.send.assert_not_called()
+    review.return_value = {"risk_token": "risk-b", "review": {"version": 2}}
+    assert client.post("/api/mcp/dispatch", json=ref).get_json()["ros2_dispatch"]["risk_token"] == "risk-b"
+    bridge.client._ws.send.assert_not_called()
+    accepted = client.post("/api/mcp/execution-review", json={**ref, "acknowledge_risk_token": "risk-b"})
+    assert accepted.get_json()["acknowledged"] is True
+    assert client.post("/api/mcp/dispatch", json=ref).status_code == 200
+    bridge.client._ws.send.assert_called_once()
+
+
+def test_pending_pause_and_cancel_survive_bridge_restart(archive, intent, monkeypatch):
+    builder, task_dir = archive
+    builder.persist(intent)
+    bridge = _bridge(task_dir)
+    monkeypatch.setattr(web_backend, "_shared_mcp_bridge", bridge)
+    client = _operator_client()
+    ref = {"intent_id": intent["intent_id"]}
+    ref["expected_confirmation_token"] = client.get("/api/mcp/dispatch", query_string=ref).get_json()["confirmation_token"]
+
+    paused = client.post("/api/mcp/execution-control", json={**ref, "action": "pause"})
+    assert paused.get_json()["outcome"] == "not_sent"
+    restarted = _bridge(task_dir)
+    monkeypatch.setattr(web_backend, "_shared_mcp_bridge", restarted)
+    assert client.post("/api/mcp/dispatch", json=ref).status_code == 409
+    assert client.post("/api/mcp/execution-control", json={**ref, "action": "resume"}).status_code == 200
+    assert client.post("/api/mcp/execution-control", json={**ref, "action": "cancel"}).status_code == 200
+    assert client.post("/api/mcp/execution-control", json={**ref, "action": "resume"}).status_code == 409
+    assert client.post("/api/mcp/dispatch", json=ref).status_code == 409
+    restarted.client._ws.send.assert_not_called()
+
+
+def test_control_receipt_is_reused_and_uncertain_control_is_not_reissued(archive, intent, monkeypatch):
+    from mcp.core.rosbridge_client import TaskType
+
+    builder, task_dir = archive
+    builder.persist(intent)
+    bridge = _bridge(task_dir)
+    first_task_id = bridge.dispatch_intent(intent)
+    monkeypatch.setattr(web_backend, "_shared_mcp_bridge", bridge)
+    client = _operator_client()
+    ref = {"intent_id": intent["intent_id"]}
+    ref["expected_confirmation_token"] = client.get("/api/mcp/dispatch", query_string=ref).get_json()["confirmation_token"]
+    pause = client.post("/api/mcp/execution-control", json={**ref, "action": "pause"})
+    assert pause.status_code == 200, pause.get_json()
+    restarted = _bridge(task_dir)
+    monkeypatch.setattr(web_backend, "_shared_mcp_bridge", restarted)
+    assert client.post("/api/mcp/execution-control", json={**ref, "action": "pause"}).get_json() == pause.get_json()
+    restarted.client._ws.send.assert_not_called()
+    command = json.loads(bridge.client._ws.send.call_args.args[0])["msg"]
+    assert command["task_type"] == TaskType.TASK_MANAGE
+    assert command["params"][1] == first_task_id
+
+    restarted.client._ws.send.side_effect = TimeoutError("injected uncertain control")
+    stopped = client.post("/api/mcp/execution-control", json={**ref, "action": "stop"})
+    assert stopped.status_code == 409 and stopped.get_json()["outcome"] == "unknown"
+    next_bridge = _bridge(task_dir)
+    monkeypatch.setattr(web_backend, "_shared_mcp_bridge", next_bridge)
+    assert client.post("/api/mcp/execution-control", json={**ref, "action": "stop"}).get_json()["outcome"] == "unknown"
+    next_bridge.client._ws.send.assert_not_called()
+
+
+def test_real_gateway_requires_independent_operator_credential(archive, intent, monkeypatch):
+    builder, task_dir = archive
+    builder.persist(intent)
+    bridge = SEAgentMCPBridgeService(port=9090, journal=DispatchJournal(task_dir))
+    bridge._running = True
+    bridge.client.is_connected = Mock(return_value=True)
+    bridge.client._ws = Mock(connected=True)
+    bridge.client.advertise = Mock()
+    monkeypatch.setattr(web_backend, "_shared_mcp_bridge", bridge)
+    monkeypatch.delenv("SEAGENT_ROS_OPERATOR_TOKEN", raising=False)
+    ref = {"intent_id": intent["intent_id"]}
+    assert _operator_client().post("/api/mcp/dispatch", json=ref).status_code == 403
+    monkeypatch.setenv("SEAGENT_ROS_OPERATOR_TOKEN", "fixture-ros-operator")
+    assert _operator_client().post("/api/mcp/dispatch", json=ref).status_code == 403
+    bridge.client._ws.send.assert_not_called()
+    assert _operator_client().post("/api/mcp/dispatch", json=ref,
+        headers={"X-ROS-Operator-Token": "fixture-ros-operator"}).status_code == 200
+    bridge.client._ws.send.assert_called_once()

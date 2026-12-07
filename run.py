@@ -19,7 +19,6 @@ _ensure_positive_int_env("MKL_NUM_THREADS", "1")
 
 import sys
 import time
-import yaml
 from pathlib import Path
 from flask import request, jsonify
 
@@ -167,70 +166,46 @@ _mock_rosbridge_srv = None
 
 
 def _init_mcp_service_if_requested(kb, is_mock: bool = False):
-    """初始化 SEAgent MCP 桥接服务"""
+    """Initialize one bridge with the configured runtime policy."""
     global _mock_rosbridge_srv
-    enable_mcp = os.environ.get("ENABLE_MCP") != "0" and ("--mcp" in sys.argv or is_mock)
-    if not enable_mcp:
+    enabled = os.environ.get("ENABLE_MCP")
+    if enabled == "0" or not (enabled == "1" or "--mcp" in sys.argv or is_mock):
         return
 
+    from mcp.core.bridge_service import SEAgentMCPBridgeService
+    from mcp.core.runtime_config import GatewayConfig, load_ros2_runtime_config
+    from mcp.mock.mock_rosbridge_server import MockRosbridgeServer
+
+    runtime = Path(os.environ.get("SEAGENT_ROS2_RUNTIME_CONFIG") or CONFIG_DIR / "ros2_runtime.yaml")
+    protocol = CONFIG_DIR / "ros2_protocol_spec.yaml"
     try:
-        mcp_dir = str(Path(__file__).parent / "mcp")
-        mcp_core_dir = str(Path(__file__).parent / "mcp" / "core")
-        mcp_mock_dir = str(Path(__file__).parent / "mcp" / "mock")
-        for p in [mcp_dir, mcp_core_dir, mcp_mock_dir]:
-            if p not in sys.path:
-                sys.path.insert(0, p)
+        config = load_ros2_runtime_config(runtime, protocol)
+        override = None
+        embedded = is_mock and os.environ.get("MCP_EMBEDDED_MOCK", "1") != "0"
+        if embedded or any(name in os.environ for name in ("MCP_HOST", "MCP_PORT", "MCP_MODE")):
+            host = "127.0.0.1" if embedded else os.environ.get("MCP_HOST", config.gateway.host)
+            default_port = 9091 if embedded else config.gateway.port
+            port = int(os.environ.get("MCP_PORT", default_port))
+            mode = "mock" if embedded else os.environ.get("MCP_MODE", config.gateway.mode)
+            if not host or any(char.isspace() for char in host) or not 1 <= port <= 65535 or mode not in {"real", "mock"}:
+                raise ValueError("MCP_HOST、MCP_PORT 或 MCP_MODE 非法")
+            override = GatewayConfig(host, port, mode)
+        if embedded and _mock_rosbridge_srv is None:
+            server = MockRosbridgeServer(port=override.port)
+            server.start()
+            _mock_rosbridge_srv = server
+        os.environ.setdefault("SEAGENT_ROS2_ID_DIR", str(get_result_dir(create=True)))
 
-        # 优先读取 config/ros2_protocol_spec.yaml 中的 active_host 和 active_port
-        gw_host = "127.0.0.1"
-        gw_port = 9090
-        try:
-            spec_file = Path(__file__).parent / "config" / "ros2_protocol_spec.yaml"
-            if spec_file.exists():
-                with open(spec_file, "r", encoding="utf-8") as sf:
-                    spec_data = yaml.safe_load(sf) or {}
-                gw_cfg = spec_data.get("websocket_gateway", {})
-                gw_host = gw_cfg.get("active_host", gw_cfg.get("default_host", "127.0.0.1"))
-                gw_port = int(gw_cfg.get("active_port", gw_cfg.get("default_port", 9090)))
-        except Exception:
-            pass
-
-        mcp_host = os.environ.get("MCP_HOST", gw_host)
-        mcp_port = int(os.environ.get("MCP_PORT", str(gw_port)))
-        os.environ.setdefault(
-            "SEAGENT_ROS2_ID_DIR", str(get_result_dir(create=True))
-        )
-
-        start_embedded_mock = (
-            is_mock
-            and os.environ.get("MCP_EMBEDDED_MOCK", "1") != "0"
-        )
-        if start_embedded_mock and _mock_rosbridge_srv is None:
-            try:
-                from mcp.shim.mock_rosbridge_server import MockRosbridgeServer
-            except ImportError:
-                from mcp.mock.mock_rosbridge_server import MockRosbridgeServer
-            _mock_rosbridge_srv = MockRosbridgeServer(port=mcp_port)
-            _mock_rosbridge_srv.start()
-            time.sleep(0.3)
-            print(f"🛠️ 本地 Mock rosbridge 仿真服务器已启动 (ws://127.0.0.1:{mcp_port})")
-
-        try:
-            from mcp.shim.bridge_service import SEAgentMCPBridgeService
-        except ImportError:
-            from mcp.core.bridge_service import SEAgentMCPBridgeService
-        mcp_bridge = SEAgentMCPBridgeService(
-            host=mcp_host,
-            port=mcp_port,
-            state_info=getattr(kb, "state_info", None),
-            connect_timeout=3.0,
+        bridge = SEAgentMCPBridgeService(
+            state_info=getattr(kb, "state_info", None), connect_timeout=3.0,
             journal=DispatchJournal(get_task_dir(create=True)),
+            runtime_config_path=runtime, protocol_config_path=protocol, gateway_override=override,
         )
-        mcp_bridge.start()
-        web_backend.init_mcp_bridge_service(mcp_bridge)
-        print(f"📡 MCP 桥接服务启动成功 (ws://{mcp_host}:{mcp_port})")
+        web_backend.init_mcp_bridge_service(bridge)
+        bridge.start()
     except Exception as exc:
-        print(f"⚠️ MCP 桥接服务初始化跳过: {exc}")
+        import logging
+        logging.getLogger(__name__).warning("MCP 桥接服务暂不可用: %s", exc)
 
 
 if __name__ == "__main__":

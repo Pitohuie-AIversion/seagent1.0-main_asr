@@ -141,6 +141,7 @@ SEAGENT_TO_ROS2_TASK_TYPE: Dict[str, TaskType] = {
     "常规阀门操作":         TaskType.INSERT_PLUG,
     "tree_valve_operation": TaskType.INSERT_PLUG,    # 采油树阀门
     "采油树阀门操作":       TaskType.INSERT_PLUG,
+    "采油树控制面板插入":     TaskType.INSERT_PLUG,
     "underwater_move":      TaskType.MOVE_TASK,      # 移动任务
     "水下移动任务":         TaskType.MOVE_TASK,
     "light_control":        TaskType.CTRL_TASK,      # 灯光/继电器控制
@@ -438,6 +439,8 @@ def intent_to_syscmd(
     """
     if not isinstance(intent, dict):
         raise ProtocolValidationError("TaskIntent 必须是对象")
+    from .sealien_protocol import validate_valve_operation
+    validate_valve_operation(intent)
     details = _intent_details(intent)
     task = intent.get("task") or {}
     candidates = (
@@ -896,6 +899,21 @@ class RosbridgeClient:
                 })
                 logger.info(f"[RosbridgeClient] 已订阅: {topic}")
             self._subscriptions[topic].append(callback)
+
+    def unsubscribe(
+        self, topic: str, callback: Optional[Callable[[dict], None]] = None,
+    ) -> None:
+        with self._lock:
+            callbacks = self._subscriptions.get(topic)
+            if callbacks is None:
+                return
+            remaining = [item for item in callbacks if item != callback] if callback is not None else []
+            if remaining:
+                self._subscriptions[topic] = remaining
+                return
+            self._subscriptions.pop(topic, None)
+            if self._ws is not None and self._ws.connected:
+                self._send({"op": "unsubscribe", "topic": topic})
 
     def subscribe_system_status(self, callback: Callable[[dict], None]) -> None:
         """订阅 /task/system_status 遥测（ROV → 云端）"""

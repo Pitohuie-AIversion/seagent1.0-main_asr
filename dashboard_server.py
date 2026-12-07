@@ -1,4 +1,4 @@
-"""Read-only ROS 2 bridge dashboard served on port 8088."""
+"""ROS 2 bridge telemetry and explicit operator console on port 8088."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from flask import Flask, jsonify, request, send_file
 SEAGENT_ROOT = Path(__file__).resolve().parent
 FRONTEND_FILE = SEAGENT_ROOT / "frontend" / "ros2_dashboard.html"
 SEAGENT_BACKEND_URL = os.environ.get(
-    "SEAGENT_BACKEND_URL", "http://127.0.0.1:6006"
+    "SEAGENT_BACKEND_URL", "http://127.0.0.1:8890"
 ).rstrip("/")
 
 app = Flask(__name__)
@@ -25,11 +25,15 @@ logging.getLogger("werkzeug").setLevel(logging.ERROR)
 
 def _proxy_backend(path: str, method: str = "GET", payload: dict | None = None):
     body = json.dumps(payload).encode("utf-8") if payload is not None else None
+    credentials = {name: request.headers[name] for name in ("X-ROS-Operator-Token", "X-Dispatch-Recovery-Token")
+                   if name in request.headers}
+    if body is not None:
+        credentials["Content-Type"] = "application/json"
     backend_request = urllib.request.Request(
         f"{SEAGENT_BACKEND_URL}{path}",
         data=body,
         method=method,
-        headers={"Content-Type": "application/json"} if body is not None else {},
+        headers=credentials,
     )
     try:
         with urllib.request.urlopen(backend_request, timeout=8.0) as response:
@@ -78,10 +82,23 @@ def gateway_config():
     )
 
 
+@app.get("/api/mcp/dispatch")
+def archived_dispatch():
+    from urllib.parse import urlencode
+    return _proxy_backend("/api/mcp/dispatch?" + urlencode({"intent_id": request.args.get("intent_id", "")}))
+
+
+@app.post("/api/mcp/<path:operation>")
+def operator_request(operation: str):
+    if operation not in {"dispatch", "execution-review", "execution-control", "runtime/reload"}:
+        return jsonify({"code": 404, "msg": "接口不存在"}), 404
+    return _proxy_backend(f"/api/mcp/{operation}", method="POST", payload=request.get_json(silent=True) or {})
+
+
 def run_dashboard_server(port: int = 8088):
     print(f"ROS 2 bridge dashboard: http://127.0.0.1:{port}")
     print(f"SEAgent backend: {SEAGENT_BACKEND_URL}")
-    app.run(host="0.0.0.0", port=port, debug=False)
+    app.run(host=os.getenv("SEAGENT_DASHBOARD_BIND", "127.0.0.1"), port=port, debug=False)
 
 
 if __name__ == "__main__":

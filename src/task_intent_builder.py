@@ -1,6 +1,7 @@
 """
 task_intent_builder.py — 生成符合 TaskIntent 规范的 JSON 文件
 """
+import copy
 import fcntl
 import json
 import logging
@@ -473,7 +474,10 @@ class TaskIntentBuilder:
                     acks_list.append(copy.deepcopy(ack))
             val_dict["acknowledged_constraints"] = acks_list
 
-        is_future = val_dict.get("overall_status") == "pending_runtime_validation"
+        is_future = (
+            val_dict.get("overall_status") == "pending_runtime_validation"
+            or (start_time is not None and datetime.fromisoformat(start_time) > get_current_datetime())
+        )
 
         conditions = {
             "validation": val_dict,
@@ -482,6 +486,10 @@ class TaskIntentBuilder:
                 "status": "pending_runtime_validation" if is_future else "completed",
             }
         }
+
+        if is_future:
+            # Recovery after service restart uses the original, digest-checked planning inputs.
+            conditions["runtime_validation"]["task_state"] = copy.deepcopy(task_state)
 
         task_id = built_json.get("task_id") or task_state.get("task_id")
         if not task_id:
@@ -858,10 +866,20 @@ class TaskIntentBuilder:
                 "longitude": oilfield_coords.get("lon"),
             }
 
+        operations = {
+            "采油树控制面板插入": "insert",
+            "采油树控制面板拔出": "withdraw",
+        }
+        selected = {operations[value] for value in (
+            built_json.get("task_type"), task_state.get("task_type")
+        ) if value in operations}
+        if len(selected) > 1:
+            raise TaskPersistenceError("采油树插入/拔出任务类型不一致")
         return {
             "wellhead_id": wellhead_id,
             "target": target,
             "hole_positions": [],
+            "operation": next(iter(selected), None),
         }
 
     def _validate_intent(self, intent: Dict[str, Any]) -> None:

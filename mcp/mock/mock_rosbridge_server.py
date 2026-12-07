@@ -18,6 +18,8 @@ import json
 import threading
 from datetime import datetime, timezone
 
+from .sensor_messages import _build_sensor_messages
+
 
 # ============================================================================
 # Mock 遥测数据（符合 SysStatus.msg 完整结构）
@@ -95,6 +97,24 @@ async def handle_client(websocket):
         }
         await websocket.send(json.dumps(msg))
 
+    async def push_sensors():
+        tick = 0
+        while True:
+            await asyncio.sleep(0.4)
+            tick += 1
+            for topic, payload in _build_sensor_messages(tick).items():
+                if topic in subscriptions:
+                    await websocket.send(json.dumps({"op": "publish", "topic": topic, "msg": payload}))
+
+    sensor_task = asyncio.create_task(push_sensors())
+    try:
+        await _handle_messages(websocket, subscriptions, advertised_topics, push_sys_status)
+    finally:
+        sensor_task.cancel()
+        await asyncio.gather(sensor_task, return_exceptions=True)
+
+
+async def _handle_messages(websocket, subscriptions, advertised_topics, push_sys_status):
     async for raw in websocket:
         try:
             msg = json.loads(raw)
@@ -113,6 +133,9 @@ async def handle_client(websocket):
             subscriptions.add(topic)
             if topic == "/task/system_status":
                 await push_sys_status()
+
+        elif op == "unsubscribe":
+            subscriptions.discard(msg.get("topic", ""))
 
         # ---- publish ---------------------------------------------------
         elif op == "publish":

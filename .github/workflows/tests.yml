@@ -38,10 +38,11 @@ jobs:
       - name: Compile code, run maintained deterministic tests, and validate admission
         shell: bash
         run: |
-          python -m compileall -q backend_logging.py run.py web_backend.py src regression/seagent1
+          python -m compileall -q backend_logging.py run.py web_backend.py dashboard_server.py src mcp scripts regression/seagent1
           exit_code=0
           python -m pytest -q regression/seagent1 tests/test_runtime_config.py tests/test_backend_request_logging.py \
-            tests/test_dispatch_recovery.py tests/test_asr_api.py tests/test_asr_hot_reload.py \
+            tests/test_dispatch_recovery.py tests/test_ros_interop.py tests/test_ros_sensor_messages.py \
+            tests/test_ros_weak_comm.py tests/test_dashboard_bridge_only.py tests/test_asr_api.py tests/test_asr_hot_reload.py \
             tests/test_environment_config_contract.py tests/test_task_patch.py tests/test_payload_mutation_restoration.py \
             --junitxml="$SEAGENT_TEST_RESULT_DIR/pytest.xml" 2>&1 | tee "$SEAGENT_TEST_RESULT_DIR/pytest.log" || exit_code=1
           python regression/seagent1/run_suite.py --suite full --layer admission --output "$SEAGENT_TEST_RESULT_DIR/admission.json" || exit_code=1

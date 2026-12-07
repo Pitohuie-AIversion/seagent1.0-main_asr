@@ -1,0 +1,124 @@
+"""ROS integration tests on isolated loopback and synthetic fixtures."""
+
+from pathlib import Path
+import time
+
+from pytest import raises
+import yaml
+
+from mcp.core.bridge_service import SEAgentMCPBridgeService
+from mcp.core.rosbridge_client import intent_to_syscmd
+from mcp.core.runtime_config import Ros2RuntimeConfigError
+from mcp.core.sealien_protocol import ProtocolValidationError
+from mcp.mock.mock_rosbridge_server import MockRosbridgeServer
+from src.robot_gateway import ROS2BridgeDriver, RobotGateway
+from src.task_intent_builder import TaskIntentBuilder
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_runtime_sensor_subscription_and_failed_reload_preserves_gateway(tmp_path):
+    runtime = tmp_path / "ros2_runtime.yaml"
+    config = yaml.safe_load((ROOT / "config/ros2_runtime.yaml").read_text())
+    simulator = MockRosbridgeServer(0)
+    simulator.start()
+    try:
+        config["gateway"]["port"] = simulator.port
+        config["reload"]["mode"] = "manual"
+        runtime.write_text(yaml.safe_dump(config))
+        bridge = SEAgentMCPBridgeService(runtime_config_path=runtime)
+        with bridge:
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                views = bridge.runtime_snapshot()["dynamic_subscriptions"]
+                if all(view["message_count"] > 0 for view in views):
+                    break
+                time.sleep(0.02)
+            assert all(view["message_count"] > 0 for view in views)
+            assert {view["id"] for view in views} >= {"depth_status", "imu_dvl_status", "thruster_status", "heartbeat_status"}
+            config["subscriptions"][0]["topic"] = "/wrong"
+            runtime.write_text(yaml.safe_dump(config))
+            with raises(Ros2RuntimeConfigError):
+                bridge.reload_runtime_config()
+            assert bridge.is_healthy()
+            config["subscriptions"][0]["topic"] = "/task/system_status"
+            config["subscriptions"][1]["enabled"] = False
+            runtime.write_text(yaml.safe_dump(config))
+            assert bridge.reload_runtime_config()
+            assert all(view["id"] != "depth_status" for view in bridge.runtime_snapshot()["dynamic_subscriptions"])
+    finally:
+        simulator.stop()
+
+
+def _valve_intent(operation):
+    return {"schema_version": 2, "task_type": "valve_operation", "priority": 7,
+            "task": {"type": "valve_operation", "details": {"operation": operation,
+                     "target": {"latitude": 20.0, "longitude": 115.0}}},
+            "location": {"water_depth_m": 300}}
+
+
+def test_insert_keeps_existing_opcode_and_withdrawal_is_never_encoded():
+    insert = intent_to_syscmd(_valve_intent("insert"), task_id=0x80051)
+    assert insert.task_type == 4
+    assert insert.params == []
+    with raises(ProtocolValidationError, match="拔出"):
+        intent_to_syscmd(_valve_intent("withdraw"), task_id=0x80052)
+    with raises(ProtocolValidationError, match="未明确"):
+        intent_to_syscmd(_valve_intent(None), task_id=0x80053)
+
+
+def test_valve_builder_preserves_conversation_action():
+    builder = TaskIntentBuilder(None)
+    assert builder._build_tree_valve_operation_details(
+        {}, {"task_type": "采油树控制面板拔出"})["operation"] == "withdraw"
+
+
+def test_fleet_driver_can_read_mock_gateway_and_blocks_unverified_submission():
+    simulator = MockRosbridgeServer(0)
+    simulator.start()
+    try:
+        with SEAgentMCPBridgeService(port=simulator.port) as bridge:
+            gateway = RobotGateway()
+            driver = ROS2BridgeDriver("ROV-001", bridge=bridge)
+            gateway.register_driver(driver)
+            assert gateway.list_drivers()[0]["is_connected"]
+            assert gateway.poll_fleet_telemetry()["ROV-001"].unit_id == "ROV-001"
+            assert gateway.dispatch_task(_valve_intent("insert"), "ROV-001").status.value == "FAILED"
+            assert simulator.get_received_publishes() == []
+    finally:
+        simulator.stop()
+
+
+def test_scheduled_review_uses_live_constraints_and_original_planning_inputs(tmp_path, monkeypatch):
+    from datetime import datetime
+    import shutil
+
+    from src.knowledge_retriever import KnowledgeBase
+    from src.ros_execution import ExecutionReviewRequired, review_scheduled
+
+    doc = yaml.safe_load((ROOT / "regression/seagent1/cases.yaml").read_text())
+    fixture = doc["fixtures"]["inspection"]
+    unit_id = fixture["unit_id"]
+    now = datetime.fromisoformat(doc["clock"])
+    monkeypatch.setattr("src.state_info.get_current_datetime", lambda: now)
+    monkeypatch.setattr("src.validator.get_current_datetime", lambda: now)
+    kb = KnowledgeBase()
+    kb.state_info.state_file = tmp_path / "state.yaml"
+    shutil.copy2(ROOT / "config/state.yaml", kb.state_info.state_file)
+    kb.state_info.set_status(unit_id, doc["normal_telemetry"])
+    task_state = {"task_type_key": fixture["task_type_key"],
+                  "equipment_type": kb.resolve_robot_unit(unit_id, fixture["task_type_key"])["robot"]["full_name"],
+                  "equipment_unit_id": unit_id, "start_time": doc["clock"],
+                  "end_time": "2026-08-31T12:00:00+08:00", **fixture["task"]}
+    intent = {"intent_id": "TI2026083101", "task_type": "pipeline_inspection",
+              "time": {"start": task_state["start_time"], "end": task_state["end_time"]},
+              "conditions": {"runtime_validation": {"required": True, "task_state": task_state}}}
+    passed = review_scheduled(intent, kb, now)
+    assert passed["risk_token"] is None
+    kb.state_info.set_status(unit_id, {"water_turbidity": 15})
+    warned = review_scheduled(intent, kb, now)
+    assert warned["risk_token"]
+    assert any(v["severity"] == "soft" for v in warned["review"]["violations"])
+    kb.state_info.set_status(unit_id, {"is_online": False})
+    with raises(ExecutionReviewRequired):
+        review_scheduled(intent, kb, now)

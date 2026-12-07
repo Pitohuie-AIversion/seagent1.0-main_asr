@@ -267,6 +267,25 @@
     </form>
   </dialog>
 
+  <section class="card" id="rosIntegration">
+    <h2>ROS 订阅与执行联调</h2>
+    <div id="sensorCards" aria-live="polite"></div>
+    <details>
+      <summary>检查已归档工单</summary>
+      <p><label>工单编号 <input id="integrationIntent"></label></p>
+      <p><label>ROS 运维凭据 <input id="rosOperatorToken" type="password" autocomplete="off"></label>
+         <label>归档恢复凭据 <input id="rosRecoveryToken" type="password" autocomplete="off"></label></p>
+      <button type="button" data-execution="lookup">查看工单</button>
+      <button type="button" data-execution="execution-review">执行复检</button>
+      <button type="button" data-execution="acknowledge">确认本次软告警</button>
+      <button type="button" data-execution="dispatch">检查并下发</button>
+      <button type="button" data-execution="pause">暂停</button>
+      <button type="button" data-execution="resume">恢复待发</button>
+      <button type="button" data-execution="cancel">撤销</button>
+      <pre id="executionResult" aria-live="polite"></pre>
+    </details>
+  </section>
+
   <script>
     const taskTypeNames = {0: 'TASK_MANAGE', 1: 'CLAMP_CABLE', 2: 'SEARCH_CABLE', 3: 'CLAMP_PIN', 4: 'INSERT_PLUG', 5: 'MOVE_TASK', 6: 'CTRL_TASK', 10: 'AUV_TASK'};
     const statusClasses = {READY: '', PLAN: 'active', ENTER: 'active', ONGOING: 'active', EXIT: 'active', FINISH: 'success', PAUSE: 'warn', FAIL: 'fail', FAILED: 'fail', SENT: ''};
@@ -310,6 +329,74 @@
       });
     }
 
+    const directBackend = window.location.pathname.startsWith('/dashboard');
+    const credentials = () => ({
+      'Content-Type': 'application/json',
+      'X-ROS-Operator-Token': document.getElementById('rosOperatorToken').value,
+      'X-Dispatch-Recovery-Token': document.getElementById('rosRecoveryToken').value
+    });
+    let selectedArchive = null;
+    let riskToken = null;
+
+    function renderSubscriptions(items) {
+      const target = document.getElementById('sensorCards');
+      const entries = (items || []).map(item => {
+        const details = document.createElement('details');
+        const summary = document.createElement('summary');
+        summary.textContent = `${item.title || item.id}  ${item.topic}  ${item.status || ''}`;
+        details.append(summary);
+        const data = document.createElement('pre');
+        data.textContent = JSON.stringify(item, null, 2);
+        details.append(data);
+        return details;
+      });
+      target.replaceChildren(...entries);
+    }
+
+    document.querySelectorAll('[data-execution]').forEach(button => {
+      button.addEventListener('click', async () => {
+        const intentId = document.getElementById('integrationIntent').value.trim();
+        const output = document.getElementById('executionResult');
+        const command = button.dataset.execution;
+        try {
+          if (command === 'lookup') {
+            selectedArchive = null;
+            riskToken = null;
+            const response = await fetch('/api/mcp/dispatch?' + new URLSearchParams({intent_id: intentId}), {headers: credentials()});
+            const result = await response.json();
+            if (response.ok) selectedArchive = result;
+            output.textContent = JSON.stringify(result, null, 2);
+            return;
+          }
+          if (!selectedArchive || selectedArchive.intent_id !== intentId || !selectedArchive.confirmation_token) {
+            output.textContent = '请先查看并核对同一份工单';
+            return;
+          }
+          let operation = command;
+          const payload = {intent_id: intentId, expected_confirmation_token: selectedArchive.confirmation_token};
+          if (command === 'acknowledge') {
+            if (!riskToken) {
+              output.textContent = '请先执行复检并核对当前告警';
+              return;
+            }
+            operation = 'execution-review';
+            payload.acknowledge_risk_token = riskToken;
+          } else if (['pause', 'resume', 'cancel'].includes(command)) {
+            operation = 'execution-control';
+            payload.action = command;
+          }
+          const response = await fetch('/api/mcp/' + operation, {
+            method: 'POST', headers: credentials(), body: JSON.stringify(payload)
+          });
+          const result = await response.json();
+          riskToken = result.risk_token || result.ros2_dispatch?.risk_token || null;
+          output.textContent = JSON.stringify(result, null, 2);
+        } catch (error) {
+          output.textContent = String(error);
+        }
+      });
+    });
+
     function renderStatus(data) {
       const snapshot = data.snapshot || {};
       const connected = Boolean(data.mcp_connected);
@@ -329,15 +416,16 @@
       text('poseZ', `${number(pose.z_m)} m`);
       text('systemHealth', snapshot.health === 0 ? 'HEALTHY' : snapshot.health ?? '--');
       renderTasks(Array.isArray(snapshot.active_tasks) ? snapshot.active_tasks : []);
+      renderSubscriptions(snapshot.dynamic_subscriptions);
       const errorBox = document.getElementById('errorBox');
-      const error = data.last_error || (!connected ? data.msg : '');
+      const error = data.runtime_config?.last_error || data.last_error || (!connected ? data.msg : '');
       errorBox.textContent = error || '';
       errorBox.style.display = error ? 'block' : 'none';
     }
 
     async function refreshStatus() {
       try {
-        const response = await fetch('/api/bridge/status', {cache: 'no-store'});
+        const response = await fetch(directBackend ? '/api/mcp/status' : '/api/bridge/status', {cache: 'no-store'});
         const data = await response.json();
         renderStatus(data);
       } catch (error) {
@@ -346,7 +434,7 @@
     }
 
     async function loadGateway() {
-      const response = await fetch('/api/config/gateway', {cache: 'no-store'});
+      const response = await fetch(directBackend ? '/api/mcp/gateway' : '/api/config/gateway', {cache: 'no-store'});
       const data = await response.json();
       if (!response.ok) throw new Error(data.msg || '读取网关失败');
       const gateway = data.gateway || {};
@@ -369,7 +457,7 @@
         port: Number(document.getElementById('gatewayPort').value),
         mode: document.getElementById('gatewayMode').value
       };
-      const response = await fetch('/api/config/gateway', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)});
+      const response = await fetch(directBackend ? '/api/mcp/gateway' : '/api/config/gateway', {method: 'POST', headers: credentials(), body: JSON.stringify(payload)});
       const data = await response.json();
       if (!response.ok) { window.alert(data.msg || '网关切换失败'); return; }
       document.getElementById('gatewayDialog').close();
