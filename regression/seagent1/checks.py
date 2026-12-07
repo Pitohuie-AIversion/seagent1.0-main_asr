@@ -6,7 +6,7 @@ FIELD_LABELS = {
     "wellhead_id": ("井口",), "payload": ("载荷", "携带工具", "工具"),
     "equipment_class": ("机器人类别", "设备类别"), "equipment_family": ("机器人系列", "设备系列"),
     "equipment_type": ("型号",), "equipment_unit_id": ("机器人编号", "设备编号"),
-    "support_vessel": ("支持船", "母船", "船只"), "cable_type": ("管缆类型",),
+    "cable_type": ("管缆类型",),
     "start_point": ("起始点", "起点"), "end_point": ("结束点", "终点"),
 }
 
@@ -20,6 +20,11 @@ def response_failures(expected, actual):
     values = ("http", "phase", "task_type", "dialogue_mode", "emergency", "done",
               "hard", "soft", "file_count", "intent_valid", "intent_depths", "same_intents", "same_collected")
     failures = admission_failures({k: v for k, v in expected.items() if k in values}, actual)
+    for section in ("collected", "missing", "labels"):
+        if "support_vessel" in actual.get(section, ()):
+            failures.append(f"retired support_vessel appeared in {section}")
+    if actual.get("archived_vessel_id"):
+        failures.append("archived work order contains a support vessel ID")
     for key, value in expected.get("collected", {}).items():
         got = actual["collected"].get(key)
         if got != value:

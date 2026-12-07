@@ -261,9 +261,9 @@ class TestScopeConfirmedRecommendation(unittest.TestCase):
                 },
                 {
                     "raw_key": "其他字段",
-                    "canonical_key": "support_vessel",
-                    "raw_value": "海工01",
-                    "normalized_value": "海工01",
+                    "canonical_key": "cable_type",
+                    "raw_value": "海底油气管道",
+                    "normalized_value": "海底油气管道",
                     "confidence": 0.8,
                 },
             ],
@@ -292,8 +292,8 @@ class TestScopeConfirmedRecommendation(unittest.TestCase):
         )
         # 非 robot cascade 字段同样保留
         self.assertIn(
-            "support_vessel", result_keys,
-            "非 robot cascade 字段 support_vessel 不得被清空"
+            "cable_type", result_keys,
+            "非 robot cascade 字段 cable_type 不得被清空"
         )
         # unresolved 中有提示信息，但不阻断写入
         self.assertTrue(

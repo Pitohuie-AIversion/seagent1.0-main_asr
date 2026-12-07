@@ -15,6 +15,7 @@ from src.result_paths import get_task_dir
 from src.simulated_time import evaluate_at
 from src.slot_store import Slot
 from src.task_intent_builder import load_published_intent
+from src.ui_state_builder import build_frontend_ui_state
 from tests.interaction_plan_support import ScriptedLLM, extraction_result, make_plan, slot_candidate
 
 
@@ -62,6 +63,11 @@ def test_support_vessel_is_outside_task_schema(knowledge_base, task_type, mode):
     built, missing = manager.builder.build({"support_vessel": "海洋石油681"}, task_type, mode)
     assert "support_vessel" not in built
     assert all(field["key"] != "support_vessel" for field in missing)
+    manager.mode = mode
+    manager.task_state["task_type_key"] = task_type
+    slots = {slot["key"] for slot in build_frontend_ui_state(manager)["slots"]}
+    assert "water_depth" in slots
+    assert "support_vessel" not in slots
 
 
 def test_vessel_candidate_does_not_interrupt_other_task_fields(knowledge_base):
@@ -85,6 +91,34 @@ def test_vessel_candidate_does_not_interrupt_other_task_fields(knowledge_base):
     assert all(field["key"] != "support_vessel" for field in status["missing"])
     assert not manager._user_cancelled("取消支持船")
     assert not manager._user_cancelled("取消母船")
+
+
+@pytest.mark.parametrize("message", [
+    "取消当前任务的支持船编号", "删除这个草稿里的母船信息。",
+    "Cancel the task's support vessel ID.", "Remove the support vessel number from this draft.",
+])
+def test_removing_vessel_information_preserves_task_draft(knowledge_base, message):
+    llm = ScriptedLLM(plans=[make_plan("CONTROL", emergency_action="cancel")])
+    manager = DialogueManager(llm, knowledge_base)
+    with evaluate_at(NOW):
+        seed_inspection(manager, water_depth=300)
+        manager.process(message)
+
+    assert manager.phase == "collecting"
+    assert manager.task_state["water_depth"] == 300
+    assert manager.control_state == "idle"
+    assert llm.classify_calls == []
+
+
+def test_explicit_task_cancellation_can_still_mention_vessel(knowledge_base):
+    llm = ScriptedLLM(plans=[make_plan("CONTROL", emergency_action="cancel")])
+    manager = DialogueManager(llm, knowledge_base)
+    with evaluate_at(NOW):
+        seed_inspection(manager, water_depth=300)
+        manager.process("取消当前任务，母船调度有变。")
+
+    assert manager.phase == "rejected"
+    assert manager.task_state == {}
 
 
 @pytest.mark.parametrize(("english", "model_reply", "depth_label"), [
@@ -112,12 +146,15 @@ def test_mothership_support_warning_is_distinct_from_vessel_number():
 
 
 @pytest.mark.parametrize("snapshot_kind", ["flat", "slots"])
-def test_legacy_draft_drops_vessel_and_rechecks_old_block(knowledge_base, snapshot_kind):
+@pytest.mark.parametrize("current_hard_block", [False, True])
+def test_legacy_draft_drops_vessel_and_rechecks_old_block(knowledge_base, snapshot_kind, current_hard_block):
     original = DialogueManager(None, knowledge_base)
     with evaluate_at(NOW):
         complete_inspection(original)
         slots, unresolved, version = original.slot_store.snapshot()
         slots["support_vessel"] = Slot("support_vessel", "海洋石油708", "string", status="valid")
+        if current_hard_block:
+            slots["water_depth"].value = 900
         original.slot_store.commit_transaction(slots, unresolved, expected_version=version)
         original._rebuild_cache()
         original.phase = "blocked_hard"
@@ -130,7 +167,9 @@ def test_legacy_draft_drops_vessel_and_rechecks_old_block(knowledge_base, snapsh
     assert "support_vessel" not in restored.slot_store.slots
     assert "support_vessel" not in restored.get_status()["filled"]
     assert restored.task_state["equipment_unit_id"] == "OBSROV-75-001"
-    assert restored.phase == "confirming"
+    assert restored.phase == ("blocked_hard" if current_hard_block else "confirming")
+    hard = {item.constraint_id for item in restored._blocking_violations if item.severity == "hard"}
+    assert hard == ({"C004"} if current_hard_block else set())
 
 
 def test_no_vessel_needed_to_publish_and_legacy_archive_still_loads(knowledge_base):

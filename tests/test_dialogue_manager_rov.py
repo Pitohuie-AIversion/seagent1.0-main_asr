@@ -519,10 +519,10 @@ class DialogueManagerROVTest(unittest.TestCase):
                     "allowed_values": ["海底油气管道", "电力电缆"],
                 },
                 {
-                    "key": "support_vessel",
-                    "label": "支持船编号",
+                    "key": "wellhead_id",
+                    "label": "井口编号",
                     "type": "string",
-                    "allowed_values": ["海洋石油681"],
+                    "allowed_values": ["LH-01"],
                 },
             ],
             mode="normal",
@@ -538,7 +538,7 @@ class DialogueManagerROVTest(unittest.TestCase):
         system = messages[0]["content"]
         self.assertIn("海底油气管道", system)
         self.assertIn("电力电缆", system)
-        self.assertIn("海洋石油681", system)
+        self.assertIn("LH-01", system)
         self.assertIn("凡是待收集字段包含 allowed_values", system)
         self.assertIn("逐字原样展示 allowed_values", system)
         self.assertIn("用户看到的候选项", system)

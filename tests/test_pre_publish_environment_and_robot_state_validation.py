@@ -49,7 +49,6 @@ class TestPrePublishEnvironmentAndRobotStateValidation(unittest.TestCase):
             "equipment_type": "轻型工作级深海机器人 150HP",
             "equipment_unit_id": "LROV-150-001",
             "payload": ["激光标尺"],
-            "support_vessel": "海洋石油 681",
             "oilfield_name": "流花11-1油田",
         }
         mock_snapshot = {
@@ -87,7 +86,6 @@ class TestPrePublishEnvironmentAndRobotStateValidation(unittest.TestCase):
             "equipment_type": "轻型工作级深海机器人 150HP",
             "equipment_unit_id": "LROV-150-001",
             "payload": ["激光标尺"],
-            "support_vessel": "海洋石油 681",
         }
         mock_snapshot = {
             "unit_id": "LROV-150-001",
@@ -126,7 +124,6 @@ class TestPrePublishEnvironmentAndRobotStateValidation(unittest.TestCase):
             "equipment_type": "轻型工作级深海机器人 150HP",
             "equipment_unit_id": "LROV-150-001",
             "payload": ["激光标尺"],
-            "support_vessel": "海洋石油 681",
             "oilfield_name": "流花11-1油田",
         }
         schema = self.dm.builder.get_schema("pipeline_inspection", "normal")
@@ -185,7 +182,6 @@ class TestPrePublishEnvironmentAndRobotStateValidation(unittest.TestCase):
             "equipment_type": "轻型工作级深海机器人 150HP",
             "equipment_unit_id": "LROV-150-001",
             "payload": ["激光标尺"],
-            "support_vessel": "海洋石油 681",
             "oilfield_name": "流花11-1油田",
         }
         schema = self.dm.builder.get_schema("pipeline_inspection", "normal")
@@ -245,7 +241,6 @@ class TestPrePublishEnvironmentAndRobotStateValidation(unittest.TestCase):
             "equipment_type": "轻型工作级深海机器人 150HP",
             "equipment_unit_id": "LROV-150-001",
             "payload": ["激光标尺"],
-            "support_vessel": "海洋石油 681",
             "oilfield_name": "流花11-1油田",
         }
         schema = self.dm.builder.get_schema("pipeline_inspection", "normal")

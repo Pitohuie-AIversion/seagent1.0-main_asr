@@ -415,7 +415,6 @@ class Issue11DeterministicTaskIdTest(unittest.TestCase):
             "cable_type": "海底油气管道",
             "start_point": {"lat": 19.5, "lon": 112.0},
             "end_point": {"lat": 19.6, "lon": 112.1},
-            "support_vessel": "海洋石油201",
             "payload": ["高清相机"],
         }
 

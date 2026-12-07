@@ -603,7 +603,6 @@ class PublishCleanupTrueCloseoutTest(unittest.TestCase):
                     "equipment_type": (selected_rov["full_name"], "string"),
                     "equipment_unit_id": (selected_rov.get("unit_ids", ["WCROV-STD-001"])[0], "string"),
                     "payload": (["高清水下摄像机"], "list"),
-                    "support_vessel": ("DSV-Oceanic", "string"),
                     "intent_id": ("TI2026063002", "string"),
                 }
 

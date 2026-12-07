@@ -313,7 +313,6 @@ class TestGovernanceInvariants(unittest.TestCase):
             "end_point": {"lat": 20.1, "lon": 110.1},
             "payload": ["高清摄像机"],
             "water_depth": 300,
-            "support_vessel": "海洋石油681",
             "oilfield_name": "东方1-1油田",
             "start_time": now_str,
             "end_time": "2099-01-01 18:00:00",

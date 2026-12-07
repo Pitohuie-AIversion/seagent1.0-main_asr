@@ -36,7 +36,6 @@ def _setup_dm(tmp_dir: Path, intent_suffix: str) -> DialogueManager:
         "start_time": now_str,
         "end_time": "2099-01-01T18:00:00+08:00",
         "water_depth": 300,
-        "support_vessel": "深海一号",
         "start_point": {"lat": 20.0, "lon": 110.0},
         "end_point": {"lat": 20.1, "lon": 110.1},
         "intent_id": f"TI20260806{intent_suffix}",

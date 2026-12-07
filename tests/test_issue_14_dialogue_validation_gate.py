@@ -108,7 +108,6 @@ class TestDialogueValidationGate(unittest.TestCase):
             "task_type_key": "pipeline_inspection",
             "equipment_unit_id": "OBSROV-75-001",
             "water_depth": 300,
-            "support_vessel": "海洋石油681",
             "oilfield_name": "东方1-1油田",
             "start_time": now_str,
         })
@@ -145,7 +144,6 @@ class TestDialogueValidationGate(unittest.TestCase):
             "task_type_key": "pipeline_inspection",
             "equipment_unit_id": "OBSROV-75-001",
             "water_depth": 300,
-            "support_vessel": "海洋石油681",
             "oilfield_name": "东方1-1油田",
             "start_time": now_str,
         })
@@ -170,7 +168,6 @@ class TestDialogueValidationGate(unittest.TestCase):
             "task_type_key": "pipeline_inspection",
             "equipment_unit_id": "OBSROV-75-001",
             "water_depth": 300,
-            "support_vessel": "海洋石油681",
             "oilfield_name": "东方1-1油田",
             "start_time": now_str,
         })

@@ -51,6 +51,21 @@ class SuiteManagementTest(unittest.TestCase):
         self.assertEqual(response_failures(expected, actual), ["same_collected expected True, got False"])
         self.assertEqual(response_failures(expected, {**actual, "same_collected": True}), [])
 
+    def test_all_dialogue_cases_reject_a_retired_vessel_id(self):
+        actual = {
+            "http": 200,
+            "collected": {"support_vessel": None},
+            "missing": ["support_vessel"],
+            "labels": {"support_vessel": "支持船编号"},
+            "archived_vessel_id": True,
+        }
+        self.assertEqual(response_failures({"http": 200}, actual), [
+            "retired support_vessel appeared in collected",
+            "retired support_vessel appeared in missing",
+            "retired support_vessel appeared in labels",
+            "archived work order contains a support vessel ID",
+        ])
+
     def test_interrupted_run_is_rejected_as_a_reference(self):
         source = {"dataset_sha256": "unchanged"}
         cases = [{"id": "case-01"}]

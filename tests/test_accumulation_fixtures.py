@@ -22,7 +22,7 @@ from tests.run_accumulation_integration_tests import (
     verify_complete_pipeline_extraction,
     verify_end_time_order_hard_block,
     verify_past_start_time_soft_warning,
-    verify_unavailable_vessel_hard_block,
+    verify_retired_vessel_does_not_block_update,
     build_tree_task,
 )
 
@@ -154,7 +154,6 @@ class AccumulationFixtureConsistencyTest(unittest.TestCase):
                 "water_depth": 300.0,
                 "equipment_unit_id": "OBSROV-75-001",
                 "payload": ["高清水下摄像机", "前视声呐"],
-                "support_vessel": "海洋石油681",
             },
         }
 
@@ -183,7 +182,6 @@ class AccumulationFixtureConsistencyTest(unittest.TestCase):
                 "water_depth": 300.0,
                 "equipment_unit_id": "OBSROV-75-001",
                 "payload": ["高清水下摄像机", "前视声呐"],
-                "support_vessel": "海洋石油681",
             },
         }
 
@@ -203,11 +201,6 @@ class AccumulationFixtureConsistencyTest(unittest.TestCase):
                 "⚠️ 软性警告 [C030] 任务开始时间不能早于当前时间",
                 "C030",
             ),
-            (
-                verify_unavailable_vessel_hard_block,
-                "⛔ 硬性违规 [C007] 海洋石油708当前标记为不可用",
-                "C007",
-            ),
         )
         for verifier, reply, constraint_id in cases:
             with self.subTest(constraint_id=constraint_id):
@@ -217,6 +210,19 @@ class AccumulationFixtureConsistencyTest(unittest.TestCase):
                 self.assertFalse(verifier(0, response)[0])
                 response.update(done=True, final_json={"intent_id": "TI2026072901"})
                 self.assertFalse(verifier(0, response)[0])
+
+    def test_vessel_retirement_verifier_requires_the_requested_depth_update(self):
+        response = {"done": False, "final_json": None, "collected": {"water_depth": 320}, "missing": []}
+        self.assertTrue(verify_retired_vessel_does_not_block_update(1, response)[0])
+        for override in (
+            {"collected": {"water_depth": 300}},
+            {"collected": {"water_depth": 320, "support_vessel": "海洋石油708"}},
+            {"missing": ["support_vessel"]},
+            {"reply": "硬性违规 C007"},
+            {"done": True},
+        ):
+            with self.subTest(override=override):
+                self.assertFalse(verify_retired_vessel_does_not_block_update(1, {**response, **override})[0])
 
     def test_idempotent_publish_verifier_detects_new_task_artifact(self):
         with tempfile.TemporaryDirectory() as temp_dir:

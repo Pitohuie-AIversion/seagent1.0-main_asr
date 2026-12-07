@@ -51,7 +51,6 @@ class TestPersistencePublish(unittest.TestCase):
                 "equipment_unit_id": "OBSROV-75-001",
                 "equipment_type": "观察级深海机器人 75HP",
                 "water_depth": 300,
-                "support_vessel": "海洋石油681",
                 "oilfield_name": "东方1-1油田",
                 "start_time": now_str,
                 "end_time": "2099-01-01 18:00:00",

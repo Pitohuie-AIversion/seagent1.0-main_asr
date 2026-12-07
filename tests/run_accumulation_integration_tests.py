@@ -86,8 +86,7 @@ def build_pipeline_task(
         f"我想做管缆巡检，开始时间现在，结束时间五小时后，"
         f"管缆位置在{start}，管缆类型为海底油气管道，起始点{start}，结束点{end}，"
         f"水深{water_depth}，设备型号为{equipment_model}，"
-        f"具体机器人编号为{unit_id}，携带工具为{payload}，"
-        f"支持船：海洋石油681{priority}"
+        f"具体机器人编号为{unit_id}，携带工具为{payload}{priority}"
     )
 
 
@@ -105,8 +104,7 @@ def build_tree_task(
         f"采油树控制面板{task_action}，开始时间现在，结束时间五小时后，"
         f"水深{water_depth}，油田名称{oilfield}，油田经纬度{coordinates}，"
         f"井口编号{wellhead}，设备型号为{equipment_model}，"
-        f"具体机器人编号为{unit_id}，携带工具为多功能液压机械臂和高清水下摄像机，"
-        "支持船为海洋石油681，优先级 7"
+        f"具体机器人编号为{unit_id}，携带工具为多功能液压机械臂和高清水下摄像机，优先级 7"
     )
 
 
@@ -123,7 +121,7 @@ def build_burial_task(
         f"我想做管缆埋设，开始时间现在，结束时间五小时后，"
         f"水深{water_depth}，管缆类型为海底油气管道，起始点{start}，结束点{end}，"
         f"设备型号为{equipment_model}，具体机器人编号为{unit_id}，"
-        "携带工具为高压水射流喷冲埋设模块和前视声呐，支持船为海洋石油681，优先级 7"
+        "携带工具为高压水射流喷冲埋设模块和前视声呐，优先级 7"
     )
 
 
@@ -209,7 +207,6 @@ def verify_complete_pipeline_extraction(step, response):
         "water_depth": 300.0,
         "equipment_unit_id": "OBSROV-75-001",
         "payload": ["高清水下摄像机", "前视声呐"],
-        "support_vessel": "海洋石油681",
     }
     mismatches = {
         key: {"expected": expected_value, "actual": collected.get(key)}
@@ -241,7 +238,7 @@ def verify_complete_pipeline_extraction(step, response):
         }
 
     missing = response.get("missing")
-    passed = not missing and not mismatches
+    passed = not missing and not mismatches and "support_vessel" not in collected
     return (
         passed,
         "Expected every explicit stable field to be normalized exactly; "
@@ -309,17 +306,18 @@ def verify_past_start_time_soft_warning(step, response):
     return passed, f"Expected canonical C030 soft warning without publication. Got: {response}"
 
 
-def verify_unavailable_vessel_hard_block(step, response):
+def verify_retired_vessel_does_not_block_update(step, response):
     reply = response.get("reply", "")
+    collected = response.get("collected") or {}
     passed = (
         response.get("done") is False
         and response.get("final_json") is None
-        and "C007" in reply
-        and "硬性违规" in reply
-        and "海洋石油708" in reply
-        and "不可用" in reply
+        and collected.get("water_depth") == 320
+        and "support_vessel" not in collected
+        and not response.get("missing")
+        and "C007" not in reply
     )
-    return passed, f"Expected canonical C007 hard block without publication. Got: {response}"
+    return passed, f"Expected a depth update without collecting a vessel or publishing. Got: {response}"
 
 
 def build_idempotent_publish_verifications():
@@ -689,7 +687,7 @@ def _run_tests():
             "TS-13", "语义补全完成后，海床质地不匹配，应拒绝",
             "CRAWLER-1600-001", normal_params_work,
             [
-                f"我想做管缆埋设，开始时间现在，结束时间五小时后，水深300米，管缆类型为海底油气管道，起始点{LINGSHUI_COORDINATES}，结束点(17.53,110.18)，设备型号为履带式海底重载作业机器人 1600HP，具体机器人编号为CRAWLER-1600-001，携带工具为高压水射流喷冲埋设模块和前视声呐，支持船为海洋石油681，优先级 7",
+                f"我想做管缆埋设，开始时间现在，结束时间五小时后，水深300米，管缆类型为海底油气管道，起始点{LINGSHUI_COORDINATES}，结束点(17.53,110.18)，设备型号为履带式海底重载作业机器人 1600HP，具体机器人编号为CRAWLER-1600-001，携带工具为高压水射流喷冲埋设模块和前视声呐，优先级 7",
                 f"将位置修改为：起始点{LIUHUA_COORDINATES}，结束点{LIUHUA_COORDINATES}"
             ],
             [
@@ -716,11 +714,10 @@ def _run_tests():
                 f"管缆位置在{SAFE_PIPELINE_START}，起始点和结束点分别是{SAFE_PIPELINE_START}和{SAFE_PIPELINE_END}",
                 "水深300米",
                 "携带工具为高清水下摄像机和前视声呐",
-                "支持船海洋石油681"
             ],
             [
                 lambda step, res: (res.get("task_type") == "pipeline_inspection", "Expected pipeline task type detected") if step == 0 else (
-                    (len(res.get("missing", [])) == 0, f"Expected final confirmation on last step. Got missing: {res.get('missing')}") if step == 8 else (True, "")
+                    (len(res.get("missing", [])) == 0, f"Expected final confirmation on last step. Got missing: {res.get('missing')}") if step == 7 else (True, "")
                 )
             ]
         ),
@@ -1117,7 +1114,7 @@ def _run_tests():
             "TS-36", "结束时间早于开始时间逻辑倒错拦截",
             "OBSROV-75-001", normal_params_inspection,
             [
-                "我想做管缆巡检，开始时间五小时后，结束时间现在，管缆位置在(17.60,111.00)，管缆类型海底油气管道，起始点(17.60,111.00)，结束点(17.70,111.10)，水深300米，设备型号为观察级深海机器人，具体机器人编号为OBSROV-75-001，携带工具为高清水下摄像机和前视声呐，支持船为海洋石油681，优先级 7"
+                "我想做管缆巡检，开始时间五小时后，结束时间现在，管缆位置在(17.60,111.00)，管缆类型海底油气管道，起始点(17.60,111.00)，结束点(17.70,111.10)，水深300米，设备型号为观察级深海机器人，具体机器人编号为OBSROV-75-001，携带工具为高清水下摄像机和前视声呐，优先级 7"
             ],
             [verify_end_time_order_hard_block],
         ),
@@ -1127,22 +1124,22 @@ def _run_tests():
             "TS-37", "过去时间作为开始时间触发C030软警告",
             "OBSROV-75-001", normal_params_inspection,
             [
-                "我想做管缆巡检，开始时间2020-01-01T08:00:00，结束时间2020-01-01T13:00:00，管缆位置在(17.60,111.00)，管缆类型海底油气管道，起始点(17.60,111.00)，结束点(17.70,111.10)，水深300米，设备型号为观察级深海机器人，具体机器人编号为OBSROV-75-001，携带工具为高清水下摄像机和前视声呐，支持船为海洋石油681，优先级 7"
+                "我想做管缆巡检，开始时间2020-01-01T08:00:00，结束时间2020-01-01T13:00:00，管缆位置在(17.60,111.00)，管缆类型海底油气管道，起始点(17.60,111.00)，结束点(17.70,111.10)，水深300米，设备型号为观察级深海机器人，具体机器人编号为OBSROV-75-001，携带工具为高清水下摄像机和前视声呐，优先级 7"
             ],
             [verify_past_start_time_soft_warning],
         ),
 
         # TS-38
         IntegrationTestCase(
-            "TS-38", "指定不可用支持船触发C007硬阻断",
+            "TS-38", "提及不可用支持船时仍可修改水深",
             "OBSROV-75-001", normal_params_inspection,
             [
                 build_pipeline_task(),
-                "支持船选择海洋石油708"
+                "支持船选择海洋石油708，水深改成320米。"
             ],
             [
                 lambda step, res: (True, "") if step == 0 else (
-                    verify_unavailable_vessel_hard_block(step, res)
+                    verify_retired_vessel_does_not_block_update(step, res)
                 )
             ],
         ),

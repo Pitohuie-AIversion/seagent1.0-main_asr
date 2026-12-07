@@ -22,7 +22,7 @@ cases:
     fixture: inspection
     steps:
       - message: >-
-          请准备管缆巡检，管缆类型为海底油气管道。机器人编号 OBSROV-75-001，支持船海洋石油681，
+          请准备管缆巡检，管缆类型为海底油气管道。机器人编号 OBSROV-75-001，
           携带多波束声呐系统，水深300米。起点(17.60,111.00)，终点(17.70,111.10)，
           2026年8月31日10点05分开始，当天15点结束。
         expect: &ready {http: 200, phase: confirming, done: false, collected: {cable_type: 海底油气管道, water_depth: 300}, file_count: 0}

@@ -55,7 +55,6 @@ class TestSlotCollectionTelemetryDeferral(unittest.TestCase):
             slot_candidate("end_point", {"lat": 20.82, "lon": 115.75}),
             slot_candidate("water_depth", 130.0),
             slot_candidate("payload", ["机械切割开沟模块", "TSS管缆跟踪系统"]),
-            slot_candidate("support_vessel", "海洋石油681"),
         )
         # Turn 3 extraction: 空 (确认发布/忽略警告)
         turn3_ext = extraction_result()

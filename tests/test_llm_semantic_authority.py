@@ -1,5 +1,6 @@
 """ADR-005：模型语义权威与确定性安全执行边界。"""
 
+from datetime import datetime
 from unittest.mock import MagicMock
 
 import src.llm_client as llm_client_module
@@ -16,6 +17,7 @@ from src.interaction_plan import (
 from src.knowledge_retriever import KnowledgeBase
 from src.llm_client import LLMClient
 from src.prompts import build_responder_messages
+from src.simulated_time import evaluate_at
 from src.validator import Violation
 from tests.interaction_plan_support import (
     ScriptedLLM,
@@ -338,7 +340,6 @@ def test_completed_update_that_resolves_soft_block_enters_confirmation() -> None
         "equipment_type": "观察级深海机器人 75HP",
         "equipment_unit_id": "OBSROV-75-001",
         "payload": ["腐蚀检测探头"],
-        "support_vessel": "海洋石油681",
     }
     for key, value in complete_values.items():
         slots[key].value = value
@@ -760,15 +761,16 @@ def test_model_cannot_claim_success_when_no_update_was_committed() -> None:
 
 def test_partial_commit_reply_is_derived_from_committed_fields_only() -> None:
     reply = DialogueManager._ground_write_reply(
-        "水深和支持船均已设置，任务参数已完整。",
-        accepted_updates={"support_vessel": "海洋石油681"},
+        "水深与支持船均已设置，任务参数已完整。",
+        accepted_updates={"cable_type": "海底油气管道"},
         unresolved_inputs=["水深：超出允许范围"],
         missing_fields=[{"key": "water_depth", "label": "水深（米）"}],
     )
 
     # 新格式：字段摘要使用 “label：value” 而非 “label=value”
-    assert "支持船编号：海洋石油681" in reply
-    # LLM 回复保留，但既然 accepted_updates 非空，主体语句应在回复中
+    assert "管缆类型：海底油气管道" in reply
+    assert "支持船" not in reply
+    assert "参数已完整" not in reply
     assert "水深：超出允许范围" in reply
     assert "仍需补充：水深（米）" in reply
 
@@ -877,7 +879,7 @@ def test_extractor_budget_can_return_a_complete_multi_field_turn() -> None:
     extractor = ParameterExtractor(llm)
 
     extractor.extract_updates(
-        "一次提供时间、区域、水深、设备、载荷和支持船",
+        "一次提供时间、区域、水深、设备和载荷",
         current_state={"task_type_key": "pipeline_inspection"},
         task_type_key="pipeline_inspection",
         required=[{"key": "water_depth", "label": "水深", "type": "number"}],
@@ -1734,15 +1736,16 @@ def test_august_31_explicit_date_and_duration() -> None:
     )
     extractor = ParameterExtractor(llm)
 
-    result = extractor.extract_updates(
-        "任务从8月31号早上6点开始，任务持续8个小时",
-        current_state={"task_type_key": "pipeline_inspection"},
-        task_type_key="pipeline_inspection",
-        required=[
-            {"key": "start_time", "type": "datetime"},
-            {"key": "end_time", "type": "datetime"},
-        ],
-    )
+    with evaluate_at(datetime.fromisoformat("2026-08-18T12:00:00+08:00")):
+        result = extractor.extract_updates(
+            "任务从8月31号早上6点开始，任务持续8个小时",
+            current_state={"task_type_key": "pipeline_inspection"},
+            task_type_key="pipeline_inspection",
+            required=[
+                {"key": "start_time", "type": "datetime"},
+                {"key": "end_time", "type": "datetime"},
+            ],
+        )
 
     candidates = {
         item["canonical_key"]: item
@@ -1782,15 +1785,16 @@ def test_august_31_truncated_raw_value_recovers_from_full_user_message() -> None
     )
     extractor = ParameterExtractor(llm)
 
-    result = extractor.extract_updates(
-        "任务从8月31号早上6点开始，任务持续12个小时",
-        current_state={"task_type_key": "pipeline_inspection"},
-        task_type_key="pipeline_inspection",
-        required=[
-            {"key": "start_time", "type": "datetime"},
-            {"key": "end_time", "type": "datetime"},
-        ],
-    )
+    with evaluate_at(datetime.fromisoformat("2026-08-18T12:00:00+08:00")):
+        result = extractor.extract_updates(
+            "任务从8月31号早上6点开始，任务持续12个小时",
+            current_state={"task_type_key": "pipeline_inspection"},
+            task_type_key="pipeline_inspection",
+            required=[
+                {"key": "start_time", "type": "datetime"},
+                {"key": "end_time", "type": "datetime"},
+            ],
+        )
 
     candidates = {
         item["canonical_key"]: item

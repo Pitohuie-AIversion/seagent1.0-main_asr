@@ -115,6 +115,24 @@ cases:
       - message: Prepare a pipeline inspection with robot OBSROV-75-001 and support vessel HYSY681. I will provide the route later.
         expect: {http: 200, task_type: pipeline_inspection, collected: {equipment_unit_id: OBSROV-75-001, support_vessel: null}, missing_includes: [start_point, end_point], missing_excludes: [equipment_unit_id, support_vessel], reply_forbids: [Support Vessel, HYSY681], file_count: 0}
 
+  - id: VAR-VESSEL-01
+    layer: e2e
+    title: 船号取消保留巡检草稿，附带不可用船号时仍可修改水深和发布
+    source: ["累计联调/TS-38", "取消支持船编号采集"]
+    fixture: inspection
+    steps:
+      - message: >-
+          我想做管缆巡检，开始时间2026-08-31T10:05:00，结束时间2026-08-31T15:00:00，
+          管缆类型海底油气管道，起点(17.60,111.00)，终点(17.70,111.10)，
+          水深300米，具体机器人编号OBSROV-75-001，携带多波束声呐系统。
+        expect: {http: 200, task_type: pipeline_inspection, phase: confirming, collected: {water_depth: 300}, file_count: 0}
+      - message: 取消当前任务的支持船编号
+        expect: {http: 200, task_type: pipeline_inspection, phase: confirming, same_collected: true, file_count: 0}
+      - message: 支持船选择海洋石油708，水深改成320米。
+        expect: {http: 200, phase: confirming, collected: {water_depth: 320}, hard: [], reply_forbids: [C007], file_count: 0}
+      - message: 确认发布
+        expect: {http: 200, phase: done, done: true, file_count: 1, intent_valid: true, intent_depths: [320]}
+
   # 未知编号、模糊描述与用户要求保留现状
   - id: VAR-DEVICE-01
     layer: intake
@@ -289,7 +307,7 @@ cases:
     steps:
       - &ready_inspection
         message: >-
-          请准备一条海底油气管道巡检。机器人编号 OBSROV-75-001，支持船海洋石油681，
+          请准备一条海底油气管道巡检。机器人编号 OBSROV-75-001，
           携带多波束声呐系统，水深300米。起点(17.60,111.00)，终点(17.70,111.10)，
           2026年8月31日10点05分开始，当天15点结束。
         expect: {http: 200, phase: confirming, collected: {water_depth: 300, payload: [多波束声呐系统]}, file_count: 0}

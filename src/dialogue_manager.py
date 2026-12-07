@@ -109,6 +109,17 @@ _RETIRED_VESSEL_FIELD_TEXT = re.compile(
     re.IGNORECASE,
 )
 
+_RETIRED_VESSEL_REMOVAL_COMMAND = re.compile(
+    r"(?:请\s*)?(?:取消|撤销|删除|清除|移除|去掉)\s*"
+    r"(?:(?:当前|本次|这个)?(?:任务|草稿|工单)(?:里|中)?的?)?\s*"
+    r"(?:(?:支持船|母船)(?:的?(?:编号|船号|信息|字段|选择|配置|修改))?|船号)"
+    r"|(?:please\s+)?(?:cancel|remove|clear|delete|drop)\s+(?:the\s+)?"
+    r"(?:(?:this\s+|current\s+)?(?:task|draft|work order)['’]s\s+)?"
+    r"(?:support[ -]+vessel|mother[ -]*ship)(?:\s+(?:id|number|field|selection|information))?"
+    r"(?:\s+from\s+(?:the\s+|this\s+)?(?:current\s+)?(?:task|draft|work order))?",
+    re.IGNORECASE,
+)
+
 _REALTIME_STATUS_TERMS = (
     "现在",
     "当前",
@@ -2104,6 +2115,14 @@ class DialogueManager:
         if is_standalone_time_query(user_message):
             self._switch_dialogue_mode("knowledge_qa", source="fast_path", reason="系统时间/环境状态查询")
             reply = get_time_context().user_reply
+            self.conversation_history.append({"role": "user", "content": user_message})
+            self.conversation_history.append({"role": "assistant", "content": reply})
+            return reply
+
+        if _RETIRED_VESSEL_REMOVAL_COMMAND.fullmatch(user_message.strip().rstrip("。.！!")):
+            reply = "任务采集已取消支持船编号。"
+            if getattr(self, "_reply_in_english", False):
+                reply = "Task collection no longer uses a support vessel ID."
             self.conversation_history.append({"role": "user", "content": user_message})
             self.conversation_history.append({"role": "assistant", "content": reply})
             return reply

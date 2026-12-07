@@ -80,6 +80,7 @@ def response_contract(response, kb, session_id):
     intents = [json.loads(source) for source in sources]
     valid = bool(intents) and all(validate_task_intent(intent, kb.task_schemas) for intent in intents)
     recorded_task = body.get("collected") or {}
+    archived_vessel_id = valid and any(intent["equipment"]["support_vessel"].get("name") is not None for intent in intents)
     return {
         "session_id": session_id, "http": response.status_code, "error": body.get("error"),
         "request_id": response.headers.get("X-Request-ID") or body.get("request_id"),
@@ -90,7 +91,8 @@ def response_contract(response, kb, session_id):
         "hard": sorted(item["constraint_id"] for item in state.get("hard_violations", [])),
         "soft": sorted(item["constraint_id"] for item in state.get("soft_warnings", [])),
         "reply": body.get("reply", body.get("msg", "")), "file_count": len(paths),
-        "intent_valid": valid, "intent_ids": [intent.get("intent_id") for intent in intents],
+        "intent_valid": valid, "archived_vessel_id": archived_vessel_id,
+        "intent_ids": [intent.get("intent_id") for intent in intents],
         "intent_depths": [(intent.get("location") or {}).get("water_depth_m") for intent in intents],
         "intent_digests": [sha256(source).hexdigest() for source in sources],
     }

@@ -880,7 +880,7 @@ class SlotConsistencyTest(unittest.TestCase):
         store = SlotStore(self.kb)
         store.slots["water_depth"] = Slot("water_depth", value=None, status="missing")
         store.slots["payload"] = Slot("payload", value=None, status="missing")
-        store.slots["support_vessel"] = Slot("support_vessel", value=None, status="missing")
+        store.slots["cable_type"] = Slot("cable_type", value=None, status="missing")
 
         snap_slots1, snap_unresolved1, ver1 = store.snapshot()
         snap_slots2, snap_unresolved2, ver2 = store.snapshot()
@@ -904,8 +904,8 @@ class SlotConsistencyTest(unittest.TestCase):
         def thread_b():
             snap_slots2["water_depth"].value = 500.0
             snap_slots2["water_depth"].status = "valid"
-            snap_slots2["support_vessel"].value = "海洋石油681"
-            snap_slots2["support_vessel"].status = "valid"
+            snap_slots2["cable_type"].value = "海底油气管道"
+            snap_slots2["cable_type"].status = "valid"
             barrier.wait()
             try:
                 store.commit_transaction(snap_slots2, snap_unresolved2, expected_version=ver2)
@@ -927,11 +927,11 @@ class SlotConsistencyTest(unittest.TestCase):
         if results[0] == "A":
             self.assertEqual(store.slots["water_depth"].value, 300.0)
             self.assertEqual(store.slots["payload"].value, ["高清水下摄像机"])
-            self.assertIsNone(store.slots["support_vessel"].value)
+            self.assertIsNone(store.slots["cable_type"].value)
         else:
             self.assertEqual(store.slots["water_depth"].value, 500.0)
             self.assertIsNone(store.slots["payload"].value)
-            self.assertEqual(store.slots["support_vessel"].value, "海洋石油681")
+            self.assertEqual(store.slots["cable_type"].value, "海底油气管道")
 
     # 24. 历史快照完整恢复
     def test_24_history_snapshot_full_restoration(self):

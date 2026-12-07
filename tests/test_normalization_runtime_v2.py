@@ -101,11 +101,11 @@ class TestApplyAdapter(unittest.TestCase):
             source="user_input",
         )
         outcome_fail = SlotNormalizationOutcome(
-            key="support_vessel",
+            key="cable_type",
             success=False,
             normalized_value=None,
-            candidate_value="魔幻飞船",
-            raw_value="魔幻飞船",
+            candidate_value="虚构管缆",
+            raw_value="虚构管缆",
             confidence=0.9,
             source="user_input",
             error_code="invalid_enum",
@@ -145,13 +145,13 @@ class TestApplyAdapter(unittest.TestCase):
         self.assertEqual(plan.successful_updates[0].confidence, 1.0)
 
         self.assertEqual(len(plan.failures), 1)
-        self.assertEqual(plan.failures[0].key, "support_vessel")
+        self.assertEqual(plan.failures[0].key, "cable_type")
         self.assertFalse(plan.failures[0].success)
 
         self.assertEqual(plan.passthrough_slot_updates, (pass_patch,))
         self.assertEqual(plan.list_mutations, (mut_patch,))
         self.assertEqual(plan.unresolved, ("water_depth",))
-        self.assertEqual(plan.normalized_schema_keys, frozenset({"water_depth", "support_vessel"}))
+        self.assertEqual(plan.normalized_schema_keys, frozenset({"water_depth", "cable_type"}))
 
         # 验证输入对象未被修改
         self.assertEqual(len(norm_patch.slot_outcomes), 2)
@@ -186,7 +186,7 @@ class TestRuntimeSpecializedOwnership(unittest.TestCase):
         self.assertNotIn("pending_oilfield_candidates", NORMALIZATION_RUNTIME_PASSTHROUGH_KEYS)
 
         # Schema 字段不得存在于 passthrough allowlist
-        for schema_key in ("water_depth", "start_time", "payload", "support_vessel", "cable_type"):
+        for schema_key in ("water_depth", "start_time", "payload", "cable_type"):
             self.assertNotIn(schema_key, NORMALIZATION_RUNTIME_PASSTHROUGH_KEYS)
 
         # Auto / Upstream-Excluded IDs 不得存在于 passthrough allowlist
