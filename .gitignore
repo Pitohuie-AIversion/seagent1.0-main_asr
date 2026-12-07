@@ -16,6 +16,7 @@ __pycache__/
 *.pyo
 *.pyd
 *.log
+test_logs/
 env/
 venv/
 .venv/
@@ -34,5 +35,7 @@ hardcore_*.py
 .agents/README-summary.md
 config/.state.yaml.lock
 config/*.lock
+config/.state.yaml.*.tmp
+scratch/.test_state.yaml.lock
 
 

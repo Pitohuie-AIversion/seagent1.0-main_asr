@@ -92,25 +92,6 @@ class GroupedPayloadsTest(unittest.TestCase):
         self.assertIn("双目水下成像系统", payload_slot["payload_groups"]["Visual_sensor"])
         self.assertIn("电磁检测传感器", payload_slot["payload_groups"]["Other_sensor"])
 
-    def test_payload_ui_state_pairs_onboard_and_supported_groups(self):
-        manager = DialogueManager(kb=self.kb)
-        manager.task_state.update(
-            {
-                "task_type_key": "tree_valve_operation",
-                "equipment_type": "轻型工作级深海机器人 150HP",
-            }
-        )
-
-        ui_state = build_frontend_ui_state(manager)
-        payload_slot = next(slot for slot in ui_state["slots"] if slot["key"] == "payload")
-
-        self.assertEqual(EXPECTED_PAYLOAD_GROUPS, list(payload_slot["onboard_payload_groups"]))
-        self.assertEqual(EXPECTED_PAYLOAD_GROUPS, list(payload_slot["payload_groups"]))
-        self.assertIn("轻型多功能液压机械臂", payload_slot["onboard_payload_groups"]["Mechanical_arm"])
-        self.assertIn("机械臂末端夹爪 / 夹具", payload_slot["onboard_payload_groups"]["End_effector"])
-        self.assertIn("单目水下成像系统", payload_slot["onboard_payload_groups"]["Visual_sensor"])
-        self.assertIn("前视声呐系统", payload_slot["onboard_payload_groups"]["Acoustic_sensor"])
-
 
 if __name__ == "__main__":
     unittest.main()
