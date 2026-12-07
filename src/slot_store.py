@@ -138,6 +138,8 @@ BASE_SLOT_TYPES = {
     "equipment_unit_id": "string",
 }
 
+DEFERRED_UNIT_SOURCE = "user_deferred_unit_selection"
+
 ROBOT_CASCADE_DEPENDENCIES = {
     "equipment_class": (
         "equipment_family",
@@ -191,7 +193,9 @@ def invalidate_robot_cascade_dependents(
             if dep_key in preserve_set:
                 continue
             if dep_key in target_slots:
-                reset_slot_to_missing(target_slots[dep_key], source="system_dependency_invalidation")
+                dependent = target_slots[dep_key]
+                if dependent.source != DEFERRED_UNIT_SOURCE or dependent.status != "missing":
+                    reset_slot_to_missing(dependent, source="system_dependency_invalidation")
             queue.append(dep_key)
 
 

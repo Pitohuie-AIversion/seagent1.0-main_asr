@@ -144,6 +144,7 @@ from . import task_intent_builder as _ti_builder_module
 from .id_sequence import validate_intent_id, validate_task_id, validate_task_id_for_task_type, next_daily_id
 from .slot_store import (
     BASE_SLOT_TYPES,
+    DEFERRED_UNIT_SOURCE,
     Slot,
     SlotStore,
     SnapshotValidationError,
@@ -2285,6 +2286,9 @@ class DialogueManager:
         validate_normalization_runtime_flags(task_patch_v2_active, norm_v2_active)
 
         new_slots, _previous_unresolved, expected_version = self.slot_store.snapshot()
+        defer_robot_unit = self._user_deferred_robot_unit(user_message)
+        if defer_robot_unit:
+            self._defer_robot_unit_selection(new_slots)
         # unresolved is turn-scoped diagnostic state.  Old parse/normalization
         # failures must not be carried into unrelated later turns; durable
         # per-field problems live on Slot.status/validation_error instead.
@@ -2693,6 +2697,13 @@ class DialogueManager:
                     transition_state,
                 ),
             )
+            unit_slot = new_slots.get("equipment_unit_id")
+            if defer_robot_unit or (
+                not transition_state_active and unit_slot and unit_slot.source == DEFERRED_UNIT_SOURCE
+            ):
+                self._scope_deferred_robot_unit(
+                    extraction_res, user_message, effective_task_type_key, defer_robot_unit,
+                )
             field_defs = self.builder.get_schema(effective_task_type_key, self.mode)
             effective_schema_keys = {
                 str(field.get("key"))
@@ -2957,6 +2968,8 @@ class DialogueManager:
 
             if transition_state_active:
                 self._clear_non_inherited_transition_slots(new_slots)
+                if defer_robot_unit:
+                    self._defer_robot_unit_selection(new_slots)
             raw_linked = self._link_oilfield_update_in_transaction({k: v.get("value") if isinstance(v, dict) else v for k, v in stage2_updates.items()}, new_slots, user_message=user_message)
             if "oilfield_name" in stage2_updates and "oilfield_name" not in raw_linked:
                 stage2_updates.pop("oilfield_name", None)
@@ -2990,7 +3003,7 @@ class DialogueManager:
 
             _has_conflict = any(s.status == "conflict" for s in new_slots.values())
             has_successful_mutation = any(m.get("field") == "payload" for m in list_mutations)
-            if not stage2_updates and not _has_conflict and not turn_unresolved and not has_successful_mutation and (apply_plan is None or not apply_plan.failures):
+            if not defer_robot_unit and not stage2_updates and not _has_conflict and not turn_unresolved and not has_successful_mutation and (apply_plan is None or not apply_plan.failures):
                 if new_unresolved:
                     self.slot_store.commit_transaction(
                         new_slots,
@@ -4424,6 +4437,56 @@ class DialogueManager:
         return result
 
     @staticmethod
+    def _user_deferred_robot_unit(message: str) -> bool:
+        return bool(re.search(
+            r"(?:具体(?:用哪台(?:机器人)?|(?:用|选|派)[^，,。；;！？!?\n]{1,30}(?:还是|或)[^，,。；;！？!?\n]{1,20}?)"
+            r"|(?:机器人|设备|单机)编号|单机|机号)\s*(?:我(?:们)?)?\s*"
+            r"(?:还没(?:有)?决定|尚未确定|暂未确定|暂不(?:选择|指定|确定)|待定|之后再定)"
+            r"\s*(?=$|[，,。；;！!\n])",
+            message,
+        ))
+
+    @staticmethod
+    def _defer_robot_unit_selection(slots: dict) -> None:
+        unit = slots.setdefault("equipment_unit_id", Slot("equipment_unit_id"))
+        if unit.status == "valid" and unit.source != "auto":
+            return
+        reset_slot_to_missing(unit, source=DEFERRED_UNIT_SOURCE)
+        if "equipment_name" in slots:
+            reset_slot_to_missing(slots["equipment_name"])
+
+    def _scope_deferred_robot_unit(
+        self, extraction: dict, message: str, task_type_key: str, deferred_this_turn: bool,
+    ) -> None:
+        def has_explicit_unit(candidate: dict) -> bool:
+            if candidate.get("resolution_method") in {"assistant_recommendation", "visible_ordinal_selection"}:
+                return True
+            try:
+                value = candidate.get("normalized_value")
+                if not isinstance(value, str):
+                    return False
+                selection = self.kb._resolve_robot_unit_exact(value, task_type_key)
+                if not selection:
+                    return False
+                for term in (selection["unit_id"], candidate.get("raw_value"), value):
+                    if not isinstance(term, str) or not term.strip():
+                        continue
+                    if not re.search(rf"(?<![A-Za-z0-9-]){re.escape(term.strip())}(?![A-Za-z0-9-])", message, re.I):
+                        continue
+                    mentioned = self.kb._resolve_robot_unit_exact(term, task_type_key)
+                    if mentioned and mentioned["unit_id"] == selection["unit_id"]:
+                        return True
+            except RobotSelectionDataError:
+                return False
+            return False
+
+        extraction["slot_candidates"] = [
+            candidate for candidate in extraction.get("slot_candidates", [])
+            if candidate.get("canonical_key") not in {"equipment_unit_id", "equipment_name"}
+            or (not deferred_this_turn and has_explicit_unit(candidate))
+        ]
+
+    @staticmethod
     def _apply_slot_update_in_transaction(
         key: str,
         value: Any,
@@ -4989,6 +5052,8 @@ class DialogueManager:
 
         units = var_node["units"]
         unit_slot = new_slots.get("equipment_unit_id")
+        if unit_slot and unit_slot.source == DEFERRED_UNIT_SOURCE and unit_slot.status == "missing":
+            return
         if unit_slot and unit_slot.status in ("invalid", "conflict", "unresolved", "candidate"):
             return
         if not unit_slot or unit_slot.status != "valid" or not unit_slot.value:
@@ -5902,7 +5967,7 @@ class DialogueManager:
         # evaluation sandbox (for example, Class-only AUV after an old ROV).
         for key in (*ROBOT_CASCADE_FIELDS, "equipment_name"):
             slot = sandbox_slots.get(key)
-            if slot is not None:
+            if slot is not None and slot.source != DEFERRED_UNIT_SOURCE:
                 reset_slot_to_missing(
                     slot,
                     source="evaluation_projection",
