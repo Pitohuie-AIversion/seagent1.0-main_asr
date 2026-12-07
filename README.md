@@ -76,20 +76,20 @@ graph TD
 
 ### 5.1 环境准备与依赖安装
 
-```bash
-# 1. 安装 CPU 测试与基础依赖
-pip install -r requirements/test.txt
+CPU 开发使用 Python 3.12。真实模型使用单独的 GPU 环境和已下载的模型文件。
 
-# 2. （可选）若需运行本地 ASR 语音模型，安装 GPU 依赖
-pip install -r requirements/gpu.txt
+```bash
+python -m pip install -r requirements/test.txt
+python -m src.runtime_config --profile cpu
 ```
 
 ### 5.2 启动主服务
 
-推荐使用离线模式启动服务：
+在配置好的 GPU 环境预检并离线启动：
 
 ```bash
-TRANSFORMERS_OFFLINE=1 HF_HUB_OFFLINE=1 python run.py
+python -m src.runtime_config --profile gpu
+python run.py
 ```
 
 服务启动后，可以通过浏览器访问 [frontend/index.html](file:///root/mzy/seagent1.0-main_asr/frontend/index.html) 或通过 API 接口进行交互。
@@ -104,11 +104,15 @@ TRANSFORMERS_OFFLINE=1 HF_HUB_OFFLINE=1 python run.py
 # 1. Python 语法与编译检查
 python -m compileall -q src tests
 
-# 2. 全量测试套件（自动使用独立临时产物目录）
-TRANSFORMERS_OFFLINE=1 HF_HUB_OFFLINE=1 python -m pytest -q
+# 2. 受维护的确定性测试与结构化准入
+python -m pytest -q regression/seagent1
+python regression/seagent1/run_suite.py --suite full --layer admission --output /tmp/seagent1-admission.json
+
+# 3. 在 GPU 环境执行 67 条业务回归
+python regression/seagent1/run_suite.py --suite full --output /tmp/seagent1-full.json
 ```
 
-详细测试说明请参阅 [docs/development/testing.md](file:///root/mzy/seagent1.0-main_asr/docs/development/testing.md)。
+模型路径、CI 阶段和日志字段见[开发与验证指南](docs/development/testing.md)。
 
 ---
 

@@ -1,126 +1,56 @@
-# 开发与测试指南 (Development & Testing Guide)
+# SEAgent 1.0 开发与验证
 
-本文档提供 SEAgent 系统开发环境搭建、依赖区别、单元测试与全量回归测试命令、CI 对应的测试阶段以及测试排错指南。
+## CPU 开发环境
 
----
-
-## 1. Python 环境与依赖配置
-
-系统推荐在 Python 3.10+ 环境下运行。项目在依赖设计上明确区分了 **CPU 测试环境** 与 **GPU ASR 运行环境**。
-
-### 1.1 依赖安装区分
-
-| 环境类型 | 适用场景 | 依赖配置文件 | 安装命令 |
-| :--- | :--- | :--- | :--- |
-| **CPU 测试依赖** | 本地单元测试、回归测试、CI 运行 | [requirements/test.txt](file:///root/mzy/seagent1.0-main_asr/requirements/test.txt) | `pip install -r requirements/test.txt` |
-| **基础运行依赖** | 系统核心推理与对话服务 | [requirements/base.txt](file:///root/mzy/seagent1.0-main_asr/requirements/base.txt) | `pip install -r requirements/base.txt` |
-| **GPU ASR 依赖** | 本地加载 Qwen ASR 语音模型运行 | [requirements/gpu.txt](file:///root/mzy/seagent1.0-main_asr/requirements/gpu.txt) | `pip install -r requirements/gpu.txt` |
-
----
-
-## 2. 代码编译与测试命令
-
-所有测试命令均基于仓库真实代码配置，可直接在项目根目录下执行。
-
-### 2.1 Python 语法与编译检查
-
-在运行单元测试前，首先使用 `compileall` 检查所有 `src/` 和 `tests/` 文件的 Python 语法正确性：
+CI 使用 Linux 和 Python 3.12.3。`requirements/base.txt` 固定基础运行依赖，`requirements/test.txt` 固定 CPU 测试依赖。使用独立环境可以复验 CI 的安装结果。
 
 ```bash
-python -m compileall -q src tests
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements/test.txt
+python -m pip check
+python -m src.runtime_config --profile cpu
 ```
 
-### 2.2 核心单元测试
-
-运行项目全量单元测试与集成测试套件。pytest 会在收集测试模块前自动创建与用户
-运行目录分离的一次性 result/task/history 目录：
+从工程根目录执行以下受维护的测试。未指定 `SEAGENT_TEST_RESULT_DIR` 时，pytest 使用一次性产物目录。
 
 ```bash
-TRANSFORMERS_OFFLINE=1 HF_HUB_OFFLINE=1 python -m pytest -q
+python -m compileall -q backend_logging.py run.py web_backend.py src regression/seagent1
+TRANSFORMERS_OFFLINE=1 HF_HUB_OFFLINE=1 ENABLE_MCP=0 \
+  python -m pytest -q regression/seagent1 tests/test_runtime_config.py \
+    tests/test_backend_request_logging.py tests/test_asr_api.py tests/test_asr_hot_reload.py \
+    tests/test_environment_config_contract.py tests/test_task_patch.py tests/test_payload_mutation_restoration.py
+python regression/seagent1/run_suite.py --suite full --layer admission --output /tmp/seagent1-admission.json
 ```
 
-如果需要查看更加详细的每个测试用例执行日志，可以加上 `-v` 参数：
+[CPU 工作流](../../.github/workflows/tests.yml) 在工程分支提交和主分支 PR 上运行以上验证，将依赖预检、JUnit、pytest 日志和 17 条准入结果归档。单元用例检验确定性逻辑和接口边界。准入用例以结构化数据检查实际约束。
+
+## GPU 运行与全量回归
+
+GPU 验证使用 Linux x86_64、Python 3.12.3、CUDA 12.8 对应的 PyTorch 运行库，以及磁盘上的 Qwen3.5-9B 和 Qwen ASR。`requirements/gpu.txt` 固定推理、语音和相关兼容性依赖，可在单独环境安装。仓库根目录的 `requirements.txt` 保存历史机器的环境快照。现场已有 CUDA 和模型环境时，可以在继承其系统包的独立 venv 中安装 GPU 约束，再运行 `pip check`。P2 使用此方式复验，基础 GPU 环境中的包继续由服务器维护。
 
 ```bash
-TRANSFORMERS_OFFLINE=1 HF_HUB_OFFLINE=1 python -m pytest -v
+python3.12 -m venv .venv-gpu
+source .venv-gpu/bin/activate
+python -m pip install -r requirements/gpu.txt
+python -m pip check
+python -m src.runtime_config --profile gpu
+python regression/seagent1/run_suite.py --suite full --output /tmp/seagent1-full.json
 ```
 
-CI 审计仍需 unittest 原生计数器时，必须使用包级发现，使 `tests/__init__.py`
-在业务测试模块之前启动同一隔离器：
+| 配置 | 用途 |
+|---|---|
+| `SEAGENT_LLM_MODEL_PATH` | Qwen 对话模型目录，缺省沿用当前服务器的 `/root/autodl-tmp/model/Qwen3.5-9B` |
+| `SEAGENT_ASR_MODEL_PATH` | ASR 模型目录，优先覆盖 `config/asr.yaml` 中的 `model_path` |
+| `SEAGENT_GPU_PYTHON` | GitHub 自建 GPU Runner 上准备好的 Python 解释器绝对路径 |
+| `SEAGENT_RESULT_DIR` | 服务侧任务与历史产物目录 |
+| `SEAGENT_LOG_DIR` | 服务日志目录，缺省沿用 `/root/autodl-tmp/log` |
+| `SEAGENT_LOG_TASK_FIELDS=1` | 排障时额外打印任务字段，缺省关闭 |
 
-```bash
-python -m unittest discover -s tests -t . -v
-```
+GPU 预检输出 Python 与推理包版本、可见 CUDA 设备、模型配置指纹和缺失权重分片。真实模型回归在独立临时目录内执行，关闭 ROS 连接并隔离任务产物。报告中的 `complete` 和 `expected_cases` 可用来区分部分结果和完整结果。一次执行对应一份 JSON 和同名日志，同一版本也可以按 `admission`、`intake`、`e2e` 分层验证。用例来源和基线对照见[回归集说明](../../regression/seagent1/README.md)。
 
-### 2.3 常用单测试模块运行
+[GPU 工作流](../../.github/workflows/real-e2e.yml) 提供真实模型版本化回归，后续作业继续执行现有浏览器及独立 ASR 验证。自建 Runner 需提前准备模型、Python 环境和浏览器作业使用的语音夹具。工作流保存预检、结构化结果和推理日志。
 
-如果开发过程中只需要针对特定子模块进行调试，可直接指定模块文件：
+## 运行日志
 
-- 意图路由测试：
-  ```bash
-  python -m unittest tests/test_intent_routing.py
-  ```
-- SlotStore 状态测试：
-  ```bash
-  python -m unittest tests/test_slot_consistency.py
-  ```
-- TaskIntent 原子发布测试：
-  ```bash
-  python -m unittest tests/test_phase1_atomic_publish_final_closeout.py
-  ```
-- ASR 规范化测试：
-  ```bash
-  python -m unittest tests/test_asr_normalizer.py
-  ```
-
----
-
-## 3. GitHub Actions CI 测试阶段
-
-系统的 CI 流水线配置文件位于 [.github/workflows/tests.yml](file:///root/mzy/seagent1.0-main_asr/.github/workflows/tests.yml)，在代码 `push` 或提交 `pull_request` 时自动触发。
-
-### 3.1 CI 阶段与本地命令对照表
-
-```mermaid
-flowchart LR
-    CI_Start[CI 触发 Event] --> Step1[1. Python 语法编译检查]
-    Step1 --> Step2[2. 离线环境变量设置]
-    Step2 --> Step3[3. unittest 全量测试套件]
-    Step3 --> Step4[4. 生成并归档回归报告]
-```
-
-| CI 阶段步骤 | CI 执行命令 | 本地等效验证命令 |
-| :--- | :--- | :--- |
-| **语法编译检查** | `python -m compileall -q src tests` | `python -m compileall -q src tests` |
-| **环境与离线设置** | `export TRANSFORMERS_OFFLINE=1 HF_HUB_OFFLINE=1` | `export TRANSFORMERS_OFFLINE=1 HF_HUB_OFFLINE=1` |
-| **全量回归测试** | `python -m unittest discover -s tests -t . -v` | `python -m pytest -q` |
-| **测试报告解析** | `python scratch/parse_tests.py` | `python scratch/parse_tests.py` |
-
----
-
-## 4. 测试新增与命名规范
-
-### 4.1 测试文件命名规范
-- 新增单元测试必须存放在 `tests/` 目录下。
-- 测试文件名必须以 `test_` 开头，例如 `tests/test_new_feature.py`。
-- 测试类需继承自 `unittest.TestCase`，测试方法须以 `test_` 开头。
-
-### 4.2 回归测试与边界闭环命名
-对于阶段性 P0/P1 问题修复与边界闭环，推荐遵循既有命名模式：
-- `tests/test_p0_<feature>_closeout.py`
-- `tests/test_phase1_<feature>_final_closeout.py`
-
----
-
-## 5. 测试失败排查与中间产物处理
-
-### 5.1 排查方式
-1. **优先查看完整 Traceback**：单元测试失败时，避免仅根据 Assertion 报错诊断，应结合终端日志查看完整的异常调用栈。
-2. **检查输出日志**：CI 运行会保留并上传 `full_test.log` 和 `docs/regression_report.md`，可作为审计对比。
-
-### 5.2 运行输出与持久化路径处理
-测试运行过程中生成的中间文件与任务 Intent 输出目录通过 [src/result_paths.py](file:///root/mzy/seagent1.0-main_asr/src/result_paths.py) 统一管理：
-- 用户运行优先读取 `SEAGENT_RESULT_DIR`，未配置时使用 `/root/autodl-tmp/result`。
-- pytest 和包级 unittest 在导入业务模块前统一覆盖 result/task/history 为测试专用目录。
-- 子进程继承同一测试目录；未设置 `SEAGENT_TEST_RESULT_DIR` 时，测试结束自动清理。
-- 需要保留测试产物时，可显式设置 `SEAGENT_TEST_RESULT_DIR`，不得指向用户运行目录。
+聊天、语音识别、翻译和机器人状态写入会记录 `api_request` JSON 事件。用 HTTP 响应的 `X-Request-ID` 对应日志中的 `request_id`，可以找到状态码和耗时。聊天事件还包含状态迁移和相关约束编号。日志事件只记录排障元数据，原始任务内容仍由各业务接口按原有规则处理。
