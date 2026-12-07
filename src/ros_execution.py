@@ -2,14 +2,23 @@
 
 from datetime import datetime, timedelta, timezone
 from hmac import compare_digest
+import os
 
 from mcp.core.sealien_protocol import ProtocolValidationError, validate_valve_operation
 from src.dispatch_journal import DispatchPreflightBlocked, DispatchStateError, intent_digest
 from src.exceptions import StateSelectorError, StateSnapshotValidationError
+from src.simulated_time import evaluate_at
 from src.task_intent_builder import needs_runtime_validation
 from src.validator import TaskValidator
 
 BEIJING_TZ = timezone(timedelta(hours=8))
+
+
+def live_ros_policy(bridge) -> bool:
+    if os.environ.get("SEAGENT_ROS_SITE_MODE") == "real" or os.environ.get("MCP_MODE") == "real":
+        return True
+    return (getattr(bridge, "gateway_mode", None) == "real"
+            or getattr(bridge, "host", None) not in {None, "127.0.0.1", "localhost", "::1"})
 
 
 class ExecutionReviewRequired(DispatchPreflightBlocked):
@@ -50,7 +59,8 @@ def review_scheduled(intent: dict, kb, now: datetime) -> dict:
     task_state = runtime.get("task_state")
     if not isinstance(task_state, dict) or not task_state:
         raise ExecutionReviewRequired("历史工单缺少可核验的执行上下文", state="DEFERRED", retry_allowed=False)
-    result = TaskValidator(kb).validate_task(task_state, purpose="runtime_execution")
+    with evaluate_at(now):
+        result = TaskValidator(kb).validate_task(task_state, purpose="runtime_execution")
     violations = [violation.to_dict() for violation in result.violations or []]
     hard = result.overall_status not in {"valid", "warning", "blocked_soft"} or any(
         v["severity"] == "hard" for v in violations
@@ -63,8 +73,12 @@ def review_scheduled(intent: dict, kb, now: datetime) -> dict:
     }
     if hard:
         raise ExecutionReviewRequired("执行前校验未通过", review=review, retry_allowed=True)
-    soft = any(v["severity"] == "soft" for v in violations)
-    return {"review": review, "risk_token": intent_digest(review) if soft else None}
+    soft = [v for v in violations if v["severity"] == "soft"]
+    snapshot = result.state_snapshot or {}
+    # A repeat measurement has fresh provenance but does not change the risk the operator saw.
+    risk = {"intent_id": intent["intent_id"], "unit_id": snapshot.get("unit_id"),
+            "status_ref": snapshot.get("status_ref"), "violations": soft}
+    return {"review": review, "risk_token": intent_digest(risk) if soft else None}
 
 
 def check_review_token(intent: dict, supplied: str | None) -> None:
@@ -92,7 +106,8 @@ def validate_current_intent(intent: dict, kb, now: datetime) -> None:
     unit_id = validated.get("unit_id")
     if unit_id and validated.get("state_version") is not None:
         try:
-            current = kb.get_unit_state_snapshot(unit_id) or {}
+            with evaluate_at(now):
+                current = kb.get_unit_state_snapshot(unit_id) or {}
         except (OSError, StateSelectorError, StateSnapshotValidationError) as exc:
             raise DispatchStateError("无法核对单机遥测，请重新校验任务后下发") from exc
         if (current.get("status_ref"), current.get("state_version")) != (validated.get("status_ref"), validated["state_version"]):

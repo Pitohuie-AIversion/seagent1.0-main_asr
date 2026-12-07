@@ -282,6 +282,17 @@
       <button type="button" data-execution="pause">暂停</button>
       <button type="button" data-execution="resume">恢复待发</button>
       <button type="button" data-execution="cancel">撤销</button>
+      <p>
+        <label>控制核对结果
+          <select id="controlVerdict">
+            <option value="">请选择</option>
+            <option value="applied">端侧确认已执行</option>
+            <option value="not_applied">端侧确认未执行</option>
+          </select>
+        </label>
+        <label>端侧核对依据 <input id="controlEvidence" maxlength="400"></label>
+        <button type="button" data-execution="reconcile">保存核对</button>
+      </p>
       <pre id="executionResult" aria-live="polite"></pre>
     </details>
   </section>
@@ -384,6 +395,16 @@
           } else if (['pause', 'resume', 'cancel'].includes(command)) {
             operation = 'execution-control';
             payload.action = command;
+          } else if (command === 'reconcile') {
+            const receipt = selectedArchive.control_receipt;
+            if (!receipt || receipt.outcome !== 'unknown') {
+              output.textContent = '请先查看同一工单中待核对的控制记录';
+              return;
+            }
+            operation = 'execution-control/reconcile';
+            payload.expected_control_token = receipt.verification_token;
+            payload.verdict = document.getElementById('controlVerdict').value;
+            payload.evidence = document.getElementById('controlEvidence').value.trim();
           }
           const response = await fetch('/api/mcp/' + operation, {
             method: 'POST', headers: credentials(), body: JSON.stringify(payload)

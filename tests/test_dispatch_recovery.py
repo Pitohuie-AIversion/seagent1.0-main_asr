@@ -618,3 +618,170 @@ def test_real_gateway_requires_independent_operator_credential(archive, intent, 
     assert _operator_client().post("/api/mcp/dispatch", json=ref,
         headers={"X-ROS-Operator-Token": "fixture-ros-operator"}).status_code == 200
     bridge.client._ws.send.assert_called_once()
+
+
+@pytest.mark.parametrize("changed", ["telemetry", "deadline"])
+def test_last_state_check_runs_after_contended_journal_claim(archive, intent, monkeypatch, changed):
+    from src.ros_execution import validate_current_intent
+
+    builder, task_dir = archive
+    unit = "OBSROV-75-001"
+    now = datetime.fromisoformat("2026-08-31T10:00:02+08:00")
+    clock = Mock(return_value=now)
+    intent["time"]["end"] = (now + timedelta(seconds=1)).isoformat()
+    old = {"unit_id": unit, "status_ref": unit, "state_version": 1, "updated_at": now.isoformat()}
+    intent["conditions"]["validation"] = {"state_snapshot": old.copy()}
+    builder.persist(intent)
+    bridge = _bridge(task_dir)
+    before_advertise_returns, lock_is_held, reached_claim = (threading.Event() for _ in range(3))
+    snapshot = Mock(return_value=old.copy())
+    monkeypatch.setattr(web_backend._shared_kb, "get_unit_state_snapshot", snapshot)
+
+    def advertise(*_):
+        before_advertise_returns.set()
+        assert lock_is_held.wait(3)
+
+    begin = bridge.journal.begin
+
+    def observe_claim(*args, **kwargs):
+        reached_claim.set()
+        return begin(*args, **kwargs)
+
+    bridge.client.advertise.side_effect = advertise
+    monkeypatch.setattr(bridge.journal, "begin", observe_claim)
+    with ThreadPoolExecutor(max_workers=1) as pool, closing(sqlite3.connect(bridge.journal.path)) as db:
+        send = pool.submit(bridge.dispatch_intent, intent, validate_before_send=lambda original: validate_current_intent(
+            original, web_backend._shared_kb, clock()))
+        assert before_advertise_returns.wait(3)
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            lock_is_held.set()
+            assert reached_claim.wait(3)
+            snapshot.assert_not_called()
+            if changed == "telemetry":
+                snapshot.return_value = {**old, "state_version": 2}
+            else:
+                clock.return_value = now + timedelta(seconds=2)
+        finally:
+            db.rollback()
+        with pytest.raises(DispatchStateError, match="遥测已变更|时间窗口已经结束"):
+            send.result(timeout=4)
+    bridge.client._ws.send.assert_not_called()
+    assert bridge.journal.get(intent)["state"] == "PENDING"
+
+
+def test_receipt_requires_complete_telemetry_received_after_claim(archive, intent):
+    from mcp.mock.mock_rosbridge_server import _make_sys_status
+
+    builder, task_dir = archive
+    builder.persist(intent)
+    bridge = _bridge(task_dir)
+    old_time = (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
+    bridge.client._ws.send.side_effect = TimeoutError("no socket receipt")
+    with pytest.raises(DispatchOutcomeUnknown):
+        bridge.dispatch_intent(intent)
+    entry = bridge.journal.get(intent)
+    task = {"task_id": entry["task_id"], "task_type": entry["task_type"]}
+    bridge.tracker._on_sys_status(_make_sys_status([{"task": task}]))
+    bridge.refresh_dispatch_evidence()
+    assert bridge.journal.get(intent)["state"] == "UNKNOWN"
+
+    bridge.tracker._on_sys_status(_make_sys_status([{"task": task, "status": 3}]))
+    bridge.tracker.latest_telemetry().received_at = old_time
+    bridge.refresh_dispatch_evidence()
+    assert bridge.journal.get(intent)["state"] == "UNKNOWN"
+
+    bridge.tracker._on_sys_status(_make_sys_status([{"task": task, "status": 3}]))
+    bridge.refresh_dispatch_evidence()
+    assert bridge.journal.get(intent)["state"] == "CONFIRMED"
+
+
+def test_control_preflight_failure_is_retryable_without_creating_unknown_record(archive, intent, monkeypatch):
+    builder, task_dir = archive
+    builder.persist(intent)
+    bridge = _bridge(task_dir)
+    bridge.dispatch_intent(intent)
+    bridge.client._ws.send.reset_mock()
+    monkeypatch.setattr(web_backend, "_shared_mcp_bridge", bridge)
+    client = _operator_client()
+    ref = {"intent_id": intent["intent_id"]}
+    ref["expected_confirmation_token"] = client.get("/api/mcp/dispatch", query_string=ref).json["confirmation_token"]
+    bridge.client.advertise.side_effect = ConnectionError("typesupport unavailable")
+    failed = client.post("/api/mcp/execution-control", json={**ref, "action": "pause"})
+    assert failed.status_code == 503
+    assert failed.json["outcome"] == "not_sent"
+    assert bridge.journal.control_record(intent) is None
+    bridge.client._ws.send.assert_not_called()
+
+    bridge.client.advertise.side_effect = None
+    response = client.post("/api/mcp/execution-control", json={**ref, "action": "pause"})
+    assert response.status_code == 200 and response.json["outcome"] == "transmitted"
+    bridge.client._ws.send.assert_called_once()
+
+
+@pytest.mark.parametrize("interruption", ["unknown", "sending"])
+def test_verified_control_review_can_release_an_unknown_attempt(archive, intent, monkeypatch, interruption):
+    from mcp.mock.mock_rosbridge_server import _make_sys_status
+
+    builder, task_dir = archive
+    builder.persist(intent)
+    first = _bridge(task_dir)
+    task_id = first.dispatch_intent(intent)
+    if interruption == "sending":
+        first.journal.begin_control(intent, "pause", 0x800FF)
+    else:
+        first.client._ws.send.side_effect = TimeoutError("control write interrupted")
+        with pytest.raises(DispatchOutcomeUnknown):
+            first.control_archived_task(intent, "pause")
+    restarted = _bridge(task_dir)
+    monkeypatch.setattr(web_backend, "_shared_mcp_bridge", restarted)
+    client = _operator_client()
+    ref = {"intent_id": intent["intent_id"]}
+    receipt = client.get("/api/mcp/dispatch", query_string=ref).json
+    assert receipt["control_receipt"]["outcome"] == "unknown"
+    ref["expected_confirmation_token"] = receipt["confirmation_token"]
+    assert client.post("/api/mcp/execution-control", json={**ref, "action": "pause"}).status_code == 409
+
+    check = {**ref, "expected_control_token": receipt["control_receipt"]["verification_token"],
+             "verdict": "not_applied", "evidence": "端侧台架日志确认原控制编号未接收"}
+    assert client.post("/api/mcp/execution-control/reconcile", json=check).status_code == 409
+    row = {"task": {"task_id": task_id, "task_type": first.journal.get(intent)["task_type"]}, "status": 3}
+    restarted.tracker._on_sys_status(_make_sys_status([row]))
+    assert client.post("/api/mcp/execution-control/reconcile",
+                       json={**check, "expected_control_token": "stale"}).status_code == 409
+    accepted = client.post("/api/mcp/execution-control/reconcile", json=check)
+    assert accepted.status_code == 200 and accepted.json["outcome"] == "not_applied"
+    restarted.client._ws.send.assert_not_called()
+    assert client.post("/api/mcp/execution-control", json={**ref, "action": "pause"}).status_code == 200
+    restarted.client._ws.send.assert_called_once()
+    with closing(sqlite3.connect(restarted.journal.path)) as db:
+        assert db.execute("SELECT verdict FROM dispatch_control_reviews").fetchone() == ("not_applied",)
+
+
+def test_real_clock_and_trusted_telemetry_are_independent_of_simulation(archive, monkeypatch):
+    import shutil
+
+    _, task_dir = archive
+    monkeypatch.setenv("SEAGENT_ROS_SITE_MODE", "real")
+    monkeypatch.setenv("SEAGENT_OFFLINE_MOCK", "1")
+    monkeypatch.setenv("SEAGENT_ROS_OPERATOR_TOKEN", "operator-fixture")
+    monkeypatch.setenv("SEAGENT_ROS_TELEMETRY_TOKEN", "telemetry-fixture")
+    clock = Mock()
+    clock.get_current_time.return_value = datetime.fromisoformat("2000-01-01T12:00:00+08:00")
+    monkeypatch.setattr(web_backend, "get_simulated_time", lambda: clock)
+    kb = web_backend._shared_kb
+    kb.state_info.state_file = task_dir.parent / "state.yaml"
+    shutil.copy2("config/state.yaml", kb.state_info.state_file)
+    client = web_backend.app.test_client()
+    operator = {"X-ROS-Operator-Token": "operator-fixture"}
+    assert client.post("/api/time/set", json={"time": "2000-01-01T12:00:00+08:00"}, headers=operator).status_code == 403
+    current = datetime.fromisoformat(client.get("/api/time/current").json["current_time"])
+    assert abs((current - datetime.now(timezone.utc)).total_seconds()) < 10
+    clock.set_current_time.assert_not_called()
+    request = {"robot_name": "OBSROV-75-001", "params": {"water_turbidity": 4}}
+    assert client.post("/api/robot/set-state-info", json=request, headers=operator).status_code == 403
+    state = client.post("/api/robot/set-state-info", json=request,
+                        headers={"X-ROS-Telemetry-Token": "telemetry-fixture"})
+    assert state.status_code == 200
+    trusted = datetime.fromisoformat(kb.state_info.get_unit_state_snapshot("OBSROV-75-001")["updated_at"])
+    assert abs((trusted - datetime.now(timezone.utc)).total_seconds()) < 10

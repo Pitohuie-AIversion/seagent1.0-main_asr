@@ -7,10 +7,11 @@ from pytest import raises
 import yaml
 
 from mcp.core.bridge_service import SEAgentMCPBridgeService
-from mcp.core.rosbridge_client import intent_to_syscmd
+from mcp.core.rosbridge_client import RosbridgeClient, intent_to_syscmd
 from mcp.core.runtime_config import Ros2RuntimeConfigError
 from mcp.core.sealien_protocol import ProtocolValidationError
-from mcp.mock.mock_rosbridge_server import MockRosbridgeServer
+from mcp.core.task_status_tracker import TaskStatusTracker
+from mcp.mock.mock_rosbridge_server import MockRosbridgeServer, _make_sys_status
 from src.robot_gateway import ROS2BridgeDriver, RobotGateway
 from src.task_intent_builder import TaskIntentBuilder
 
@@ -119,6 +120,61 @@ def test_scheduled_review_uses_live_constraints_and_original_planning_inputs(tmp
     warned = review_scheduled(intent, kb, now)
     assert warned["risk_token"]
     assert any(v["severity"] == "soft" for v in warned["review"]["violations"])
+    kb.state_info.set_status(unit_id, {"water_turbidity": 15})
+    assert review_scheduled(intent, kb, now)["risk_token"] == warned["risk_token"]
+    kb.state_info.set_status(unit_id, {"water_turbidity": 18})
+    assert review_scheduled(intent, kb, now)["risk_token"] != warned["risk_token"]
     kb.state_info.set_status(unit_id, {"is_online": False})
     with raises(ExecutionReviewRequired):
         review_scheduled(intent, kb, now)
+
+
+def test_invalid_status_is_ignored_and_identical_history_is_deduplicated():
+    tracker = TaskStatusTracker(RosbridgeClient())
+    tracker._on_sys_status({})
+    assert tracker.latest_telemetry() is None
+    row = {"task": {"task_id": 0x80001, "task_type": 2}, "status": 3}
+    for _ in range(500):
+        tracker._on_sys_status(_make_sys_status([row]))
+    assert tracker.message_count == 500
+    assert len(tracker._task_history[0x80001]) == 1
+    invalid = {"task": row["task"]}
+    tracker._on_sys_status(_make_sys_status([invalid]))
+    assert tracker.message_count == 500
+    assert tracker.latest_telemetry().task_list[0].status == 3
+    for offset in range(300):
+        entry = {"task": {"task_id": 0x80002 + offset, "task_type": 2}, "status": 3}
+        tracker._on_sys_status(_make_sys_status([entry]))
+    assert len(tracker._task_history) == tracker.HISTORY_TASK_LIMIT
+    assert 0x80001 not in tracker._task_history
+
+
+def test_gateway_restart_automatically_restores_sys_status_and_sensors(tmp_path):
+    runtime = tmp_path / "ros2_runtime.yaml"
+    config = yaml.safe_load((ROOT / "config/ros2_runtime.yaml").read_text())
+    config["reload"]["mode"] = "manual"
+    first = MockRosbridgeServer(0)
+    first.start()
+    second = None
+    try:
+        config["gateway"]["port"] = first.port
+        runtime.write_text(yaml.safe_dump(config))
+        with SEAgentMCPBridgeService(runtime_config_path=runtime, connect_timeout=0.3) as bridge:
+            first_client = bridge.client
+            first.stop()
+            second = MockRosbridgeServer(first.port)
+            second.start()
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                snapshot = bridge.runtime_snapshot()
+                if (bridge.client is not first_client and snapshot["telemetry_fresh"]
+                        and all(item["message_count"] > 0 for item in snapshot["dynamic_subscriptions"])):
+                    break
+                time.sleep(0.04)
+            else:
+                raise AssertionError("automatic reconnect and subscription restore did not finish")
+            assert second.get_received_publishes() == []
+    finally:
+        if second is not None:
+            second.stop()
+        first.stop()

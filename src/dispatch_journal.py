@@ -2,6 +2,7 @@
 
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
+import fcntl
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -26,13 +27,17 @@ class DispatchPreflightBlocked(DispatchStateError):
     """The task or its validation snapshot must be refreshed before sending."""
 
 
+class ControlNotSent(DispatchPreflightBlocked):
+    """A control instruction failed before its transport attempted to send."""
+
+
 def intent_digest(intent: dict) -> str:
     canonical = json.dumps(intent, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
     return sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds")
 
 
 class DispatchJournal:
@@ -69,6 +74,18 @@ class DispatchJournal:
                     CREATE TABLE IF NOT EXISTS dispatch_controls (
                         intent_id TEXT PRIMARY KEY NOT NULL, action TEXT NOT NULL,
                         outcome TEXT NOT NULL, command_id INTEGER
+                    )
+                """)
+                db.execute("""
+                    CREATE TABLE IF NOT EXISTS dispatch_send_attempts (
+                        intent_id TEXT PRIMARY KEY NOT NULL, started_at TEXT NOT NULL
+                    )
+                """)
+                db.execute("""
+                    CREATE TABLE IF NOT EXISTS dispatch_control_reviews (
+                        review_id INTEGER PRIMARY KEY, intent_id TEXT NOT NULL, action TEXT NOT NULL,
+                        command_id INTEGER, gateway TEXT NOT NULL, verdict TEXT NOT NULL,
+                        evidence TEXT NOT NULL, reviewed_at TEXT NOT NULL
                     )
                 """)
                 yield db
@@ -150,6 +167,7 @@ class DispatchJournal:
                 raise DispatchPreflightBlocked("该工单存在暂停或撤销记录，已拦截下发")
             if risk_token is not None and (execution is None or execution["risk_token"] != risk_token):
                 raise DispatchPreflightBlocked("执行风险确认已变化，请重新复检")
+            started_at = _now()
             changed = db.execute("""
                 UPDATE dispatch SET state = 'SENDING', gateway = ?, updated_at = ?, error = NULL
                 WHERE intent_id = ? AND state = 'PENDING' AND task_id IS NOT NULL
@@ -157,9 +175,24 @@ class DispatchJournal:
                     SELECT 1 FROM dispatch_archives
                     WHERE dispatch_archives.intent_id = dispatch.intent_id AND dispatch_archives.digest = dispatch.digest
                   )
-            """, (gateway, _now(), intent_id)).rowcount
+            """, (gateway, started_at, intent_id)).rowcount
             if changed != 1:
                 raise DispatchOutcomeUnknown("另一进程已取得下发权，请查询现有任务状态")
+            db.execute("""
+                INSERT INTO dispatch_send_attempts VALUES (?, ?)
+                ON CONFLICT(intent_id) DO UPDATE SET started_at = excluded.started_at
+            """, (intent_id, started_at))
+
+    def release_unsent_claim(self, intent_id: str, error: str) -> None:
+        """Release only a claim whose callback failed before writing any bytes."""
+        with self._db() as db:
+            changed = db.execute("""
+                UPDATE dispatch SET state = 'PENDING', gateway = NULL, error = ?, updated_at = ?
+                WHERE intent_id = ? AND state = 'SENDING'
+            """, (error, _now(), intent_id)).rowcount
+            if changed != 1:
+                raise DispatchOutcomeUnknown("下发状态已变化，请核对原网关回执")
+            db.execute("DELETE FROM dispatch_send_attempts WHERE intent_id = ?", (intent_id,))
 
     def execution_record(self, intent: dict) -> dict:
         with self._db() as db:
@@ -196,31 +229,64 @@ class DispatchJournal:
                 ON CONFLICT(intent_id) DO UPDATE SET control = excluded.control, risk_token = NULL
             """, (intent["intent_id"], None if action == "resume" else action))
 
-    def begin_control(self, intent: dict, action: str) -> int | None:
-        """Serialize a control on a sent task. Reuse an existing receipt for a repeat."""
+    @contextmanager
+    def control_guard(self, intent: dict):
+        intent_id = intent.get("intent_id")
+        if not validate_intent_id(intent_id):
+            raise DispatchStateError("执行控制需要正式工单编号")
+        locks = self.path.parent / ".dispatch-control-locks"
+        locks.mkdir(mode=0o700, exist_ok=True)
+        with (locks / intent_id).open("a") as handle:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+            yield
+
+    def control_record(self, intent: dict) -> dict | None:
+        with self._db() as db:
+            self._matching_record(db, intent)
+            row = db.execute("SELECT * FROM dispatch_controls WHERE intent_id = ?",
+                             (intent["intent_id"],)).fetchone()
+            return dict(row) if row is not None else None
+
+    def begin_control(self, intent: dict, action: str, command_id: int) -> None:
+        """Persist the command ID immediately before the first write attempt."""
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
             record = self._matching_record(db, intent)
             if record["state"] not in {"SENT", "CONFIRMED"} or not record["task_id"]:
                 raise DispatchPreflightBlocked("无法核验待控制任务的 ROS 编号")
-            previous = db.execute("SELECT * FROM dispatch_controls WHERE intent_id = ?",
-                                  (intent["intent_id"],)).fetchone()
-            if previous is not None:
-                if previous["outcome"] in {"sending", "unknown"}:
-                    raise DispatchOutcomeUnknown("上次控制结果待确认，请先核对原网关遥测")
-                if previous["action"] == action:
-                    return int(previous["command_id"])
             db.execute("""
-                INSERT INTO dispatch_controls VALUES (?, ?, 'sending', NULL)
+                INSERT INTO dispatch_controls VALUES (?, ?, 'sending', ?)
                 ON CONFLICT(intent_id) DO UPDATE SET action = excluded.action,
-                    outcome = excluded.outcome, command_id = NULL
-            """, (intent["intent_id"], action))
-            return None
+                    outcome = excluded.outcome, command_id = excluded.command_id
+            """, (intent["intent_id"], action, command_id))
 
     def finish_control(self, intent: dict, outcome: str, command_id: int | None = None) -> None:
         with self._db() as db:
             db.execute("UPDATE dispatch_controls SET outcome = ?, command_id = ? "
                        "WHERE intent_id = ? AND outcome = 'sending'", (outcome, command_id, intent["intent_id"]))
+
+    def reconcile_control(self, intent: dict, gateway: str, verdict: str, evidence: str, expected_token: str) -> dict:
+        if verdict not in {"applied", "not_applied"} or not 8 <= len(evidence.strip()) <= 400:
+            raise ValueError("请提供明确的执行结果及 8 到 400 字的核对依据")
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            archived = self._matching_record(db, intent)
+            record = db.execute("SELECT * FROM dispatch_controls WHERE intent_id = ?",
+                                (intent["intent_id"],)).fetchone()
+            if archived["gateway"] != gateway or record is None or record["outcome"] not in {"sending", "unknown"}:
+                raise DispatchPreflightBlocked("工单没有需要核对的原网关控制记录")
+            if intent_digest(dict(record)) != expected_token:
+                raise DispatchPreflightBlocked("待核对的控制记录已变化，请重新查看")
+            cursor = db.execute("""
+                INSERT INTO dispatch_control_reviews
+                    (intent_id, action, command_id, gateway, verdict, evidence, reviewed_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+            """, (intent["intent_id"], record["action"], record["command_id"], gateway, verdict, evidence, _now()))
+            outcome = "confirmed" if verdict == "applied" else "not_applied"
+            db.execute("UPDATE dispatch_controls SET outcome = ? WHERE intent_id = ?",
+                       (outcome, intent["intent_id"]))
+            return {"action": record["action"], "outcome": outcome,
+                    "cmd_task_id": record["command_id"], "review_id": cursor.lastrowid}
 
     def _check_pending_archive(self, db, intent: dict) -> None:
         record = self._matching_record(db, intent)
@@ -239,17 +305,22 @@ class DispatchJournal:
                 WHERE intent_id = ? AND state = 'SENDING'
             """, ("SENT" if sent else "UNKNOWN", error, _now(), intent_id))
 
-    def reconcile(self, gateway: str, observed_tasks: list[tuple[int, int]]) -> None:
+    def reconcile(self, gateway: str, observed_tasks: list[tuple[int, int]], *, received_at: str) -> None:
         if not self.path.exists() or not observed_tasks:
             return
         with self._db() as db:
             db.executemany("""
                 UPDATE dispatch SET state = 'CONFIRMED', updated_at = ?, error = NULL
                 WHERE gateway = ? AND task_id = ? AND task_type = ? AND state IN ('SENDING','SENT','UNKNOWN')
-            """, [(_now(), gateway, task_id, task_type) for task_id, task_type in observed_tasks])
+                  AND julianday(?) >= julianday(COALESCE(
+                    (SELECT started_at FROM dispatch_send_attempts WHERE intent_id = dispatch.intent_id), updated_at))
+            """, [(_now(), gateway, task_id, task_type, received_at) for task_id, task_type in observed_tasks])
 
-    def records(self) -> list[dict]:
+    def records(self, *, gateway: str | None = None, limit: int = 200) -> list[dict]:
         if not self.path.exists():
             return []
         with self._db() as db:
-            return [dict(row) for row in db.execute("SELECT * FROM dispatch WHERE task_id IS NOT NULL ORDER BY task_id")]
+            return [dict(row) for row in db.execute("""
+                SELECT * FROM dispatch WHERE task_id IS NOT NULL AND (? IS NULL OR gateway = ?)
+                ORDER BY task_id DESC LIMIT ?
+            """, (gateway, gateway, limit))]

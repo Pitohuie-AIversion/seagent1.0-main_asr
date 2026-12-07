@@ -5,6 +5,8 @@ simulated_time.py — 模拟时间管理器（无线程版）
 import os
 import threading
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 from typing import Optional
@@ -80,9 +82,37 @@ class SimulatedTime:
 
 # 全局单例及快捷函数保持不变
 _simulated_time = SimulatedTime()
+_wall_clock = ContextVar("seagent_wall_clock", default=False)
+_evaluation_time = ContextVar("seagent_evaluation_time", default=None)
+
+
+def use_system_clock():
+    return _wall_clock.set(True)
+
+
+def reset_system_clock(token) -> None:
+    _wall_clock.reset(token)
+
+
+@contextmanager
+def evaluate_at(now: datetime):
+    token = _evaluation_time.set(now)
+    try:
+        yield
+    finally:
+        _evaluation_time.reset(token)
+
+
 def get_simulated_time() -> SimulatedTime: return _simulated_time
-def get_current_datetime() -> datetime: return _simulated_time.get_current_time()
-def get_current_timestamp() -> float: return _simulated_time.get_current_timestamp()
-def get_current_date() -> date: return _simulated_time.get_current_date()
+def get_current_datetime() -> datetime:
+    if (now := _evaluation_time.get()) is not None:
+        return now
+    if _wall_clock.get():
+        return datetime.now(get_business_timezone())
+    return _simulated_time.get_current_time()
+
+
+def get_current_timestamp() -> float: return get_current_datetime().timestamp()
+def get_current_date() -> date: return get_current_datetime().date()
 def get_business_datetime() -> datetime: return get_current_datetime().astimezone(get_business_timezone())
 def get_business_date() -> date: return get_business_datetime().date()

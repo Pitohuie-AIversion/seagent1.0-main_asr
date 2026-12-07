@@ -90,7 +90,7 @@ def archived_dispatch():
 
 @app.post("/api/mcp/<path:operation>")
 def operator_request(operation: str):
-    if operation not in {"dispatch", "execution-review", "execution-control", "runtime/reload"}:
+    if operation not in {"dispatch", "execution-review", "execution-control", "execution-control/reconcile", "runtime/reload"}:
         return jsonify({"code": 404, "msg": "接口不存在"}), 404
     return _proxy_backend(f"/api/mcp/{operation}", method="POST", payload=request.get_json(silent=True) or {})
 

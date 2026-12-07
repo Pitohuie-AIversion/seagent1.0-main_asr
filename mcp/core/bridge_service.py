@@ -14,16 +14,21 @@ import threading
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
+from time import monotonic
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
-from src.dispatch_journal import DispatchJournal, DispatchOutcomeUnknown, DispatchStateError
+from src.dispatch_journal import (
+    ControlNotSent, DispatchJournal, DispatchOutcomeUnknown, DispatchPreflightBlocked, DispatchStateError,
+)
 from src.task_intent_builder import needs_runtime_validation
 
 from .rosbridge_client import (
     PilotMode,
     RosbridgeClient,
     SEAGENT_TO_ROS2_TASK_TYPE,
+    TaskManageAction,
+    build_task_manage_cmd,
     generate_task_id,
 )
 from .runtime_config import (
@@ -150,19 +155,13 @@ class SEAgentMCPBridgeService:
         return callbacks
 
     def _start_watcher(self) -> None:
-        config = self._runtime_config
-        if (
-            self._runtime_config_path is None
-            or config is None
-            or config.reload.mode != "automatic"
-            or self._watcher_thread is not None
-        ):
+        if self._watcher_thread is not None:
             return
         self._watcher_stop.clear()
         self._watcher_thread = threading.Thread(
             target=self._watch_runtime_config,
             daemon=True,
-            name="ros2-runtime-config-watcher",
+            name="ros2-connection-supervisor",
         )
         self._watcher_thread.start()
 
@@ -174,50 +173,62 @@ class SEAgentMCPBridgeService:
             thread.join(timeout=2.0)
 
     def _watch_runtime_config(self) -> None:
-        while not self._watcher_stop.is_set():
-            with self._lock:
+        delay, next_retry = 0.5, 0.0
+        next_config_check = 0.0
+        while not self._watcher_stop.wait(0.25):
+            with self._runtime_lock:
+                if self._watcher_stop.is_set():
+                    return
                 config = self._runtime_config
-            interval = config.reload.check_interval_seconds if config else 1.0
-            if self._watcher_stop.wait(interval):
-                return
-            current_mtime = self._runtime_mtime()
-            if current_mtime == self._runtime_config_mtime_ns:
-                continue
-            self._runtime_config_mtime_ns = current_mtime
-            try:
-                self.reload_runtime_config()
-            except Exception as exc:
-                logger.error("[MCPBridgeService] ROS2 运行配置热加载失败: %s", exc)
+                now = monotonic()
+                if config and config.reload.mode == "automatic" and now >= next_config_check:
+                    next_config_check = now + config.reload.check_interval_seconds
+                    current_mtime = self._runtime_mtime()
+                    if current_mtime != self._runtime_config_mtime_ns:
+                        self._runtime_config_mtime_ns = current_mtime
+                        try:
+                            self._reload_runtime_config()
+                        except Exception as exc:
+                            logger.warning("ROS 2 运行配置未生效: %s", exc)
+                if self.is_healthy():
+                    delay, next_retry = 0.5, 0.0
+                elif now >= next_retry:
+                    try:
+                        self._replace_connection(self.host, self.port, self._runtime_config)
+                    except Exception as exc:
+                        self._last_error = str(exc)
+                        logger.warning("ROS 2 重连失败，%.1f 秒后重试: %s", delay, exc)
+                        next_retry = monotonic() + delay
+                        delay = min(15.0, delay * 2)
 
     def start(self) -> None:
         """Connect and subscribe to robot telemetry."""
-        with self._lock:
-            if self._running:
+        with self._runtime_lock:
+            if self.is_healthy():
                 return
-            self.client.connect()
             try:
-                self._dynamic_callbacks = self._register_subscriptions(
-                    self.client, self.tracker, self._runtime_config, self._dynamic_messages
-                )
-            except Exception:
-                self.client.disconnect()
+                self._replace_connection(self.host, self.port, self._runtime_config)
+            except Exception as exc:
+                self._last_error = str(exc)
                 raise
-            self._running = True
-            self._last_error = None
-        self._start_watcher()
+            finally:
+                self._start_watcher()
         logger.info("[MCPBridgeService] 服务已启动 (ws://%s:%s)", self.host, self.port)
 
     def stop(self) -> None:
         """Stop telemetry tracking and disconnect."""
+        self._watcher_stop.set()
+        with self._runtime_lock:
+            with self._lock:
+                self._running = False
+                tracker, client = self.tracker, self.client
+                self._dynamic_callbacks = {}
+                self._dynamic_messages = {}
+            try:
+                tracker.stop()
+            finally:
+                client.disconnect()
         self._stop_watcher()
-        with self._lock:
-            if not self._running:
-                return
-            self._running = False
-            self.tracker.stop()
-            self.client.disconnect()
-            self._dynamic_callbacks = {}
-            self._dynamic_messages = {}
         logger.info("[MCPBridgeService] 服务已停止")
 
     def _replace_connection(
@@ -255,6 +266,8 @@ class SEAgentMCPBridgeService:
             self._last_error = None
         try:
             old_tracker.stop()
+        except (OSError, RuntimeError) as exc:
+            logger.warning("旧 ROS 连接取消订阅失败: %s", exc)
         finally:
             old_client.disconnect()
 
@@ -372,15 +385,18 @@ class SEAgentMCPBridgeService:
         *,
         validate_before_send: Callable[[dict], None] | None = None,
         recheck_scheduled: Callable[[dict], str | None] | None = None,
+        expected_risk_token: str | None = None,
     ) -> int:
         """Send a finalized intent using the configured handoff journal.
 
         Adapter-only callers without a journal retain process-local dispatch records.
         """
         if self.journal is not None:
-            return self._dispatch_registered_intent(
-                task_intent, task_id, use_geodetic, origin, validate_before_send, recheck_scheduled,
-            )
+            with self._runtime_lock:
+                return self._dispatch_registered_intent(
+                    task_intent, task_id, use_geodetic, origin, validate_before_send, recheck_scheduled,
+                    expected_risk_token,
+                )
         if validate_before_send is not None:
             validate_before_send(task_intent)
         return self.dispatch_unmanaged_intent(task_intent, task_id, use_geodetic, origin)
@@ -450,6 +466,7 @@ class SEAgentMCPBridgeService:
 
     def _dispatch_registered_intent(
         self, intent, task_id, use_geodetic, origin, validate_before_send, recheck_scheduled,
+        expected_risk_token,
     ) -> int:
         journal = self.journal
         if needs_runtime_validation(intent) and recheck_scheduled is None:
@@ -475,12 +492,19 @@ class SEAgentMCPBridgeService:
 
         def before_send() -> None:
             nonlocal attempted
-            risk_token = None
-            if recheck_scheduled is not None:
-                risk_token = recheck_scheduled(intent)
-            elif validate_before_send is not None:
-                validate_before_send(intent)
-            journal.begin(intent_id, gateway, risk_token=risk_token)
+            journal.begin(intent_id, gateway, risk_token=expected_risk_token)
+            try:
+                if recheck_scheduled is not None:
+                    if recheck_scheduled(intent) != expected_risk_token:
+                        raise DispatchPreflightBlocked("复检证据已变化，请重新确认")
+                elif validate_before_send is not None:
+                    validate_before_send(intent)
+            except Exception as exc:
+                try:
+                    journal.release_unsent_claim(intent_id, str(exc))
+                except DispatchStateError as release_error:
+                    raise DispatchOutcomeUnknown("无法撤回未发送的记录，请核对原网关回执") from release_error
+                raise
             attempted = True
 
         try:
@@ -508,26 +532,52 @@ class SEAgentMCPBridgeService:
 
     def control_archived_task(self, intent: dict, action: str) -> dict:
         """Issue one command to the gateway recorded for the archived task."""
-        with self._runtime_lock:
-            record = self.journal.get(intent)
-            gateway = f"ws://{self.host}:{self.port}"
-            if record is None or not self.is_healthy() or record["gateway"] != gateway:
-                raise DispatchStateError("工单原网关未连接，请先核对机器人状态")
-            send = {"pause": self.suspend_task, "stop": self.suspend_task, "resume": self.resume_task,
-                    "cancel": self.delete_task, "abort": self.delete_task}[action]
-            command_id = self.journal.begin_control(intent, action)
-            if command_id is not None:
-                return {"action": action, "outcome": "transmitted", "cmd_task_id": command_id}
+        with self._runtime_lock, self.journal.control_guard(intent):
+            _, record = self._archived_control_target(intent)
+            previous = self.journal.control_record(intent)
+            if previous and previous["outcome"] in {"sending", "unknown"}:
+                raise DispatchOutcomeUnknown("上次控制结果待确认，请先核对原网关遥测")
+            if previous and previous["action"] == action and previous["outcome"] in {"transmitted", "confirmed"}:
+                return {"action": action, "outcome": previous["outcome"], "cmd_task_id": previous["command_id"]}
+            action_code = {"pause": TaskManageAction.SUSPEND, "stop": TaskManageAction.SUSPEND,
+                           "resume": TaskManageAction.RESUME, "cancel": TaskManageAction.DELETE,
+                           "abort": TaskManageAction.DELETE}[action]
+            attempted = False
+
+            def before_send():
+                nonlocal attempted
+                self.journal.begin_control(intent, action, command.task_id)
+                attempted = True
+
             try:
-                command_id = send(record["task_id"])
-                self.journal.finish_control(intent, "transmitted", command_id)
+                command = build_task_manage_cmd(action_code, record["task_id"])
+                self.client.publish_syscmd_raw(command, before_send=before_send)
+                if not attempted:
+                    raise RuntimeError("控制帧未取得发送权")
+                self.journal.finish_control(intent, "transmitted", command.task_id)
             except Exception as exc:
+                if not attempted:
+                    raise ControlNotSent("控制帧未发送，可恢复连接后重试") from exc
                 try:
-                    self.journal.finish_control(intent, "unknown")
+                    self.journal.finish_control(intent, "unknown", command.task_id)
                 except DispatchStateError:
                     logger.exception("Unable to record uncertain ROS control")
                 raise DispatchOutcomeUnknown("控制结果待确认，请核对机器人遥测") from exc
-            return {"action": action, "outcome": "transmitted", "cmd_task_id": command_id}
+            return {"action": action, "outcome": "transmitted", "cmd_task_id": command.task_id}
+
+    def _archived_control_target(self, intent: dict) -> tuple[str, dict]:
+        record = self.journal.get(intent)
+        gateway = f"ws://{self.host}:{self.port}"
+        if record is None or not self.is_healthy() or record["gateway"] != gateway:
+            raise DispatchStateError("工单原网关未连接，请先核对机器人状态")
+        return gateway, record
+
+    def reconcile_archived_control(self, intent: dict, verdict: str, evidence: str, expected_token: str) -> dict:
+        with self._runtime_lock, self.journal.control_guard(intent):
+            gateway, _ = self._archived_control_target(intent)
+            if not self._telemetry_is_fresh(self.tracker.latest_telemetry()):
+                raise DispatchPreflightBlocked("原网关遥测已过期，等待恢复后再核对")
+            return self.journal.reconcile_control(intent, gateway, verdict, evidence, expected_token)
 
     def suspend_task(self, task_id: int) -> int:
         return self.client.suspend_task(task_id)
@@ -589,8 +639,10 @@ class SEAgentMCPBridgeService:
         with self._lock:
             gateway = f"ws://{self.host}:{self.port}"
             telemetry = self.tracker.latest_telemetry()
-        if self.journal is not None and self._telemetry_is_fresh(telemetry):
-            self.journal.reconcile(gateway, [(item.task_id, item.task_type) for item in telemetry.task_list])
+            connected = self._running and self.client.is_connected()
+        if self.journal is not None and connected and self._telemetry_is_fresh(telemetry):
+            self.journal.reconcile(gateway, [(item.task_id, item.task_type) for item in telemetry.task_list],
+                                   received_at=telemetry.received_at)
         return gateway, telemetry
 
     def runtime_snapshot(self) -> Dict[str, Any]:
@@ -600,7 +652,7 @@ class SEAgentMCPBridgeService:
             records = [dict(record) for record in self._dispatch_records.values()]
         if self.journal is not None:
             records.extend({**row, "dispatch_state": "UNKNOWN" if row["state"] == "SENDING" else row["state"]}
-                           for row in self.journal.records() if row["gateway"] == gateway)
+                           for row in self.journal.records(gateway=gateway))
 
         by_task_id = {int(record["task_id"]): record for record in records}
         tasks = []
@@ -631,7 +683,7 @@ class SEAgentMCPBridgeService:
 
         return {
             "last_update": telemetry.received_at if telemetry else None,
-            "telemetry_fresh": self._telemetry_is_fresh(telemetry),
+            "telemetry_fresh": self.is_healthy() and self._telemetry_is_fresh(telemetry),
             "water_depth_m": telemetry.water_depth if telemetry else None,
             "altitude_m": telemetry.altitude if telemetry else None,
             "ctr_mode": self._format_pilot_mode(telemetry.ctr_mode) if telemetry else None,

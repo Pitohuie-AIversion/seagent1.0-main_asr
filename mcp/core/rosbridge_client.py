@@ -789,13 +789,14 @@ class RosbridgeClient:
         )
         return cmd.task_id
 
-    def publish_syscmd_raw(self, cmd: SysTaskCmd) -> None:
+    def publish_syscmd_raw(self, cmd: SysTaskCmd, *, before_send: Callable[[], None] | None = None) -> None:
         """直接发布预构建的 SysTaskCmd 结构体"""
         validate_sys_task_cmd(cmd)
         self.publish(
             TASK_TOPIC,
             TASK_MESSAGE_TYPE,
             cmd.to_dict(),
+            before_send=before_send,
         )
 
     # ------------------------------------------------------------------
@@ -1026,7 +1027,15 @@ class RosbridgeClient:
                         logger.warning(f"[RosbridgeClient] recv 异常: {e}")
                     break
 
-                msg = json.loads(raw)
+                if not raw:
+                    break
+                try:
+                    msg = json.loads(raw)
+                except (ValueError, TypeError):
+                    logger.warning("忽略无法解析的 rosbridge 帧")
+                    continue
+                if not isinstance(msg, dict):
+                    continue
                 op = msg.get("op")
                 if op == "service_response":
                     call_id = msg.get("id")

@@ -22,14 +22,16 @@ import tempfile
 from session import Session
 from src.dialogue_manager import DialogueManager
 from src.dispatch_journal import (
-    DispatchArchiveUnconfirmed, DispatchJournal, DispatchOutcomeUnknown, DispatchPreflightBlocked, DispatchStateError,
+    ControlNotSent, DispatchArchiveUnconfirmed, DispatchJournal, DispatchOutcomeUnknown,
+    DispatchPreflightBlocked, DispatchStateError,
     intent_digest,
 )
 from src.ros_lab import create_ros_lab
 from src.ros_execution import (
-    ExecutionReviewRequired, check_review_token, check_schedule, review_scheduled, validate_current_intent,
+    ExecutionReviewRequired, check_review_token, check_schedule, live_ros_policy as _live_ros_policy,
+    review_scheduled, validate_current_intent,
 )
-from src.simulated_time import get_simulated_time
+from src.simulated_time import get_current_datetime, get_simulated_time, reset_system_clock, use_system_clock
 from src.history_manager import save_conversation, list_history, load_history
 from src.result_paths import get_result_dir, get_task_dir
 from src.task_intent_builder import BEIJING_TZ, load_published_intent, needs_runtime_validation
@@ -343,6 +345,12 @@ def dev_reload_events():
 @app.route("/api/robot/set-state-info", methods=["POST"])
 def set_robot_state_info():
     request_id = _api_request_id()
+    if _live_ros_policy(get_mcp_bridge()):
+        token = os.environ.get("SEAGENT_ROS_TELEMETRY_TOKEN")
+        supplied = request.headers.get("X-ROS-Telemetry-Token", "")
+        if not token or not compare_digest(token.encode(), supplied.encode()):
+            return jsonify({"ok": False, "code": 403, "error": "telemetry_forbidden",
+                            "msg": "实机单机状态需要可信遥测凭据", "request_id": request_id}), 403
     if _shared_kb is None:
         return jsonify({
             "ok": False,
@@ -635,7 +643,7 @@ def _dispatch_ros2_on_done_transition(mgr, phase_before):
     task_intent = getattr(mgr, "final_result", None)
     if phase_before == "done" or mgr.phase != "done" or not task_intent:
         return None
-    now = get_simulated_time().get_current_time()
+    now = _execution_now()
     try:
         check_schedule(task_intent, now)
     except ExecutionReviewRequired as exc:
@@ -1161,8 +1169,7 @@ def api_translate():
 # ==============================================================================
 @app.route("/api/time/current", methods=["GET"])
 def get_current_time():
-    sim = get_simulated_time()
-    current = sim.get_current_time()
+    current = _execution_now()
     return jsonify({
         "code": 200,
         "current_time": current.isoformat(),
@@ -1172,6 +1179,11 @@ def get_current_time():
 
 @app.route("/api/time/set", methods=["POST"])
 def set_current_time():
+    if _live_ros_policy(get_mcp_bridge()) or not (
+        app.testing or os.environ.get("OFFLINE_MOCK") == "1" or os.environ.get("SEAGENT_OFFLINE_MOCK") == "1"
+        or os.environ.get("SEAGENT_ALLOW_SIMULATION_CONTROLS") == "1"
+    ):
+        return jsonify({"code": 403, "msg": "模拟时钟仅用于明确启用的测试环境"}), 403
     data = request.get_json()
     time_str = data.get("time")
     if not time_str:
@@ -1267,6 +1279,29 @@ def get_mcp_bridge():
     return _shared_mcp_bridge
 
 
+@app.before_request
+def _bind_live_ros_clock():
+    if _live_ros_policy(get_mcp_bridge()):
+        g.ros_clock_token = use_system_clock()
+
+
+@app.teardown_request
+def _release_live_ros_clock(_error):
+    token = g.pop("ros_clock_token", None)
+    if token is not None:
+        reset_system_clock(token)
+
+
+def _execution_now():
+    if _live_ros_policy(get_mcp_bridge()):
+        token = use_system_clock()
+        try:
+            return get_current_datetime()
+        finally:
+            reset_system_clock(token)
+    return get_simulated_time().get_current_time()
+
+
 @app.route("/api/mcp/status", methods=["GET"])
 def get_mcp_status():
     """查询云端 ↔ 支持船 Topside MCP 通信状态与遥测快照"""
@@ -1290,10 +1325,8 @@ def get_mcp_status():
 def _ros_operator_allowed(bridge=None, *, selecting_real=False) -> bool:
     """Apply the configured operator credential to ROS writes."""
     token = os.environ.get("SEAGENT_ROS_OPERATOR_TOKEN")
-    mode = getattr(bridge, "gateway_mode", None)
-    loopback = getattr(bridge, "host", None) in {None, "127.0.0.1", "localhost", "::1"}
     if not token:
-        return not selecting_real and mode != "real" and loopback
+        return not selecting_real and not _live_ros_policy(bridge)
     return compare_digest(token.encode(), request.headers.get("X-ROS-Operator-Token", "").encode())
 
 
@@ -1311,18 +1344,28 @@ def _send_scheduled_intent(bridge, intent: dict, expected_token: str | None) -> 
     check_review_token(intent, expected_token)
     journal = bridge.journal
 
-    def recheck(original: dict):
-        review = review_scheduled(original, _shared_kb, get_simulated_time().get_current_time())
-        risk = review["risk_token"]
-        if risk and journal.execution_record(original).get("risk_token") != risk:
-            raise ExecutionReviewRequired(
-                "执行条件存在未确认的软告警，请先核对并确认风险",
-                review=review["review"], risk_token=risk, retry_allowed=True,
-            )
-        return risk
+    def review_intent(original: dict):
+        _check_send_operator()
+        return review_scheduled(original, _shared_kb, _execution_now())
 
-    recheck(intent)
-    return bridge.dispatch_intent(intent, recheck_scheduled=recheck)
+    review = review_intent(intent)
+    risk = review["risk_token"]
+    if risk and journal.execution_record(intent).get("risk_token") != risk:
+        raise ExecutionReviewRequired(
+            "执行条件存在未确认的软告警，请先核对并确认风险",
+            review=review["review"], risk_token=risk, retry_allowed=True,
+        )
+
+    def recheck(original: dict):
+        review = review_intent(original)
+        if review["risk_token"] != risk:
+            raise ExecutionReviewRequired(
+                "复检证据已变化，请重新核对",
+                review=review["review"], risk_token=review["risk_token"], retry_allowed=True,
+            )
+        return review["risk_token"]
+
+    return bridge.dispatch_intent(intent, recheck_scheduled=recheck, expected_risk_token=risk)
 
 
 @app.route("/api/mcp/dispatch", methods=["POST"])
@@ -1381,7 +1424,7 @@ def dispatch_mcp_task():
             return _dispatch_receipt(record["task_id"], state)
         if state == "BLOCKED":
             try:
-                check_schedule(intent_to_send, get_simulated_time().get_current_time())
+                check_schedule(intent_to_send, _execution_now())
             except ExecutionReviewRequired as exc:
                 return _execution_error(exc)
         if state == "UNKNOWN":
@@ -1389,7 +1432,7 @@ def dispatch_mcp_task():
                             "msg": "下发结果待确认，请核对机器人遥测"}), 409
         if state in {"DEFERRED", "SCHEDULED"}:
             try:
-                check_schedule(intent_to_send, get_simulated_time().get_current_time())
+                check_schedule(intent_to_send, _execution_now())
                 if not (intent_to_send["conditions"]["runtime_validation"].get("task_state")):
                     raise ExecutionReviewRequired("历史工单缺少可核验的执行上下文", state="DEFERRED", retry_allowed=False)
                 if not durable_bridge or not bridge.is_healthy():
@@ -1452,7 +1495,7 @@ def _dispatch_state(record: dict | None, intent: dict) -> str:
         return "UNKNOWN"
     if state == "PENDING":
         try:
-            check_schedule(intent, get_simulated_time().get_current_time())
+            check_schedule(intent, _execution_now())
         except ExecutionReviewRequired as exc:
             return exc.details["state"]
         if needs_runtime_validation(intent):
@@ -1468,7 +1511,13 @@ def _send_finalized_intent(bridge, intent: dict) -> int:
 
 
 def _check_dispatch_window(intent: dict) -> None:
-    validate_current_intent(intent, _shared_kb, get_simulated_time().get_current_time())
+    _check_send_operator()
+    validate_current_intent(intent, _shared_kb, _execution_now())
+
+
+def _check_send_operator() -> None:
+    if has_request_context() and not _ros_operator_allowed(get_mcp_bridge()):
+        raise ExecutionReviewRequired("下发需要当前网关的运维凭据", retry_allowed=False)
 
 
 @app.route("/api/mcp/dispatch", methods=["GET"])
@@ -1494,6 +1543,14 @@ def get_mcp_dispatch_state():
         response["confirmation_token"] = intent_digest(intent)
         response["scheduled_for"] = (intent.get("time") or {}).get("start")
         response["execution_control"] = DispatchJournal(get_task_dir()).execution_record(intent).get("control")
+        control = DispatchJournal(get_task_dir()).control_record(intent)
+        if control:
+            response["control_receipt"] = {
+                "action": control["action"],
+                "outcome": "unknown" if control["outcome"] == "sending" else control["outcome"],
+                "cmd_task_id": control["command_id"],
+                "verification_token": intent_digest(control),
+            }
     return jsonify(response)
 
 
@@ -1513,7 +1570,7 @@ def mcp_execution_review():
         if not needs_runtime_validation(intent):
             raise ExecutionReviewRequired("该工单不需要未来任务执行复检", retry_allowed=False)
         check_review_token(intent, data.get("expected_confirmation_token"))
-        result = review_scheduled(intent, _shared_kb, get_simulated_time().get_current_time())
+        result = review_scheduled(intent, _shared_kb, _execution_now())
         supplied = data.get("acknowledge_risk_token")
         if supplied is not None:
             if not result["risk_token"] or not isinstance(supplied, str) or supplied != result["risk_token"]:
@@ -1555,6 +1612,8 @@ def _apply_dialogue_control(manager, message: str) -> dict | None:
     try:
         intent, record = _archived_dispatch_record(control["target_intent_id"])
         return _control_archived_intent(bridge, intent, record, action)
+    except ControlNotSent as exc:
+        return {"action": action, "outcome": "not_sent", "message": str(exc), "retry_allowed": True}
     except DispatchOutcomeUnknown as exc:
         return {"action": action, "outcome": "unknown", "message": str(exc)}
     except (DispatchStateError, ValueError, OSError) as exc:
@@ -1574,8 +1633,37 @@ def mcp_execution_control():
         intent, record = _archived_dispatch_record(data.get("intent_id", ""))
         check_review_token(intent, data.get("expected_confirmation_token"))
         return jsonify({"code": 200, **_control_archived_intent(bridge, intent, record, action)})
+    except ControlNotSent as exc:
+        return jsonify({"code": 503, "action": action, "outcome": "not_sent",
+                        "msg": str(exc), "retry_allowed": True}), 503
     except DispatchOutcomeUnknown as exc:
         return jsonify({"code": 409, "action": action, "outcome": "unknown", "msg": str(exc)}), 409
+    except ExecutionReviewRequired as exc:
+        return _execution_error(exc)
+    except FileNotFoundError:
+        return jsonify({"code": 404, "msg": "未找到正式工单归档"}), 404
+    except (OSError, ValueError, DispatchStateError) as exc:
+        return jsonify({"code": 409, "msg": str(exc)}), 409
+
+
+@app.post("/api/mcp/execution-control/reconcile")
+def reconcile_mcp_execution_control():
+    bridge = get_mcp_bridge()
+    if not _recovery_operator_allowed() or not _ros_operator_allowed(bridge):
+        return jsonify({"code": 403, "msg": "核对控制结果需要运维凭据"}), 403
+    if bridge is None or not isinstance(bridge.journal, DispatchJournal):
+        return jsonify({"code": 503, "msg": "持久化下发桥接暂不可用"}), 503
+    data = request.get_json(silent=True)
+    if (not isinstance(data, dict) or data.get("verdict") not in ("applied", "not_applied")
+            or not isinstance(data.get("evidence"), str) or not 8 <= len(data["evidence"].strip()) <= 400
+            or not isinstance(data.get("expected_control_token"), str)):
+        return jsonify({"code": 400, "msg": "请查看控制记录，选择核对结果，并提供 8 到 400 字的依据"}), 400
+    try:
+        intent, _ = _archived_dispatch_record(data.get("intent_id", ""))
+        check_review_token(intent, data.get("expected_confirmation_token"))
+        result = bridge.reconcile_archived_control(intent, data["verdict"], data["evidence"].strip(),
+                                                   data["expected_control_token"])
+        return jsonify({"code": 200, **result})
     except ExecutionReviewRequired as exc:
         return _execution_error(exc)
     except FileNotFoundError:

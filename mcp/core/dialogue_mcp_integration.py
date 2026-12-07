@@ -16,8 +16,8 @@ SEAgent 对话管理器与 MCP ROS 2 通信闭环桥接集成器
 import logging
 from typing import Any, Dict, Optional
 from .bridge_service import SEAgentMCPBridgeService
-from src.ros_execution import check_schedule, validate_current_intent
-from src.simulated_time import get_current_datetime
+from src.ros_execution import check_schedule, live_ros_policy, validate_current_intent
+from src.simulated_time import get_current_datetime, reset_system_clock, use_system_clock
 
 logger = logging.getLogger(__name__)
 
@@ -63,15 +63,21 @@ def dispatch_dialogue_result(
         raise ValueError(f"DialogueManager 尚未处于 done 阶段（当前阶段: {dialogue_manager.phase}），无法下发。")
 
     task_intent = dialogue_manager.final_result
-    if service.journal is None and service.gateway_mode != "mock":
+    live = live_ros_policy(service)
+    if service.journal is None and live:
         raise RuntimeError("真实网关下发需要可核验的持久记录")
-    check_schedule(task_intent, get_current_datetime())
-    task_id = service.dispatch_intent(
-        task_intent,
-        validate_before_send=lambda original: validate_current_intent(
-            original, getattr(dialogue_manager, "kb", None), get_current_datetime(),
-        ),
-    )
+    clock = use_system_clock() if live else None
+    try:
+        check_schedule(task_intent, get_current_datetime())
+        task_id = service.dispatch_intent(
+            task_intent,
+            validate_before_send=lambda original: validate_current_intent(
+                original, getattr(dialogue_manager, "kb", None), get_current_datetime(),
+            ),
+        )
+    finally:
+        if clock is not None:
+            reset_system_clock(clock)
     dialogue_manager.dispatched_ros2_task_id = task_id
 
     final_item = None

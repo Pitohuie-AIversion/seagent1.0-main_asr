@@ -16,8 +16,10 @@ SysStatus 解析严格按 `sealien_ctrlpilot_llmbridge/msg/SysStatus` 约定进�
 """
 
 import logging
+import math
 import threading
 import time
+from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional
@@ -71,6 +73,9 @@ class TaskStatusTracker:
         result = tracker.wait_for_finish(task_id, timeout=60.0)
     """
 
+    HISTORY_TASK_LIMIT = 256
+    HISTORY_TRANSITION_LIMIT = 64
+
     def __init__(
         self,
         client: RosbridgeClient,
@@ -82,7 +87,7 @@ class TaskStatusTracker:
         self._status_message_type = status_message_type
         self._latest: Optional[ROVTelemetry] = None
         self._message_count = 0
-        self._task_history: Dict[int, List[TaskStatusItem]] = {}
+        self._task_history: OrderedDict[int, deque[TaskStatusItem]] = OrderedDict()
         self._lock = threading.Lock()
         self._started = False
         self._status_callbacks: List[Callable[[ROVTelemetry], None]] = []
@@ -196,16 +201,21 @@ class TaskStatusTracker:
             with self._lock:
                 self._latest = telemetry
                 self._message_count += 1
-                # 记录任务历史
-                for item in telemetry.task_list:
-                    if item.task_id not in self._task_history:
-                        self._task_history[item.task_id] = []
-                    self._task_history[item.task_id].append(item)
                 callbacks = list(self._status_callbacks)
                 change_cbs: Dict[int, List] = {}
                 for item in telemetry.task_list:
-                    if item.task_id in self._change_callbacks:
-                        change_cbs[item.task_id] = list(self._change_callbacks[item.task_id])
+                    history = self._task_history.get(item.task_id)
+                    if history is None:
+                        history = deque(maxlen=self.HISTORY_TRANSITION_LIMIT)
+                        self._task_history[item.task_id] = history
+                    self._task_history.move_to_end(item.task_id)
+                    if not history or history[-1] != item:
+                        history.append(item)
+                        if item.task_id in self._change_callbacks:
+                            change_cbs[item.task_id] = list(self._change_callbacks[item.task_id])
+                    if len(self._task_history) > self.HISTORY_TASK_LIMIT:
+                        expired_id, _ = self._task_history.popitem(last=False)
+                        self._change_callbacks.pop(expired_id, None)
 
             # 触发遥测回调
             for cb in callbacks:
@@ -238,43 +248,49 @@ class TaskStatusTracker:
           - ctr_mode: uint8
           - health: uint16
         """
+        if not isinstance(msg, dict) or not isinstance(msg.get("task_list"), list):
+            raise ValueError("SysStatus 缺少任务列表")
         pose_stamped = msg.get("pose", {})
         pose = pose_stamped.get("pose", {}) or pose_stamped  # 兼容两层嵌套
         position = pose.get("position", {})
         twist = msg.get("twist", {})
         linear = twist.get("linear", {})
 
-        # 解析 task_list
+        def finite_number(data: dict, key: str) -> float:
+            value = data.get(key)
+            if type(value) not in (int, float) or not math.isfinite(value):
+                raise ValueError(f"SysStatus 缺少有限数值 {key}")
+            return float(value)
+
+        ctr_mode = msg.get("ctr_mode")
+        health = msg.get("health")
+        if type(ctr_mode) is not int or not 0 <= ctr_mode <= 255:
+            raise ValueError("SysStatus 缺少有效控制模式")
+        if health is not None and (type(health) is not int or not 0 <= health <= 65535):
+            raise ValueError("SysStatus 健康码非法")
+
         task_items = []
-        for t in msg.get("task_list", []):
-            task_cmd = t.get("task", {})
-            status_val = int(t.get("status", 0))
-            try:
-                status_name = TaskStatus(status_val).name
-            except ValueError:
-                status_name = f"UNKNOWN({status_val})"
-
-            raw_task_id = task_cmd.get("task_id") if isinstance(task_cmd, dict) and "task_id" in task_cmd else t.get("task_id", 0)
-            raw_task_type = task_cmd.get("task_type") if isinstance(task_cmd, dict) and "task_type" in task_cmd else t.get("task_type", 0)
-
-            task_items.append(TaskStatusItem(
-                task_id=int(raw_task_id or 0),
-                task_type=int(raw_task_type or 0),
-                status=status_val,
-                status_name=status_name,
-            ))
+        task_ids = set()
+        for item in msg["task_list"]:
+            task = item.get("task", item)
+            task_id, task_type, status = task.get("task_id"), task.get("task_type"), item.get("status")
+            if (type(task_id) is not int or not 0 < task_id <= 0xFFFFFFFF or task_id in task_ids
+                    or type(task_type) is not int or not 0 <= task_type <= 255 or type(status) is not int):
+                raise ValueError("SysStatus 任务回执缺少有效编号、类型或状态")
+            task_items.append(TaskStatusItem(task_id, task_type, status, TaskStatus(status).name))
+            task_ids.add(task_id)
 
         return ROVTelemetry(
             received_at=datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
-            pose_x=float(position.get("x", 0.0)),
-            pose_y=float(position.get("y", 0.0)),
-            pose_z=float(position.get("z", 0.0)),
+            pose_x=finite_number(position, "x"),
+            pose_y=finite_number(position, "y"),
+            pose_z=finite_number(position, "z"),
             vel_x=float(linear.get("x", 0.0)),
             vel_y=float(linear.get("y", 0.0)),
             vel_z=float(linear.get("z", 0.0)),
-            altitude=float(msg.get("alt", 0.0)),
-            ctr_mode=int(msg.get("ctr_mode", 0)),
-            health=int(msg["health"]) if msg.get("health") is not None else None,
+            altitude=finite_number(msg, "alt"),
+            ctr_mode=ctr_mode,
+            health=health,
             task_list=task_items,
             raw_msg=msg,
         )
