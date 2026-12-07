@@ -33,9 +33,10 @@ jobs:
       TRANSFORMERS_OFFLINE: "1"
       HF_HUB_OFFLINE: "1"
       ENABLE_MCP: "0"
-      REGRESSION_RESULTS: ${{ runner.temp }}/seagent-regression-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v4
+      - name: Set the GPU evidence directory
+        run: echo "REGRESSION_RESULTS=$RUNNER_TEMP/seagent-regression-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
       - name: Check local GPU and model files
         shell: bash
         run: |
@@ -61,7 +62,6 @@ jobs:
       PYTHONPATH: .
       TRANSFORMERS_OFFLINE: "1"
       HF_HUB_OFFLINE: "1"
-      SEAGENT_RESULT_DIR: ${{ runner.temp }}/seagent-real-e2e-${{ github.run_id }}-${{ github.run_attempt }}
       SEAGENT_VERIFY_ARTIFACTS: "1"
       E2E_UI_TIMEOUT_SECONDS: "180"
       SEAGENT_ASR_AUDIO: ${{ inputs.asr_audio_path || vars.SEAGENT_ASR_TEST_AUDIO }}
@@ -69,11 +69,15 @@ jobs:
       SEAGENT_LLM_MODEL_PATH: ${{ vars.SEAGENT_LLM_MODEL_PATH }}
       SEAGENT_ASR_MODEL_PATH: ${{ vars.SEAGENT_ASR_MODEL_PATH }}
       SEAGENT_GPU_PYTHON: ${{ vars.SEAGENT_GPU_PYTHON || '/root/miniconda3/envs/seagent/bin/python' }}
-      SEAGENT_LOG_DIR: ${{ runner.temp }}/seagent-browser-logs-${{ github.run_id }}-${{ github.run_attempt }}
 
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
+
+      - name: Isolate browser verification artifacts
+        run: |
+          echo "SEAGENT_RESULT_DIR=$RUNNER_TEMP/seagent-real-e2e-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
+          echo "SEAGENT_LOG_DIR=$RUNNER_TEMP/seagent-browser-logs-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
 
       - name: Verify GPU Runner Prerequisites
         run: |
