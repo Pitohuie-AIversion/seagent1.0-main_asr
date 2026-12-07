@@ -103,6 +103,12 @@ _ENVIRONMENT_STATUS_SUBJECT_TERMS = (
     "母船支援",
 )
 
+_RETIRED_VESSEL_FIELD_TEXT = re.compile(
+    r"船号|(?:支持船|母船)(?!\s*(?:支援|支持|连接))"
+    r"|\b(?:support[ -]+vessel|mother[ -]*ship)\b(?![ -]+support)",
+    re.IGNORECASE,
+)
+
 _REALTIME_STATUS_TERMS = (
     "现在",
     "当前",
@@ -3444,7 +3450,7 @@ class DialogueManager:
         """在 LLM 自然语言回复后追加事实锚点摘要，防止回复内容与实际写入状态不一致。
 
         设计原则：
-        - ``model_reply`` 作为主体自然语言回复，原样保留，不得丢弃。
+        - 以 ``model_reply`` 作为主体。涉及已停用的船号字段时，直接使用事实摘要。
         - 仅将 FIELD_LABELS 中有中文标签的用户可见字段写入摘要，内部元数据字段不得出现。
         - 当 ``accepted_updates`` 非空时，在回复末尾追加一行简明的字段确认摘要。
         - 当 LLM 回复为空时，退化为纯摘要模式（兜底）。
@@ -3455,6 +3461,8 @@ class DialogueManager:
         else:
             self_obj = self_or_reply
             actual_model_reply = model_reply
+        if _RETIRED_VESSEL_FIELD_TEXT.search(str(actual_model_reply or "")):
+            actual_model_reply = ""
         english_reply = self_obj is not None and getattr(self_obj, "_reply_in_english", False)
         field_labels = EN_FIELD_LABELS if english_reply else FIELD_LABELS
 
@@ -3471,7 +3479,7 @@ class DialogueManager:
         unresolved = []
         for item in unresolved_inputs:
             text = str(item).strip()
-            if not text:
+            if not text or _RETIRED_VESSEL_FIELD_TEXT.search(text):
                 continue
             if (
                 any(label in text for label in resolved_labels)

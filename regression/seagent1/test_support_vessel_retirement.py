@@ -87,6 +87,30 @@ def test_vessel_candidate_does_not_interrupt_other_task_fields(knowledge_base):
     assert not manager._user_cancelled("取消母船")
 
 
+@pytest.mark.parametrize(("english", "model_reply", "depth_label"), [
+    (False, "已记录支持船701，请确认船号。", "水深"),
+    (True, "Successfully recorded:\n*   **Support Vessel**: HYSY681", "Recorded: Water depth"),
+])
+def test_task_reply_only_confirms_committed_fields(knowledge_base, english, model_reply, depth_label):
+    manager = DialogueManager(None, knowledge_base)
+    manager._reply_in_english = english
+    reply = manager._ground_write_reply(
+        model_reply, accepted_updates={"water_depth": 300},
+        unresolved_inputs=["请提供母船编号"], missing_fields=[{"key": "start_time", "label": "开始时间"}],
+    )
+    assert depth_label in reply
+    assert "300" in reply
+    assert "HYSY681" not in reply and "701" not in reply
+    assert "support vessel" not in reply.casefold()
+    assert "船" not in reply
+
+
+def test_mothership_support_warning_is_distinct_from_vessel_number():
+    warning = "母船支援偏弱，请核对作业条件。"
+    reply = DialogueManager._ground_write_reply(warning, accepted_updates={"water_depth": 300}, unresolved_inputs=[])
+    assert warning in reply
+
+
 @pytest.mark.parametrize("snapshot_kind", ["flat", "slots"])
 def test_legacy_draft_drops_vessel_and_rechecks_old_block(knowledge_base, snapshot_kind):
     original = DialogueManager(None, knowledge_base)

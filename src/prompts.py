@@ -547,6 +547,7 @@ def build_responder_messages(
                 f"[Committed field updates]\n{accepted_json}\n"
                 f"[Unresolved inputs]\n{unresolved_json}\n"
                 "Reply entirely in English. Describe only committed fields as recorded this turn. "
+                "Leave support vessel identifiers out of task summaries and follow-up questions. "
                 "Retain exact registered identifiers."
             )
         else:
