@@ -15,6 +15,38 @@ from checks import validate_expectations
 
 SUITE = Path(__file__).resolve().parent
 LAYERS = ("admission", "intake", "e2e")
+SUPPLEMENTS = {
+    "variants": "intake_variants_v1.yaml",
+    "q1-q4": "q1_q4_v1.yaml",
+    "task-contracts": "task_contracts_v1.yaml",
+}
+
+
+def read_cases(path):
+    content = path.read_bytes()
+    dataset = yaml.safe_load(content)
+    if (not isinstance(dataset, dict) or dataset.get("schema_version") != 1
+            or not isinstance(dataset.get("cases"), list)):
+        raise ValueError(f"{path} must contain schema_version: 1 and a cases list")
+    fingerprints = [content]
+    for case in dataset["cases"]:
+        for step in case["steps"]:
+            if "audio" in step:
+                audio = (path.parent / step["audio"]).resolve()
+                fingerprints.append(hashlib.sha256(audio.read_bytes()).digest())
+                step["audio"] = str(audio)
+    return dataset, fingerprints
+
+
+def load_dataset(case_files=(), include_base=False):
+    dataset, fingerprints = read_cases(SUITE / "cases.yaml")
+    if case_files and not include_base:
+        dataset["cases"] = []
+    for path in case_files:
+        supplement, supplement_fingerprints = read_cases(path)
+        dataset["cases"].extend(supplement["cases"])
+        fingerprints.extend(supplement_fingerprints)
+    return dataset, b"\0".join(fingerprints)
 
 
 def select_cases(dataset, layer, ids, parser):
@@ -113,7 +145,9 @@ def execute(source, plan, output):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, default=SUITE.parents[1], help="SEAgent 1.0 checkout to run")
-    parser.add_argument("--cases-file", type=Path,
+    groups = parser.add_mutually_exclusive_group()
+    groups.add_argument("--suite", choices=("base", *SUPPLEMENTS, "full"), help="select a versioned case group")
+    groups.add_argument("--cases-file", type=Path,
                         help="use an alternate YAML case list with the standard clock and fixtures")
     parser.add_argument("--layer", choices=(*LAYERS, "all"),
                         help="defaults to admission, or all cases in the selected alternate list")
@@ -122,22 +156,18 @@ def main():
     parser.add_argument("--output", type=Path, help="path to a new .json report")
     parser.add_argument("--against", type=Path, help="fail only for regressions against an earlier report")
     args = parser.parse_args()
-    data = (SUITE / "cases.yaml").read_bytes()
-    dataset = yaml.safe_load(data)
-    if dataset["schema_version"] != 1:
-        parser.error("unsupported dataset schema")
+    case_files = []
     if args.cases_file:
-        try:
-            alternate_data = args.cases_file.read_bytes()
-            alternate = yaml.safe_load(alternate_data)
-        except (OSError, yaml.YAMLError) as error:
-            parser.error(f"cannot read alternate cases: {error}")
-        if (not isinstance(alternate, dict) or alternate.get("schema_version") != 1
-                or not isinstance(alternate.get("cases"), list)):
-            parser.error("alternate cases must contain schema_version: 1 and a cases list")
-        dataset["cases"] = alternate["cases"]
-        data = data + b"\0" + alternate_data
-    selected_layer = args.layer or (None if args.id or args.list or args.cases_file else "admission")
+        case_files = [args.cases_file]
+    elif args.suite == "full":
+        case_files = [SUITE / filename for filename in SUPPLEMENTS.values()]
+    elif args.suite in SUPPLEMENTS:
+        case_files = [SUITE / SUPPLEMENTS[args.suite]]
+    try:
+        dataset, data = load_dataset(case_files, include_base=args.suite == "full")
+    except (OSError, KeyError, TypeError, ValueError, yaml.YAMLError) as error:
+        parser.error(f"cannot read case data: {error}")
+    selected_layer = args.layer or (None if args.id or args.list or args.cases_file or args.suite else "admission")
     cases = select_cases(dataset, selected_layer, args.id, parser)
     try:
         validate_expectations(cases)

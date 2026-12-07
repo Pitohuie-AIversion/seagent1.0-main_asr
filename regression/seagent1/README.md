@@ -49,14 +49,27 @@ flowchart LR
 
 ## 执行
 
-在 SEAgent 1.0 工程根目录，用该项目的 Python 环境执行。默认跑离线准入层。需要验证对话和发布时，使用能够加载 SEAgent 配置的真实本地模型的环境。
+在 SEAgent 1.0 工程根目录，用该项目的 Python 环境执行。默认跑原始 15 条离线准入。需要验证对话和发布时，使用能够加载 SEAgent 配置的真实本地模型的环境。
+
+| `--suite` | 用例数 | 数据与验收来源 |
+|---|---:|---|
+| `base` | 28 | [cases.yaml](cases.yaml)，由 8 月 31 日 Excel、测试集 05 和测试集 02 梳理 |
+| `variants` | 32 | [intake_variants_v1.yaml](intake_variants_v1.yaml)，对应验收场景的首批合成措辞 |
+| `q1-q4` | 4 | [q1_q4_v1.yaml](q1_q4_v1.yaml)，C033、英文任务和英文语音链路 |
+| `task-contracts` | 3 | [task_contracts_v1.yaml](task_contracts_v1.yaml)，载荷替换、中文缺项拦截和重复发布 |
+| `full` | 67 | 17 条准入、39 条任务收集、11 条端到端 |
+
+Q4 英文音频是合成的 16 kHz 单声道 WAV，保存在 [fixtures](fixtures)。执行器相对用例文件定位音频，把音频内容一并记录进数据集指纹。该用例验证转写文本进入任务收集并写入水深，音频样本只有一条。
 
 ~~~bash
 python regression/seagent1/run_suite.py --list
 python regression/seagent1/run_suite.py --layer admission --output /tmp/seagent1-admission.json
 python regression/seagent1/run_suite.py --id INT-22 --output /tmp/seagent1-ts22.json
-python regression/seagent1/run_suite.py --layer all --output /tmp/seagent1-full.json
-python -m unittest discover -s regression/seagent1 -p test_intake_fixes.py
+python regression/seagent1/run_suite.py --suite full --list
+python regression/seagent1/run_suite.py --suite full --layer admission --output /tmp/seagent1-all-admission.json
+python regression/seagent1/run_suite.py --suite full --output /tmp/seagent1-full.json
+python regression/seagent1/run_suite.py --suite task-contracts --output /tmp/seagent1-task-contracts.json
+python -m pytest -q regression/seagent1
 ~~~
 
 使用 --source 指向另一份 1.0 协议相同的代码目录。报告记录 Git 提交、运行代码是否有本地修改、数据集指纹和真实模型版本。每次指定新的报告路径，旁边会生成完整的运行日志。业务断言失败或指定设备无法准备时返回 1，运行器或环境出错返回 2。注册库缺少用例所需设备时，该用例记为 blocked，其他用例继续执行。
@@ -64,11 +77,13 @@ python -m unittest discover -s regression/seagent1 -p test_intake_fixes.py
 基线记录保存当前实测状态，cases.yaml 保存应达到的预期。修复后可以用相同输入执行以下命令，其中 --against 要求用例定义指纹一致。已知失败依然在报告里列出。该模式在旧基线通过项转为失败时返回 1，同时报告恢复通过的用例。
 
 ~~~bash
-python regression/seagent1/run_suite.py --layer all \
+python regression/seagent1/run_suite.py --suite base \
   --against regression/seagent1/baseline-94bfa2f.json --output /tmp/seagent1-compare.json
 ~~~
 
 更新用例的输入或判据后生成新的基线。保留原始记录和新旧数据集的来源。前端浏览器、语音准确率、实机及待补条目的范围见覆盖表。真实模型的结论以相同模型、固定数据和本轮实测为准。
+
+新增场景时使用全局唯一的用例编号，填写来源、夹具和可检查的断言。状态机、数据写入和边界逻辑可先写成 `test_*.py`，用显式的模型响应固定前提。自然语言、语音与跨层流程继续通过 YAML 执行。每项修复连同专项用例单独提交，便于用 `git revert <提交>` 撤销。整批工程化前的本地参照为 `seagent1-pre-engineering-20261207`（`00eb6b7`），可以在独立工作树检出该标签复验。
 
 ## 首批合成输入扩展
 
@@ -77,10 +92,10 @@ python regression/seagent1/run_suite.py --layer all \
 扩展集沿用首版的模拟时钟、设备夹具和断言执行器，报告使用独立的数据集指纹和基线。载荷集合按成员和重复次数校验。发布场景校验工单数量，验证明确确认、缺项拦截和重复确认。
 
 ~~~bash
-python regression/seagent1/run_suite.py --cases-file regression/seagent1/intake_variants_v1.yaml --list
-python regression/seagent1/run_suite.py --cases-file regression/seagent1/intake_variants_v1.yaml \
+python regression/seagent1/run_suite.py --suite variants --list
+python regression/seagent1/run_suite.py --suite variants \
   --id VAR-URG-01 VAR-PAYLOAD-03 VAR-PUBLISH-04 --output /tmp/seagent1-variants-sample.json
-python regression/seagent1/run_suite.py --cases-file regression/seagent1/intake_variants_v1.yaml \
+python regression/seagent1/run_suite.py --suite variants \
   --output /tmp/seagent1-variants-v1.json
 ~~~
 

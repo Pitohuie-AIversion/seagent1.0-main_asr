@@ -1,0 +1,70 @@
+schema_version: 1
+dataset_id: q1_q4_v1
+cases:
+  - id: Q1-INSPECTION
+    layer: admission
+    title: C033 拦截重合和近似重合，坐标缺失交给必填项收集
+    source: [Q1, 7ff0ad3]
+    fixture: inspection
+    steps:
+      - update: {end_point: {lat: 17.60, lon: 111.00}}
+        expect: {status: blocked_hard, hard: [C033], soft: []}
+      - update: {end_point: {lat: 17.600005, lon: 111.000005}}
+        expect: {status: blocked_hard, hard: [C033], soft: []}
+      - update: {end_point: null}
+        expect: {status: valid, hard: [], soft: []}
+      - update: {end_point: {lat: 17.70, lon: 111.10}}
+        expect: {status: valid, hard: [], soft: []}
+  - id: Q1-BURIAL
+    layer: admission
+    title: 管缆埋设不受 C033 约束
+    source: [Q1, 7ff0ad3]
+    fixture: burial
+    steps:
+      - update: {end_point: {lat: 17.52, lon: 110.15}}
+        expect: {status: blocked_hard, hard: [C009], soft: []}
+  - id: Q4-EN-01
+    layer: e2e
+    title: 英文巡检创建、端点硬拦截、纠正、风险确认和发布
+    source: [Q1, Q4, 20cba88]
+    fixture: inspection
+    steps:
+      - message: >-
+          Schedule a pipeline inspection on 31 August 2026 from 03:30 to 07:00 UTC.
+          Use a subsea oil and gas pipeline, start point (17.60,111.00), end point (17.60,111.00),
+          water depth 300 metres, robot unit OBSROV-75-001, and support vessel HYSY681. Carry multibeam sonar.
+        expect:
+          http: 200
+          task_type: pipeline_inspection
+          phase: blocked_hard
+          hard: [C033]
+          collected: {start_time: '2026-08-31T11:30:00', end_time: '2026-08-31T15:00:00', cable_type: 海底油气管道, water_depth: 300, payload: [多波束声呐系统], equipment_unit_id: OBSROV-75-001, support_vessel: 海洋石油681}
+          reply_contains: [[C033]]
+          reply_forbids: [您好, 根据您的指令]
+          file_count: 0
+      - message: Confirm and publish.
+        expect: {http: 200, phase: blocked_hard, hard: [C033], reply_contains: [[Publication is blocked]], file_count: 0}
+      - message: Change the end point to (17.70,111.10).
+        expect: {http: 200, phase: blocked_soft, hard: [], soft: [C032], collected: {end_point: {lat: 17.70, lon: 111.10}}, reply_contains: [[C032]], file_count: 0}
+      - message: Confirm and publish.
+        expect: {http: 200, phase: blocked_soft, soft: [C032], reply_contains: [[A soft warning is pending]], file_count: 0}
+      - message: Can I acknowledge the risk?
+        expect: {http: 200, phase: blocked_soft, soft: [C032], file_count: 0}
+      - message: Acknowledge risk and continue checks.
+        expect: {http: 200, phase: confirming, reply_contains: [[Risk acknowledged]], file_count: 0}
+      - message: Confirm and publish.
+        expect: {http: 200, phase: done, reply_contains: [[Task published]], done: true, file_count: 1, intent_valid: true, intent_depths: [300]}
+      - message: Confirm and publish.
+        expect: {http: 200, phase: done, done: true, same_intents: true, file_count: 1}
+  - id: Q4-ASR-01
+    layer: e2e
+    title: 实际英文语音转写原样进入聊天并写入水深
+    source: [Q4, 20cba88]
+    fixture: inspection
+    steps:
+      - message: Create a pipeline inspection.
+        expect: {http: 200, task_type: pipeline_inspection, phase: collecting, missing_includes: [water_depth], file_count: 0}
+      - audio: fixtures/english-water-depth.wav
+        expect: {http: 200, task_type: pipeline_inspection, collected: {water_depth: 300}, missing_excludes: [water_depth], reply_contains: [[Water depth]], reply_forbids: [您好, 根据您最新], file_count: 0}
+      - message: Confirm and publish.
+        expect: {http: 200, phase: collecting, missing_includes: [start_time], file_count: 0, reply_contains: [[Complete the required fields]]}

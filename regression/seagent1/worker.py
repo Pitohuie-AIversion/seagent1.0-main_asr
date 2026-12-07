@@ -103,6 +103,7 @@ def run_dialogue(case, kb, llm):
     session_id = f"regression-{case['id']}-{uuid4().hex[:8]}"
     records = []
     previous_digests = []
+    previous_collected = None
     try:
         for index, step in enumerate(case["steps"], 1):
             message = step.get("message")
@@ -127,6 +128,8 @@ def run_dialogue(case, kb, llm):
                 actual["asr"] = asr
             actual["same_intents"] = bool(previous_digests) and actual["intent_digests"] == previous_digests
             previous_digests = actual["intent_digests"]
+            actual["same_collected"] = actual["collected"] == previous_collected
+            previous_collected = actual["collected"]
             failures = response_failures(step["expect"], actual)
             records.append({"step": index, "input": message, "actual": actual, "failures": failures})
             if response.status_code != step["expect"]["http"]:

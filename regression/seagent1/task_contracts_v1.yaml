@@ -1,0 +1,45 @@
+schema_version: 1
+dataset_id: task_contracts_v1
+cases:
+  - id: P1-PUBLISH-01
+    layer: e2e
+    title: 中文任务描述写入明确的管缆类型，缺项发布不写入任何新值
+    source: ["Excel/04", "VAR-PUBLISH-04", "P1/collection"]
+    fixture: inspection
+    steps:
+      - message: 请准备一条海底油气管道巡检。机器人编号 OBSROV-75-001。
+        expect: &incomplete {http: 200, task_type: pipeline_inspection, phase: collecting, done: false, collected: {equipment_unit_id: OBSROV-75-001, cable_type: 海底油气管道}, missing_includes: [water_depth, start_point, end_point], file_count: 0}
+      - message: 确认并发布。
+        expect:
+          <<: *incomplete
+          same_collected: true
+          reply_contains: [[水深]]
+
+  - id: P1-PUBLISH-02
+    layer: e2e
+    title: 字段齐备和询问发布都不归档，显式发布后重复确认仍为同一工单
+    source: ["Excel/04", "05/TS-01", "P1/publication"]
+    fixture: inspection
+    steps:
+      - message: >-
+          请准备管缆巡检，管缆类型为海底油气管道。机器人编号 OBSROV-75-001，支持船海洋石油681，
+          携带多波束声呐系统，水深300米。起点(17.60,111.00)，终点(17.70,111.10)，
+          2026年8月31日10点05分开始，当天15点结束。
+        expect: &ready {http: 200, phase: confirming, done: false, collected: {cable_type: 海底油气管道, water_depth: 300}, file_count: 0}
+      - message: 确认发布？
+        expect: *ready
+      - message: 确认并发布。
+        expect: {http: 200, phase: done, done: true, file_count: 1, intent_valid: true, intent_depths: [300]}
+      - message: 确认发布任务。
+        expect: {http: 200, phase: done, done: true, file_count: 1, same_intents: true}
+
+  - id: P1-PAYLOAD-01
+    layer: intake
+    title: 替换指定载荷时保留同一清单中的无关载荷
+    source: ["Excel/02", "Excel/18", "VAR-PAYLOAD-03"]
+    fixture: inspection
+    steps:
+      - message: 先建管缆巡检草稿，水深300米，机器人编号OBSROV-75-001，携带多波束声呐系统和激光标尺。
+        expect: {http: 200, task_type: pipeline_inspection, collected_unordered: {payload: [多波束声呐系统, 激光标尺]}, file_count: 0}
+      - message: 携带工具把多波束声呐系统换成侧扫声呐系统，水深还是300米。
+        expect: {http: 200, collected: {water_depth: 300}, collected_unordered: {payload: [侧扫声呐系统, 激光标尺]}, file_count: 0}

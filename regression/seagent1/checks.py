@@ -18,7 +18,7 @@ def admission_failures(expected, actual):
 
 def response_failures(expected, actual):
     values = ("http", "phase", "task_type", "dialogue_mode", "emergency", "done",
-              "hard", "soft", "file_count", "intent_valid", "intent_depths", "same_intents")
+              "hard", "soft", "file_count", "intent_valid", "intent_depths", "same_intents", "same_collected")
     failures = admission_failures({k: v for k, v in expected.items() if k in values}, actual)
     for key, value in expected.get("collected", {}).items():
         got = actual["collected"].get(key)
@@ -55,7 +55,7 @@ def validate_expectations(cases):
     admission_keys = {"status", "hard", "soft"}
     chat_keys = {
         "http", "phase", "task_type", "dialogue_mode", "emergency", "done",
-        "hard", "soft", "file_count", "intent_valid", "intent_depths", "same_intents", "collected",
+        "hard", "soft", "file_count", "intent_valid", "intent_depths", "same_intents", "same_collected", "collected",
         "collected_unordered",
         "missing_includes", "missing_excludes", "all_missing_listed",
         "reply_contains", "reply_forbids",
