@@ -47,6 +47,8 @@ flowchart LR
 
 配置入口是 config/task_schemas.yaml、config/robot_fleet.yaml、config/assets.yaml、config/oilfield.yaml、config/constraints.yaml 和隔离状态快照。用例设计保留真实口语输入才能覆盖语义提取，准入层则直接设置合法的结构化数据，避免模型波动掩盖业务规则行为。
 
+对话回归统一检查支持船编号不出现在已收集字段、缺项、界面槽位或新工单中。使用 `VAR-VESSEL-01` 可复现定向取消船号、忽略不可用船号以及继续修改和发布任务。
+
 ## 执行
 
 在 SEAgent 1.0 工程根目录，用该项目的 Python 环境执行。默认跑原始 15 条离线准入。需要验证对话和发布时，使用能够加载 SEAgent 配置的真实本地模型的环境。
