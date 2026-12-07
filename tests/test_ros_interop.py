@@ -1,9 +1,11 @@
 """ROS integration tests on isolated loopback and synthetic fixtures."""
 
+import os
 from pathlib import Path
+import stat
 import time
 
-from pytest import raises
+from pytest import mark, raises
 import yaml
 
 from mcp.core.bridge_service import SEAgentMCPBridgeService
@@ -47,6 +49,103 @@ def test_runtime_sensor_subscription_and_failed_reload_preserves_gateway(tmp_pat
             runtime.write_text(yaml.safe_dump(config))
             assert bridge.reload_runtime_config()
             assert all(view["id"] != "depth_status" for view in bridge.runtime_snapshot()["dynamic_subscriptions"])
+    finally:
+        simulator.stop()
+
+
+@mark.parametrize("fault", ["publish_sync", "finalize_sync", "restore_rename"])
+def test_gateway_persistence_failure_preserves_active_and_restart_gateway(tmp_path, monkeypatch, fault):
+    import web_backend
+
+    first, candidate = MockRosbridgeServer(0), MockRosbridgeServer(0)
+    runtime = tmp_path / "ros2_runtime.yaml"
+    rollback = tmp_path / ".ros2_runtime.yaml.gateway-rollback"
+    fsync, replace = os.fsync, os.replace
+    first.start()
+    try:
+        candidate.start()
+        config = yaml.safe_load((ROOT / "config/ros2_runtime.yaml").read_text())
+        config["gateway"] = {"host": "127.0.0.1", "port": first.port, "mode": "mock"}
+        config["reload"] = {"mode": "automatic", "check_interval_seconds": 0.25}
+        previous = ("# keep original bytes\n" + yaml.safe_dump(config)).encode()
+        runtime.write_bytes(previous)
+        runtime.chmod(0o640)
+
+        with SEAgentMCPBridgeService(runtime_config_path=runtime) as bridge:
+            initial_client = bridge.client
+            sync_count = 0
+
+            def fail_directory_sync(fd):
+                nonlocal sync_count
+                if os.path.samestat(os.fstat(fd), tmp_path.stat()):
+                    sync_count += 1
+                    if sync_count == (3 if fault == "finalize_sync" else 2):
+                        assert bridge.client is initial_client
+                        assert yaml.safe_load(runtime.read_bytes())["gateway"]["port"] == candidate.port
+                        raise OSError("injected gateway directory sync failure")
+                return fsync(fd)
+
+            def fail_restore(source, destination):
+                if destination == runtime and sync_count >= 2:
+                    raise OSError("injected gateway rollback rename failure")
+                return replace(source, destination)
+
+            monkeypatch.setattr(web_backend, "_shared_mcp_bridge", bridge)
+            monkeypatch.delenv("SEAGENT_ROS_SITE_MODE", raising=False)
+            monkeypatch.delenv("MCP_MODE", raising=False)
+            monkeypatch.delenv("SEAGENT_ROS_OPERATOR_TOKEN", raising=False)
+            client = web_backend.app.test_client()
+            selection = {"host": "127.0.0.1", "port": candidate.port, "mode": "mock"}
+            with monkeypatch.context() as injected:
+                injected.setattr(os, "fsync", fail_directory_sync)
+                if fault == "restore_rename":
+                    injected.setattr(os, "replace", fail_restore)
+                response = client.post("/api/mcp/gateway", json=selection)
+                assert response.status_code == 502
+                assert "injected gateway directory sync failure" in response.get_json()["msg"]
+            if fault == "restore_rename":
+                assert rollback.read_bytes() == previous
+            else:
+                assert runtime.read_bytes() == previous
+                assert not rollback.exists()
+
+            deadline = time.monotonic() + 2
+            while bridge._runtime_config_mtime_ns != runtime.stat().st_mtime_ns and time.monotonic() < deadline:
+                time.sleep(0.02)
+            assert bridge._runtime_config_mtime_ns == runtime.stat().st_mtime_ns
+            assert not bridge.reload_runtime_config()
+            assert bridge.client is initial_client
+            assert client.get("/api/mcp/gateway").get_json()["gateway"]["port"] == first.port
+            with SEAgentMCPBridgeService(runtime_config_path=runtime) as restarted:
+                assert restarted.port == first.port
+                assert restarted.is_healthy()
+
+            assert client.post("/api/mcp/gateway", json=selection).status_code == 200
+            assert bridge.client is not initial_client
+            assert bridge.port == candidate.port and bridge.is_healthy()
+            assert not rollback.exists()
+            assert stat.S_IMODE(runtime.stat().st_mode) == 0o640
+            assert yaml.safe_load(runtime.read_bytes()) == {**config, "gateway": selection}
+            assert first.get_received_publishes() == candidate.get_received_publishes() == []
+    finally:
+        candidate.stop()
+        first.stop()
+
+
+def test_idle_mock_gateway_keeps_core_telemetry_fresh():
+    simulator = MockRosbridgeServer(0)
+    simulator.start()
+    try:
+        with SEAgentMCPBridgeService(port=simulator.port) as bridge:
+            deadline = time.monotonic() + 2
+            while not bridge.runtime_snapshot()["telemetry_fresh"] and time.monotonic() < deadline:
+                time.sleep(0.02)
+            assert bridge.runtime_snapshot()["telemetry_fresh"]
+            initial = bridge.tracker.message_count
+            time.sleep(bridge.TELEMETRY_MAX_AGE_SECONDS + 0.15)
+            assert bridge.runtime_snapshot()["telemetry_fresh"]
+            assert bridge.tracker.message_count > initial
+            assert simulator.get_received_publishes() == []
     finally:
         simulator.stop()
 

@@ -1678,34 +1678,11 @@ def reconcile_mcp_execution_control():
         return jsonify({"code": 409, "msg": str(exc)}), 409
 
 
-def _persist_active_gateway(host: str, port: int, mode: str, runtime_path: Path | None = None) -> None:
-    """Persist gateway configuration atomically after a successful reconnect."""
-    spec_file = runtime_path or CONFIG_DIR / "ros2_runtime.yaml"
-    with open(spec_file, "r", encoding="utf-8") as config_handle:
-        data = yaml.safe_load(config_handle) or {}
-    data["gateway"] = {"host": host, "port": port, "mode": mode}
-
-    temporary_file = spec_file.with_suffix(
-        f".gateway_tmp_{os.getpid()}_{threading.get_ident()}"
-    )
-    try:
-        with open(temporary_file, "w", encoding="utf-8") as config_handle:
-            yaml.safe_dump(data, config_handle, allow_unicode=True, sort_keys=False)
-            config_handle.flush()
-            os.fsync(config_handle.fileno())
-        os.replace(temporary_file, spec_file)
-        directory_fd = os.open(spec_file.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-        try:
-            os.fsync(directory_fd)
-        finally:
-            os.close(directory_fd)
-    finally:
-        temporary_file.unlink(missing_ok=True)
-
-
 @app.route("/api/mcp/gateway", methods=["GET", "POST"])
 def mcp_gateway():
     """Read or atomically switch the live rosbridge gateway."""
+    from mcp.core.runtime_config import GatewayConfig, persist_runtime_gateway
+
     bridge = get_mcp_bridge()
     if bridge is None:
         return jsonify({"code": 503, "msg": "MCP 桥接服务未初始化"}), 503
@@ -1737,14 +1714,10 @@ def mcp_gateway():
         return jsonify({"code": 400, "msg": "mode 必须是 real 或 mock"}), 400
     if not _ros_operator_allowed(bridge, selecting_real=mode == "real" or host not in {"127.0.0.1", "localhost", "::1"}):
         return jsonify({"code": 403, "msg": "切换网关需要 ROS 运维凭据"}), 403
-    old_host, old_port, old_mode = bridge.host, bridge.port, bridge.gateway_mode
+    runtime_path = bridge.runtime_config_path or CONFIG_DIR / "ros2_runtime.yaml"
+    gateway = GatewayConfig(host, port, mode)
     try:
-        bridge.reconnect(host, port, mode)
-        try:
-            _persist_active_gateway(host, port, mode, bridge.runtime_config_path)
-        except Exception:
-            bridge.reconnect(old_host, old_port, old_mode)
-            raise
+        bridge.reconnect(host, port, mode, before_activation=lambda: persist_runtime_gateway(runtime_path, gateway))
     except Exception as exc:
         logging.error("切换 ROS 2 网关失败: %s", exc, exc_info=True)
         return jsonify({"code": 502, "msg": f"网关切换失败: {exc}"}), 502
@@ -1810,6 +1783,8 @@ def mcp_task_manage():
             "msg": f"任务管理指令 {action_str} 已下发",
             "cmd_task_id": tid,
         })
+    except DispatchPreflightBlocked as exc:
+        return jsonify({"code": 409, "msg": str(exc), "control_endpoint": "/api/mcp/execution-control"}), 409
     except Exception as exc:
         logging.error("MCP 任务管理指令下发失败: %s", exc, exc_info=True)
         return jsonify({"code": 500, "msg": f"管理指令失败: {exc}"}), 500

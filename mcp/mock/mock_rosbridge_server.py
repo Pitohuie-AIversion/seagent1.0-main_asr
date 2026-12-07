@@ -97,21 +97,23 @@ async def handle_client(websocket):
         }
         await websocket.send(json.dumps(msg))
 
-    async def push_sensors():
+    async def push_telemetry():
         tick = 0
         while True:
             await asyncio.sleep(0.4)
             tick += 1
+            if "/task/system_status" in subscriptions:
+                await push_sys_status()
             for topic, payload in _build_sensor_messages(tick).items():
                 if topic in subscriptions:
                     await websocket.send(json.dumps({"op": "publish", "topic": topic, "msg": payload}))
 
-    sensor_task = asyncio.create_task(push_sensors())
+    telemetry_task = asyncio.create_task(push_telemetry())
     try:
         await _handle_messages(websocket, subscriptions, advertised_topics, push_sys_status)
     finally:
-        sensor_task.cancel()
-        await asyncio.gather(sensor_task, return_exceptions=True)
+        telemetry_task.cancel()
+        await asyncio.gather(telemetry_task, return_exceptions=True)
 
 
 async def _handle_messages(websocket, subscriptions, advertised_topics, push_sys_status):

@@ -4,8 +4,13 @@ from __future__ import annotations
 
 import base64
 import binascii
+import fcntl
 import json
+import os
 import re
+import stat
+import tempfile
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -208,6 +213,70 @@ def _load_yaml(path: Path) -> Mapping[str, Any]:
         raise Ros2RuntimeConfigError(f"无法读取 ROS2 运行配置 {path}: {exc}") from exc
 
 
+@contextmanager
+def _runtime_directory_lock(path: Path, operation: int):
+    fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, operation)
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def _gateway_rollback_path(path: Path) -> Path:
+    return path.with_name(f".{path.name}.gateway-rollback")
+
+
+def _replace_runtime_bytes(path: Path, contents: bytes, mode: int) -> None:
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.", delete=False) as handle:
+        temporary = Path(handle.name)
+        try:
+            handle.write(contents)
+            handle.flush()
+            os.fchmod(handle.fileno(), mode)
+            os.fsync(handle.fileno())
+            os.replace(temporary, path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def persist_runtime_gateway(runtime_path: Path, gateway: GatewayConfig) -> None:
+    """Commit a gateway selection and keep the last approved config readable on failure."""
+    path = runtime_path.resolve()
+    rollback = _gateway_rollback_path(path)
+    with _runtime_directory_lock(path, fcntl.LOCK_EX) as directory_fd:
+        mode = stat.S_IMODE(path.stat().st_mode)
+        if rollback.exists():
+            _replace_runtime_bytes(path, rollback.read_bytes(), mode)
+            os.fsync(directory_fd)
+            rollback.unlink()
+            os.fsync(directory_fd)
+
+        previous = path.read_bytes()
+        data = dict(_mapping(yaml.safe_load(previous) or {}, str(path)))
+        data["gateway"] = {"host": gateway.host, "port": gateway.port, "mode": gateway.mode}
+        candidate = yaml.safe_dump(data, allow_unicode=True, sort_keys=False).encode("utf-8")
+        _replace_runtime_bytes(rollback, previous, mode)
+        os.fsync(directory_fd)
+        try:
+            _replace_runtime_bytes(path, candidate, mode)
+            os.fsync(directory_fd)
+            rollback.unlink()
+            os.fsync(directory_fd)
+        except OSError as exc:
+            try:
+                if not rollback.exists():
+                    _replace_runtime_bytes(rollback, previous, mode)
+                _replace_runtime_bytes(path, previous, mode)
+                os.fsync(directory_fd)
+                rollback.unlink()
+            except OSError as restore_error:
+                raise Ros2RuntimeConfigError(
+                    f"网关配置提交失败: {exc}。恢复运行配置失败: {restore_error}"
+                ) from restore_error
+            raise
+
+
 def _parse_fields(raw: Any, subscription_id: str) -> tuple[DisplayField, ...]:
     if raw is None:
         return ()
@@ -230,9 +299,15 @@ def load_ros2_runtime_config(
     runtime_path: str | Path, protocol_spec_path: str | Path
 ) -> Ros2RuntimeConfig:
     """Load and cross-check the mutable runtime policy against the core protocol."""
-    runtime_path = Path(runtime_path)
+    runtime_path = Path(runtime_path).resolve()
     protocol_spec_path = Path(protocol_spec_path)
-    data = _load_yaml(runtime_path)
+    rollback = _gateway_rollback_path(runtime_path)
+    try:
+        with _runtime_directory_lock(runtime_path, fcntl.LOCK_SH):
+            # A pending selection can survive a crash or failed filesystem rollback.
+            data = _load_yaml(rollback if rollback.exists() else runtime_path)
+    except OSError as exc:
+        raise Ros2RuntimeConfigError(f"无法读取 ROS2 运行配置 {runtime_path}: {exc}") from exc
     protocol = _load_yaml(protocol_spec_path)
 
     gateway_data = _mapping(data.get("gateway"), "gateway")

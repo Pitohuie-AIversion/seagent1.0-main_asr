@@ -630,6 +630,36 @@ def test_real_gateway_requires_independent_operator_credential(archive, intent, 
     bridge.client._ws.send.assert_called_once()
 
 
+@pytest.mark.parametrize(("legacy_action", "control_action"), [
+    ("suspend", "pause"), ("resume", "resume"), ("delete", "cancel"),
+])
+def test_live_legacy_task_control_requires_archived_work_order(archive, intent, monkeypatch, legacy_action, control_action):
+    builder, task_dir = archive
+    builder.persist(intent)
+    bridge = _bridge(task_dir)
+    task_id = bridge.dispatch_intent(intent)
+    bridge.client._ws.send.reset_mock()
+    monkeypatch.setattr(web_backend, "_shared_mcp_bridge", bridge)
+    monkeypatch.setenv("SEAGENT_ROS_SITE_MODE", "real")
+    monkeypatch.setenv("SEAGENT_ROS_OPERATOR_TOKEN", "fixture-ros-operator")
+    client = _operator_client()
+    headers = {"X-ROS-Operator-Token": "fixture-ros-operator"}
+
+    response = client.post("/api/mcp/task-manage", json={"action": legacy_action, "task_id": task_id}, headers=headers)
+    assert response.status_code == 409
+    assert response.get_json()["control_endpoint"] == "/api/mcp/execution-control"
+    bridge.client._ws.send.assert_not_called()
+
+    ref = {"intent_id": intent["intent_id"]}
+    summary = client.get("/api/mcp/dispatch", query_string=ref, headers=headers).get_json()
+    ref["expected_confirmation_token"] = summary["confirmation_token"]
+    response = client.post("/api/mcp/execution-control", json={**ref, "action": control_action}, headers=headers)
+    assert response.status_code == 200, response.get_json()
+    assert bridge.journal.control_record(intent)["outcome"] == "transmitted"
+    bridge.client._ws.send.assert_called_once()
+    assert json.loads(bridge.client._ws.send.call_args.args[0])["msg"]["params"][1] == task_id
+
+
 @pytest.mark.parametrize("changed", ["telemetry", "deadline"])
 def test_last_state_check_runs_after_contended_journal_claim(archive, intent, monkeypatch, changed):
     from src.ros_execution import validate_current_intent

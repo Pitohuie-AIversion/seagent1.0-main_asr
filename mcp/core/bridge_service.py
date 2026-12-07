@@ -21,6 +21,7 @@ from typing import Any, Dict, Optional
 from src.dispatch_journal import (
     ControlNotSent, DispatchJournal, DispatchOutcomeUnknown, DispatchPreflightBlocked, DispatchStateError,
 )
+from src.ros_execution import live_ros_policy
 from src.task_intent_builder import needs_runtime_validation
 
 from .rosbridge_client import (
@@ -236,6 +237,8 @@ class SEAgentMCPBridgeService:
         host: str,
         port: int,
         config: Optional[Ros2RuntimeConfig],
+        *,
+        before_activation: Callable[[], None] | None = None,
     ) -> None:
         """Prepare a fully subscribed replacement before dropping the old link."""
         replacement_client = RosbridgeClient(
@@ -248,6 +251,8 @@ class SEAgentMCPBridgeService:
             replacement_callbacks = self._register_subscriptions(
                 replacement_client, replacement_tracker, config, messages
             )
+            if before_activation is not None:
+                before_activation()
         except Exception:
             replacement_client.disconnect()
             raise
@@ -266,30 +271,24 @@ class SEAgentMCPBridgeService:
             self._last_error = None
         try:
             old_tracker.stop()
-        except (OSError, RuntimeError) as exc:
+        except Exception as exc:
             logger.warning("旧 ROS 连接取消订阅失败: %s", exc)
         finally:
             old_client.disconnect()
 
-    def reconnect(self, host: str, port: int, mode: Optional[str] = None) -> None:
+    def reconnect(
+        self, host: str, port: int, mode: Optional[str] = None, *,
+        before_activation: Callable[[], None] | None = None,
+    ) -> None:
         with self._runtime_lock:
-            self._reconnect(host, port, mode)
-
-    def _reconnect(self, host: str, port: int, mode: Optional[str] = None) -> None:
-        """Switch gateways only after the replacement connection is ready."""
-        config = self._runtime_config
-        if config is not None:
-            gateway = GatewayConfig(
-                host=host,
-                port=port,
-                mode=mode or config.gateway.mode,
-            )
-            config = replace(config, gateway=gateway)
-        self._replace_connection(host, port, config)
-        if self._gateway_override is not None:
-            self._gateway_override = GatewayConfig(host, port, mode or self.gateway_mode)
-        # Initial startup may have failed before the config watcher could start.
-        self._start_watcher()
+            config = self._runtime_config
+            if config is not None:
+                config = replace(config, gateway=GatewayConfig(host, port, mode or config.gateway.mode))
+            self._replace_connection(host, port, config, before_activation=before_activation)
+            if self._gateway_override is not None:
+                self._gateway_override = GatewayConfig(host, port, mode or self.gateway_mode)
+            # Initial startup may have failed before the config watcher could start.
+            self._start_watcher()
         logger.info("[MCPBridgeService] 已切换网关至 ws://%s:%s", host, port)
 
     @property
@@ -580,13 +579,19 @@ class SEAgentMCPBridgeService:
             return self.journal.reconcile_control(intent, gateway, verdict, evidence, expected_token)
 
     def suspend_task(self, task_id: int) -> int:
-        return self.client.suspend_task(task_id)
+        return self._manage_mock_task(TaskManageAction.SUSPEND, task_id)
 
     def resume_task(self, task_id: int) -> int:
-        return self.client.resume_task(task_id)
+        return self._manage_mock_task(TaskManageAction.RESUME, task_id)
 
     def delete_task(self, task_id: int) -> int:
-        return self.client.delete_task(task_id)
+        return self._manage_mock_task(TaskManageAction.DELETE, task_id)
+
+    def _manage_mock_task(self, action: TaskManageAction, task_id: int) -> int:
+        with self._runtime_lock:
+            if live_ros_policy(self):
+                raise DispatchPreflightBlocked("实机任务需通过正式工单控制入口操作")
+            return self.client.task_manage(action, task_id)
 
     def emergency_clear_block(self) -> int:
         return self.client.clear_block()
