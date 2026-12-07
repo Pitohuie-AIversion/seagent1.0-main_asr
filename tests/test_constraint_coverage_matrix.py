@@ -43,7 +43,6 @@ def base_task(**overrides):
         "task_type_key": "pipeline_inspection",
         "equipment_unit_id": "OBSROV-75-001",
         "water_depth": 300,
-        "support_vessel": "海洋石油681",
         "start_point": copy.deepcopy(SAFE_POINT),
         "end_point": {"lat": 17.70, "lon": 111.10},
         "start_time": NOW.isoformat(),
@@ -74,7 +73,6 @@ CONSTRAINT_TRIGGER_MATRIX = {
     "C030": {"task": {"start_time": (NOW - timedelta(minutes=6)).isoformat()}},
     "C031": {"task": {"end_time": (NOW - timedelta(seconds=1)).isoformat()}},
     "C032": {"task": {"start_time": (NOW + timedelta(hours=2)).isoformat()}},
-    "C007": {"task": {"support_vessel": "海洋石油708"}},
     "C008": {"task": {"start_point": FORBIDDEN_POINT}},
     "C009": {
         "task": {
@@ -195,14 +193,9 @@ class ConstraintCoverageMatrixTest(unittest.TestCase):
             "Every active constraint needs a direct trigger scenario",
         )
 
-    def test_current_constraint_id_and_hard_block_copy(self):
-        constraints = {item["id"]: item for item in self.kb.get_constraints()}
-        self.assertIn("C011", constraints)
-        self.assertNotIn(
-            "确认船只调度后再发布",
-            constraints["C007"]["violation_message"],
-        )
-        self.assertIn("更新为可用", constraints["C007"]["violation_message"])
+    def test_retired_vessel_constraint_leaves_dynamic_support_warning(self):
+        self.assert_constraint_ids({"C012"}, task={"support_vessel": "海洋石油708"}, state={"mothership_support": "weak"})
+        self.assert_constraint_ids(set(), task={"support_vessel": "海洋石油708"})
 
     def test_each_matrix_scenario_triggers_its_constraint_and_severity(self):
         constraints = {item["id"]: item for item in self.kb.get_constraints()}
@@ -288,7 +281,6 @@ class ConstraintCoverageMatrixTest(unittest.TestCase):
                 constraint,
                 "current_velocity",
                 base_task(),
-                None,
                 None,
                 None,
                 None,

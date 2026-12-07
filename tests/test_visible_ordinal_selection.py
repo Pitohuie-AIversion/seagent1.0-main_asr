@@ -13,18 +13,18 @@ from tests.interaction_plan_support import (
 )
 
 
-def _make_support_vessel_selection_dialogue(
+def _make_cable_type_selection_dialogue(
     previous_assistant: str,
     *,
     raw_value: str = "第三个",
-    normalized_value: str = "海洋石油286",
+    normalized_value: str = "光纤通信缆",
 ) -> DialogueManager:
     llm = ScriptedLLM(
         plans=[make_plan("WRITE", subject_type="task", relation="filled_fields")],
         extractions=[
             extraction_result(
                 slot_candidate(
-                    "support_vessel",
+                    "cable_type",
                     normalized_value,
                     raw_value=raw_value,
                 )
@@ -48,19 +48,19 @@ def _make_support_vessel_selection_dialogue(
         "normal",
     )
     dm.conversation_history = [
-        {"role": "user", "content": "当前任务有哪些支持船候选？"},
+        {"role": "user", "content": "当前任务有哪些管缆类型候选？"},
         {"role": "assistant", "content": previous_assistant},
     ]
     return dm
 
 
 def test_hidden_allowed_value_order_cannot_authorize_third_option_write() -> None:
-    dm = _make_support_vessel_selection_dialogue(
-        "当前知识库没有可向您展示的支持船候选列表。"
+    dm = _make_cable_type_selection_dialogue(
+        "当前知识库没有可向您展示的管缆类型候选列表。"
     )
 
     reply = dm.process("那就选第三个。")
-    slot = dm.slot_store.slots["support_vessel"]
+    slot = dm.slot_store.slots["cable_type"]
 
     assert slot.value is None
     assert slot.status == "missing"
@@ -70,51 +70,50 @@ def test_hidden_allowed_value_order_cannot_authorize_third_option_write() -> Non
 
 
 def test_visible_numbered_third_option_commits_same_canonical_value() -> None:
-    dm = _make_support_vessel_selection_dialogue(
-        "支持船候选如下：\n"
-        "1. 海洋石油681\n"
-        "2. DSV-Oceanic\n"
-        "3. 海洋石油286\n"
-        "4. 海洋石油708"
+    dm = _make_cable_type_selection_dialogue(
+        "管缆类型候选如下：\n"
+        "1. 海底油气管道\n"
+        "2. 电力电缆\n"
+        "3. 光纤通信缆"
     )
 
     dm.process("那就选第三个。")
-    slot = dm.slot_store.slots["support_vessel"]
+    slot = dm.slot_store.slots["cable_type"]
 
-    assert slot.value == "海洋石油286"
+    assert slot.value == "光纤通信缆"
     assert slot.status == "valid"
     assert slot.raw_value == "第三个"
     assert slot.source == "assistant_option_selection"
 
 
 def test_stale_numbered_list_cannot_authorize_ordinal_after_new_assistant_turn() -> None:
-    dm = _make_support_vessel_selection_dialogue(
-        "1. 海洋石油681\n2. DSV-Oceanic\n3. 海洋石油286\n4. 海洋石油708"
+    dm = _make_cable_type_selection_dialogue(
+        "1. 海底油气管道\n2. 电力电缆\n3. 光纤通信缆"
     )
     dm.conversation_history.extend(
         [
-            {"role": "user", "content": "第三条船有什么特点？"},
+            {"role": "user", "content": "第三种管缆有什么特点？"},
             {"role": "assistant", "content": "我这里只做一般说明，没有重新列出候选。"},
         ]
     )
 
     dm.process("那就选第三个。")
-    slot = dm.slot_store.slots["support_vessel"]
+    slot = dm.slot_store.slots["cable_type"]
 
     assert slot.value is None
     assert slot.status == "missing"
 
 
 def test_direct_named_enum_value_does_not_require_numbered_list_provenance() -> None:
-    dm = _make_support_vessel_selection_dialogue(
+    dm = _make_cable_type_selection_dialogue(
         "当前没有列出候选。",
-        raw_value="海洋石油286",
+        raw_value="光纤通信缆",
     )
 
-    dm.process("支持船使用海洋石油286。")
-    slot = dm.slot_store.slots["support_vessel"]
+    dm.process("管缆类型使用光纤通信缆。")
+    slot = dm.slot_store.slots["cable_type"]
 
-    assert slot.value == "海洋石油286"
+    assert slot.value == "光纤通信缆"
     assert slot.status == "valid"
     assert slot.source == "user_input"
 

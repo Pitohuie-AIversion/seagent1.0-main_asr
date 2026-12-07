@@ -789,7 +789,6 @@ class OutputBuilder:
           robot_full_names               → robot_variant_full_names 的兼容名称
           payload_options.pipeline_inspection
           payload_options.tree_valve_operation
-          vessel_ids
         """
         if ref in ("robot_category_labels", "robot_class_labels", "robot_classes"):
             try:
@@ -893,9 +892,6 @@ class OutputBuilder:
                     logger.warning("Robot unit resolution failed: ref=%s task=%s error=%s", ref, task_type_key, exc)
                     return []
             return self._get_robot_unit_ids(task_type_key, task_state)
-
-        if ref == "vessel_ids":
-            return [r['id'] for r in self.kb.assets.get("vessels", [])]
 
         if ref.startswith("payload_options."):
             task_key = ref.split(".", 1)[1]

@@ -264,7 +264,6 @@ FIELD_LABELS = {
     "equipment_name":      "设备全称",
     "equipment_unit_id":   "具体机器人编号",
     "payload":             "携带工具",
-    "support_vessel":      "支持船编号",
     "oilfield_name":       "油田名称",
     "oilfield_coordinates":"油田经纬度",
     "wellhead_id":         "井口编号",
@@ -3017,7 +3016,6 @@ class DialogueManager:
 
             # Scoped & Negation-Safe Conflict resolution check
             slot_name_aliases = {
-                "support_vessel": ["支持船", "船", "工作船", "母船"],
                 "equipment_type": ["设备", "机器人", "rov", "auv"],
                 "water_depth": ["水深", "深度"],
                 "cable_type": ["管缆类型", "缆线", "电缆"],
@@ -3356,7 +3354,7 @@ class DialogueManager:
         # 约束检查
         ALL_FIELDS = {"task_type", "start_time", "end_time", "cable_position", "cable_type", "start_point", "end_point",
                       "water_depth", "equipment_family", "equipment_type", "equipment_name", "equipment_unit_id",
-                      "payload", "support_vessel", "oilfield_name",
+                      "payload", "oilfield_name",
                       "oilfield_coordinates", "wellhead_id"}
 
         if not missing and self.phase not in ("blocked_hard", "blocked_soft"):
@@ -6669,7 +6667,7 @@ class DialogueManager:
         msg = message.strip()
         if any(neg in msg for neg in ["不是要取消", "不是取消", "不要取消", "不取消", "别取消", "不要修改", "不修改"]):
             return False
-        if any(mod_kw in msg for mod_kw in ["改成", "修改", "水深", "支持船", "管缆", "设备", "载荷"]) and "油田" not in msg:
+        if any(mod_kw in msg for mod_kw in ["改成", "修改", "水深", "支持船", "母船", "管缆", "设备", "载荷"]) and "油田" not in msg:
             return False
         if "任务" in msg or "取消任务" in msg:
             return False
@@ -7280,7 +7278,7 @@ class DialogueManager:
         if any(neg in message for neg in negated_cancel):
             return False
 
-        if any(mod_kw in message for mod_kw in ["修改", "参数", "设置", "载荷", "水深", "支持船", "管缆", "油田", "设备", "工具"]) and "任务" not in message:
+        if any(mod_kw in message for mod_kw in ["修改", "参数", "设置", "载荷", "水深", "支持船", "母船", "管缆", "油田", "设备", "工具"]) and "任务" not in message:
             return False
         keywords = ["取消任务", "放弃任务", "终止任务", "取消", "放弃", "不要了", "终止", "退出", "算了一会儿再做", "先不搞了", "不要创建了", "撤销", "作废", "重新来", "清空", "不做了", "算了不用了", "先退出来", "终止创建", "不搞了", "不用了"]
         return any(kw in message for kw in keywords)
@@ -7935,6 +7933,12 @@ class DialogueManager:
             migrated_snapshot["unresolved"] = []
             candidate_store.restore_snapshot(migrated_snapshot)
 
+        retired_vessel_slot = "support_vessel" in candidate_store.slots
+        if retired_vessel_slot:
+            slots, unresolved, version = candidate_store.snapshot()
+            del slots["support_vessel"]
+            candidate_store.commit_transaction(slots, unresolved, expected_version=version)
+            candidate_store.validation_result = None
 
         # 候选 SlotStore 校验系统标识合法性与互斥结构完整性
         cand_internal_slot = candidate_store.slots.get("internal_id")
@@ -8097,6 +8101,9 @@ class DialogueManager:
                 self.slot_store.commit_transaction(new_slots, self.slot_store.unresolved)
                 self.task_state = self.slot_store.get_task_state()
                 self._last_built_json = self.slot_store.get_built_json()
+
+        if retired_vessel_slot and self.phase == "blocked_hard":
+            self.refresh_external_state_constraints()
 
         if session_state_v2_active:
             _ = self._build_session_state_contract()

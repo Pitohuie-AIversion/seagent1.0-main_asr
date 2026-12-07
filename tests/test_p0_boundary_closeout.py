@@ -64,17 +64,17 @@ class P0BoundaryCloseoutTest(unittest.TestCase):
     def _install_conflicts(
         self,
         *,
-        support_vessel: bool = False,
+        cable_type: bool = False,
         water_depth: bool = False,
         payload: bool = False,
     ) -> None:
         slots = self.dm.slot_store.clone_slots()
-        if support_vessel:
-            slot = slots["support_vessel"]
-            slot.value = "海洋石油681"
+        if cable_type:
+            slot = slots["cable_type"]
+            slot.value = "海底油气管道"
             slot.status = "conflict"
-            slot.candidate_value = "海洋石油286"
-            slot.validation_error = "候选支持船需要确认"
+            slot.candidate_value = "光纤通信缆"
+            slot.validation_error = "候选管缆类型需要确认"
         if water_depth:
             slot = slots["water_depth"]
             slot.value = 300.0
@@ -447,10 +447,10 @@ class P0BoundaryCloseoutTest(unittest.TestCase):
 
     # ── 问题五：多槽位冲突与差异化 Candidate 验证 ──
 
-    def test_p5_support_vessel_different_candidate_value_confirmation(self):
-        """support_vessel 原值 A, candidate_value 为与 A 不同的 B：显式确认后值变为 B"""
+    def test_p5_cable_type_different_candidate_value_confirmation(self):
+        """cable_type 原值 A, candidate_value 为与 A 不同的 B：显式确认后值变为 B"""
         seed_complete_valid_pipeline_task(self.dm, self.kb)
-        self._install_conflicts(support_vessel=True)
+        self._install_conflicts(cable_type=True)
         version_before = self.dm.slot_store.version
         water_depth_before = copy.deepcopy(
             self.dm.slot_store.slots["water_depth"].to_dict()
@@ -458,19 +458,19 @@ class P0BoundaryCloseoutTest(unittest.TestCase):
 
         self._queue_write(
             slot_candidate(
-                "support_vessel",
-                "海洋石油286",
-                raw_key="支持船",
-                raw_value="海洋石油286",
+                "cable_type",
+                "光纤通信缆",
+                raw_key="管缆类型",
+                raw_value="光纤通信缆",
             )
         )
-        reply = self.dm.process("确认将支持船修改为海洋石油286")
+        reply = self.dm.process("确认将管缆类型修改为光纤通信缆")
 
         self.assertTrue(reply)
         self.assertEqual(self.dm.slot_store.version, version_before + 1)
-        slot = self.dm.slot_store.slots["support_vessel"]
+        slot = self.dm.slot_store.slots["cable_type"]
         self.assertEqual(slot.status, "valid")
-        self.assertEqual(slot.value, "海洋石油286")
+        self.assertEqual(slot.value, "光纤通信缆")
         self.assertIsNone(slot.candidate_value)
         self.assertIsNone(slot.validation_error)
         self.assertEqual(
@@ -481,9 +481,9 @@ class P0BoundaryCloseoutTest(unittest.TestCase):
         self.assertEqual(len(self.llm.extract_calls), 1)
 
     def test_p5_multiple_conflicts_targeted_confirmation(self):
-        """support_vessel 和 water_depth 同时处于 conflict：只确认 support_vessel 时，water_depth 保持 conflict"""
+        """cable_type 和 water_depth 同时处于 conflict：只确认 cable_type 时，water_depth 保持 conflict"""
         seed_complete_valid_pipeline_task(self.dm, self.kb)
-        self._install_conflicts(support_vessel=True, water_depth=True)
+        self._install_conflicts(cable_type=True, water_depth=True)
         version_before = self.dm.slot_store.version
         water_depth_before = copy.deepcopy(
             self.dm.slot_store.slots["water_depth"].to_dict()
@@ -491,19 +491,19 @@ class P0BoundaryCloseoutTest(unittest.TestCase):
 
         self._queue_write(
             slot_candidate(
-                "support_vessel",
-                "海洋石油286",
-                raw_key="支持船",
-                raw_value="海洋石油286",
+                "cable_type",
+                "光纤通信缆",
+                raw_key="管缆类型",
+                raw_value="光纤通信缆",
             )
         )
-        self.dm.process("确认支持船为海洋石油286")
+        self.dm.process("确认管缆类型为光纤通信缆")
 
         self.assertEqual(self.dm.slot_store.version, version_before + 1)
-        support_slot = self.dm.slot_store.slots["support_vessel"]
-        self.assertEqual(support_slot.status, "valid")
-        self.assertEqual(support_slot.value, "海洋石油286")
-        self.assertIsNone(support_slot.candidate_value)
+        cable_slot = self.dm.slot_store.slots["cable_type"]
+        self.assertEqual(cable_slot.status, "valid")
+        self.assertEqual(cable_slot.value, "光纤通信缆")
+        self.assertIsNone(cable_slot.candidate_value)
         self.assertEqual(
             self.dm.slot_store.slots["water_depth"].to_dict(),
             water_depth_before,
@@ -545,10 +545,10 @@ class P0BoundaryCloseoutTest(unittest.TestCase):
     def test_p5_multiple_conflicts_ambiguous_confirmation_requires_clarification(self):
         """两个槽位同时 conflict 时，输入模糊的'确认这个修改'：不更新任何冲突槽位，要求澄清"""
         seed_complete_valid_pipeline_task(self.dm, self.kb)
-        self._install_conflicts(support_vessel=True, water_depth=True)
+        self._install_conflicts(cable_type=True, water_depth=True)
         version_before = self.dm.slot_store.version
-        support_before = copy.deepcopy(
-            self.dm.slot_store.slots["support_vessel"].to_dict()
+        cable_before = copy.deepcopy(
+            self.dm.slot_store.slots["cable_type"].to_dict()
         )
         water_depth_before = copy.deepcopy(
             self.dm.slot_store.slots["water_depth"].to_dict()
@@ -560,8 +560,8 @@ class P0BoundaryCloseoutTest(unittest.TestCase):
         self.assertIn("未写入任务状态", reply)
         self.assertEqual(self.dm.slot_store.version, version_before + 1)
         self.assertEqual(
-            self.dm.slot_store.slots["support_vessel"].to_dict(),
-            support_before,
+            self.dm.slot_store.slots["cable_type"].to_dict(),
+            cable_before,
         )
         self.assertEqual(
             self.dm.slot_store.slots["water_depth"].to_dict(),

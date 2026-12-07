@@ -144,7 +144,6 @@ _EQUIPMENT_FIELDS = ["equipment_unit_id", "equipment_family", "equipment_type", 
 _CHECK_FIELDS: dict[str, list[str]] = {
     "robot_category":              _EQUIPMENT_FIELDS,
     "depth_vs_rov_limit":          [*_EQUIPMENT_FIELDS, "water_depth"],
-    "vessel_availability":         ["support_vessel"],
     "forbidden_area":              ["start_point", "end_point", "oilfield_coordinates", "cable_position"],
     "start_end_points_distinct":   ["start_point", "end_point"],
     "dvl_high_risk":               ["start_point", "oilfield_coordinates", "cable_position"],
@@ -1099,7 +1098,6 @@ class TaskValidator:
         unit_selector = task_state.get("equipment_unit_id")
         variant_selector = task_state.get("equipment_type") or task_state.get("equipment_name")
         water_depth = task_state.get("water_depth")
-        vessel_id = task_state.get("support_vessel")
         tree_type = task_state.get("tree_type")
 
         # 尝试静态信息获取 rov spec
@@ -1141,7 +1139,7 @@ class TaskValidator:
                     continue
 
             v = self._check_one(
-                c, check, task_state, rov, water_depth, vessel_id, tree_type,
+                c, check, task_state, rov, water_depth, tree_type,
                 state_snapshot, purpose=purpose
             )
             if v:
@@ -1171,7 +1169,6 @@ class TaskValidator:
         task_state: dict,
         rov: dict | None,
         water_depth: Any,
-        vessel_id: str | None,
         tree_type: str | None,
         state_snapshot: dict | None,
         purpose: str = "interactive",
@@ -1284,15 +1281,6 @@ class TaskValidator:
                 return Violation(
                     c["id"], c["name"], msg.strip(), c["severity"],
                     rel_fields, check_type=check, observed_value=start_time.isoformat()
-                )
-
-        elif check == "vessel_availability" and vessel_id:
-            vessel = self.kb.get_vessel(vessel_id)
-            if vessel and not vessel.get("available", True):
-                msg = c["violation_message"].replace("{vessel_id}", vessel_id)
-                return Violation(
-                    c["id"], c["name"], msg.strip(), c["severity"],
-                    rel_fields, check_type=check, observed_value=vessel_id
                 )
 
         elif check == "start_end_points_distinct":

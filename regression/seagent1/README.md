@@ -42,7 +42,7 @@ flowchart LR
 | water_depth | 米。既用于设备能力检查，也用于写入工单 location.water_depth_m。 |
 | cable_type、start_point、end_point | 管缆类型和路线起终点。坐标结构含 lat、lon。 |
 | oilfield_name、oilfield_coordinates、wellhead_id | 面板作业的油田、坐标与井口。关联库校验坐标范围、参考水深。 |
-| payload、support_vessel | 任务载荷与支持船。使用当前机型和任务允许的标准名称。 |
+| payload | 任务载荷。使用当前机型和任务允许的标准名称。 |
 | emergency | 对话回包中的紧急模式。TS-22 的原句应触发此值并在本轮列全缺项。发布优先级由系统按模式生成。 |
 
 配置入口是 config/task_schemas.yaml、config/robot_fleet.yaml、config/assets.yaml、config/oilfield.yaml、config/constraints.yaml 和隔离状态快照。用例设计保留真实口语输入才能覆盖语义提取，准入层则直接设置合法的结构化数据，避免模型波动掩盖业务规则行为。

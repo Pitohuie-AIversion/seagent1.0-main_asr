@@ -46,8 +46,6 @@ class TestTaskGuidanceFinalConfirmation(unittest.TestCase):
         new_slots["equipment_unit_id"].status = "valid"
         new_slots["cable_type"].value = "海底油气管道"
         new_slots["cable_type"].status = "valid"
-        new_slots["support_vessel"].value = "海洋石油681"
-        new_slots["support_vessel"].status = "valid"
         new_slots["payload"].value = ["高清水下摄像机"]
         new_slots["payload"].status = "valid"
         new_slots["start_time"].value = "2026-08-11T10:00:00"

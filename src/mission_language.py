@@ -19,7 +19,6 @@ EN_FIELD_LABELS = {
     "equipment_name": "Equipment name",
     "equipment_unit_id": "Robot unit ID",
     "payload": "Payload",
-    "support_vessel": "Support vessel",
     "oilfield_name": "Oilfield",
     "oilfield_coordinates": "Oilfield coordinates",
     "wellhead_id": "Wellhead ID",

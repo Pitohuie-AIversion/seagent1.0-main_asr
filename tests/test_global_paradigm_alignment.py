@@ -5,7 +5,7 @@
 2. equipment_class: 机器人大类别名吸附 (如 "观察级" -> "观察级ROV")
 3. equipment_family: 机器人系列别名吸附 (如 "天鹰座150" -> "轻型工作级深海机器人")
 4. equipment_type: 设备型号别名吸附 (如 "OBSROV-75" -> "OBSROV-75-001")
-5. support_vessel: 支持船别名吸附 (如 "201号船" -> "海洋石油201")
+5. support_vessel: 船号候选不进入任务状态
 6. cable_type: 管缆类型别名吸附 (如 "油气管" -> "海底油气管道")
 7. oilfield_name: 油田区域别名吸附与空间坐标自动关联
 """
@@ -97,8 +97,7 @@ class TestGlobalParadigmAlignment(unittest.TestCase):
         self.assertEqual(cable_type_slot.value, "海底油气管道")
         self.assertEqual(cable_type_slot.status, "valid")
 
-    def test_support_vessel_alias_snapping(self):
-        """3. support_vessel 支持船别名吸附对齐 (681号船 -> 海洋石油681)。"""
+    def test_retired_support_vessel_alias_is_ignored(self):
         dm, llm = self._setup_pipeline_dm()
 
         llm.queue_plan(make_plan("WRITE"))
@@ -120,9 +119,8 @@ class TestGlobalParadigmAlignment(unittest.TestCase):
 
         dm.process("使用681号船")
 
-        vessel_slot = dm.slot_store.slots["support_vessel"]
-        self.assertEqual(vessel_slot.value, "海洋石油681")
-        self.assertEqual(vessel_slot.status, "valid")
+        self.assertNotIn("support_vessel", dm.slot_store.slots)
+        self.assertNotIn("support_vessel", dm.task_state)
 
     def test_equipment_type_alias_snapping(self):
         """4. equipment_type 设备型号别名吸附对齐 (150马力轻型 -> 轻型工作级深海机器人 150HP)。"""

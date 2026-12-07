@@ -38,7 +38,8 @@ cases:
           task_type: pipeline_inspection
           phase: blocked_hard
           hard: [C033]
-          collected: {start_time: '2026-08-31T11:30:00', end_time: '2026-08-31T15:00:00', cable_type: 海底油气管道, water_depth: 300, payload: [多波束声呐系统], equipment_unit_id: OBSROV-75-001, support_vessel: 海洋石油681}
+          collected: {start_time: '2026-08-31T11:30:00', end_time: '2026-08-31T15:00:00', cable_type: 海底油气管道, water_depth: 300, payload: [多波束声呐系统], equipment_unit_id: OBSROV-75-001, support_vessel: null}
+          missing_excludes: [support_vessel]
           reply_contains: [[C033]]
           reply_forbids: [您好, 根据您的指令]
           file_count: 0

@@ -425,13 +425,6 @@ class TaskIntentBuilder:
         payload = built_json.get("payload", [])
         if not isinstance(payload, list):
             payload = [payload] if payload else []
-        support_vessel_name = built_json.get("support_vessel")
-        support_vessel = {
-            "name": support_vessel_name,
-            "latitude": None,
-            "longitude": None,
-        }
-
         val_dict = {}
         if validation_result is not None:
             if hasattr(validation_result, "to_dict"):
@@ -522,7 +515,8 @@ class TaskIntentBuilder:
             "equipment": {
                 "robot_type": robot_type,
                 "payload": payload,
-                "support_vessel": support_vessel,
+                # Keep the v2 archive shape readable by earlier releases.
+                "support_vessel": {"name": None, "latitude": None, "longitude": None},
             },
             "conditions": conditions,
         }

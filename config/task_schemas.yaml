@@ -80,10 +80,6 @@ task_templates:
           label: "携带工具"
           type: list
           allowed_values_ref: "payload_options.pipeline_inspection"
-        - key: support_vessel
-          label: "支持船编号"
-          type: string
-          allowed_values_ref: "vessel_ids"
 #        - key: priority
 #          label: "优先级 (0最高, 15最低)"
 #          type: number
@@ -170,10 +166,6 @@ task_templates:
           label: "携带工具"
           type: list
           allowed_values_ref: "payload_options.pipeline_burial"
-        - key: support_vessel
-          label: "支持船编号"
-          type: string
-          allowed_values_ref: "vessel_ids"
 #        - key: priority
 #          label: "优先级 (0最高, 15最低)"
 #          type: number
@@ -265,10 +257,6 @@ task_templates:
           label: "携带工具"
           type: list
           allowed_values_ref: "payload_options.tree_valve_operation"
-        - key: support_vessel
-          label: "支持船编号"
-          type: string
-          allowed_values_ref: "vessel_ids"
 #        - key: priority
 #          label: "优先级 (0最高, 15最低)"
 #          type: number

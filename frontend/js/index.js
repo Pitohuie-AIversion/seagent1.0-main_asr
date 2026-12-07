@@ -275,7 +275,6 @@ Please describe your operational requirements directly, or ask the question you 
       equipment_unit_id: { zh: "具体机器人编号", en: "Robot Unit ID" },
       equipment_name: { zh: "设备全称", en: "ROV Name" },
       payload: { zh: "载荷", en: "Payload" },
-      support_vessel: { zh: "支持船编号", en: "Support Vessel ID" },
       oilfield_name: { zh: "油田名称", en: "Oilfield Name" },
       oilfield_coordinates: { zh: "油田经纬度坐标", en: "Oilfield Coordinates" },
       wellhead_id: { zh: "井口编号", en: "Wellhead ID" }

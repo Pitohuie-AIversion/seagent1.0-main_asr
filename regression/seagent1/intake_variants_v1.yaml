@@ -108,12 +108,12 @@ cases:
 
   - id: VAR-UNIT-04
     layer: intake
-    title: 英文流程保持登记编号和支持船别名
+    title: 英文任务登记机器人编号，跳过附带的支持船编号
     source: ["05/TS-14", "Excel/01", "Q4"]
     fixture: inspection
     steps:
       - message: Prepare a pipeline inspection with robot OBSROV-75-001 and support vessel HYSY681. I will provide the route later.
-        expect: {http: 200, task_type: pipeline_inspection, collected: {equipment_unit_id: OBSROV-75-001, support_vessel: 海洋石油681}, missing_includes: [start_point, end_point], missing_excludes: [equipment_unit_id, support_vessel], file_count: 0}
+        expect: {http: 200, task_type: pipeline_inspection, collected: {equipment_unit_id: OBSROV-75-001, support_vessel: null}, missing_includes: [start_point, end_point], missing_excludes: [equipment_unit_id, support_vessel], file_count: 0}
 
   # 未知编号、模糊描述与用户要求保留现状
   - id: VAR-DEVICE-01

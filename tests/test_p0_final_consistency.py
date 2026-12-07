@@ -240,10 +240,10 @@ class P0FinalConsistencyDefectTest(unittest.TestCase):
     # ── 问题三：槽位冲突解决测试 ──
 
     def test_p3_negation_confirm_does_not_accept_unrelated_conflict(self):
-        """不确认发布并修改水深时，只提交水深，不能顺带接受支持船冲突。"""
+        """不确认发布并修改水深时，只提交水深，不能顺带接受管缆类型冲突。"""
         seed_complete_valid_pipeline_task(self.dm, self.kb)
-        self.dm.slot_store.slots["support_vessel"].status = "conflict"
-        self.dm.slot_store.slots["support_vessel"].candidate_value = "海洋石油681"
+        self.dm.slot_store.slots["cable_type"].status = "conflict"
+        self.dm.slot_store.slots["cable_type"].candidate_value = "光纤通信缆"
         version_before = self.dm.slot_store.version
         self._queue_write(
             slot_candidate(
@@ -261,51 +261,51 @@ class P0FinalConsistencyDefectTest(unittest.TestCase):
         self.assertEqual(len(self.llm.extract_calls), 1)
         self.assertGreater(self.dm.slot_store.version, version_before)
         self.assertEqual(self.dm.slot_store.slots["water_depth"].value, 500.0)
-        self.assertEqual(self.dm.slot_store.slots["support_vessel"].status, "conflict")
-        self.assertEqual(self.dm.slot_store.slots["support_vessel"].candidate_value, "海洋石油681")
+        self.assertEqual(self.dm.slot_store.slots["cable_type"].status, "conflict")
+        self.assertEqual(self.dm.slot_store.slots["cable_type"].candidate_value, "光纤通信缆")
 
-    def test_p3_targeted_confirm_support_vessel_conflict(self):
-        """显式确认支持船候选时，只解决 support_vessel 冲突。"""
+    def test_p3_targeted_confirm_cable_type_conflict(self):
+        """显式确认管缆类型候选时，只解决 cable_type 冲突。"""
         seed_complete_valid_pipeline_task(self.dm, self.kb)
-        self.dm.slot_store.slots["support_vessel"].status = "conflict"
-        self.dm.slot_store.slots["support_vessel"].candidate_value = "海洋石油681"
+        self.dm.slot_store.slots["cable_type"].status = "conflict"
+        self.dm.slot_store.slots["cable_type"].candidate_value = "光纤通信缆"
         version_before = self.dm.slot_store.version
         self._queue_write(
             slot_candidate(
-                "support_vessel",
-                "海洋石油681",
-                raw_key="支持船",
-                raw_value="海洋石油681",
+                "cable_type",
+                "光纤通信缆",
+                raw_key="管缆类型",
+                raw_value="光纤通信缆",
                 confidence=1.0,
             )
         )
 
-        self.dm.process("确认将支持船修改为海洋石油681")
+        self.dm.process("确认将管缆类型修改为光纤通信缆")
 
         self.assertEqual(len(self.llm.classify_calls), 1)
         self.assertEqual(len(self.llm.extract_calls), 1)
         self.assertGreater(self.dm.slot_store.version, version_before)
-        self.assertEqual(self.dm.slot_store.slots["support_vessel"].status, "valid")
-        self.assertEqual(self.dm.slot_store.slots["support_vessel"].value, "海洋石油681")
-        self.assertIsNone(self.dm.slot_store.slots["support_vessel"].candidate_value)
+        self.assertEqual(self.dm.slot_store.slots["cable_type"].status, "valid")
+        self.assertEqual(self.dm.slot_store.slots["cable_type"].value, "光纤通信缆")
+        self.assertIsNone(self.dm.slot_store.slots["cable_type"].candidate_value)
 
-    def test_p3_targeted_cancel_support_vessel_conflict(self):
-        """取消支持船候选修改时，保留原值并清除候选。"""
+    def test_p3_targeted_cancel_cable_type_conflict(self):
+        """取消管缆类型候选修改时，保留原值并清除候选。"""
         seed_complete_valid_pipeline_task(self.dm, self.kb)
-        orig_vessel = self.dm.slot_store.slots["support_vessel"].value
-        self.dm.slot_store.slots["support_vessel"].status = "conflict"
-        self.dm.slot_store.slots["support_vessel"].candidate_value = "海洋石油681"
+        original_cable_type = self.dm.slot_store.slots["cable_type"].value
+        self.dm.slot_store.slots["cable_type"].status = "conflict"
+        self.dm.slot_store.slots["cable_type"].candidate_value = "光纤通信缆"
         version_before = self.dm.slot_store.version
         self._queue_write()
 
-        self.dm.process("取消支持船修改")
+        self.dm.process("取消管缆类型修改")
 
         self.assertEqual(len(self.llm.classify_calls), 1)
         self.assertEqual(len(self.llm.extract_calls), 1)
         self.assertGreater(self.dm.slot_store.version, version_before)
-        self.assertEqual(self.dm.slot_store.slots["support_vessel"].status, "valid")
-        self.assertEqual(self.dm.slot_store.slots["support_vessel"].value, orig_vessel)
-        self.assertIsNone(self.dm.slot_store.slots["support_vessel"].candidate_value)
+        self.assertEqual(self.dm.slot_store.slots["cable_type"].status, "valid")
+        self.assertEqual(self.dm.slot_store.slots["cable_type"].value, original_cable_type)
+        self.assertIsNone(self.dm.slot_store.slots["cable_type"].candidate_value)
 
     # ── 历史快照恢复测试 ──
 

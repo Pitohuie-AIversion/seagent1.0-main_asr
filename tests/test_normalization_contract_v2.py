@@ -1054,12 +1054,12 @@ class TestL4RealSchemaAndPassthroughBoundary(unittest.TestCase):
         self.assertEqual(res.passthrough_slot_updates[0].key, "task_type_key")
         self.assertEqual(res.passthrough_slot_updates[0].candidate_value, "pipeline_inspection")
 
-    def test_real_schema_support_vessel_uses_string_contract(self):
-        """验证在真实 schema 下，support_vessel 按照 type=string 与 vessel_ids 校验。"""
+    def test_real_schema_cable_type_uses_string_contract(self):
+        """验证在真实 schema 下，cable_type 按照 type=string 与 管缆类型目录 校验。"""
         patch_input_succ = TaskPatch(
             schema_version=1,
             slot_updates=(
-                SlotPatch(key="support_vessel", candidate_value="海洋石油681", raw_value="海洋石油681", confidence=0.9, source="user_input"),
+                SlotPatch(key="cable_type", candidate_value="海底油气管道", raw_value="海底油气管道", confidence=0.9, source="user_input"),
             ),
             list_mutations=(),
             unresolved=(),
@@ -1067,7 +1067,7 @@ class TestL4RealSchemaAndPassthroughBoundary(unittest.TestCase):
         patch_input_fail = TaskPatch(
             schema_version=1,
             slot_updates=(
-                SlotPatch(key="support_vessel", candidate_value="海贼王号", raw_value="海贼王号", confidence=0.9, source="user_input"),
+                SlotPatch(key="cable_type", candidate_value="虚构管缆", raw_value="虚构管缆", confidence=0.9, source="user_input"),
             ),
             list_mutations=(),
             unresolved=(),
@@ -1083,7 +1083,7 @@ class TestL4RealSchemaAndPassthroughBoundary(unittest.TestCase):
             passthrough_keys=self.equipment_passthrough_keys,
         )
         self.assertTrue(res_succ.slot_outcomes[0].success)
-        self.assertEqual(res_succ.slot_outcomes[0].normalized_value, "海洋石油681")
+        self.assertEqual(res_succ.slot_outcomes[0].normalized_value, "海底油气管道")
 
         res_fail = normalize_task_patch(
             patch_input_fail,

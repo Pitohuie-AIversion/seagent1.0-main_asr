@@ -1980,9 +1980,9 @@ class TestRuntimeV2Integration(unittest.TestCase):
     def test_v2_enum_failure_parity(self):
         res_candidates = [
             {
-                "canonical_key": "support_vessel",
+                "canonical_key": "cable_type",
                 "normalized_value": "invalid_enum",
-                "raw_value": "魔幻飞船",
+                "raw_value": "虚构管缆",
                 "confidence": 1.0,
                 "resolution_method": "canonical_exact",
             }
@@ -1992,24 +1992,24 @@ class TestRuntimeV2Integration(unittest.TestCase):
         for mode_name, flag_v2, flag_norm in [("Legacy", False, False), ("G2.1", True, False), ("V2", True, True)]:
             dm = DialogueManager(llm=MagicMock())
             self._setup_stage2_task("pipeline_inspection", dm=dm)
-            sv_slot = Slot("support_vessel")
-            sv_slot.value = "VSL-001"
-            sv_slot.status = "valid"
+            cable_slot = Slot("cable_type")
+            cable_slot.value = "海底油气管道"
+            cable_slot.status = "valid"
             ttk_slot = dm.slot_store.slots["task_type_key"]
             tt_slot = dm.slot_store.slots["task_type"]
-            dm.slot_store.commit_transaction({"task_type": tt_slot, "task_type_key": ttk_slot, "support_vessel": sv_slot}, [])
+            dm.slot_store.commit_transaction({"task_type": tt_slot, "task_type_key": ttk_slot, "cable_type": cable_slot}, [])
 
             res = {"slot_candidates": res_candidates, "list_mutations": [], "unresolved": []}
             dm.extractor.extract_updates = MagicMock(return_value=res)
             with patch("src.dialogue_manager.is_task_patch_v2_enabled", return_value=flag_v2), \
                  patch("src.dialogue_manager.is_normalization_contract_v2_enabled", return_value=flag_norm):
-                dm.process("支持船魔幻飞船")
-            snaps_old_valid[mode_name] = get_effect_snapshot(dm, ["support_vessel"])
+                dm.process("管缆类型虚构管缆")
+            snaps_old_valid[mode_name] = get_effect_snapshot(dm, ["cable_type"])
 
         self.assertEqual(snaps_old_valid["Legacy"], snaps_old_valid["G2.1"])
         self.assertEqual(snaps_old_valid["Legacy"], snaps_old_valid["V2"])
-        self.assertEqual(snaps_old_valid["V2"]["slots"]["support_vessel"]["value"], "VSL-001")
-        self.assertEqual(snaps_old_valid["V2"]["slots"]["support_vessel"]["status"], "conflict")
+        self.assertEqual(snaps_old_valid["V2"]["slots"]["cable_type"]["value"], "海底油气管道")
+        self.assertEqual(snaps_old_valid["V2"]["slots"]["cable_type"]["status"], "conflict")
 
         # Case 2: Failure without old valid value
         snaps_no_old = {}
@@ -2020,13 +2020,13 @@ class TestRuntimeV2Integration(unittest.TestCase):
             dm.extractor.extract_updates = MagicMock(return_value=res)
             with patch("src.dialogue_manager.is_task_patch_v2_enabled", return_value=flag_v2), \
                  patch("src.dialogue_manager.is_normalization_contract_v2_enabled", return_value=flag_norm):
-                dm.process("支持船魔幻飞船")
-            snaps_no_old[mode_name] = get_effect_snapshot(dm, ["support_vessel"])
+                dm.process("管缆类型虚构管缆")
+            snaps_no_old[mode_name] = get_effect_snapshot(dm, ["cable_type"])
 
         self.assertEqual(snaps_no_old["Legacy"], snaps_no_old["G2.1"])
         self.assertEqual(snaps_no_old["Legacy"], snaps_no_old["V2"])
-        self.assertIsNone(snaps_no_old["V2"]["slots"]["support_vessel"]["value"])
-        self.assertEqual(snaps_no_old["V2"]["slots"]["support_vessel"]["status"], "invalid")
+        self.assertIsNone(snaps_no_old["V2"]["slots"]["cable_type"]["value"])
+        self.assertEqual(snaps_no_old["V2"]["slots"]["cable_type"]["status"], "invalid")
 
     def test_v2_direct_list_runtime_na_documentation(self):
         # 证明 schema 中所有 list 槽位（如 payload）在真实架构中全由 ListMutationPatch 驱动

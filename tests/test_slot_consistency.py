@@ -90,9 +90,6 @@ def seed_complete_valid_pipeline_task(dm, kb):
     valid_payloads = [p for p in task_commons if p in supported_payloads]
     payload = valid_payloads[:2] if valid_payloads else ["激光标尺"]
 
-    vessels = [v["id"] for v in kb.assets.get("vessels", []) if v.get("available", True)]
-    support_vessel = vessels[0] if vessels else "DSV-Oceanic"
-
     equipment_class = selected_rov.get("robot_class") or "work_class_rov"
     equipment_family = selected_rov.get("family_full_name") or selected_rov.get("family") or "通用工作级ROV"
     equipment_type = selected_rov.get("full_name") or "通用工作级ROV-150HP"
@@ -121,7 +118,6 @@ def seed_complete_valid_pipeline_task(dm, kb):
         "equipment_type": (equipment_type, "string"),
         "equipment_unit_id": (equipment_unit_id, "string"),
         "payload": (payload, "list"),
-        "support_vessel": (support_vessel, "string"),
         "intent_id": ("TI2026063001", "string"),
     }
 

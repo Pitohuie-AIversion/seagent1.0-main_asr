@@ -30,7 +30,6 @@ fixtures:
       end_point: {lat: 17.70, lon: 111.10}
       water_depth: 300
       payload: [多波束声呐系统]
-      support_vessel: 海洋石油681
   panel:
     unit_id: WROV-250-001
     task_type_key: tree_valve_operation
@@ -41,7 +40,6 @@ fixtures:
       wellhead_id: B07
       water_depth: 800
       payload: [液压飞线插拔工具]
-      support_vessel: 海洋石油681
   auv:
     unit_id: AUV-324cc-001
     task_type_key: pipeline_inspection
@@ -51,7 +49,6 @@ fixtures:
       end_point: {lat: 17.70, lon: 111.10}
       water_depth: 300
       payload: [侧扫声呐系统]
-      support_vessel: 海洋石油681
   burial:
     unit_id: CRAWLER-1600-001
     task_type_key: pipeline_burial
@@ -61,7 +58,6 @@ fixtures:
       end_point: {lat: 17.53, lon: 110.18}
       water_depth: 300
       payload: [高压水射流喷冲埋设模块]
-      support_vessel: 海洋石油681
 
 cases:
   - id: ADM-01
@@ -321,8 +317,8 @@ cases:
       - message: >-
           我想做管缆巡检，开始时间2026年8月31日10点05分，结束时间同一天15点，
           管缆类型海底油气管道，起点(17.60,111.00)，终点(17.70,111.10)，
-          水深300米，具体机器人编号OBSROV-75-001，携带多波束声呐系统，支持船海洋石油681。
-        expect: {http: 200, phase: confirming, collected: {payload: [多波束声呐系统]}, file_count: 0}
+          水深300米，具体机器人编号OBSROV-75-001，携带多波束声呐系统。
+        expect: {http: 200, phase: confirming, collected: {payload: [多波束声呐系统]}, missing_excludes: [support_vessel], file_count: 0}
 
   - id: E2E-01
     layer: e2e
@@ -333,8 +329,8 @@ cases:
       - message: >-
           我想做管缆巡检，开始时间2026-08-31T10:05:00，结束时间2026-08-31T15:00:00，
           管缆类型海底油气管道，起点(17.60,111.00)，终点(17.70,111.10)，
-          水深300米，具体机器人编号OBSROV-75-001，支持船海洋石油681。
-        expect: {http: 200, phase: collecting, missing_includes: [payload], file_count: 0}
+          水深300米，具体机器人编号OBSROV-75-001。
+        expect: {http: 200, phase: collecting, missing_includes: [payload], missing_excludes: [support_vessel], file_count: 0}
       - message: 携带工具选多波束声呐系统。
         expect: {http: 200, phase: confirming, collected: {payload: [多波束声呐系统]}, file_count: 0}
       - message: 确认发布
@@ -351,8 +347,8 @@ cases:
       - message: >-
           采油树控制面板插入，开始时间2026年8月31日10点05分，结束时间同一天15点，
           水深800米，油田陵水17-2气田，油田经纬度(17.52,110.15)，井口B07，
-          具体机器人编号WROV-250-001，携带液压飞线插拔工具，支持船海洋石油681。
-        expect: {http: 200, phase: confirming, collected: {water_depth: 800}, file_count: 0}
+          具体机器人编号WROV-250-001，携带液压飞线插拔工具。
+        expect: {http: 200, phase: confirming, collected: {water_depth: 800}, missing_excludes: [support_vessel], file_count: 0}
       - message: 把水深改成1000米
         expect: {http: 200, phase: confirming, collected: {water_depth: 1000}, file_count: 0}
       - message: 确认发布

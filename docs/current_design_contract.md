@@ -97,7 +97,8 @@ User Alias (e.g., "观察级一号机")
 - Explicit confirmation confirms the top candidate; explicit rejection clears pending candidate.
 
 ### 6.2 Targeted Conflict Resolution
-- Targeted cancellation of a conflicting payload slot (e.g., `"取消支持船修改"`) clears the conflicting candidate while retaining the original valid slot value.
+- Targeted cancellation of a conflicting payload slot, such as `"取消载荷修改"`, clears the conflicting candidate while retaining the original valid slot value.
+- Task collection uses the selected task schema. Support vessel IDs are outside task collection and vessel availability no longer blocks publication. Historical work orders retain their vessel data, and new work orders use a null vessel record for archive compatibility. Robot telemetry still supplies the independent mothership support warning.
 
 ---
 
