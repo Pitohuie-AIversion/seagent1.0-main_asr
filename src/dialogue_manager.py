@@ -148,6 +148,7 @@ from .slot_store import (
     SlotStore,
     SnapshotValidationError,
     ValidationAcknowledgement,
+    normalize_payload_match_key,
     normalize_slot_value_type,
     reset_slot_to_missing,
 )
@@ -7248,30 +7249,75 @@ class DialogueManager:
             "source": "rule_parser",
         })
 
+    @staticmethod
+    def _explicit_payload_replacement(message: str, payload_slot: Slot | None, catalog: dict) -> dict | None:
+        if not payload_slot or payload_slot.status != "valid" or not isinstance(payload_slot.value, list):
+            return None
+        if re.search(r"[？?]|如果|假如|假设|能否|是否", message):
+            return None
+
+        terms = re.findall(
+            r"(?:^|[，,；;。！!\n])\s*(?:请\s*)?(?:携带工具\s*)?(?:把|将)\s*"
+            r"([^，,；;。！!\n]+?)\s*(?:换成|改成|改为|替换为|替换成)\s*([^，,；;。！!\n]+)",
+            message,
+        )
+        if len(terms) != 1:
+            return None
+
+        old, new = (part.strip() for part in terms[0])
+        old_key = normalize_payload_match_key(old)
+        selected = {normalize_payload_match_key(item) for item in payload_slot.value}
+        if old_key not in selected:
+            for entry in catalog.values():
+                aliases = {normalize_payload_match_key(label) for label in [entry.get("name"), *(entry.get("aliases") or [])]}
+                if old_key in aliases and selected & aliases:
+                    break
+            else:
+                return None
+
+        return {
+            "field": "payload", "operation": "replace", "target_items": [old], "items": [new],
+            "raw_text": message, "confidence": 1.0, "source": "rule_parser",
+        }
+
     def _normalize_payload_list_mutations(
         self,
         extraction_res: dict,
         user_message: str,
         current_slots: dict,
     ) -> None:
-        """兜底防护：当 LLM 抽取的 extraction_res 将 payload 误放入 slot_candidates 时，
-        基于用户增量/减量意图或现有槽位，自动转换为 list_mutations（op: add/remove），
-        防止列表字段被整体覆盖。
-        """
+        """Restore explicit replacement and protect incremental payload updates."""
         mutations = extraction_res.get("list_mutations")
         if not isinstance(mutations, list):
             mutations = []
             extraction_res["list_mutations"] = mutations
 
-        has_payload_mutation = any(
-            isinstance(m, dict) and m.get("field") == "payload"
-            for m in mutations
+        payload_mutations = [
+            (index, change) for index, change in enumerate(mutations)
+            if isinstance(change, dict) and change.get("field") == "payload"
+        ]
+        msg = str(user_message or "")
+        payload_slot = current_slots.get("payload")
+        replacement = DialogueManager._explicit_payload_replacement(
+            msg, payload_slot, self.kb.assets.get("payload_catalog", {}),
         )
-        if has_payload_mutation:
+        candidates = extraction_res.get("slot_candidates")
+        if replacement:
+            if not payload_mutations:
+                mutations.append(replacement)
+            elif len(payload_mutations) == 1:
+                index, change = payload_mutations[0]
+                items = change.get("items")
+                if (change.get("operation") == "add" and isinstance(items, list) and len(items) == 1
+                        and normalize_payload_match_key(items[0]) == normalize_payload_match_key(replacement["items"][0])):
+                    mutations[index] = replacement
+            if isinstance(candidates, list):
+                extraction_res["slot_candidates"] = [
+                    cand for cand in candidates if not isinstance(cand, dict) or cand.get("canonical_key") != "payload"
+                ]
             return
 
-        candidates = extraction_res.get("slot_candidates")
-        if not isinstance(candidates, list):
+        if payload_mutations or not isinstance(candidates, list):
             return
 
         payload_cands = [
@@ -7289,7 +7335,6 @@ class DialogueManager:
         if not items:
             return
 
-        msg = str(user_message or "")
         add_kws = ("添加", "加装", "增加", "加上", "还要", "补充", "带上", "携带", "配置", "配合", "还要带", "加个")
         remove_kws = ("删除", "去掉", "移除", "不要", "取消", "别带")
         replace_kws = ("替换", "改成", "换成", "重置", "覆盖")
@@ -7298,7 +7343,6 @@ class DialogueManager:
         is_remove = any(kw in msg for kw in remove_kws)
         is_replace = any(kw in msg for kw in replace_kws)
 
-        payload_slot = current_slots.get("payload")
         has_existing_payload = bool(
             payload_slot
             and payload_slot.status == "valid"
