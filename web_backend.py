@@ -31,7 +31,9 @@ from src.ros_execution import (
     ExecutionReviewRequired, check_review_token, check_schedule, live_ros_policy as _live_ros_policy,
     review_scheduled, validate_current_intent,
 )
-from src.simulated_time import get_current_datetime, get_simulated_time, reset_system_clock, use_system_clock
+from src.simulated_time import (
+    get_current_datetime, get_simulated_time, reset_system_clock, system_clock_scope, use_system_clock,
+)
 from src.history_manager import save_conversation, list_history, load_history
 from src.result_paths import get_result_dir, get_task_dir
 from src.task_intent_builder import BEIJING_TZ, load_published_intent, needs_runtime_validation
@@ -345,7 +347,8 @@ def dev_reload_events():
 @app.route("/api/robot/set-state-info", methods=["POST"])
 def set_robot_state_info():
     request_id = _api_request_id()
-    if _live_ros_policy(get_mcp_bridge()):
+    live = _live_ros_policy(get_mcp_bridge())
+    if live:
         token = os.environ.get("SEAGENT_ROS_TELEMETRY_TOKEN")
         supplied = request.headers.get("X-ROS-Telemetry-Token", "")
         if not token or not compare_digest(token.encode(), supplied.encode()):
@@ -387,6 +390,7 @@ def set_robot_state_info():
             robot_name,
             params,
             expected_version=expected_version,
+            **({"trusted_ros": True} if live else {}),
         )
         refreshed_sessions = []
         with _sessions_lock:
@@ -1346,7 +1350,8 @@ def _send_scheduled_intent(bridge, intent: dict, expected_token: str | None) -> 
 
     def review_intent(original: dict):
         _check_send_operator()
-        return review_scheduled(original, _shared_kb, _execution_now())
+        with system_clock_scope(_live_ros_policy(get_mcp_bridge())):
+            return review_scheduled(original, _shared_kb, _execution_now())
 
     review = review_intent(intent)
     risk = review["risk_token"]
@@ -1512,7 +1517,8 @@ def _send_finalized_intent(bridge, intent: dict) -> int:
 
 def _check_dispatch_window(intent: dict) -> None:
     _check_send_operator()
-    validate_current_intent(intent, _shared_kb, _execution_now())
+    with system_clock_scope(_live_ros_policy(get_mcp_bridge())):
+        validate_current_intent(intent, _shared_kb, _execution_now())
 
 
 def _check_send_operator() -> None:

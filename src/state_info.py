@@ -25,7 +25,7 @@ from .exceptions import (
     StateSnapshotValidationError,
     StateVersionConflict,
 )
-from .simulated_time import get_current_datetime
+from .simulated_time import get_current_datetime, uses_system_clock
 
 
 _SYSTEM_OWNED_FIELDS = {
@@ -33,6 +33,7 @@ _SYSTEM_OWNED_FIELDS = {
     "store_version",
     "updated_at",
     "update_timestamp",
+    "_telemetry_source",
 }
 
 ROBOT_STATE_MAX_AGE_SECONDS = 30 * 60
@@ -80,6 +81,8 @@ class RobotStateInfo:
         equipment_name: str,
         params: dict,
         expected_version: int | None = None,
+        *,
+        trusted_ros: bool = False,
     ) -> dict:
         """Atomically merge one robot telemetry update and return its versions."""
         self._validate_update_request(equipment_name, params, expected_version)
@@ -104,7 +107,9 @@ class RobotStateInfo:
                     current_version,
                 )
 
-            next_state = copy.deepcopy(current_state)
+            # A trusted update is a complete observation from the authenticated source.
+            next_state = {} if trusted_ros else copy.deepcopy(current_state)
+            next_state.pop("_telemetry_source", None)
             for key, value in params.items():
                 if key in _SYSTEM_OWNED_FIELDS:
                     continue
@@ -121,6 +126,8 @@ class RobotStateInfo:
             next_state["version"] = current_version + 1
             next_state["updated_at"] = updated_at
             next_state["update_timestamp"] = updated_at
+            if trusted_ros:
+                next_state["_telemetry_source"] = "registered_ros_ingress"
             snapshot["store_version"] = snapshot["store_version"] + 1
             robots[status_ref] = next_state
 
@@ -169,6 +176,8 @@ class RobotStateInfo:
             
         if not isinstance(state, dict):
             raise StateSnapshotValidationError(f"单机 {canonical_unit_id} (status_ref: {status_ref}) 的状态记录不存在或非字典")
+        if uses_system_clock() and state.get("_telemetry_source") != "registered_ros_ingress":
+            raise StateSnapshotValidationError(f"单机 {canonical_unit_id} 尚无受信 ROS 遥测")
             
         version = state.get("version")
         if version is None or not isinstance(version, int) or isinstance(version, bool) or version < 0:
@@ -176,6 +185,8 @@ class RobotStateInfo:
             
         updated_at = state.get("updated_at") or state.get("update_timestamp") or state.get("update_at")
         if not updated_at or not isinstance(updated_at, str):
+            if uses_system_clock():
+                raise StateSnapshotValidationError(f"单机 {canonical_unit_id} 的遥测时间戳缺失")
             updated_at = get_current_datetime().isoformat(timespec="microseconds")
             state["updated_at"] = updated_at
             state["update_timestamp"] = updated_at
@@ -183,6 +194,8 @@ class RobotStateInfo:
             clean_ts = updated_at.replace("Z", "+00:00")
             datetime.fromisoformat(clean_ts)
         except Exception as exc:
+            if uses_system_clock():
+                raise StateSnapshotValidationError(f"单机 {canonical_unit_id} 的遥测时间戳无效") from exc
             updated_at = get_current_datetime().isoformat(timespec="microseconds")
             state["updated_at"] = updated_at
             state["update_timestamp"] = updated_at
@@ -657,7 +670,17 @@ class RobotStateInfo:
             updated_at = state.get("updated_at")
 
             candidates = [ts for ts in (updated_at, up_timestamp, up_at) if isinstance(ts, str) and ts.strip()]
-            if candidates:
+            if state.get("_telemetry_source") == "registered_ros_ingress":
+                # The authenticated writer always stores an aware timestamp. Never synthesize
+                # a fresh value for a damaged live record while normalizing older data.
+                try:
+                    observed = datetime.fromisoformat(updated_at)
+                    if observed.tzinfo is None:
+                        raise ValueError("timezone required")
+                except (TypeError, ValueError):
+                    state.pop("updated_at", None)
+                    state.pop("update_timestamp", None)
+            elif candidates:
                 # 按照 ISO 时间戳解析，选择最新有效的时间串作为 updated_at
                 latest_ts = candidates[0]
                 latest_dt = None

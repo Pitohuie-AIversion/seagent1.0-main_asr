@@ -308,13 +308,14 @@ class DispatchJournal:
     def reconcile(self, gateway: str, observed_tasks: list[tuple[int, int]], *, received_at: str) -> None:
         if not self.path.exists() or not observed_tasks:
             return
+        observed_at = datetime.fromisoformat(received_at).astimezone(timezone.utc).isoformat(timespec="microseconds")
         with self._db() as db:
             db.executemany("""
                 UPDATE dispatch SET state = 'CONFIRMED', updated_at = ?, error = NULL
                 WHERE gateway = ? AND task_id = ? AND task_type = ? AND state IN ('SENDING','SENT','UNKNOWN')
-                  AND julianday(?) >= julianday(COALESCE(
-                    (SELECT started_at FROM dispatch_send_attempts WHERE intent_id = dispatch.intent_id), updated_at))
-            """, [(_now(), gateway, task_id, task_type, received_at) for task_id, task_type in observed_tasks])
+                  AND ? >= COALESCE(
+                    (SELECT started_at FROM dispatch_send_attempts WHERE intent_id = dispatch.intent_id), updated_at)
+            """, [(_now(), gateway, task_id, task_type, observed_at) for task_id, task_type in observed_tasks])
 
     def records(self, *, gateway: str | None = None, limit: int = 200) -> list[dict]:
         if not self.path.exists():

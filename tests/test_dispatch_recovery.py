@@ -601,7 +601,17 @@ def test_control_receipt_is_reused_and_uncertain_control_is_not_reissued(archive
 
 
 def test_real_gateway_requires_independent_operator_credential(archive, intent, monkeypatch):
+    import shutil
+    from src.simulated_time import system_clock_scope
+
     builder, task_dir = archive
+    kb = web_backend._shared_kb
+    kb.state_info.state_file = task_dir.parent / "state.yaml"
+    shutil.copy2("config/state.yaml", kb.state_info.state_file)
+    with system_clock_scope(True):
+        kb.state_info.set_status("OBSROV-75-001", {"is_online": True, "water_turbidity": 4}, trusted_ros=True)
+        snapshot = kb.get_unit_state_snapshot("OBSROV-75-001")
+    intent["conditions"]["validation"] = {"state_snapshot": snapshot}
     builder.persist(intent)
     bridge = SEAgentMCPBridgeService(port=9090, journal=DispatchJournal(task_dir))
     bridge._running = True
@@ -760,6 +770,8 @@ def test_verified_control_review_can_release_an_unknown_attempt(archive, intent,
 
 def test_real_clock_and_trusted_telemetry_are_independent_of_simulation(archive, monkeypatch):
     import shutil
+    from src.exceptions import StateSnapshotValidationError
+    from src.simulated_time import system_clock_scope
 
     _, task_dir = archive
     monkeypatch.setenv("SEAGENT_ROS_SITE_MODE", "real")
@@ -778,10 +790,17 @@ def test_real_clock_and_trusted_telemetry_are_independent_of_simulation(archive,
     current = datetime.fromisoformat(client.get("/api/time/current").json["current_time"])
     assert abs((current - datetime.now(timezone.utc)).total_seconds()) < 10
     clock.set_current_time.assert_not_called()
-    request = {"robot_name": "OBSROV-75-001", "params": {"water_turbidity": 4}}
+    unit = "OBSROV-75-001"
+    kb.state_info.set_status(unit, {"water_current_velocity": 9, "_telemetry_source": "registered_ros_ingress"})
+    with system_clock_scope(True), pytest.raises(StateSnapshotValidationError, match="受信 ROS 遥测"):
+        kb.get_unit_state_snapshot(unit)
+    request = {"robot_name": unit, "params": {"water_turbidity": 4}}
     assert client.post("/api/robot/set-state-info", json=request, headers=operator).status_code == 403
     state = client.post("/api/robot/set-state-info", json=request,
                         headers={"X-ROS-Telemetry-Token": "telemetry-fixture"})
     assert state.status_code == 200
-    trusted = datetime.fromisoformat(kb.state_info.get_unit_state_snapshot("OBSROV-75-001")["updated_at"])
+    with system_clock_scope(True):
+        snapshot = kb.get_unit_state_snapshot(unit)
+    assert snapshot["state"].get("water_current_velocity") != 9
+    trusted = datetime.fromisoformat(snapshot["updated_at"])
     assert abs((trusted - datetime.now(timezone.utc)).total_seconds()) < 10

@@ -94,6 +94,20 @@ def reset_system_clock(token) -> None:
     _wall_clock.reset(token)
 
 
+def uses_system_clock() -> bool:
+    return _wall_clock.get()
+
+
+@contextmanager
+def system_clock_scope(enabled: bool):
+    token = use_system_clock() if enabled else None
+    try:
+        yield
+    finally:
+        if token is not None:
+            reset_system_clock(token)
+
+
 @contextmanager
 def evaluate_at(now: datetime):
     token = _evaluation_time.set(now)

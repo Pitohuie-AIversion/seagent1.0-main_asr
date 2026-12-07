@@ -281,7 +281,7 @@ class TaskStatusTracker:
             task_ids.add(task_id)
 
         return ROVTelemetry(
-            received_at=datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+            received_at=datetime.now(timezone.utc).isoformat(timespec="microseconds"),
             pose_x=finite_number(position, "x"),
             pose_y=finite_number(position, "y"),
             pose_z=finite_number(position, "z"),

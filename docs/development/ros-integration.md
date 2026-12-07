@@ -22,7 +22,7 @@ python dashboard_server.py
 
 网关操作环境设定 `SEAGENT_ROS_OPERATOR_TOKEN`，操作页转发 `X-ROS-Operator-Token`。按归档编号执行复检或补发时，同时要求独立的 `SEAGENT_DISPATCH_RECOVERY_TOKEN`。建议通过部署环境注入令牌。真实网关和非环回地址的写操作走运维凭据。
 
-实机部署设置 `SEAGENT_ROS_SITE_MODE=real`，使网关断开或切换期间继续使用系统时钟和实机权限。实机单机状态写入使用独立的 `SEAGENT_ROS_TELEMETRY_TOKEN`，采集端通过 `X-ROS-Telemetry-Token` 写入温度、流速等已经对齐的遥测，服务端按系统时钟登记接收时间。模拟时钟在实机模式下关闭。若需要在独立测试环境调时，使用离线 Mock 或显式设置 `SEAGENT_ALLOW_SIMULATION_CONTROLS=1`。
+实机部署设置 `SEAGENT_ROS_SITE_MODE=real`，使网关断开或切换期间继续使用系统时钟和实机权限。实机单机状态写入使用独立的 `SEAGENT_ROS_TELEMETRY_TOKEN`，采集端通过 `X-ROS-Telemetry-Token` 上报完整的已对齐单机观测，服务端按系统时钟登记接收时间。旧记录和模拟记录须等待受信来源重新上报。模拟时钟在实机模式下关闭。若需要在独立测试环境调时，使用离线 Mock 或显式设置 `SEAGENT_ALLOW_SIMULATION_CONTROLS=1`。
 
 ## 联调顺序
 

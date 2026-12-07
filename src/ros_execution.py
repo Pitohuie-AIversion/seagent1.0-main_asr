@@ -7,7 +7,7 @@ import os
 from mcp.core.sealien_protocol import ProtocolValidationError, validate_valve_operation
 from src.dispatch_journal import DispatchPreflightBlocked, DispatchStateError, intent_digest
 from src.exceptions import StateSelectorError, StateSnapshotValidationError
-from src.simulated_time import evaluate_at
+from src.simulated_time import evaluate_at, uses_system_clock
 from src.task_intent_builder import needs_runtime_validation
 from src.validator import TaskValidator
 
@@ -104,6 +104,8 @@ def validate_current_intent(intent: dict, kb, now: datetime) -> None:
             raise DispatchPreflightBlocked("任务时间窗口已经结束，请重新规划")
     validated = ((intent.get("conditions") or {}).get("validation") or {}).get("state_snapshot") or {}
     unit_id = validated.get("unit_id")
+    if uses_system_clock() and (not unit_id or validated.get("state_version") is None):
+        raise DispatchPreflightBlocked("实机工单缺少已核验的单机遥测快照，请重新准入")
     if unit_id and validated.get("state_version") is not None:
         try:
             with evaluate_at(now):
