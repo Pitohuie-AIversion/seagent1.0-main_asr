@@ -11,6 +11,7 @@ import hashlib
 import json
 import logging
 import threading
+from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
@@ -149,13 +150,17 @@ class SEAgentMCPBridgeService:
         task_id: Optional[int] = None,
         use_geodetic: bool = False,
         origin: Optional[Any] = None,
+        *,
+        validate_before_send: Callable[[dict], None] | None = None,
     ) -> int:
         """Send a finalized intent using the configured handoff journal.
 
         Adapter-only callers without a journal retain process-local dispatch records.
         """
         if self.journal is not None:
-            return self._dispatch_registered_intent(task_intent, task_id, use_geodetic, origin)
+            return self._dispatch_registered_intent(task_intent, task_id, use_geodetic, origin, validate_before_send)
+        if validate_before_send is not None:
+            validate_before_send(task_intent)
         return self.dispatch_unmanaged_intent(task_intent, task_id, use_geodetic, origin)
 
     def dispatch_unmanaged_intent(
@@ -221,7 +226,7 @@ class SEAgentMCPBridgeService:
             )
             return assigned_task_id
 
-    def _dispatch_registered_intent(self, intent, task_id, use_geodetic, origin) -> int:
+    def _dispatch_registered_intent(self, intent, task_id, use_geodetic, origin, validate_before_send) -> int:
         journal = self.journal
         if needs_runtime_validation(intent):
             raise DispatchStateError("该工单仍需完成执行前准入，暂不能下发")
@@ -246,6 +251,8 @@ class SEAgentMCPBridgeService:
 
         def before_send() -> None:
             nonlocal attempted
+            if validate_before_send is not None:
+                validate_before_send(intent)
             journal.begin(intent_id, gateway)
             attempted = True
 

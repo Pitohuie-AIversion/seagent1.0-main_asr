@@ -1,8 +1,13 @@
 """Publish and dispatch fault drills using a private archive and a fake socket."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
+import errno
+from hashlib import sha256
 import json
+import os
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -16,7 +21,7 @@ import web_backend
 from mcp.core.bridge_service import SEAgentMCPBridgeService
 from mcp.core.task_status_tracker import ROVTelemetry
 from mcp.mock.mock_rosbridge_server import MockRosbridgeServer
-from src.dispatch_journal import DispatchJournal, DispatchOutcomeUnknown
+from src.dispatch_journal import DispatchJournal, DispatchOutcomeUnknown, DispatchStateError
 from src.knowledge_retriever import KnowledgeBase
 from src.task_intent_builder import TaskIntentBuilder, TaskPersistenceError
 
@@ -215,12 +220,105 @@ def test_failed_archive_can_be_retried_with_a_new_business_number(archive, inten
         failure.setattr("src.task_intent_builder._atomic_commit_noreplace", Mock(side_effect=OSError("link failed")))
         with pytest.raises(TaskPersistenceError, match="link failed"):
             builder.persist(intent)
-    assert DispatchJournal(task_dir).get(intent)["task_id"] is None
+    assert DispatchJournal(task_dir).get(intent) is None
 
     updated = {**intent, "task_id": "PI-20260721-002"}
     filename = builder.persist(updated)
     assert json.loads((task_dir / filename).read_text()) == updated
     assert DispatchJournal(task_dir).get(updated)["state"] == "PENDING"
+
+
+@pytest.mark.parametrize("sync_target", ["file", "directory"])
+def test_archive_sync_failure_requires_review_and_cannot_send(archive, intent, monkeypatch, sync_target):
+    builder, task_dir = archive
+    official = task_dir / f"task_intent_{intent['intent_id']}.json"
+    target = official if sync_target == "file" else task_dir
+    real_fsync = os.fsync
+
+    def fail_after_link(fd):
+        if official.exists() and os.path.samestat(os.fstat(fd), target.stat()):
+            raise OSError(errno.EIO, "injected final archive sync failure")
+        return real_fsync(fd)
+
+    with monkeypatch.context() as failure:
+        failure.setattr(os, "fsync", fail_after_link)
+        with pytest.raises(TaskPersistenceError, match="fsync failed"):
+            builder.persist(intent)
+
+    assert json.loads(official.read_text()) == intent
+    bridge = _bridge(task_dir)
+    monkeypatch.setattr(web_backend, "_shared_mcp_bridge", bridge)
+    client = _operator_client()
+    reference = {"intent_id": intent["intent_id"]}
+    assert client.get("/api/mcp/dispatch", query_string=reference).get_json()["dispatch_state"] == "UNTRACKED"
+    retry = client.post("/api/mcp/dispatch", json=reference)
+    assert retry.status_code == 409
+    assert retry.get_json()["dispatch_state"] == "UNTRACKED"
+    with pytest.raises(DispatchStateError):
+        bridge.dispatch_intent(intent)
+    bridge.client._ws.send.assert_not_called()
+    assert bridge.journal.records() == []
+
+
+def test_process_exit_after_link_leaves_archive_for_review(archive, intent, monkeypatch):
+    _, task_dir = archive
+    crash = """
+import json, os, sys
+import src.task_intent_builder as archive
+from src.knowledge_retriever import KnowledgeBase
+link = archive._atomic_commit_noreplace
+def link_and_exit(*paths):
+    link(*paths)
+    os._exit(17)
+archive._atomic_commit_noreplace = link_and_exit
+archive.TaskIntentBuilder(KnowledgeBase()).persist(json.loads(sys.argv[1]))
+"""
+    process = subprocess.run([sys.executable, "-c", crash, json.dumps(intent)], timeout=15, check=False)
+    assert process.returncode == 17
+
+    bridge = _bridge(task_dir)
+    monkeypatch.setattr(web_backend, "_shared_mcp_bridge", bridge)
+    client = _operator_client()
+    reference = {"intent_id": intent["intent_id"]}
+    query = client.get("/api/mcp/dispatch", query_string=reference)
+    assert query.status_code == 200
+    assert query.get_json()["dispatch_state"] == "UNTRACKED"
+    assert client.post("/api/mcp/dispatch", json=reference).status_code == 409
+    bridge.client._ws.send.assert_not_called()
+
+
+@pytest.mark.parametrize("legacy_state", ["PENDING", "SENT", "UNKNOWN"])
+def test_existing_p3_journal_keeps_receipts_and_requires_review_for_pending(archive, intent, monkeypatch, legacy_state):
+    _, task_dir = archive
+    task_dir.mkdir()
+    (task_dir / f"task_intent_{intent['intent_id']}.json").write_text(json.dumps(intent))
+    canonical = json.dumps(intent, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    digest = sha256(canonical.encode()).hexdigest()
+    task_id = 0x80001
+    with closing(sqlite3.connect(task_dir / ".dispatch.sqlite3")) as db, db:
+        db.execute("""CREATE TABLE dispatch (
+            intent_id TEXT PRIMARY KEY, digest TEXT NOT NULL, task_id INTEGER UNIQUE,
+            task_type INTEGER, gateway TEXT, state TEXT NOT NULL, updated_at TEXT NOT NULL, error TEXT
+        )""")
+        db.execute("INSERT INTO dispatch VALUES (?, ?, ?, 1, 'ws://127.0.0.1:9091', ?, ?, NULL)",
+                   (intent["intent_id"], digest, task_id, legacy_state, "2026-08-31T02:00:00+00:00"))
+
+    bridge = _bridge(task_dir)
+    monkeypatch.setattr(web_backend, "_shared_mcp_bridge", bridge)
+    client = _operator_client()
+    reference = {"intent_id": intent["intent_id"]}
+    expected = "UNTRACKED" if legacy_state == "PENDING" else legacy_state
+    info = client.get("/api/mcp/dispatch", query_string=reference)
+    assert info.get_json()["dispatch_state"] == expected
+    retry = client.post("/api/mcp/dispatch", json=reference)
+    assert retry.status_code == (200 if legacy_state == "SENT" else 409)
+    assert retry.get_json()["dispatch_state"] == expected
+    if legacy_state == "SENT":
+        assert retry.get_json()["task_id"] == task_id
+    if legacy_state == "PENDING":
+        with pytest.raises(DispatchStateError, match="归档确认"):
+            bridge.dispatch_intent(intent)
+    bridge.client._ws.send.assert_not_called()
 
 
 def test_planning_only_artifact_does_not_send_on_confirm_or_recovery(archive, intent, monkeypatch):
@@ -259,10 +357,14 @@ def test_stale_validation_blocks_retry_by_archive_and_by_restored_session(archiv
         assert response.status_code == 409
         assert response.get_json()["dispatch_state"] == "PENDING"
         assert "遥测已变更" in response.get_json()["msg"]
+    auto = web_backend._dispatch_ros2_on_done_transition(
+        SimpleNamespace(phase="done", final_result=intent), "confirming")
+    assert auto["state"] == "PENDING"
+    assert "遥测已变更" in auto["error"]
     bridge.client._ws.send.assert_not_called()
 
 
-def test_unchanged_but_expired_telemetry_blocks_explicit_recovery(archive, intent, monkeypatch):
+def test_unchanged_but_expired_telemetry_blocks_auto_and_recovery(archive, intent, monkeypatch):
     builder, task_dir = archive
     snapshot = {"unit_id": "OBSROV-75-001", "status_ref": "OBSROV-75-001", "state_version": 1,
                 "updated_at": "2000-01-01T10:00:00+08:00"}
@@ -276,7 +378,75 @@ def test_unchanged_but_expired_telemetry_blocks_explicit_recovery(archive, inten
 
     assert response.status_code == 409
     assert "遥测已过期" in response.get_json()["msg"]
+    auto = web_backend._dispatch_ros2_on_done_transition(
+        SimpleNamespace(phase="done", final_result=intent), "confirming")
+    assert auto["state"] == "PENDING"
+    assert "遥测已过期" in auto["error"]
     bridge.client._ws.send.assert_not_called()
+
+
+def test_expired_task_window_blocks_auto_and_recovery(archive, intent, monkeypatch):
+    builder, task_dir = archive
+    intent["time"]["end"] = "2026-08-31T10:00:00+08:00"
+    builder.persist(intent)
+    bridge = _bridge(task_dir)
+    monkeypatch.setattr(web_backend, "_shared_mcp_bridge", bridge)
+    now = datetime.fromisoformat(intent["time"]["end"])
+    monkeypatch.setattr(web_backend, "get_simulated_time", lambda: SimpleNamespace(get_current_time=lambda: now))
+
+    auto = web_backend._dispatch_ros2_on_done_transition(
+        SimpleNamespace(phase="done", final_result=intent), "confirming")
+    assert auto["state"] == "PENDING"
+    assert "时间窗口已经结束" in auto["error"]
+    retry = _operator_client().post("/api/mcp/dispatch", json={"intent_id": intent["intent_id"]})
+    assert retry.status_code == 409
+    assert "时间窗口已经结束" in retry.get_json()["msg"]
+    bridge.client._ws.send.assert_not_called()
+
+
+@pytest.mark.parametrize("automatic", [True, False], ids=["auto", "retry"])
+def test_checks_freshness_after_transport_preflight(archive, intent, monkeypatch, automatic):
+    builder, task_dir = archive
+    snapshot = {"unit_id": "OBSROV-75-001", "status_ref": "OBSROV-75-001", "state_version": 1,
+                "updated_at": "2026-08-31T10:00:00+08:00"}
+    intent["conditions"]["validation"] = {"state_snapshot": snapshot}
+    builder.persist(intent)
+    bridge = _bridge(task_dir)
+    monkeypatch.setattr(web_backend, "_shared_mcp_bridge", bridge)
+    get_snapshot = Mock(return_value=snapshot.copy())
+    monkeypatch.setattr(web_backend._shared_kb, "get_unit_state_snapshot", get_snapshot)
+    now = datetime.fromisoformat("2026-08-31T10:00:05+08:00")
+    monkeypatch.setattr(web_backend, "get_simulated_time", lambda: SimpleNamespace(get_current_time=lambda: now))
+    bridge.client.advertise.side_effect = lambda *args: setattr(
+        get_snapshot, "return_value", {**snapshot, "state_version": 2})
+    if automatic:
+        result = web_backend._dispatch_ros2_on_done_transition(
+            SimpleNamespace(phase="done", final_result=intent), "confirming")
+        assert result["state"] == "PENDING"
+        assert "遥测已变更" in result["error"]
+    else:
+        result = _operator_client().post("/api/mcp/dispatch", json={"intent_id": intent["intent_id"]})
+        assert result.status_code == 409
+        assert result.get_json()["dispatch_state"] == "PENDING"
+        assert "遥测已变更" in result.get_json()["msg"]
+    bridge.client.advertise.assert_called_once()
+    bridge.client._ws.send.assert_not_called()
+    assert bridge.journal.get(intent)["state"] == "PENDING"
+
+
+def test_fresh_confirmed_archive_is_sent_once_automatically(archive, intent, monkeypatch):
+    builder, task_dir = archive
+    builder.persist(intent)
+    bridge = _bridge(task_dir)
+    monkeypatch.setattr(web_backend, "_shared_mcp_bridge", bridge)
+    manager = SimpleNamespace(phase="done", final_result=intent)
+
+    automatic = web_backend._dispatch_ros2_on_done_transition(manager, "confirming")
+    assert automatic["state"] == "SENT"
+    retry = _operator_client().post("/api/mcp/dispatch", json={"intent_id": intent["intent_id"]})
+    assert retry.status_code == 200
+    assert retry.get_json()["task_id"] == automatic["task_id"]
+    bridge.client._ws.send.assert_called_once()
 
 
 def test_archive_id_alone_cannot_authorize_a_send(archive, intent, monkeypatch):

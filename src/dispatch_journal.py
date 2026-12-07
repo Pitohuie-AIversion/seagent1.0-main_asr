@@ -18,6 +18,14 @@ class DispatchOutcomeUnknown(DispatchStateError):
     """Bytes may have been sent. A second send is unsafe."""
 
 
+class DispatchArchiveUnconfirmed(DispatchStateError):
+    """The final archive has no durable confirmation."""
+
+
+class DispatchPreflightBlocked(DispatchStateError):
+    """The task or its validation snapshot must be refreshed before sending."""
+
+
 def _intent_digest(intent: dict) -> str:
     canonical = json.dumps(intent, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
     return sha256(canonical.encode("utf-8")).hexdigest()
@@ -46,25 +54,36 @@ class DispatchJournal:
                         updated_at TEXT NOT NULL, error TEXT
                     )
                 """)
+                # A separate table preserves P3 receipts without trusting its legacy pending rows.
+                db.execute("""
+                    CREATE TABLE IF NOT EXISTS dispatch_archives (
+                        intent_id TEXT PRIMARY KEY NOT NULL, digest TEXT NOT NULL
+                    )
+                """)
                 yield db
         except sqlite3.Error as exc:
             raise DispatchStateError("无法安全读写下发记录，请检查任务目录") from exc
 
     @staticmethod
     def _fetch(db, intent_id: str) -> dict | None:
-        row = db.execute("SELECT * FROM dispatch WHERE intent_id = ?", (intent_id,)).fetchone()
+        row = db.execute("""
+            SELECT dispatch.*, dispatch_archives.intent_id IS NOT NULL AS archive_confirmed
+            FROM dispatch LEFT JOIN dispatch_archives USING (intent_id, digest)
+            WHERE dispatch.intent_id = ?
+        """, (intent_id,)).fetchone()
         return dict(row) if row is not None else None
 
     @staticmethod
     def _matching_record(db, intent: dict) -> dict:
         record = DispatchJournal._fetch(db, intent.get("intent_id"))
         if record is None:
-            raise DispatchStateError("工单没有可验证的下发记录，请先人工核查既往发送状态")
+            raise DispatchArchiveUnconfirmed("工单缺少可信的归档或下发记录，请先人工核查")
         if record["digest"] != _intent_digest(intent):
             raise DispatchStateError("工单内容与已登记的下发记录不一致")
         return record
 
-    def register(self, intent: dict, *, replace_unpublished: bool = False) -> None:
+    def register_archived(self, intent: dict) -> None:
+        """Record the archive only after the file and its directory have been synced."""
         intent_id = intent.get("intent_id")
         if not validate_intent_id(intent_id):
             raise DispatchStateError("下发登记要求有效的正式 intent_id")
@@ -74,12 +93,22 @@ class DispatchJournal:
                 INSERT INTO dispatch (intent_id, digest, state, updated_at)
                 VALUES (?, ?, 'PENDING', ?) ON CONFLICT(intent_id) DO NOTHING
             """, (intent_id, digest, _now()))
-            if replace_unpublished:
-                db.execute("""
-                    UPDATE dispatch SET digest = ?, updated_at = ?
-                    WHERE intent_id = ? AND state = 'PENDING' AND task_id IS NULL AND digest != ?
-                """, (digest, _now(), intent_id, digest))
-            self._matching_record(db, intent)
+            db.execute("""
+                UPDATE dispatch SET digest = ?, updated_at = ?
+                WHERE intent_id = ? AND state = 'PENDING' AND task_id IS NULL AND digest != ?
+                  AND NOT EXISTS (
+                    SELECT 1 FROM dispatch_archives WHERE dispatch_archives.intent_id = dispatch.intent_id
+                  )
+            """, (digest, _now(), intent_id, digest))
+            record = self._matching_record(db, intent)
+            if record["state"] != "PENDING" or record["task_id"] is not None:
+                raise DispatchStateError("该编号已有下发记录，请先人工核查")
+            db.execute("""
+                INSERT INTO dispatch_archives (intent_id, digest)
+                VALUES (?, ?) ON CONFLICT(intent_id) DO NOTHING
+            """, (intent_id, digest))
+            if not self._matching_record(db, intent)["archive_confirmed"]:
+                raise DispatchArchiveUnconfirmed("工单归档确认与已登记内容不一致，请先人工核查")
 
     def get(self, intent: dict) -> dict | None:
         if not self.path.exists():
@@ -93,6 +122,8 @@ class DispatchJournal:
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
             record = self._matching_record(db, intent)
+            if record["state"] == "PENDING" and not record["archive_confirmed"]:
+                raise DispatchArchiveUnconfirmed("工单缺少可信的归档确认，请先人工核查")
             if record["task_id"] is None:
                 task_id = generate_id()
                 db.execute("UPDATE dispatch SET task_id = ?, task_type = ?, updated_at = ? WHERE intent_id = ?",
@@ -105,6 +136,10 @@ class DispatchJournal:
             changed = db.execute("""
                 UPDATE dispatch SET state = 'SENDING', gateway = ?, updated_at = ?, error = NULL
                 WHERE intent_id = ? AND state = 'PENDING' AND task_id IS NOT NULL
+                  AND EXISTS (
+                    SELECT 1 FROM dispatch_archives
+                    WHERE dispatch_archives.intent_id = dispatch.intent_id AND dispatch_archives.digest = dispatch.digest
+                  )
             """, (gateway, _now(), intent_id)).rowcount
             if changed != 1:
                 raise DispatchOutcomeUnknown("另一进程已取得下发权，请查询现有任务状态")

@@ -664,8 +664,6 @@ class TaskIntentBuilder:
                     raise TaskPersistenceError("Temp file written content mismatch")
 
                 # 6. 原子 no-overwrite 提交正式文件
-                # Register before linking the archive so a crash after the link leaves a recoverable handoff.
-                DispatchJournal(task_dir).register(intent, replace_unpublished=True)
                 _atomic_commit_noreplace(tmp_file, final_file)
 
                 # 7. 强制执行文件与目录 fsync，异常时 fail closed 抛出 TaskPersistenceError
@@ -687,7 +685,8 @@ class TaskIntentBuilder:
                 except Exception as e:
                     raise TaskPersistenceError(f"Directory fsync failed for {task_dir}: {e}") from e
 
-                # 8. 提交成功后安全解绑定清理
+                # Record dispatch eligibility only after the archive is durable.
+                DispatchJournal(task_dir).register_archived(intent)
                 return final_file.name
 
             except FileExistsError:
