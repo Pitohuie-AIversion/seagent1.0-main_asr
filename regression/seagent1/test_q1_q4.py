@@ -68,7 +68,7 @@ class EnglishMissionTest(unittest.TestCase):
             "key": "cable_type", "allowed_values": ["海底油气管道"],
             "alias_mappings": {"subsea oil and gas pipeline": "海底油气管道"},
         }]
-        resolve = ParameterExtractor._literal_english_cable_type
+        resolve = ParameterExtractor._literal_cable_type
         entry = resolve("Schedule a pipeline inspection. Use a subsea oil and gas pipeline, depth 300 m.", required)
         self.assertEqual(entry["normalized_value"], "海底油气管道")
         self.assertIsNone(resolve("Do not use a subsea oil and gas pipeline.", required))

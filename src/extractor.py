@@ -355,7 +355,7 @@ class ParameterExtractor:
         priority_zero = IMMEDIATE_PRIORITY_ZERO.match(user_message)
         extracted_keys = {candidate["canonical_key"] for candidate in normalized_candidates}
         if "cable_type" not in extracted_keys and not current_state.get("cable_type"):
-            cable = self._literal_english_cable_type(user_message, extraction_required)
+            cable = self._literal_cable_type(user_message, extraction_required)
             if cable is not None:
                 normalized_candidates.append(cable)
         if (
@@ -414,26 +414,45 @@ class ParameterExtractor:
         }
 
     @staticmethod
-    def _literal_english_cable_type(message: str, required: list[dict]) -> dict | None:
-        """Recover a catalog cable type omitted from an explicit English write request."""
+    def _literal_cable_type(message: str, required: list[dict]) -> dict | None:
+        """Recover an omitted catalog cable type from an explicit write request."""
         field = next((field for field in required if field.get("key") == "cable_type"), None)
-        if not field or re.search(r"[?？]|\b(?:if|maybe|do not|don't|without|instead of|rather than)\b", message, re.I):
+        if not field or re.search(
+            r"[?？]|如果|假如|假设|能否|是否|不要|不是|取消|\b(?:if|maybe|do not|don't|without|instead of|rather than)\b",
+            message, re.I,
+        ):
             return None
         phrases = re.findall(
             r"(?:^|[,;.!]\s*)\s*(?:use\s+(?:an?\s+|the\s+)?|"
             r"(?:set\s+the\s+)?(?:cable|pipeline)\s+type\s*(?::|is\b|to\b)\s*)([^,;.!?\n]+)",
             message, re.I,
         )
-        allowed = field.get("allowed_values", [])
-        by_alias = {FieldNormalizer.make_match_key(alias): value
-                    for alias, value in field.get("alias_mappings", {}).items() if value in allowed}
-        matches = [(phrase.strip(), by_alias.get(FieldNormalizer.make_match_key(phrase))) for phrase in phrases]
-        matches = [(phrase, value) for phrase, value in matches if value is not None]
+        phrases.extend(re.findall(
+            r"(?:^|[，,；;。.!！\n])\s*(?:请\s*)?(?:管缆|电缆|管道)类型\s*(?:设置为|为|是|[:：])\s*([^，,；;。.!！\n]+)",
+            message,
+        ))
+        phrases.extend(re.findall(
+            r"(?:^|[，,；;。.!！\n])\s*(?:请\s*)?(?:准备|安排|发起|开展|创建)\s*(?:一条|一项|一次)?\s*"
+            r"([^，,；;。.!！\n]+?)\s*(?:巡检|埋设)(?:任务|作业)?\s*(?=$|[，,；;。.!！\n])",
+            message,
+        ))
+
+        allowed = field.get("allowed_values") or []
+        by_alias = {FieldNormalizer.make_match_key(value): value for value in allowed}
+        by_alias.update({
+            FieldNormalizer.make_match_key(alias): value
+            for alias, value in field.get("alias_mappings", {}).items() if value in allowed
+        })
+        matches = {}
+        for phrase in phrases:
+            value = by_alias.get(FieldNormalizer.make_match_key(phrase))
+            if value is not None:
+                matches.setdefault(value, phrase.strip())
         if len(matches) != 1:
             return None
-        raw, value = matches[0]
+        value, raw = next(iter(matches.items()))
         return {
-            "canonical_key": "cable_type", "raw_key": "cable type", "raw_value": raw,
+            "canonical_key": "cable_type", "raw_key": "cable_type", "raw_value": raw,
             "normalized_value": value, "confidence": 1.0, "resolution_method": "rule_parser",
         }
 
