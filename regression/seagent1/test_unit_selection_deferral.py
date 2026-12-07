@@ -11,11 +11,12 @@ class UnitSelectionDeferralTest(unittest.TestCase):
         unit_id = "WROV-250-001"
         unit = slot_candidate("equipment_unit_id", unit_id)
         llm = ScriptedLLM(
-            plans=[make_plan("WRITE") for _ in range(3)],
+            plans=[make_plan("WRITE") for _ in range(4)],
             extractions=[
                 extraction_result(slot_candidate("task_type", "采油树控制面板插入")),
                 extraction_result(slot_candidate("equipment_class", "工作级ROV"), unit),
                 extraction_result(slot_candidate("water_depth", 300), unit),
+                extraction_result(slot_candidate("water_depth", 350), unit),
                 extraction_result(unit),
             ],
         )
@@ -29,6 +30,10 @@ class UnitSelectionDeferralTest(unittest.TestCase):
         manager.process("水深300米。")
         self.assertIsNone(manager.task_state.get("equipment_unit_id"))
         self.assertEqual(manager.task_state.get("water_depth"), 300)
+
+        manager.process(f"不用 {unit_id}，水深改为350米。")
+        self.assertIsNone(manager.task_state.get("equipment_unit_id"))
+        self.assertEqual(manager.task_state.get("water_depth"), 350)
 
         manager.process(f"具体机器人编号确定为 {unit_id}。")
         self.assertEqual(manager.task_state.get("equipment_unit_id"), unit_id)

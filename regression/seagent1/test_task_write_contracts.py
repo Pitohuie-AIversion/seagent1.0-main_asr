@@ -94,6 +94,15 @@ class PayloadReplacementTest(unittest.TestCase):
                 DialogueManager._normalize_payload_list_mutations(SimpleNamespace(kb=self.kb), extraction, message, slots)
                 self.assertEqual(extraction["list_mutations"], [])
 
+    def test_single_removal_fallback_preserves_structured_replacement(self):
+        slots = {"payload": Slot("payload", ["激光标尺"], "list", status="valid")}
+        change = {"field": "payload", "operation": "replace", "target_items": ["激光标尺"], "items": ["腐蚀检测探头"]}
+        extraction = {"slot_candidates": [], "list_mutations": [change.copy()]}
+        DialogueManager._normalize_payload_list_mutations(
+            SimpleNamespace(kb=self.kb), extraction, "把激光标尺去掉，用腐蚀检测探头。", slots,
+        )
+        self.assertEqual(extraction["list_mutations"], [change])
+
     def test_explicit_removal_wins_over_carry_keyword_and_preserves_other_payloads(self):
         keep, remove = "多波束声呐系统", "激光标尺"
         depth = {"canonical_key": "water_depth", "normalized_value": 300}

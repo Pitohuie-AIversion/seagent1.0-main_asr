@@ -4458,6 +4458,14 @@ class DialogueManager:
     def _scope_deferred_robot_unit(
         self, extraction: dict, message: str, task_type_key: str, deferred_this_turn: bool,
     ) -> None:
+        affirmative_clauses = [
+            clause for clause, question in re.findall(r"([^，,。；;！!？?\n]+)([？?]?)", message)
+            if not question and not re.search(
+                r"别选|不要|不用|不使用|不选|不指定|暂不|还没|未确定|是否|能否|如果|还是|或者|"
+                r"\b(?:no|not|without|if|or)\b", clause, re.I,
+            )
+        ]
+
         def has_explicit_unit(candidate: dict) -> bool:
             if candidate.get("resolution_method") in {"assistant_recommendation", "visible_ordinal_selection"}:
                 return True
@@ -4471,7 +4479,8 @@ class DialogueManager:
                 for term in (selection["unit_id"], candidate.get("raw_value"), value):
                     if not isinstance(term, str) or not term.strip():
                         continue
-                    if not re.search(rf"(?<![A-Za-z0-9-]){re.escape(term.strip())}(?![A-Za-z0-9-])", message, re.I):
+                    pattern = rf"(?<![A-Za-z0-9-]){re.escape(term.strip())}(?![A-Za-z0-9-])"
+                    if not any(re.search(pattern, clause, re.I) for clause in affirmative_clauses):
                         continue
                     mentioned = self.kb._resolve_robot_unit_exact(term, task_type_key)
                     if mentioned and mentioned["unit_id"] == selection["unit_id"]:
@@ -7372,7 +7381,7 @@ class DialogueManager:
             )
             if match:
                 removals.append((match[1] or match[2]).strip())
-            elif re.search(r"^(?:请\s*)?(?:携带|加装|添加|加上|再带|带上)|换成|替换|清空", clause):
+            elif re.search(r"^(?:请\s*)?(?:同时|然后|并|再)?(?:携带|加装|添加|加上|再带|带上)|换成|替换|清空", clause):
                 return None
         if len(removals) != 1 or not DialogueManager._selected_payload_matches(removals[0], payload_slot, catalog):
             return None
@@ -7403,7 +7412,10 @@ class DialogueManager:
         replacement = DialogueManager._explicit_payload_replacement(msg, payload_slot, catalog)
         candidates = extraction_res.get("slot_candidates")
         removal = DialogueManager._explicit_payload_removal(msg, payload_slot, catalog) if not replacement else None
-        if removal and len(payload_mutations) <= 1:
+        if removal and (
+            not payload_mutations
+            or (len(payload_mutations) == 1 and payload_mutations[0][1].get("operation") == "add")
+        ):
             if payload_mutations:
                 mutations[payload_mutations[0][0]] = removal
             else:
