@@ -38,6 +38,27 @@ class UnitSelectionDeferralTest(unittest.TestCase):
         manager.process(f"具体机器人编号确定为 {unit_id}。")
         self.assertEqual(manager.task_state.get("equipment_unit_id"), unit_id)
 
+    def test_restored_draft_keeps_the_unit_unselected(self):
+        manager = DialogueManager(ScriptedLLM(
+            plans=[make_plan("WRITE")],
+            extractions=[
+                extraction_result(slot_candidate("task_type", "采油树控制面板插入")),
+                extraction_result(slot_candidate("equipment_type", "通用工作级深海机器人 250HP")),
+            ],
+        ))
+        manager.process("准备做采油树控制面板插入，机器人单机编号待定。")
+        restored = DialogueManager(ScriptedLLM(
+            plans=[make_plan("WRITE")],
+            extractions=[extraction_result(slot_candidate("water_depth", 300))],
+        ))
+        restored.slot_store.restore_snapshot(manager.slot_store.export_snapshot())
+        restored._rebuild_cache()
+
+        restored.process("水深300米。")
+
+        self.assertIsNone(restored.task_state.get("equipment_unit_id"))
+        self.assertEqual(restored.task_state.get("water_depth"), 300)
+
     def test_ordinary_unique_selection_keeps_its_automatic_assignment(self):
         llm = ScriptedLLM(
             plans=[make_plan("WRITE")],
