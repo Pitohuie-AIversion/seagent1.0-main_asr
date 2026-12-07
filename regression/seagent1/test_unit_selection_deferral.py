@@ -51,3 +51,23 @@ class UnitSelectionDeferralTest(unittest.TestCase):
         manager.process("准备做采油树控制面板插入，使用通用工作级深海机器人 250HP。")
 
         self.assertEqual(manager.task_state.get("equipment_unit_id"), "WROV-250-001")
+
+    def test_truncated_unit_number_is_recovered_only_from_a_complete_registered_alias(self):
+        for message, expected in (
+            ("给我开个管缆巡检草稿，机器人就用观察级一号机。", "OBSROV-75-001"),
+            ("给我开个管缆巡检草稿，机器人就用一号机。", None),
+            ("给我开个管缆巡检草稿，机器人不要用观察级一号机。", None),
+        ):
+            with self.subTest(message=message):
+                llm = ScriptedLLM(
+                    plans=[make_plan("WRITE")],
+                    extractions=[
+                        extraction_result(slot_candidate("task_type", "管缆巡检")),
+                        extraction_result(slot_candidate("equipment_unit_id", "一号机")),
+                    ],
+                )
+                manager = DialogueManager(llm)
+
+                manager.process(message)
+
+                self.assertEqual(manager.task_state.get("equipment_unit_id"), expected)

@@ -2688,6 +2688,8 @@ class DialogueManager:
                 plan,
                 user_message,
             )
+            if not defer_robot_unit:
+                self._restore_truncated_robot_unit_alias(extraction_res, user_message, effective_task_type_key)
             extraction_res = self._scope_visible_ordinal_selections(
                 extraction_res,
                 user_message,
@@ -4455,16 +4457,47 @@ class DialogueManager:
         if "equipment_name" in slots:
             reset_slot_to_missing(slots["equipment_name"])
 
-    def _scope_deferred_robot_unit(
-        self, extraction: dict, message: str, task_type_key: str, deferred_this_turn: bool,
-    ) -> None:
-        affirmative_clauses = [
+    @staticmethod
+    def _affirmative_robot_selection_clauses(message: str) -> list[str]:
+        return [
             clause for clause, question in re.findall(r"([^，,。；;！!？?\n]+)([？?]?)", message)
             if not question and not re.search(
                 r"别选|不要|不用|不使用|不选|不指定|暂不|还没|未确定|是否|能否|如果|还是|或者|"
                 r"\b(?:no|not|without|if|or)\b", clause, re.I,
             )
         ]
+
+    def _restore_truncated_robot_unit_alias(self, extraction: dict, message: str, task_type_key: str) -> None:
+        candidates = [
+            candidate for candidate in extraction.get("slot_candidates", [])
+            if isinstance(candidate, dict) and candidate.get("canonical_key") == "equipment_unit_id"
+            and re.fullmatch(r"(?:第)?[一二两三四五六七八九十零\d]+号机", str(candidate.get("normalized_value", "")))
+        ]
+        if len(candidates) != 1:
+            return
+        matched = {}
+        for clause in self._affirmative_robot_selection_clauses(message):
+            mention = re.fullmatch(
+                r"\s*(?:(?:机器人|设备|单机|这趟|本次)\s*)?(?:就用|使用|用|选用|选择|指定为)\s*(.+?)\s*",
+                clause,
+            )
+            if mention is None:
+                continue
+            alias = mention[1]
+            try:
+                unit = self.kb._resolve_robot_unit_exact(alias, task_type_key)
+            except RobotSelectionDataError:
+                return
+            if unit:
+                matched[unit["unit_id"]] = alias
+        if len(matched) == 1:
+            unit_id, alias = next(iter(matched.items()))
+            candidates[0].update(raw_value=alias, normalized_value=unit_id, resolution_method="alias_exact")
+
+    def _scope_deferred_robot_unit(
+        self, extraction: dict, message: str, task_type_key: str, deferred_this_turn: bool,
+    ) -> None:
+        affirmative_clauses = self._affirmative_robot_selection_clauses(message)
 
         def has_explicit_unit(candidate: dict) -> bool:
             if candidate.get("resolution_method") in {"assistant_recommendation", "visible_ordinal_selection"}:
