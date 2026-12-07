@@ -2170,17 +2170,19 @@ class DialogueManager:
                 self.conversation_history.append({"role": "assistant", "content": reply})
                 return reply
 
-        if (
-            self.phase == "collecting" and english_command(user_message)
-            and self._is_final_publish_confirmation(user_message)
-        ):
-            missing = [
-                EN_FIELD_LABELS.get(field["key"], field["key"])
-                for field in self._last_missing if isinstance(field, dict) and field.get("key")
-            ]
-            reply = "The task is still being collected. Complete the required fields before publishing."
-            if missing:
-                reply += " Still required: " + ", ".join(missing) + "."
+        if self.phase == "collecting" and self._is_final_publish_confirmation(user_message):
+            english_reply = getattr(self, "_reply_in_english", False)
+            missing_fields = [field for field in self._last_missing if isinstance(field, dict) and field.get("key")]
+            if english_reply:
+                missing = [EN_FIELD_LABELS.get(field["key"], field["key"]) for field in missing_fields]
+                reply = "The task is still being collected. Complete the required fields before publishing."
+                if missing:
+                    reply += " Still required: " + ", ".join(missing) + "."
+            else:
+                missing = [field.get("label") or FIELD_LABELS.get(field["key"], field["key"]) for field in missing_fields]
+                reply = "当前任务仍在收集参数，请补齐必填信息后再确认发布。"
+                if missing:
+                    reply += "仍需补充：" + "、".join(missing) + "。"
             self.conversation_history.append({"role": "user", "content": user_message})
             self.conversation_history.append({"role": "assistant", "content": reply})
             return reply
@@ -7003,12 +7005,14 @@ class DialogueManager:
     @staticmethod
     def _is_final_publish_confirmation(message: str) -> bool:
         """仅识别明确具有‘发布/提交当前任务’语义的独立指令。"""
+        if "?" in message or "？" in message:
+            return False
         if english_command(message) in {
             "confirm and publish", "confirm publish", "confirm publication",
             "publish", "publish task", "publish the task", "submit task",
         }:
             return True
-        text = re.sub(r"[\s，,。.!！?？、；;：:]+", "", message).lower()
+        text = re.sub(r"[\s，,。.!！、；;：:]+", "", message).lower()
         return text in {
             "确认发布",
             "确认并发布",
