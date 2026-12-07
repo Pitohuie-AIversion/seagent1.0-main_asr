@@ -18,7 +18,7 @@ python -m src.runtime_config --profile cpu
 python -m compileall -q backend_logging.py run.py web_backend.py src regression/seagent1
 TRANSFORMERS_OFFLINE=1 HF_HUB_OFFLINE=1 ENABLE_MCP=0 \
   python -m pytest -q regression/seagent1 tests/test_runtime_config.py \
-    tests/test_backend_request_logging.py tests/test_asr_api.py tests/test_asr_hot_reload.py \
+    tests/test_backend_request_logging.py tests/test_dispatch_recovery.py tests/test_asr_api.py tests/test_asr_hot_reload.py \
     tests/test_environment_config_contract.py tests/test_task_patch.py tests/test_payload_mutation_restoration.py
 python regression/seagent1/run_suite.py --suite full --layer admission --output /tmp/seagent1-admission.json
 ```
@@ -54,3 +54,5 @@ GPU 预检输出 Python 与推理包版本、可见 CUDA 设备、模型配置�
 ## 运行日志
 
 聊天、语音识别、翻译和机器人状态写入会记录 `api_request` JSON 事件。用 HTTP 响应的 `X-Request-ID` 对应日志中的 `request_id`，可以找到状态码和耗时。聊天事件还包含状态迁移和相关约束编号。日志事件只记录排障元数据，原始任务内容仍由各业务接口按原有规则处理。
+
+ROS 下发状态、故障恢复入口和本地模拟验收见[工单下发恢复与模拟联调](dispatch-recovery.md)。
