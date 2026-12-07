@@ -680,6 +680,8 @@ class RobotStateInfo:
                 except (TypeError, ValueError):
                     state.pop("updated_at", None)
                     state.pop("update_timestamp", None)
+                else:
+                    state["update_timestamp"] = updated_at
             elif candidates:
                 # 按照 ISO 时间戳解析，选择最新有效的时间串作为 updated_at
                 latest_ts = candidates[0]

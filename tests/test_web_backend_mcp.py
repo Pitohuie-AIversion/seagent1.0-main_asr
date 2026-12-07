@@ -135,7 +135,7 @@ class WebBackendMCPTestCase(unittest.TestCase):
             },
             final_result=published_intent,
         )
-        bridge = Mock()
+        bridge = Mock(host="127.0.0.1", gateway_mode="mock")
         bridge.is_healthy.return_value = True
         bridge.dispatch_intent.return_value = 0x80099
         web_backend.init_mcp_bridge_service(bridge)

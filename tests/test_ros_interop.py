@@ -178,3 +178,80 @@ def test_gateway_restart_automatically_restores_sys_status_and_sensors(tmp_path)
         if second is not None:
             second.stop()
         first.stop()
+
+
+def test_live_profile_requires_trusted_ingress_before_real_policy_loopback(tmp_path, monkeypatch):
+    """Use a real-policy backend and an isolated rosbridge which drives no hardware."""
+    from datetime import datetime, timedelta
+    import shutil
+    import uuid
+
+    import web_backend
+    from src.dispatch_journal import DispatchJournal
+    from src.knowledge_retriever import KnowledgeBase
+    from src.simulated_time import get_business_timezone
+
+    for key, value in {
+        "SEAGENT_RESULT_DIR": str(tmp_path), "SEAGENT_ROS2_ID_DIR": str(tmp_path),
+        "SEAGENT_ROS_SITE_MODE": "real", "SEAGENT_ROS_OPERATOR_TOKEN": "fixture-operator",
+        "SEAGENT_DISPATCH_RECOVERY_TOKEN": "fixture-recovery", "SEAGENT_ROS_TELEMETRY_TOKEN": "fixture-telemetry",
+    }.items():
+        monkeypatch.setenv(key, value)
+    dataset = yaml.safe_load((ROOT / "regression/seagent1/cases.yaml").read_text())
+    fixture = dataset["fixtures"]["inspection"]
+    unit, kind = fixture["unit_id"], fixture["task_type_key"]
+    kb = KnowledgeBase()
+    kb.state_info.state_file = tmp_path / "state.yaml"
+    shutil.copy2(ROOT / "config/state.yaml", kb.state_info.state_file)
+    kb.state_info.set_status(unit, dataset["normal_telemetry"])
+    monkeypatch.setattr(web_backend, "_shared_kb", kb)
+
+    due = datetime.now(get_business_timezone())
+    date = due.strftime("%Y%m%d")
+    draft = {
+        **fixture["task"], "task_type_key": kind, "equipment_unit_id": unit,
+        "equipment_type": kb.resolve_robot_unit(unit, kind)["robot"]["full_name"],
+        "internal_id": str(uuid.uuid4()), "task_id": f"PI-{date}-001",
+        "start_time": due.isoformat(), "end_time": (due + timedelta(hours=2)).isoformat(),
+    }
+    builder = TaskIntentBuilder(kb)
+    with monkeypatch.context() as planning:
+        planning.setattr("src.task_intent_builder.get_current_datetime", lambda: due - timedelta(hours=1))
+        intent = builder.prepare(draft, draft, "normal", kind, f"TI{date}01")
+        archive_path = tmp_path / "task" / builder.persist(intent)
+    archive_bytes = archive_path.read_bytes()
+
+    gateway = MockRosbridgeServer(0)
+    gateway.start()
+    try:
+        with SEAgentMCPBridgeService(port=gateway.port, journal=DispatchJournal(tmp_path / "task")) as bridge:
+            monkeypatch.setattr(web_backend, "_shared_mcp_bridge", bridge)
+            client = web_backend.app.test_client()
+            headers = {"X-ROS-Operator-Token": "fixture-operator", "X-Dispatch-Recovery-Token": "fixture-recovery"}
+            ref = {"intent_id": intent["intent_id"]}
+            status = client.get("/api/mcp/dispatch", query_string=ref, headers=headers)
+            ref["expected_confirmation_token"] = status.json["confirmation_token"]
+            assert client.post("/api/mcp/execution-review", json=ref, headers=headers).status_code == 409
+            assert gateway.get_received_publishes() == []
+
+            ingress = client.post("/api/robot/set-state-info",
+                json={"robot_name": unit, "params": dataset["normal_telemetry"]},
+                headers={"X-ROS-Telemetry-Token": "fixture-telemetry"})
+            assert ingress.status_code == 200, ingress.json
+            reviewed = client.post("/api/mcp/execution-review", json=ref, headers=headers)
+            assert reviewed.status_code == 200 and reviewed.json["risk_token"] is None, reviewed.json
+            sent = client.post("/api/mcp/dispatch", json=ref, headers=headers)
+            assert sent.status_code == 200 and sent.json["dispatch_state"] == "SENT", sent.json
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                status = client.get("/api/mcp/dispatch", query_string={"intent_id": ref["intent_id"]}, headers=headers)
+                if status.json["dispatch_state"] == "CONFIRMED":
+                    break
+                time.sleep(0.02)
+            else:
+                raise AssertionError("expected a validated rosbridge receipt")
+            assert client.post("/api/mcp/dispatch", json=ref, headers=headers).json["task_id"] == sent.json["task_id"]
+            assert len([row for row in gateway.get_received_publishes() if row["topic"] == "/task_cmd"]) == 1
+            assert archive_path.read_bytes() == archive_bytes
+    finally:
+        gateway.stop()
