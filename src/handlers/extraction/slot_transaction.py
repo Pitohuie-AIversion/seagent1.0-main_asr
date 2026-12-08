@@ -177,15 +177,23 @@ class SlotTransactionManager:
                 k: v for k, v in updates.items()
                 if k not in equipment_keys and k not in passthrough_keys
             }
+
+            def candidate_values(field_def: dict, state: dict) -> list:
+                options = manager.builder._resolve_allowed(field_def, normalization_task_type_key, state)
+                committed = state.get("payload")
+                if field_def["key"] == "payload" and isinstance(committed, list) and committed:
+                    # An incremental edit carries previously confirmed installed
+                    # equipment through the add-on validator. Only keep entries
+                    # still valid for the robot in this transaction.
+                    configured = manager.builder.stored_field_values(field_def, normalization_task_type_key, state)
+                    return list(dict.fromkeys([*options, *(item for item in committed if item in configured)]))
+                return options
+
             norm_res = manager.normalizer.normalize_updates_with_failures(
                 schema_updates,
                 manager.builder.get_schema(normalization_task_type_key, manager.mode),
                 current_state,
-                lambda field_def, state: manager.builder._resolve_allowed(
-                    field_def,
-                    normalization_task_type_key,
-                    state,
-                ),
+                candidate_values,
             )
             norm_schema = norm_res.normalized_updates
             failures = norm_res.failures
@@ -489,7 +497,16 @@ class SlotTransactionManager:
                 )
             }
 
-            allowed = manager.builder._resolve_allowed(field_def, task_type_key, temp_state)
+            allowed = manager.builder.stored_field_values(field_def, task_type_key, temp_state)
+            if key == "payload" and field_def.get("allowed_values_ref") and not allowed:
+                slot.status = "invalid"
+                slot.candidate_value = target_val
+                slot.validation_error = (
+                    "Check the selected robot model and unit before confirming its payload."
+                    if getattr(manager, "_turn_lang", "zh") == "en"
+                    else "请核对所选机器人型号与单机编号，再确认载荷配置。"
+                )
+                continue
             if allowed:
                 raw = target_val
                 if ftype == "list":

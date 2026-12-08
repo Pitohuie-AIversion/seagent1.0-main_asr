@@ -12,7 +12,14 @@ class Element {
   addEventListener(name, fn) { this.listeners[name] = fn; }
   click() { return this.listeners.click?.({stopPropagation() {}}); }
   remove() { this.parent.children = this.parent.children.filter(x => x !== this); }
-  get classList() { return { toggle: (name, enabled) => { const c = new Set(this.className.split(' ')); if (enabled) c.add(name); else c.delete(name); this.className = [...c].join(' '); } }; }
+  get classList() {
+    const toggle = (name, enabled) => {
+      const classes = new Set(this.className.split(' ').filter(Boolean));
+      if (enabled) classes.add(name); else classes.delete(name);
+      this.className = [...classes].join(' ');
+    };
+    return {toggle, add: name => toggle(name, true)};
+  }
 }
 function descendants(node) { return [node, ...node.children.flatMap(descendants)]; }
 function harness() {
@@ -33,7 +40,50 @@ function harness() {
   `, context);
   return {root, app:context.app};
 }
+
+async function verifyCardManifest(slot, clicked, expected) {
+  const {root,app} = harness();
+  app.render({phase:'collecting',task_type_key:'pipeline_inspection',slots:[{
+    key:'payload',label:{zh:'携带工具'},schema_type:'list',status:'missing',...slot,
+  }]});
+  const nodes = descendants(root);
+  for (const label of clicked) {
+    const chip = nodes.find(e => e.tag === 'button' && e.textContent === label);
+    assert(chip, `Expected selectable payload ${label}`);
+    chip.click();
+  }
+  const confirm = nodes.find(e => e.className === 'payload-selector-confirm');
+  assert(confirm, 'Expected a confirmation button');
+  assert.equal(confirm.textContent, `确认配置 (${expected.length})`);
+  const submission = confirm.click();
+  assert.deepEqual([...app.sent], [`确认选择载荷：${expected.join('、')}`]);
+  app.finish();
+  await submission;
+}
+
 async function main() {
+const observation = {
+  allowed_values:['高清水下摄像机','侧扫声呐系统'],
+  payload_groups:{Visual_sensor:['高清水下摄像机'],Acoustic_sensor:['前视声呐系统','侧扫声呐系统']},
+  onboard_payload_groups:{
+    Visual_sensor:['单目水下成像系统','云台摄像机'],Acoustic_sensor:['前视声呐系统'],
+    Navigation_sensor:['INS惯性导航系统','深度计'],
+  },
+};
+const defaults = ['单目水下成像系统','云台摄像机','前视声呐系统'];
+await verifyCardManifest(observation, [], defaults);
+await verifyCardManifest({...observation,allowed_values:[]}, [], defaults);
+await verifyCardManifest(observation, ['高清水下摄像机','侧扫声呐系统'],
+  ['高清水下摄像机','云台摄像机','前视声呐系统','侧扫声呐系统']);
+const workRobot = {
+  allowed_values:['腐蚀检测探头','阀门扭矩工具'],
+  payload_groups:{End_effector:['腐蚀检测探头','阀门扭矩工具']},
+  onboard_payload_groups:{Mechanical_arm:['多功能液压机械臂'],End_effector:['机械臂末端夹爪 / 夹具']},
+};
+await verifyCardManifest(workRobot, ['腐蚀检测探头'],
+  ['多功能液压机械臂','腐蚀检测探头','机械臂末端夹爪 / 夹具']);
+await verifyCardManifest(workRobot, ['阀门扭矩工具'], ['多功能液压机械臂','阀门扭矩工具']);
+await verifyCardManifest({allowed_values:['机械扫描声呐']}, ['机械扫描声呐'], ['机械扫描声呐']);
 const slot = {
   key:'payload',label:{zh:'携带工具'},schema_type:'list',status:'valid',value:['多波束声呐系统'],
   allowed_values:['高清水下摄像机','浑水水下成像系统','多波束声呐系统','机械扫描声呐','云台摄像机'],

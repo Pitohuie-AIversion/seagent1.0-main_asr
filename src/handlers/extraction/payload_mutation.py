@@ -143,6 +143,19 @@ class PayloadMutationManager(BaseDialogueHandler):
             }
         )
 
+    @classmethod
+    def parse_card_selection(cls, message: str) -> list[str] | None:
+        """Read the exact selection sent by a payload card, retaining slashes in tool names."""
+        selection = re.fullmatch(
+            r"(?:确认选择|Confirm(?:\s+selection\s+of)?)\s*(?:携带工具|载荷|payloads?|tools?)\s*[:：]\s*(.*)",
+            (message or "").strip(), flags=re.IGNORECASE,
+        )
+        if selection is None or cls._payload_writes_are_paused(message):
+            return None
+        from src.constants import canonicalize_english_value
+        items = [item.strip() for item in re.split(r"[、,，]", selection.group(1)) if item.strip()]
+        return list(dict.fromkeys(canonicalize_english_value(item) or item for item in items))
+
     @staticmethod
     def is_payload_modification_request(user_message: str) -> bool:
         """判断用户是否明确请求重新选择/修改/配置载荷（且不属于取消修改指令）。"""
@@ -252,15 +265,8 @@ class PayloadMutationManager(BaseDialogueHandler):
 
         # A card confirmation explicitly supplies the complete selection. Keep
         # it deterministic while still using the normal validation transaction.
-        selection = re.fullmatch(
-            r"(?:确认选择|Confirm(?:\s+selection\s+of)?)\s*(?:携带工具|载荷|payloads?|tools?)\s*[:：]\s*(.+)",
-            (user_message or "").strip(),
-            flags=re.IGNORECASE,
-        )
-        if selection and not paused and getattr(self.manager, "editing_slot", None) == "payload":
-            from src.constants import canonicalize_english_value
-            raw_items = [item.strip() for item in re.split(r"[、,，\n]+", selection.group(1)) if item.strip()]
-            items = [canonicalize_english_value(item) or item for item in raw_items]
+        items = self.parse_card_selection(user_message)
+        if items and not paused and getattr(self.manager, "editing_slot", None) == "payload":
             extraction_res["slot_candidates"] = [
                 candidate for candidate in extraction_res.get("slot_candidates", [])
                 if not isinstance(candidate, dict) or candidate.get("canonical_key") != "payload"

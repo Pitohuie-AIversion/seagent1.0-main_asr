@@ -394,7 +394,12 @@
     };
     const reason = options.origin || 'snapshot';
     const sameSnapshot = baseline?.session === current.session && stable(baseline.ui) === stable(current.ui);
-    if (!sameTask(baseline, current) && !(reason === 'render' && sameSnapshot)) confirmationExpanded = false;
+    if (sameTask(baseline, current) || (reason === 'render' && sameSnapshot)) {
+      // The native toggle event can still be queued when a new snapshot or locale repaints this panel.
+      confirmationExpanded = $('confirmationSummary')?.querySelector('.confirmation-more')?.open ?? confirmationExpanded;
+    } else {
+      confirmationExpanded = false;
+    }
     if (reason !== 'render') {
       changes = reason === 'reply' ? compare(baseline, current) : [];
       baseline = current;

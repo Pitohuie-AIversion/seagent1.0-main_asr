@@ -2617,6 +2617,13 @@ Please describe your operational requirements directly, or ask the question you 
       const supportedGroups = slot.payload_groups || {};
       const onboardGroups = slot.onboard_payload_groups || {};
       const allowedSet = new Set(Array.isArray(slot.allowed_values) ? slot.allowed_values : []);
+      if (!Object.keys(supportedGroups).length && !Object.keys(onboardGroups).length) {
+        // Before a model is chosen, the task supplies a flat payload catalog.
+        return allowedSet.size ? [{
+          key: 'Other_sensor', mode: 'multiple', onboard: [], options: Array.from(allowedSet),
+          title: currentLang === 'zh' ? '可选载荷' : 'Available Payloads',
+        }] : [];
+      }
 
       const currentTaskType = (
         lastResponseData?.ui_state?.task_type_key ||
@@ -2676,7 +2683,7 @@ Please describe your operational requirements directly, or ask the question you 
         const onboard = Array.isArray(onboardGroups[def.key]) ? onboardGroups[def.key] : [];
         const rawOptions = Array.isArray(supportedGroups[def.key]) ? supportedGroups[def.key] : [];
         const options = rawOptions.filter(item => {
-          if (allowedSet.size > 0 && !allowedSet.has(item)) return false;
+          if (!allowedSet.has(item)) return false;
           // 已搭载的硬件本身不作为“可扩展/可替换”选项 Chip 展示，统一显示在“已搭载/原装”区域
           if (onboard.includes(item)) {
             return false;
@@ -2762,39 +2769,27 @@ Please describe your operational requirements directly, or ask the question you 
       confirmBtn.type = 'button';
       confirmBtn.className = 'payload-selector-confirm';
 
+      const isPermanentCamera = item => item.includes('云台');
+      const usesGripper = (key, item) => key === 'End_effector' && /探头|采样/.test(item);
       const getSelectedList = () => {
-        const result = [];
+        const result = new Set();
         sections.forEach(sec => {
+          const choice = selected[sec.key];
           if (sec.mode === 'single') {
-            if (selected[sec.key]) {
-              result.push(selected[sec.key]);
-              // 属于该单选通道的常驻辅助硬件 (如 云台摄像机) 依然保留
-              sec.onboard.forEach(item => {
-                if (typeof item === 'string' && item.includes('云台')) {
-                  if (!result.includes(item)) result.push(item);
-                }
-              });
-            } else if (sec.onboard && sec.onboard.length > 0) {
-              // 未进行替换选择时，默认原装工具同样进入 payload 字段
-              sec.onboard.forEach(item => {
-                if (!result.includes(item)) result.push(item);
-              });
+            if (choice) result.add(choice);
+            for (const item of sec.onboard) {
+              if (!choice || usesGripper(sec.key, choice) || (sec.key === 'Visual_sensor' && isPermanentCamera(item))) {
+                result.add(item);
+              }
             }
           } else {
-            // 除了 Navigation_sensor 以外，其它分组的已搭载载荷 (onboard) 均打入 payload 字段
-            if (sec.key !== 'Navigation_sensor' && sec.onboard && sec.onboard.length > 0) {
-              sec.onboard.forEach(item => {
-                if (!result.includes(item)) result.push(item);
-              });
+            if (sec.key !== 'Navigation_sensor') {
+              for (const item of sec.onboard) result.add(item);
             }
-            if (selected[sec.key] instanceof Set) {
-              selected[sec.key].forEach(val => {
-                if (!result.includes(val)) result.push(val);
-              });
-            }
+            for (const item of choice) result.add(item);
           }
         });
-        return result;
+        return Array.from(result);
       };
 
       const updateStyles = () => {
@@ -2816,7 +2811,7 @@ Please describe your operational requirements directly, or ask the question you 
 
           if (sectionKey === 'End_effector' && hasActive) {
             // 智能识别末端设备物理模式：探头/采样类为夹爪持握，剪切/扭矩/工具类为接口替换
-            const isHolding = activeVal.includes('探头') || activeVal.includes('采样');
+            const isHolding = usesGripper(sectionKey, activeVal);
             const isReplaced = !isHolding;
 
             refs.onboardSlot.classList.toggle('is-replaced', isReplaced);
@@ -2897,7 +2892,7 @@ Please describe your operational requirements directly, or ask the question you 
 
           section.onboard.forEach(item => {
             // 云台摄像机等辅助观察设备作为常驻硬件
-            if (item.includes('云台') || item.includes('摄像机') && !item.includes('成像系统')) {
+            if (section.key === 'Visual_sensor' && isPermanentCamera(item)) {
               permanentOnboard.push(item);
             } else {
               primaryOnboard.push(item);
@@ -3049,7 +3044,9 @@ Please describe your operational requirements directly, or ask the question you 
       confirmBtn.addEventListener('click', async () => {
         const selectedList = getSelectedList();
         if (!isSending && selectedList.length > 0) {
-          const fieldSelectionText = `确认选择${labelText}：${selectedList.join('、')}`;
+          const fieldSelectionText = currentLang === 'en'
+            ? `Confirm Payload: ${selectedList.join(', ')}`
+            : `确认选择载荷：${selectedList.join('、')}`;
           messageInput.value = fieldSelectionText;
           globalThis.window?.SEAgentWorkspace?.resizeComposer?.();
           confirmBtn.disabled = true;
@@ -3158,10 +3155,12 @@ Please describe your operational requirements directly, or ask the question you 
           Array.isArray(s.value) &&
           s.value.length > 0
         );
+        const hasOnboardPayload = s.key === 'payload' && Object.values(s.onboard_payload_groups || {})
+          .some(items => Array.isArray(items) && items.length > 0);
         return schemaType === 'list' &&
                (!listSelectionCompleted || s === editingSlot) &&
                Array.isArray(s.allowed_values) &&
-               s.allowed_values.length > 0;
+               (s.allowed_values.length > 0 || hasOnboardPayload);
       });
 
       if (listSlotsWithAllowed.length === 0) return;

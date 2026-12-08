@@ -1099,8 +1099,15 @@ def test_compact_confirmation_expansion_survives_locale_but_not_task_switch_or_r
     data = expanded_review_response()
     workspace.state(data)
     more = page.locator("#confirmationSummary details.confirmation-more")
-    more.locator(":scope > summary").click()
-    for lang in ("en", "zh"):
+    # Switch locale in the same browser task as the native toggle, before its queued event.
+    more.evaluate("""details => {
+        details.querySelector('summary').click();
+        const select = document.getElementById('langSelect');
+        select.value = 'en';
+        select.dispatchEvent(new Event('change', {bubbles: true}));
+    }""")
+    pw.expect(more).to_have_js_property("open", True)
+    for lang in ("zh", "en"):
         page.locator("#langSelect").select_option(lang)
         assert more.evaluate("el => el.open")
         pw.expect(more.locator('button[data-slot-key="extension_note"]')).to_be_visible()

@@ -403,7 +403,15 @@ class SlotExtractionPipeline(BaseDialogueHandler):
             )
         )
         automatic_payload_context = []
-        if any(m.get("field") == "payload" for m in filtered_mutations if isinstance(m, dict)):
+        payload_edits = [m for m in filtered_mutations if isinstance(m, dict) and m.get("field") == "payload"]
+        robot = (
+            manager.builder.payload_configuration_robot(effective_task_type_key, effective_state)
+            if payload_edits and effective_state.get("payload") else None
+        )
+        retains_mounted_items = robot and any(
+            item in robot["onboard_payloads"] for item in (effective_state.get("payload") or [])
+        ) and any((m.get("operation") or m.get("op")) in {"add", "remove", "replace"} for m in payload_edits)
+        if payload_edits and not retains_mounted_items:
             cascade = ("equipment_class", "equipment_family", "equipment_type", "equipment_unit_id")
             explicit_level = max(
                 (index for index, key in enumerate(cascade)
@@ -922,6 +930,38 @@ class SlotExtractionPipeline(BaseDialogueHandler):
         sf = self.slot_filling_handler or getattr(manager, "slot_handler", None)
         user_message = ctx.user_message
         request_id = ctx.request_id
+
+        if "payload_card_items" in ctx.metadata:
+            # The card lists the equipment actually mounted, including retained
+            # defaults. Ordinary language mutations operate on additional tools.
+            items = ctx.metadata["payload_card_items"]
+            result = ExtractionPipelineResult(
+                effective_task_type_key=task_type_key,
+                field_defs=manager.builder.get_schema(task_type_key, manager.mode),
+                proposed_pending_rov=list(manager._pending_rov_candidates),
+            )
+            allowed = manager.builder.resolve_configured_payload_values(task_type_key, current_state)
+            unknown = [item for item in items if item not in allowed]
+            if not items or unknown or not any(field["key"] == "payload" for field in result.field_defs):
+                if manager._turn_lang == "en":
+                    error = "Select a configuration from the current robot's payload card."
+                else:
+                    error = "请按当前机器人的载荷卡片重新选择配置。"
+                if unknown:
+                    error += " (" + "、".join(unknown) + ")"
+                result.payload_mutation_failed = True
+                result.mutation_failure_result = {"error": error}
+                if "payload" in new_slots:
+                    new_slots["payload"].validation_error = error
+                return result
+            manager._apply_slot_update_in_transaction("payload", items, new_slots, allow_overwrite=True)
+            slot = new_slots["payload"]
+            slot.raw_value = user_message
+            slot.source = "user_input"
+            slot.confidence = 1.0
+            slot.value_type = "list"
+            merged_updates["payload"] = items
+            return result
 
         def reply_write_without_candidates() -> str:
             if sf and hasattr(sf, "reply_write_without_candidates"):

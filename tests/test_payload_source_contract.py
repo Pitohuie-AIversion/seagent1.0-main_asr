@@ -2,6 +2,7 @@ import unittest
 
 from src.knowledge_retriever import KnowledgeBase
 from src.dispatch.output_builder import OutputBuilder
+from src.dispatch.task_intent_builder import TaskIntentBuilder
 from src.slots.slot_store import SlotStore, Slot
 
 
@@ -84,6 +85,30 @@ class PayloadSourceContractTest(unittest.TestCase):
         self.assertEqual(payload_missing["equipment_type"], "观察级深海机器人 75HP")
         self.assertIn("单目水下成像系统", payload_missing["onboard_payloads"])
         self.assertIn("前视声呐系统", payload_missing["onboard_payloads"])
+
+    def test_confirmed_loadout_reaches_task_intent_without_changing_addon_options(self):
+        state = {
+            "task_id": "PI-20261201-001", "intent_id": "TI2026120101",
+            "internal_id": "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11",
+            "equipment_type": "观察级深海机器人 75HP", "equipment_unit_id": "OBSROV-75-001",
+        }
+        task = "pipeline_inspection"
+        defaults = ["单目水下成像系统", "云台摄像机", "前视声呐系统"]
+        addons = self.builder.resolve_allowed_values({"allowed_values_ref": "payload_options." + task}, task, state)
+        self.assertTrue(set(defaults).isdisjoint(addons))
+        for manifest in (defaults, ["高清水下摄像机", "云台摄像机", "前视声呐系统", "侧扫声呐系统"]):
+            with self.subTest(manifest=manifest):
+                state["payload"] = manifest
+                built, missing = self.builder.build(state, task)
+                self.assertNotIn("payload", [item["key"] for item in missing])
+                intent = TaskIntentBuilder(self.kb).prepare(state, built, "normal", task)
+                self.assertEqual(intent["equipment"]["payload"], manifest)
+
+        choices = self.builder.resolve_configured_payload_values(task, state)
+        self.assertNotIn("深度计", choices)
+        self.assertNotIn("阀门扭矩工具", choices)
+        state["equipment_unit_id"] = "LROV-150-001"
+        self.assertEqual(self.builder.resolve_configured_payload_values(task, state), [])
 
     def test_mutation_validation_rejects_payload_not_in_intersection(self):
         """测试 SlotStore apply_list_mutation 在限制模式下拒绝不在交集内的载荷。"""

@@ -704,23 +704,29 @@ class DialogueManager:
         #   会把原本的 task_collection 先覆盖成 knowledge_qa，
         #   后续 _already_in_task 检测（用 self.dialogue_mode）永远 False。
         self.emit_event(event_sink, "step", {"step": "intent_routing", "message": "正在分析指令意图与调度模式...", "phase": self.phase})
-        route = self.intent_router.route(
-            user_message=user_message,
-            conversation_history=self.conversation_history,
-            task_state=self.task_state,
-            phase=self.phase,
-            expected_slots=expected_slots,
-            expected_slot_options=expected_slot_options,
-            active_warnings=[
-                {
-                    "code": violation.constraint_id,
-                    "name": violation.constraint_name,
-                    "message": violation.message,
-                    "severity": violation.severity,
-                }
-                for violation in self._blocking_violations
-            ] if self.phase in {"blocked_soft", "blocked_hard"} else [],
-        )
+        card_items = self.slot_handler.payload_mutation.parse_card_selection(user_message)
+        if (card_items is not None and self.phase not in {"done", "rejected"}
+                and self.task_state.get("task_type_key") and self.task_state.get("equipment_type")):
+            ctx.metadata["payload_card_items"] = card_items
+            route = IntentRouteResult("WRITE", 1.0, "payload_card_selection", source="user_input")
+        else:
+            route = self.intent_router.route(
+                user_message=user_message,
+                conversation_history=self.conversation_history,
+                task_state=self.task_state,
+                phase=self.phase,
+                expected_slots=expected_slots,
+                expected_slot_options=expected_slot_options,
+                active_warnings=[
+                    {
+                        "code": violation.constraint_id,
+                        "name": violation.constraint_name,
+                        "message": violation.message,
+                        "severity": violation.severity,
+                    }
+                    for violation in self._blocking_violations
+                ] if self.phase in {"blocked_soft", "blocked_hard"} else [],
+            )
 
         self._switch_dialogue_mode(
             route.dialogue_mode,

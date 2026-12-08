@@ -175,6 +175,50 @@ class OutputBuilder:
             "onboard_payloads": onboard,
         }
 
+    def payload_configuration_robot(self, task_type_key: str, task_state: dict) -> dict | None:
+        """Resolve the card's robot within the task, honoring both model and unit."""
+        variant = task_state.get("equipment_type")
+        family = task_state.get("equipment_family")
+        if unit := task_state.get("equipment_unit_id"):
+            match = self.kb.resolve_robot_unit(unit, task_type_key, variant, family)
+            return match.get("robot") if match else None
+        return self.kb.get_rov_for_task(variant, task_type_key, family) if variant else None
+
+    def resolve_configured_payload_values(self, task_type_key: str, task_state: dict) -> list[str]:
+        """Canonical equipment that may appear in the confirmed payload card."""
+        robot = self.payload_configuration_robot(task_type_key, task_state)
+        if not robot:
+            if task_state.get("equipment_unit_id") or task_state.get("equipment_type"):
+                return []
+            return self._lookup_ref(f"payload_options.{task_type_key}", task_type_key, task_state)
+
+        options = [
+            item for group, items in robot["payload_groups"].items()
+            if group != "Operation_tool" or task_type_key == "pipeline_burial"
+            for item in items
+        ]
+        return list(dict.fromkeys([*self._onboard_configuration_values(robot, task_type_key), *options]))
+
+    @staticmethod
+    def _onboard_configuration_values(robot: dict, task_type_key: str) -> list[str]:
+        # The card displays fixed navigation instruments for reference. The
+        # dedicated operation tool group is only configured for burial jobs.
+        return [
+            item for group, items in robot["onboard_payload_groups"].items()
+            if group != "Navigation_sensor" and (group != "Operation_tool" or task_type_key == "pipeline_burial")
+            for item in items
+        ]
+
+    def stored_field_values(self, field_def: dict, task_type_key: str, task_state: dict) -> list[str]:
+        """Validate saved loadouts against mounted hardware as well as selectable extras."""
+        allowed = self._resolve_allowed(field_def, task_type_key, task_state)
+        if (task_state.get("equipment_type") and "allowed_values" not in field_def
+                and field_def.get("allowed_values_ref") == f"payload_options.{task_type_key}"):
+            robot = self.payload_configuration_robot(task_type_key, task_state)
+            if robot:
+                return [*allowed, *self._onboard_configuration_values(robot, task_type_key)]
+        return allowed
+
     def get_allowed_values(self, task_type_key: str, field_key: str, mode: str = "normal") -> list[str]:
         """查询某个字段的合法值列表（供 normalizer 调用）"""
         schema_key = "emergency" if mode == "emergency" else "normal"
@@ -255,8 +299,10 @@ class OutputBuilder:
             raw_list = [raw] if isinstance(raw, str) else (list(raw) if isinstance(raw, (list, tuple, set)) else None)
             if not raw_list:
                 return None
-            allowed = self._resolve_allowed(field_def, task_type_key, task_state)
+            allowed = self.stored_field_values(field_def, task_type_key, task_state)
             if not allowed:
+                if key == "payload" and field_def.get("allowed_values_ref"):
+                    return None
                 return list(raw_list)
 
             allowed_stripped_map = {str(item).replace(" ", ""): item for item in allowed}

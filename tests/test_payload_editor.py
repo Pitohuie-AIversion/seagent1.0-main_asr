@@ -77,6 +77,102 @@ def test_failed_selection_keeps_original_value_and_editor(editor_dm):
     assert build_frontend_ui_state(dm)["editing_slot"] == "payload"
 
 
+OBS75_DEFAULTS = ["单目水下成像系统", "云台摄像机", "前视声呐系统"]
+
+
+@pytest.mark.parametrize("prefix", ["确认选择载荷：", "Confirm Payload: "])
+def test_first_payload_card_confirms_the_three_installed_devices(editor_dm, prefix):
+    dm, llm = editor_dm
+    dm.slot_store.slots["payload"] = Slot("payload", status="missing", value_type="list")
+    dm.slot_store.slots["equipment_type"].source = "auto"
+    dm.slot_store.slots["equipment_unit_id"] = Slot("equipment_unit_id", value="OBSROV-75-001", source="auto", status="valid")
+    dm._rebuild_cache()
+    command = prefix + "、".join(OBS75_DEFAULTS)
+    dm.process(command)
+
+    payload = dm.slot_store.slots["payload"]
+    assert (payload.status, payload.value, payload.validation_error) == ("valid", OBS75_DEFAULTS, None)
+    assert (payload.source, payload.raw_value) == ("user_input", command)
+    assert dm.task_state["equipment_unit_id"] == "OBSROV-75-001"
+    assert not llm.classify_calls and not llm.extract_calls
+
+
+def test_editing_an_invalid_loadout_replaces_it_and_clears_the_error(editor_dm):
+    dm, _ = editor_dm
+    dm.slot_store.slots["payload"] = Slot(
+        "payload", status="invalid", candidate_value=OBS75_DEFAULTS, value_type="list",
+        validation_error="Value could not be normalized",
+    )
+    dm._rebuild_cache()
+    dm.process("修改载荷")
+    selected = ["双目水下成像系统", "云台摄像机", "前视声呐系统", "侧扫声呐系统"]
+    dm.process("确认选择携带工具：" + "、".join(selected))
+    assert dm.task_state["payload"] == selected
+    assert dm.slot_store.slots["payload"].validation_error is None
+    assert build_frontend_ui_state(dm)["editing_slot"] is None
+
+
+@pytest.mark.parametrize("invalid", ["多功能液压机械臂", "深度计", "未知设备"])
+def test_configuration_with_a_stale_or_unlisted_item_is_rejected_atomically(editor_dm, invalid):
+    dm, _ = editor_dm
+    dm.process("修改载荷")
+    dm.process("确认选择载荷：" + "、".join([*OBS75_DEFAULTS, invalid]))
+    assert dm.slot_store.slots["payload"].value == ["多波束声呐系统"]
+    assert invalid in dm.slot_store.slots["payload"].validation_error
+    assert dm.editing_slot == "payload"
+
+
+@pytest.mark.parametrize("patch_v2,norm_v2", [(False, False), (True, False), (True, True)])
+def test_add_and_remove_optional_tool_after_card_confirmation(editor_dm, monkeypatch, patch_v2, norm_v2):
+    monkeypatch.setattr("src.dialogue_manager.is_task_patch_v2_enabled", lambda: patch_v2)
+    monkeypatch.setattr("src.dialogue_manager.is_normalization_contract_v2_enabled", lambda: norm_v2)
+    dm, llm = editor_dm
+    dm.process("确认选择载荷：" + "、".join(OBS75_DEFAULTS))
+    for command, expected in [
+        ("在载荷中添加激光标尺。", [*OBS75_DEFAULTS, "激光标尺"]),
+        ("移除激光标尺。", OBS75_DEFAULTS),
+    ]:
+        llm.queue_plan(make_plan("WRITE"))
+        dm.process(command)
+        assert dm.slot_store.slots["payload"].status == "valid"
+        assert dm.task_state["payload"] == expected
+
+
+def test_typed_edits_to_an_installed_loadout_keep_its_automatically_selected_robot():
+    task = "pipeline_burial"
+    kb = KnowledgeBase()
+    unit_id = "TOWED-1500-001"
+    robot = kb.resolve_robot_unit(unit_id, task)["robot"]
+    llm = ScriptedLLM(default_plan=make_plan("WRITE"))
+    dm = DialogueManager(llm, kb)
+    dm.slot_store.init_task_slots(dm.builder.get_schema(task))
+    for key, value, source in [
+        ("task_type_key", task, "user_input"),
+        ("task_type", "管缆埋设", "user_input"),
+        ("equipment_family", robot["family_full_name"], "user_input"),
+        ("equipment_type", robot["full_name"], "auto"),
+        ("equipment_unit_id", unit_id, "auto"),
+    ]:
+        dm.slot_store.slots[key] = Slot(key, value=value, status="valid", source=source)
+    dm._rebuild_cache()
+    installed = robot["onboard_payload_groups"]["Operation_tool"]
+    dm.process("确认选择载荷：" + "、".join(installed))
+    dm.process("在载荷中添加机械切割开沟模块。")
+    assert dm.task_state["payload"] == [*installed, "机械切割开沟模块"]
+    assert dm.task_state["equipment_type"] == robot["full_name"]
+    assert dm.task_state["equipment_unit_id"] == unit_id
+
+
+def test_plain_removal_cannot_drop_a_mounted_camera(editor_dm):
+    dm, llm = editor_dm
+    dm.process("确认选择载荷：" + "、".join(OBS75_DEFAULTS))
+    llm.queue_plan(make_plan("WRITE"))
+    dm.process("移除云台摄像机。")
+    slot = dm.slot_store.slots["payload"]
+    assert (slot.status, slot.value) == ("valid", OBS75_DEFAULTS)
+    assert "云台摄像机" in slot.validation_error
+
+
 def test_reset_and_history_restore_close_editor(editor_dm):
     dm, _ = editor_dm
     snapshot = dm.export_snapshot()

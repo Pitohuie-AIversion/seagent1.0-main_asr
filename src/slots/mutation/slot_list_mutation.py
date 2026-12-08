@@ -465,6 +465,8 @@ class SlotListMutationEngine:
                 if raw_norm in onboard_ctx.onboard_payload_keys:
                     continue
                 return False, f"待删除载荷 '{target_raw}' 不在当前列表中", None
+            if normalize_payload_match_key(temp_list[idx]) in onboard_ctx.onboard_payload_keys:
+                return False, f"'{temp_list[idx]}' 是当前机器人的机载设备，请在载荷配置卡片中选择可用的替换设备。", None
             temp_list.pop(idx)
         return True, None, temp_list
 

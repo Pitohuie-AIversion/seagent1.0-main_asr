@@ -391,7 +391,7 @@ class SlotFillingHandler(BaseDialogueHandler):
             turn_ctx=turn_ctx,
             pipeline_res=pipeline_res,
             eval_ctx=eval_ctx,
-            receipt_only=getattr(plan, "receipt_only", False) is True,
+            receipt_only="payload_card_items" in ctx.metadata or getattr(plan, "receipt_only", False) is True,
         )
 
     def _prepare_slot_filling_turn(self, ctx: DialogueContext) -> dict:

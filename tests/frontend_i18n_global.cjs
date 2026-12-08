@@ -503,8 +503,8 @@ function testOptionChipsAndDashboardParity() {
   assert(confirmBtn, 'Expected payload confirm button');
   confirmBtn.click();
   assert.strictEqual(sent.length, 1);
-  assert(sent[0].includes('高清水下摄像机'), `Submitted value must preserve canonical Chinese token: ${sent[0]}`);
-  assert(!sent[0].includes('HD Underwater Camera'), `Submitted value must not translate payload item: ${sent[0]}`);
+  assert.strictEqual(sent[0], 'Confirm Payload: 高清水下摄像机, 云台摄像机, 多波束声呐系统',
+    'The English card must send the same canonical manifest shown to the operator');
 
   // Verify DASH_I18N zh/en key parity and coverage of data-i18n / data-aria-i18n attributes
   const dashDictCode = extract(dashboardSrc, '    const DASH_I18N = {', '    function applyDashboardLanguage(');

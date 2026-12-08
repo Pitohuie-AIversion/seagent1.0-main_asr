@@ -76,9 +76,9 @@ def test_dashboard_mobile_execution_feedback_remains_visible_and_keyboard_scroll
                 pw.expect(feedback).to_have_text("执行反馈")
                 pw.expect(feedback).to_be_visible()
                 assert table.evaluate("el => el.scrollWidth > el.clientWidth")
-                table.scroll_into_view_if_needed()
                 table.focus()
                 pw.expect(table).to_be_focused()
+                pw.expect(table).to_be_in_viewport()
                 table.press("ArrowRight", delay=50)
                 page.wait_for_function("el => el.scrollLeft > 0", arg=table.element_handle(), timeout=5000)
         finally:
