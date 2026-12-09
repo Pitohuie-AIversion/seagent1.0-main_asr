@@ -85,11 +85,15 @@ python -m src.runtime_config --profile cpu
 
 ### 5.2 启动主服务
 
+在部署机执行 $HOME/.local/bin/seagent1.0。默认共享本机 Qwen4（8000）和 Qwen3-ASR（8001）。启动时先检查健康接口和模型 ID。服务已就绪时复用，服务未启动时从磁盘加载已安装权重。端口被其他模型占用时会报告错误。ASR 启动失败时文字功能仍可用。
+
+离线演示使用 seagent1.0 --mock。以下嵌入式启动命令仍可用于保留的本地回归环境，请设置 SEAGENT_MODEL_BACKEND=embedded。
+
 在配置好的 GPU 环境预检并离线启动：
 
 ```bash
 python -m src.runtime_config --profile gpu
-python run.py
+SEAGENT_MODEL_BACKEND=embedded python run.py
 ```
 
 服务启动后，可以通过浏览器访问 [frontend/index.html](file:///root/mzy/seagent1.0-main_asr/frontend/index.html) 或通过 API 接口进行交互。

@@ -8,14 +8,17 @@ text-only component.
 
 from __future__ import annotations
 
+from http.client import HTTPException
 import os
 import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from .asr_errors import ASRInputError, ASRUnavailableError
+from .model_http import ModelHTTPError
 
 
 @dataclass(frozen=True)
@@ -197,3 +200,57 @@ class ASRService:
         if not data:
             data["raw"] = str(result)
         return data
+
+
+class RemoteASRService:
+    """Transcribe audio using the shared HTTP service and keep the frontend result contract."""
+
+    device = "remote"
+    is_degraded = False
+    language_codes = {"chinese": "zh", "english": "en", "cantonese": "yue"}
+
+    def __init__(self, client, language="Chinese"):
+        self.client = client
+        self.language = language
+
+    def transcribe_file(self, audio_path, language=None):
+        import numpy as np
+
+        started = time.perf_counter()
+        audio_path = Path(audio_path)
+        waveform, _ = ASRService._decode_audio(audio_path)
+        hint = language or self.language
+        hint = None if not hint or hint.lower() == "auto" else hint
+        text = ""
+        if np.max(np.abs(waveform)) > np.finfo(np.float32).eps:
+            text = self._transcribe(audio_path, hint)
+        return {
+            "text": text, "language_hint": hint, "device": self.device,
+            "elapsed_ms": int((time.perf_counter() - started) * 1000),
+            "segments": [{"text": text}] if text else [],
+        }
+
+    def _transcribe(self, audio_path, hint):
+        boundary = uuid4().hex
+        fields = {"model": self.client.model, "response_format": "json", "temperature": "0"}
+        if hint:
+            fields["language"] = self.language_codes.get(hint.lower(), hint.lower())
+        body = b"".join(
+            f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n'.encode()
+            for key, value in fields.items()
+        )
+        body += (
+            f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="audio{audio_path.suffix}"\r\n'
+            "Content-Type: application/octet-stream\r\n\r\n"
+        ).encode() + audio_path.read_bytes() + f"\r\n--{boundary}--\r\n".encode()
+        try:
+            result = self.client.post("/audio/transcriptions", body, f"multipart/form-data; boundary={boundary}")
+        except ModelHTTPError as exc:
+            if exc.status in (400, 413, 415, 422):
+                raise ASRInputError("语音服务拒绝了音频或语言参数。") from exc
+            raise ASRUnavailableError(str(exc)) from exc
+        except (OSError, HTTPException, ValueError) as exc:
+            raise ASRUnavailableError("无法访问共享语音服务") from exc
+        if not isinstance(result, dict) or not isinstance(result.get("text"), str):
+            raise ASRUnavailableError("语音服务返回的转写格式无效")
+        return result["text"].strip()

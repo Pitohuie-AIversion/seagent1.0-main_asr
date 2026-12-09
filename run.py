@@ -2,6 +2,7 @@
 run.py - 应用启动入口（完全离线版本）
 """
 
+import logging
 import os
 import socket
 
@@ -34,7 +35,9 @@ from src.dispatch_journal import DispatchJournal
 from src.result_paths import get_result_dir, get_task_dir
 from src.runtime_config import llm_model_path, load_asr_config
 from src.simulated_time import get_simulated_time
-from src.asr_service import ASRConfig, ASRService
+from src.asr_service import ASRConfig, ASRService, RemoteASRService
+from src.model_http import ModelHTTP
+from scripts.ensure_local_models import ASR_ID, ASR_URL, QWEN_ID, QWEN_URL, ensure_service
 
 # 强制离线
 os.environ["TRANSFORMERS_OFFLINE"] = "1"
@@ -99,6 +102,14 @@ def startup():
         print("✅ Mock models loaded successfully (Dry Run Mode)")
         return
 
+    model_backend = os.environ.get("SEAGENT_MODEL_BACKEND", "shared")
+    if model_backend == "shared":
+        kb = start_shared_models()
+        _init_mcp_service_if_requested(kb, is_mock=False)
+        return
+    if model_backend != "embedded":
+        raise ValueError("SEAGENT_MODEL_BACKEND must be shared or embedded")
+
     # 延迟导入：仅在全量启动时引入 vllm/torch，避免 mock 模式崩溃
     import torch
     from vllm import LLM
@@ -145,6 +156,32 @@ def startup():
 
     _init_mcp_service_if_requested(kb, is_mock=False)
     print("✅ Model loaded successfully")
+
+
+def start_shared_models():
+    logger = logging.getLogger(__name__)
+    qwen_url = os.environ.get("SEAGENT_MODEL_URL", QWEN_URL)
+    qwen_id = os.environ.get("SEAGENT_SERVED_MODEL_NAME", QWEN_ID)
+    qwen_key = os.environ.get("SEAGENT_MODEL_API_KEY")
+    status = ensure_service("qwen4", qwen_url, qwen_id, qwen_key)
+    logger.info("Qwen4 service %s at %s", status, qwen_url)
+    kb = KnowledgeBase()
+    web_backend.init_manager(DialogueManager(LLMClient(remote=ModelHTTP(qwen_url, qwen_id, qwen_key)), kb))
+
+    asr_url = os.environ.get("SEAGENT_ASR_URL", ASR_URL)
+    asr_id = os.environ.get("SEAGENT_ASR_MODEL_NAME", ASR_ID)
+    asr_key = os.environ.get("SEAGENT_ASR_API_KEY")
+    try:
+        asr_config, _ = load_asr_config(CONFIG_DIR)
+        status = ensure_service("asr", asr_url, asr_id, asr_key)
+        web_backend.init_asr_service(
+            RemoteASRService(ModelHTTP(asr_url, asr_id, asr_key), asr_config.get("language", "Chinese"))
+        )
+        logger.info("ASR service %s at %s", status, asr_url)
+    except (OSError, RuntimeError, ValueError) as exc:
+        logger.error("ASR unavailable: %s", exc)
+        web_backend.init_asr_service(None)
+    return kb
 
 
 def _warmup_llm_client(llm_client: LLMClient) -> None:
@@ -212,6 +249,10 @@ def _init_mcp_service_if_requested(kb, is_mock: bool = False):
 
 if __name__ == "__main__":
     check_port_available(PORT)
+    if os.environ.get("SEAGENT_MODEL_BACKEND", "shared") == "shared":
+        state_dir = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "seagent1.0"
+        os.environ.setdefault("SEAGENT_LOG_DIR", str(state_dir / "log"))
+        os.environ.setdefault("SEAGENT_RESULT_DIR", str(state_dir / "result"))
     setup_backend_logging()
     startup()
     print(f"🌐 Server running at http://localhost:{PORT}")

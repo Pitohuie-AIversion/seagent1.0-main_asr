@@ -1,4 +1,4 @@
-"""本地 vLLM 推理接口封装。"""
+"""SEAgent model inference and structured output handling."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ except ImportError:
     StructuredOutputsParams = None
 
 
+from .model_http import ModelHTTP
 from .model_profile import (
     ModelRole,
     ModelProfileRegistry,
@@ -173,19 +174,24 @@ SLOT_EXTRACTION_JSON_SCHEMA: dict[str, Any] = {
 class LLMClient:
     """仅负责推理、JSON 解码与协议级分流，不处理业务字段映射。"""
 
-    def __init__(self, llm_instance: Any = None, tokenizer: Any = None):
+    remote: ModelHTTP | None = None
+
+    def __init__(self, llm_instance: Any = None, tokenizer: Any = None, *, remote: ModelHTTP | None = None):
         if (llm_instance is None) != (tokenizer is None):
             raise ValueError("llm_instance and tokenizer must be provided together")
         if llm_instance is not None and SamplingParams is None:
             raise RuntimeError("vllm is not installed")
 
+        if remote is not None and llm_instance is not None:
+            raise ValueError("Select one model backend")
+        self.remote = remote
         self.llm = llm_instance
         self.tok = tokenizer
         self.lock = threading.Lock()
 
     @property
     def is_mock(self) -> bool:
-        return self.llm is None
+        return self.llm is None and self.remote is None
 
     def _resolve_generation_options(
         self,
@@ -281,6 +287,8 @@ class LLMClient:
 
         if self.is_mock:
             return self._mock_generate_text(messages)
+        if self.remote is not None:
+            return self.remote.complete(messages, options, response_schema)
         if SamplingParams is None:
             raise RuntimeError("vllm is not installed")
         if self.tok is None:
