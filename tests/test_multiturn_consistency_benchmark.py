@@ -21,7 +21,7 @@ def _payload_addition(*items: str) -> dict:
         "operation": "add",
         "items": list(items),
         "target_items": [],
-        "raw_text": "携带高清水下摄像机和成像声呐",
+        "raw_text": "携带腐蚀检测探头和厚度检测传感器",
         "confidence": 0.99,
         "source": "user_input",
     }
@@ -48,10 +48,10 @@ class MultiTurnConsistencyBenchmarkTest(unittest.TestCase):
                 ),
                 extraction_result(
                     slot_candidate(
-                        "oilfield_name",
-                        "流花11-1油田",
-                        raw_key="目标油田",
-                        raw_value="流花11-1油田",
+                        "start_point",
+                        {"lat": 20.815, "lon": 115.735},
+                        raw_key="起点坐标",
+                        raw_value="20.815, 115.735",
                     ),
                 ),
                 extraction_result(
@@ -110,16 +110,16 @@ class MultiTurnConsistencyBenchmarkTest(unittest.TestCase):
 
     def test_four_turn_write_accumulation_and_ssot_consistency(self):
         _, state_1 = self._process_write_and_assert_ssot(
-            "执行流花11-1油田管缆巡检"
+            "执行管缆巡检，起点是北纬20.815度、东经115.735度"
         )
         self.assertEqual(state_1["task_type_key"], "pipeline_inspection")
         self.assertEqual(state_1["task_type"], "管缆巡检")
-        self.assertEqual(state_1["raw_oilfield_name"], "流花11-1油田")
+        self.assertEqual(state_1["start_point"], {"lat": 20.815, "lon": 115.735})
 
         _, state_2 = self._process_write_and_assert_ssot("使用天鹰座一号机")
         self.assertEqual(state_2["equipment_type"], "轻型工作级深海机器人 150HP")
         self.assertEqual(state_2["equipment_unit_id"], "LROV-150-001")
-        self.assertEqual(state_2["raw_oilfield_name"], "流花11-1油田")
+        self.assertEqual(state_2["start_point"], {"lat": 20.815, "lon": 115.735})
 
         _, state_3 = self._process_write_and_assert_ssot(
             "携带腐蚀检测探头和厚度检测传感器"
@@ -129,13 +129,13 @@ class MultiTurnConsistencyBenchmarkTest(unittest.TestCase):
             ["腐蚀检测探头", "厚度检测传感器"],
         )
         self.assertEqual(state_3["equipment_unit_id"], "LROV-150-001")
-        self.assertEqual(state_3["raw_oilfield_name"], "流花11-1油田")
+        self.assertEqual(state_3["start_point"], {"lat": 20.815, "lon": 115.735})
 
         _, final_state = self._process_write_and_assert_ssot("把水深改成300米")
         expected_fields = {
             "task_type_key": "pipeline_inspection",
             "task_type": "管缆巡检",
-            "raw_oilfield_name": "流花11-1油田",
+            "start_point": {"lat": 20.815, "lon": 115.735},
             "equipment_type": "轻型工作级深海机器人 150HP",
             "equipment_unit_id": "LROV-150-001",
             "payload": ["腐蚀检测探头", "厚度检测传感器"],

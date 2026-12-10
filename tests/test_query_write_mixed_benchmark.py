@@ -35,10 +35,10 @@ def _task_creation_extractions():
         ),
         extraction_result(
             slot_candidate(
-                "oilfield_name",
-                "流花11-1油田",
-                raw_key="目标油田",
-                raw_value="流花11-1油田",
+                "start_point",
+                {"lat": 20.815, "lon": 115.735},
+                raw_key="起点坐标",
+                raw_value="20.815, 115.735",
             ),
         ),
     )
@@ -167,10 +167,10 @@ class QueryWriteMixedBenchmarkTest(unittest.TestCase):
 
     def test_interleaved_query_write_invariance(self):
         state_1 = self._process_write_and_assert_commit(
-            "执行流花11-1油田管缆巡检"
+            "执行管缆巡检，起点是北纬20.815度、东经115.735度"
         )
         self.assertEqual(state_1["task_type_key"], "pipeline_inspection")
-        self.assertEqual(state_1["raw_oilfield_name"], "流花11-1油田")
+        self.assertEqual(state_1["start_point"], {"lat": 20.815, "lon": 115.735})
 
         self._assert_read_turn_is_invariant(
             "水下无人自主航行器一号机最大水深是多少？"
@@ -181,14 +181,14 @@ class QueryWriteMixedBenchmarkTest(unittest.TestCase):
         )
         self.assertEqual(state_2["equipment_type"], "水下无人自主航行器 324CC")
         self.assertEqual(state_2["equipment_unit_id"], "AUV-324cc-001")
-        self.assertEqual(state_2["raw_oilfield_name"], "流花11-1油田")
+        self.assertEqual(state_2["start_point"], {"lat": 20.815, "lon": 115.735})
 
         self._assert_read_turn_is_invariant("当前任务缺少什么？")
 
         state_3 = self._process_write_and_assert_commit("把水深改成300米")
         self.assertEqual(state_3["water_depth"], 300.0)
         self.assertEqual(state_3["equipment_unit_id"], "AUV-324cc-001")
-        self.assertEqual(state_3["raw_oilfield_name"], "流花11-1油田")
+        self.assertEqual(state_3["start_point"], {"lat": 20.815, "lon": 115.735})
 
         self.kb.state_info.set_status("AUV-324cc-001", {"depth": 350})
         reply = self._assert_read_turn_is_invariant("当前设备实时深度？")

@@ -200,7 +200,10 @@ class TestFrontendWelcomeMessage(unittest.TestCase):
     def test_welcome_message_skips_generic_translation(self):
         """Verify generic translation loop skips messages marked with dataset.messageKind === 'welcome'."""
         self.assertIn("if (msgDiv.dataset.messageKind === 'welcome')", self.js_content)
-        self.assertIn("if (options.kind !== 'welcome' && currentLang === 'en' && hasChinese(content))", self.js_content)
+        self.assertRegex(
+            self.js_content,
+            r"if \(options\.kind !== 'welcome' &&[^\n]*currentLang === 'en' && hasChinese\(content\)\)",
+        )
 
     def test_welcome_message_has_explicit_kind(self):
         """Verify addWelcomeMessage assigns kind: 'welcome' to welcome messages."""

@@ -3,7 +3,7 @@ tests/test_validator_interactive_telemetry_audit.py
 测试解耦 validator.py 在交互收集模式 (purpose="interactive") 与发布核验模式 (purpose="publish") 下的动态遥测校验行为：
 1. 即时任务 (start_time 为“现在”) 在 purpose="interactive" 下不触发 _DYNAMIC_CHECKS 遥测/环境阻断违规。
 2. 在 purpose="publish" 下正常触发 _DYNAMIC_CHECKS 遥测/环境校验。
-3. 交互收集阶段单机缺少遥测快照时不返回 MISSING_TELEMETRY 错误字典。
+3. 交互收集阶段允许保留已选单机的过期遥测记录。
 """
 
 import sys
@@ -57,14 +57,16 @@ class TestValidatorInteractiveTelemetryAudit(unittest.TestCase):
         res_publish = self.validator.validate_task(task_state, purpose="publish")
         self.assertIsNotNone(res_publish)
 
-    def test_interactive_mode_missing_unit_snapshot_returns_no_error_dict(self):
-        """交互收集阶段已选中有效单机但缺失/过期遥测快照时不触发 validation_error 阻断"""
+    def test_interactive_mode_stale_unit_snapshot_does_not_block_collection(self):
+        """选中单机已有合法的历史快照，时效本身不阻断槽位收集。"""
         task_state = {
             "task_type_key": "pipeline_burial",
             "equipment_unit_id": "CRAWLER-1600-001",
         }
         res_interactive = self.validator.validate_task(task_state, purpose="interactive")
         self.assertNotEqual(res_interactive.overall_status, "validation_error")
+        self.assertEqual(res_interactive.state_snapshot["unit_id"], "CRAWLER-1600-001")
+        self.assertNotIn("C019", {item.constraint_id for item in res_interactive.violations})
 
     def test_dialogue_manager_collecting_phase_emits_soft_notice(self):
         """对话收集阶段 (collecting) 遇到软警告时返回 soft_notice 引导 AI 提示，且不阻断槽位收集"""

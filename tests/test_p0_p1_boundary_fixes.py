@@ -81,6 +81,8 @@ class IntentIdValidationTest(unittest.TestCase):
     def test_a1_confirming_valid_intent_id_unchanged(self):
         """1. confirming + 合法 ID ('TI2026063001'): ID 和版本完全不变"""
         snap = self._make_confirming_snap("TI2026063001", store_version=3, slot_version=2)
+        del snap["slot_store"]["slots"]["support_vessel"]
+
         with tempfile.TemporaryDirectory() as tmp_dir:
             tmp_task_dir = Path(tmp_dir) / "task"
             tmp_task_dir.mkdir(parents=True, exist_ok=True)

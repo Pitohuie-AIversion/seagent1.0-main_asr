@@ -609,11 +609,11 @@ class Issue11DeterministicTaskIdTest(unittest.TestCase):
                     source_policy="project_kb",
                 ),
             ],
-            replies=["今天天气确实不错。", "测试设备能力回复。"],
+            replies=["你好，有什么水下作业需求？", "测试设备能力回复。"],
         )
         dm = DialogueManager(llm, KnowledgeBase())
 
-        for message in ("今天天气不错。", "深海勇士号的最大作业水深是多少？"):
+        for message in ("你好。", "深海勇士号的最大作业水深是多少？"):
             version_before = dm.slot_store.version
             snapshot_before = copy.deepcopy(dm.slot_store.export_snapshot())
             unresolved_before = copy.deepcopy(dm.slot_store.unresolved)

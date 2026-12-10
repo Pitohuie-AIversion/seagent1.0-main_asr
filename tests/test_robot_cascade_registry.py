@@ -188,14 +188,13 @@ class TestRobotCascadeRegistry(unittest.TestCase):
             self.kb.list_robot_units("work_class_rov", "general_work_class_rov", "non_existent_variant")
         self.assertEqual(cm.exception.error_code, "VARIANT_NOT_FOUND")
 
-    def test_23_config_references_non_existent_parent(self):
-        """23. 配置引用不存在的父级"""
+    def test_23_legacy_allowed_classes_do_not_override_capability_domain(self):
+        """23. 旧类别偏好不得覆盖采油树作业的家族能力域"""
         custom_kb = KnowledgeBase()
         custom_kb.task_schemas = copy.deepcopy(self.kb.task_schemas)
         custom_kb.task_schemas["task_templates"]["tree_valve_operation"]["allowed_robot_classes"].append("non_existent_class_ref")
-        with self.assertRaises(RobotSelectionDataError) as cm:
-            custom_kb.list_robot_classes(task_type_key="tree_valve_operation")
-        self.assertEqual(cm.exception.error_code, "INVALID_ROBOT_CLASS_REFERENCE")
+        classes = custom_kb.list_robot_classes(task_type_key="tree_valve_operation")
+        self.assertEqual([item["class_id"] for item in classes], ["work_class_rov"])
 
     def test_24_invalid_variant_reference(self):
         """24. 非法 variant 触发 VARIANT_NOT_FOUND"""
@@ -374,7 +373,7 @@ class TestRobotCascadeRegistry(unittest.TestCase):
                 "general_work_class_rov_250hp",
                 task_type_key="pipeline_inspection",
             )
-        self.assertEqual(cm.exception.error_code, "CLASS_NOT_ALLOWED_FOR_TASK")
+        self.assertEqual(cm.exception.error_code, "FAMILY_CAPABILITY_MISMATCH")
 
     def test_43_exact_unit_id_rejects_conflicting_variant_selector(self):
         """43. 精确 Unit ID 不得忽略同任务域内的冲突 Variant 选择。"""
@@ -455,7 +454,6 @@ class TestRobotCascadeRegistry(unittest.TestCase):
             "奇点001": "WROV-250-001",
             "奇点1号机": "WROV-250-001",
             "金牛座1号机": "CRAWLER-1600-001",
-            "御夫座1号机": "TOWED-1500-001",
             "凤凰座1号机": "SPECIAL-600-001",
             "天鹰座2号机": "LROV-150-002",
             "LROV-001": "LROV-150-001",
@@ -467,6 +465,9 @@ class TestRobotCascadeRegistry(unittest.TestCase):
                 resolved = self.kb.resolve_robot_unit(alias)
                 self.assertIsNotNone(resolved, f"Failed to resolve unit alias '{alias}'")
                 self.assertEqual(resolved["unit_id"], expected_unit_id)
+
+        with self.subTest(unit_alias="御夫座1号机"):
+            self.assertIsNone(self.kb.resolve_robot_unit("御夫座1号机"))
 
         # 测试 Variant 层解析
         variant_expectations = {

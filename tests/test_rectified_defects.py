@@ -34,7 +34,7 @@ def test_burial_sonar_payload():
     kb = KnowledgeBase()
     allowed_payloads = kb.assets.get("payload_options", {}).get("pipeline_burial", {}).get("common", [])
     fn = FieldNormalizer()
-    res = fn.normalize(["高压水射流喷冲埋设模块", "前视声呐"], allowed_payloads, "list")
+    res = fn.normalize(["高压水射流喷冲埋设模块", "前视声呐系统"], allowed_payloads, "list")
     assert res is not None
     assert "高压水射流喷冲埋设模块" in res
-    assert "前视声呐" in res
+    assert "前视声呐系统" in res

@@ -417,7 +417,7 @@ def GET_SHADOW_CASE_DEFINITIONS() -> list[dict]:
     def a04_action(dm, td):
         _process_scripted_read(
             dm,
-            "今天天气不错。",
+            "你好。",
             request_id="req_a04",
             query_intent="GENERAL_CHAT",
         )
@@ -1165,7 +1165,7 @@ class TestSessionStateRolloutShadowV2(unittest.TestCase):
             # A scripted READ does not unblock or extract task slots.
             _process_scripted_read(
                 dm,
-                "今天天气怎么样",
+                "什么是DVL？",
                 request_id="req_inv06_gen",
                 query_intent="GENERAL_CHAT",
             )

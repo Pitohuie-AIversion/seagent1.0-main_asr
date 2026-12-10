@@ -246,11 +246,11 @@ class TestFrontendHistoryCloseout(unittest.TestCase):
         sid = "test_sess_08"
         mgr = get_or_create_manager(sid)
 
-        with patch.object(mgr.llm, "filter_reply", return_value="天气晴朗，适合出海作业。"), \
-             patch.object(mgr.llm, "generate_text", return_value="天气晴朗，适合出海作业。"):
+        with patch.object(mgr.llm, "filter_reply", return_value="DVL 是多普勒测速仪。"), \
+             patch.object(mgr.llm, "generate_text", return_value="DVL 是多普勒测速仪。"):
             res = self.app_client.post("/api/chat", json={
                 "session_id": sid,
-                "message": "你好，请问今天天气怎么样？"
+                "message": "你好，请问什么是 DVL？"
             })
             self.assertEqual(res.status_code, 200)
             data = res.get_json()

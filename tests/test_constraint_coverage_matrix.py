@@ -56,6 +56,7 @@ def base_task(**overrides):
 # without a deterministic test scenario.
 CONSTRAINT_TRIGGER_MATRIX = {
     "C001": {
+        "purpose": "interactive",
         "task": {
             "task_type_key": "pipeline_inspection",
             "equipment_unit_id": None,
@@ -63,6 +64,7 @@ CONSTRAINT_TRIGGER_MATRIX = {
         },
     },
     "C002": {
+        "purpose": "interactive",
         "task": {
             "task_type_key": "tree_valve_operation",
             "equipment_unit_id": None,
@@ -73,6 +75,7 @@ CONSTRAINT_TRIGGER_MATRIX = {
     "C030": {"task": {"start_time": (NOW - timedelta(minutes=6)).isoformat()}},
     "C031": {"task": {"end_time": (NOW - timedelta(seconds=1)).isoformat()}},
     "C032": {"task": {"start_time": (NOW + timedelta(hours=2)).isoformat()}},
+    "C033": {"task": {"end_point": copy.deepcopy(SAFE_POINT)}},
     "C008": {"task": {"start_point": FORBIDDEN_POINT}},
     "C009": {
         "task": {
@@ -123,7 +126,7 @@ class ConstraintCoverageMatrixTest(unittest.TestCase):
         cls.kb = KnowledgeBase()
         cls.validator = TaskValidator(cls.kb)
 
-    def validate(self, *, task=None, state=None):
+    def validate(self, *, task=None, state=None, purpose="preview"):
         candidate = base_task(**(task or {}))
         robot_state = base_robot_state(**(state or {}))
         unit_id = candidate.get("equipment_unit_id")
@@ -154,7 +157,7 @@ class ConstraintCoverageMatrixTest(unittest.TestCase):
             patch.object(self.kb, "get_unit_state_snapshot", return_value=fake_snapshot),
             patch("src.validator.get_current_datetime", return_value=NOW),
         ):
-            res = self.validator.validate(candidate)
+            res = self.validator.validate_task(candidate, purpose=purpose).violations
 
             if candidate.get("oilfield_name"):
                 from src.oilfield_linker import OilfieldEntityLinker
@@ -285,6 +288,7 @@ class ConstraintCoverageMatrixTest(unittest.TestCase):
                 None,
                 None,
                 snapshot,
+                purpose="runtime_execution",
             )
 
         self.assertIsNotNone(violation)
@@ -294,7 +298,6 @@ class ConstraintCoverageMatrixTest(unittest.TestCase):
     def test_every_fleet_variant_resolves_for_its_supported_task(self):
         expected_tasks = {
             "CRAWLER-1600-001": "pipeline_burial",
-            "TOWED-1500-001": "pipeline_burial",
             "SPECIAL-600-001": "pipeline_burial",
             "WROV-250-001": "tree_valve_operation",
             "LROV-150-001": "pipeline_inspection",

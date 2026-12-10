@@ -581,6 +581,7 @@ class OutputBuilder:
                             "aliases": list(family.get("aliases", []) or []),
                             "display_name": family.get("display_name"),
                             "parent": None,
+                            "description": " ".join(str(family.get("brief") or "").split())[:500],
                         }
                     )
             return catalog

@@ -24,42 +24,7 @@ class TestTaskGuidanceFinalConfirmation(unittest.TestCase):
             ]
         )
         self.kb = KnowledgeBase()
-        self.kb.state_info.set_status("OBSROV-75-001", {"current_velocity": 0.2, "turbidity": 3, "obstacle_density": "low", "overall_status": "available"})
         self.dm = DialogueManager(self.llm, self.kb, session_id="test_sess_confirm")
-
-    def _fill_all_required_slots(self, dm):
-        schema = dm.builder.get_schema("pipeline_inspection", dm.mode)
-        dm.slot_store.init_task_slots(schema)
-
-        new_slots = dm.slot_store.clone_slots()
-        new_slots["task_type"].value = "管缆巡检"
-        new_slots["task_type"].status = "valid"
-        new_slots["water_depth"].value = 300.0
-        new_slots["water_depth"].status = "valid"
-        new_slots["equipment_class"].value = "observation_rov"
-        new_slots["equipment_class"].status = "valid"
-        new_slots["equipment_family"].value = "观察级深海机器人"
-        new_slots["equipment_family"].status = "valid"
-        new_slots["equipment_type"].value = "观察级深海机器人 75HP"
-        new_slots["equipment_type"].status = "valid"
-        new_slots["equipment_unit_id"].value = "OBSROV-75-001"
-        new_slots["equipment_unit_id"].status = "valid"
-        new_slots["cable_type"].value = "海底油气管道"
-        new_slots["cable_type"].status = "valid"
-        new_slots["payload"].value = ["高清水下摄像机"]
-        new_slots["payload"].status = "valid"
-        new_slots["start_time"].value = "2026-08-11T10:00:00"
-        new_slots["start_time"].status = "valid"
-        new_slots["end_time"].value = "2026-08-11T18:00:00"
-        new_slots["end_time"].status = "valid"
-        new_slots["start_point"].value = {"lat": 20.0, "lon": 110.0}
-        new_slots["start_point"].status = "valid"
-        new_slots["end_point"].value = {"lat": 20.1, "lon": 110.1}
-        new_slots["end_point"].status = "valid"
-        dm.slot_store.commit_transaction(new_slots, [])
-        dm.task_state = dm.slot_store.get_task_state()
-        dm.task_state["task_type_key"] = "pipeline_inspection"
-
 
     def test_02_confirming_phase_with_haode_does_not_publish(self):
         """2. confirming + “好的” -> phase 仍为 confirming，不调用 publish"""
@@ -104,10 +69,13 @@ class TestTaskGuidanceFinalConfirmation(unittest.TestCase):
 
     def test_07_soft_ack_missing_slots_never_contain_auto_or_fixed_fields(self):
         """7. blocked_soft -> 忽略警告 -> missing 为空 -> confirming -> missing 中无 task_id / intent_id / internal_id"""
-        self._fill_all_required_slots(self.dm)
-        res = self.dm._refresh_validation()
-        self.dm.phase = "blocked_soft"
-        self.dm._blocking_violations = res.violations
+        from tests.test_slot_consistency import seed_complete_valid_pipeline_task
+
+        seed_complete_valid_pipeline_task(self.dm, self.kb)
+        unit_id = self.dm.task_state["equipment_unit_id"]
+        self.kb.state_info.set_status(unit_id, {"water_turbidity": 15, "turbidity": 15})
+        self.dm.refresh_external_state_constraints()
+        self.assertEqual(self.dm.phase, "blocked_soft")
         reply = self.dm._handle_soft_warning_confirmation("忽略警告", "req_test_07")
 
         self.assertEqual(self.dm.phase, "confirming")

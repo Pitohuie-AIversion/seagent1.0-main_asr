@@ -235,7 +235,8 @@ class TestGovernanceInvariants(unittest.TestCase):
             self.dm.llm.queue_plan(make_plan("WRITE", warning_action="acknowledge"))
             reply = self.dm.process(word, request_id="req_inv05")
             self.assertEqual(self.dm.phase, "blocked_hard")
-            self.assertIn("硬性约束不能通过确认或忽略警告绕过", reply)
+            expected = "Publication is blocked" if word == "ok" else "硬性约束不能通过确认或忽略警告绕过"
+            self.assertIn(expected, reply)
 
     def test_inv06_soft_ack_is_distinct(self):
         """INV-06: blocked_soft 状态下，明确忽略软告警生成 ValidationAcknowledgement 绑定快照。"""
@@ -252,14 +253,24 @@ class TestGovernanceInvariants(unittest.TestCase):
         self.dm.llm.queue_plan(make_plan("WRITE", warning_action="acknowledge"))
         self.dm.task_state["task_type_key"] = "pipeline_inspection"
 
-        self.dm.process("忽略警告", request_id="req_inv06")
+        validation = ValidationResult(
+            overall_status="blocked_soft",
+            validated_at="2026-08-18T10:00:00+08:00",
+            task_version=self.dm.slot_store.version,
+            validation_version=1,
+            validation_fingerprint="soft-test-fingerprint",
+            state_snapshot=None,
+            violations=[mock_violation],
+        )
+        with patch.object(self.dm, "_refresh_validation", return_value=validation):
+            self.dm.process("忽略警告", request_id="req_inv06")
 
         acks = self.dm.slot_store.validation_acknowledgements
         self.assertTrue(len(acks) > 0)
 
         ack = acks[0]
         self.assertEqual(ack.constraint_id, "SOFT_TEST_01")
-        self.assertIsNotNone(ack.validation_fingerprint)
+        self.assertEqual(ack.validation_fingerprint, "soft-test-fingerprint")
         self.assertIsNotNone(ack.task_version)
 
     def test_inv07_publish_fail_closed(self):

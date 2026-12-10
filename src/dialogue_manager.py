@@ -535,12 +535,7 @@ class DialogueManager:
 
     def process(self, user_message: str, request_id: str = "req_default", language: str | None = None) -> str:
         with self._session_lock:
-            if getattr(self.slot_store, "validation_result", None) is not None or self.task_state.get("task_type_key"):
-                if self._is_state_snapshot_stale():
-                    try:
-                        self.refresh_external_state_constraints()
-                    except Exception as exc:
-                        logger.warning("[DialogueManager] 自动刷新外部状态失败: %s", exc)
+            # State refreshes belong to telemetry updates and task transitions.
             self._reply_in_english = wants_english_reply(user_message, language)
             try:
                 reply = self._process_internal(user_message, request_id)
@@ -1547,6 +1542,16 @@ class DialogueManager:
                 return True
         return False
 
+    def _missing_user_fields(self, task_type_key: str) -> list[dict]:
+        schema = self.builder.get_schema(task_type_key, self.mode)
+        user_fields = [field for field in schema if field.get("type") not in ("auto", "fixed")]
+        return self.slot_store.get_missing_slots(
+            user_fields,
+            allowed_values_resolver=lambda field: self.builder.resolve_allowed_values(
+                field, task_type_key, self.task_state,
+            ),
+        )
+
     def refresh_external_state_constraints(self, status_ref: str | None = None) -> dict:
         """Refresh validation after external robot telemetry/state changes.
 
@@ -1559,21 +1564,8 @@ class DialogueManager:
             return {"refreshed": False, "reason": "unrelated_status_ref"}
 
         task_type_key = self.task_state.get("task_type_key")
-        missing: list[dict] = []
         if task_type_key:
-            schema = self.builder.get_schema(task_type_key, self.mode)
-            user_req_schema = [
-                field for field in schema
-                if field.get("type") not in ("auto", "fixed")
-            ]
-            missing = self.slot_store.get_missing_slots(
-                user_req_schema,
-                allowed_values_resolver=lambda field: self.builder.resolve_allowed_values(
-                    field,
-                    task_type_key,
-                    self.task_state,
-                ),
-            )
+            missing = self._missing_user_fields(task_type_key)
             self._last_missing = missing
         else:
             self._last_missing = [{
@@ -1676,22 +1668,8 @@ class DialogueManager:
         清除 _blocking_violations，然后根据缺失槽位决定进入 collecting 或 confirming。
         """
         task_type_key = self.task_state.get("task_type_key")
-        missing = []
-        if task_type_key:
-            req_schema = self.builder.get_schema(task_type_key, self.mode)
-            user_req_schema = [f for f in req_schema if f.get("type") not in ("auto", "fixed")]
-            missing = self.slot_store.get_missing_slots(
-                user_req_schema,
-                allowed_values_resolver=lambda field: self.builder.resolve_allowed_values(
-                    field,
-                    task_type_key,
-                    self.task_state,
-                ),
-            )
-        if not task_type_key:
-            target_purpose = "interactive"
-        else:
-            target_purpose = "preview" if not missing else "interactive"
+        missing = self._missing_user_fields(task_type_key) if task_type_key else []
+        target_purpose = "preview" if task_type_key and not missing else "interactive"
 
         res = self._refresh_validation(purpose=target_purpose)
         status_ref = res.state_snapshot.get("status_ref") if res.state_snapshot else None
@@ -1721,7 +1699,7 @@ class DialogueManager:
 
         # 重新检查约束（使用白名单过滤后的结果）
         res = self._refresh_validation(purpose=target_purpose)
-        all_violations = res.violations
+        all_violations = self._merge_oilfield_context_violations(res.violations)
         remaining_soft = [v for v in all_violations
                           if v.severity == "soft" and not self._is_whitelisted(v)]
         remaining_hard = [v for v in all_violations if v.severity == "hard"]
@@ -1817,7 +1795,7 @@ class DialogueManager:
 
         # 最终约束全量检查（包含 C020 设备总体状态与 C019 遥测新鲜度核验）
         val_res = self._refresh_validation(purpose="publish")
-        all_violations = val_res.violations
+        all_violations = self._merge_oilfield_context_violations(val_res.violations)
         has_hard = self.validator.has_hard_violations(all_violations) or val_res.overall_status == "validation_error"
         unwhitelisted_soft = [v for v in all_violations if v.severity == "soft" and not self._is_whitelisted(v)]
 
@@ -2159,8 +2137,12 @@ class DialogueManager:
             prev_val = getattr(self.slot_store, "validation_result", None)
             prev_has_hard = bool((prev_val and getattr(prev_val, "violations", None) and any(getattr(v, "severity", "") == "hard" for v in prev_val.violations)) or (self._blocking_violations and any(getattr(v, "severity", "") == "hard" for v in self._blocking_violations)))
 
-            val_res = self._refresh_validation(purpose="interactive")
-            current_hard = [v for v in val_res.violations if v.severity == "hard" and (getattr(self, "mode", "") != "interactive" or getattr(v, "constraint_id", "") not in ("CLASS_NOT_ALLOWED_FOR_TASK", "FAMILY_CLASS_MISMATCH"))]
+            task_type_key = self.task_state.get("task_type_key")
+            complete = task_type_key and not self._missing_user_fields(task_type_key)
+            purpose = "preview" if complete else "interactive"
+            val_res = self._refresh_validation(purpose=purpose)
+            violations = self._merge_oilfield_context_violations(val_res.violations)
+            current_hard = [violation for violation in violations if violation.severity == "hard"]
             if current_hard:
                 self._blocking_violations = current_hard
                 return self._reject_hard_constraint_bypass(user_message)
@@ -7062,10 +7044,12 @@ class DialogueManager:
             return False
 
         acks = getattr(self.slot_store, "validation_acknowledgements", [])
+        has_structured_ack = False
         for ack in acks:
             ack_cid = getattr(ack, "constraint_id", None) if not isinstance(ack, dict) else ack.get("constraint_id")
             if ack_cid != v.constraint_id:
                 continue
+            has_structured_ack = True
 
             ack_tv = getattr(ack, "task_version", None) if not isinstance(ack, dict) else ack.get("task_version")
             ack_vv = getattr(ack, "validation_version", None) if not isinstance(ack, dict) else ack.get("validation_version")
@@ -7104,11 +7088,8 @@ class DialogueManager:
             ):
                 return True
 
-            # 兼容基于字段与值的 _soft_whitelist 检查
-            for f in getattr(v, "related_fields", []):
-                val = self.task_state.get(f)
-                if val is not None and (f, str(val), v.constraint_id) in self._soft_whitelist:
-                    return True
+        if has_structured_ack:
+            return False
 
         # 若 _soft_whitelist 中包含相关字段且字段值未变，同样放行
         for f in getattr(v, "related_fields", []):

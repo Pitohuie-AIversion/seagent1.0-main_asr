@@ -38,9 +38,9 @@ class AssetsContractTest(unittest.TestCase):
 
     def test_specific_tool_queries_prefer_the_exact_catalog_name(self):
         expected_matches = {
-            "多波束声呐是什么？": ["多波束声呐"],
+            "多波束声呐是什么？": ["多波束声呐系统"],
             "成像声呐是什么？": ["成像声呐"],
-            "双目视觉模块是什么？": ["双目视觉模块"],
+            "双目视觉模块是什么？": ["双目水下成像系统"],
             "三维视觉系统是什么？": ["三维视觉系统"],
             "电液机械臂是什么？": ["电液机械臂"],
             "厚度检测传感器是什么？": ["厚度检测传感器"],

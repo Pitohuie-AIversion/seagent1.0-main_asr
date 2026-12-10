@@ -43,7 +43,7 @@ class TestConversationExecutionTransitionLegalityV2(unittest.TestCase):
     def test_02_task_collection_to_knowledge_qa(self) -> None:
         self.dm.dialogue_mode = "task_collection"
         self.llm.queue_plan(make_plan("READ", query_intent="GENERAL_CHAT"))
-        reply = self.dm.process("今天天气怎么样？")
+        reply = self.dm.process("什么是DVL？")
         self.assertEqual(self.dm.dialogue_mode, "knowledge_qa")
         self.assertTrue(len(reply) > 0)
 
@@ -137,7 +137,7 @@ class TestConversationExecutionTransitionLegalityV2(unittest.TestCase):
         task_state_before = copy.deepcopy(self.dm.slot_store.get_task_state())
 
         self.llm.queue_plan(make_plan("READ", query_intent="GENERAL_CHAT"))
-        self.dm.process("今天天气怎么样？")
+        self.dm.process("什么是DVL？")
         self.assertEqual(self.dm.dialogue_mode, "knowledge_qa")
         self.assertEqual(self.dm.slot_store.get_task_state(), task_state_before)
 

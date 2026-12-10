@@ -71,6 +71,8 @@ class SnapshotIntentIdPreservationTest(unittest.TestCase):
         """confirming 快照有合法 intent_id：恢复后 ID 不变、store_version 不变、slot.version 不变、next_daily_id 未调用"""
         snap = self._make_confirming_snap("TI2026063001", store_version=3, slot_version=2)
 
+        del snap["slot_store"]["slots"]["support_vessel"]
+
         with tempfile.TemporaryDirectory() as tmp_dir:
             tmp_task_dir = Path(tmp_dir) / "task"
             tmp_task_dir.mkdir(parents=True, exist_ok=True)

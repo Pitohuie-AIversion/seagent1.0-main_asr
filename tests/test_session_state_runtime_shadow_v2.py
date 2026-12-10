@@ -167,7 +167,7 @@ class TestSessionStateRuntimeShadowV2(unittest.TestCase):
     # 1. shadow_compare=false -> Shadow does not execute at all.
     def test_01_shadow_disabled_does_not_execute(self):
         dm = _make_dm(self.tmp_path / "t01")
-        with patch("src.dialogue_manager.is_shadow_compare_enabled", return_value=False), \
+        with patch("src.dialogue_manager.should_run_session_state_shadow", return_value=False), \
              patch("src.dialogue_manager.compare_session_state_shadow") as mock_comp:
             reply = _process_scripted_read(dm, "什么是DVL？", request_id="req_t01")
             self.assertTrue(reply)
@@ -199,7 +199,7 @@ class TestSessionStateRuntimeShadowV2(unittest.TestCase):
         _queue_pipeline_write(dm_disabled)
         _queue_pipeline_write(dm_enabled)
 
-        with patch("src.dialogue_manager.is_shadow_compare_enabled", return_value=False):
+        with patch("src.dialogue_manager.should_run_session_state_shadow", return_value=False):
             dm_disabled.process("创建一个管缆巡检任务", request_id="req_t04_dis")
             count_disabled = (
                 len(dm_disabled.llm.classify_calls),
@@ -231,7 +231,7 @@ class TestSessionStateRuntimeShadowV2(unittest.TestCase):
         dm = _make_dm(self.tmp_path / "t05")
         task_dir = self.tmp_path / "t05_tasks"
         task_dir.mkdir(parents=True, exist_ok=True)
-        with patch("src.dialogue_manager.is_shadow_compare_enabled", return_value=True), \
+        with patch("src.dialogue_manager.should_run_session_state_shadow", return_value=True), \
              patch("src.task_intent_builder.get_task_dir", return_value=task_dir):
             schema = dm.builder.get_schema("pipeline_inspection", dm.mode)
             dm.slot_store.init_task_slots(schema)

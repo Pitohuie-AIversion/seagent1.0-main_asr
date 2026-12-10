@@ -21,6 +21,7 @@ from src.dialogue_manager import DialogueManager
 from src.slot_store import SlotStore, SnapshotValidationError, ValidationAcknowledgement
 from src.validator import ValidationResult
 from src.simulated_time import get_current_datetime
+from tests.test_slot_consistency import seed_complete_valid_pipeline_task
 
 
 def _make_dm(tmp_dir: Path) -> DialogueManager:
@@ -100,65 +101,44 @@ class TestDialogueValidationGate(unittest.TestCase):
         self.assertEqual(restored_v1_store.validation_acknowledgements, [])
 
     def test_soft_warning_acknowledgement_fingerprint_invalidation(self):
-        """测试遥测状态或任务字段改变后，指纹变化使旧确认自动失效。"""
+        """受选中单机的新观测影响时，旧软告警确认失效。"""
         dm = self.dm
-        now_str = get_current_datetime().strftime("%Y-%m-%d %H:%M:%S")
+        seed_complete_valid_pipeline_task(dm, dm.kb)
+        unit_id = dm.task_state["equipment_unit_id"]
+        dm.kb.state_info.set_status(unit_id, {"water_turbidity": 15, "turbidity": 15})
+        dm.refresh_external_state_constraints()
+        first = dm.slot_store.validation_result
+        self.assertEqual(dm.phase, "blocked_soft")
+        self.assertIn("C014", {item.constraint_id for item in first.violations})
 
-        dm.task_state.update({
-            "task_type_key": "pipeline_inspection",
-            "equipment_unit_id": "OBSROV-75-001",
-            "water_depth": 300,
-            "oilfield_name": "东方1-1油田",
-            "start_time": now_str,
-        })
+        dm.process("忽略警告")
+        self.assertEqual(dm.phase, "confirming")
+        self.assertIn("C014", {item.constraint_id for item in dm.slot_store.validation_acknowledgements})
 
-        # 模拟设置浑浊度 15 (触发 C014 soft warning)
-        dm.kb.state_info.set_status("OBSROV-75-001", {"turbidity": 15, "current_velocity": 0.2})
-        res1 = dm.validator.validate_task(dm.task_state)
-        self.assertEqual(res1.overall_status, "blocked_soft")
-
-        dm.phase = "blocked_soft"
-        dm._blocking_violations = res1.violations
-        dm._handle_soft_warning_confirmation("确认忽略警告", "req_1")
-
-        self.assertGreater(len(dm.slot_store.validation_acknowledgements), 0)
-
-        # 模拟设备遥测状态升级：浑浊度变为 20
-        dm.kb.state_info.set_status("OBSROV-75-001", {"turbidity": 20, "current_velocity": 0.2})
-
-        res2 = dm.validator.validate_task(dm.task_state, task_version=dm.slot_store.version, previous_result=res1)
-        self.assertEqual(res2.overall_status, "blocked_soft")
-
-        dm.phase = "confirming"
-        reply = dm._handle_final_publish_confirmation("确认发布任务", "req_2")
-        self.assertTrue(
-            any(kw in reply for kw in ["不满足", "不符合", "重", "确认", "浑浊度", "建议"])
-        )
+        dm.kb.state_info.set_status(unit_id, {"water_turbidity": 20, "turbidity": 20})
+        reply = dm.process("确认发布")
+        latest = dm.slot_store.validation_result
+        self.assertEqual(dm.phase, "blocked_soft")
+        self.assertNotEqual(first.validation_fingerprint, latest.validation_fingerprint)
+        self.assertFalse(dm._get_valid_acknowledgements(latest))
+        self.assertIn("浑浊", reply)
+        self.assertIsNone(dm.final_result)
 
     def test_blocked_hard_cannot_be_bypassed(self):
-        """测试流速>1.2 (C017 hard block) 时，无法通过任何确认或忽略消息绕过发布。"""
+        """流速超过 C017 硬阈值后，确认或忽略都不能解除阻断。"""
         dm = self.dm
-        now_str = get_current_datetime().strftime("%Y-%m-%d %H:%M:%S")
-
-        dm.task_state.update({
-            "task_type_key": "pipeline_inspection",
-            "equipment_unit_id": "OBSROV-75-001",
-            "water_depth": 300,
-            "oilfield_name": "东方1-1油田",
-            "start_time": now_str,
-        })
-
-        dm.kb.state_info.set_status("OBSROV-75-001", {"current_velocity": 1.5})
-        res = dm.validator.validate_task(dm.task_state)
-        self.assertEqual(res.overall_status, "blocked_hard")
-
-        dm.phase = "blocked_hard"
-        dm._blocking_violations = res.violations
-        dm._handle_task_confirm("确认")
+        seed_complete_valid_pipeline_task(dm, dm.kb)
+        unit_id = dm.task_state["equipment_unit_id"]
+        dm.kb.state_info.set_status(unit_id, {"water_current_velocity": 1.5, "current_velocity": 1.5})
+        dm.refresh_external_state_constraints()
         self.assertEqual(dm.phase, "blocked_hard")
 
-        dm._handle_task_confirm("忽略警告")
-        self.assertEqual(dm.phase, "blocked_hard")
+        for message in ("确认", "忽略警告", "确认发布"):
+            with self.subTest(message=message):
+                self.assertIn("流速", dm.process(message))
+                self.assertEqual(dm.phase, "blocked_hard")
+                self.assertIn("C017", {item.constraint_id for item in dm._blocking_violations})
+                self.assertIsNone(dm.final_result)
 
     def test_external_state_refresh_resolves_blocked_hard_after_robot_recovers(self):
         """外部机器人状态修复后，受影响会话应主动解除 hard 阻断。"""

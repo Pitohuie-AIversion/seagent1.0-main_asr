@@ -57,7 +57,7 @@ class TestGetUnitStateSnapshotStrict(unittest.TestCase):
             "equipment_unit_id": "OBSROV-75-001",
             "task_type_key": "pipeline_inspection",
         }
-        res = self.validator.validate_task(task_state)
+        res = self.validator.validate_task(task_state, purpose="runtime_execution")
         c_ids = {v.constraint_id for v in res.violations}
         self.assertIn("C013", c_ids)
         self.assertNotIn("C014", c_ids)
@@ -67,7 +67,7 @@ class TestGetUnitStateSnapshotStrict(unittest.TestCase):
         self.assertEqual(res.overall_status, "blocked_soft")
 
         self.kb.state_info.set_status("OBSROV-75-001", {"turbidity": 15, "current_velocity": 0.9})
-        res = self.validator.validate_task(task_state)
+        res = self.validator.validate_task(task_state, purpose="runtime_execution")
         c_ids = {v.constraint_id for v in res.violations}
         self.assertNotIn("C013", c_ids)
         self.assertIn("C014", c_ids)
@@ -76,7 +76,7 @@ class TestGetUnitStateSnapshotStrict(unittest.TestCase):
         self.assertNotIn("C017", c_ids)
 
         self.kb.state_info.set_status("OBSROV-75-001", {"turbidity": 3, "current_velocity": 1.3})
-        res = self.validator.validate_task(task_state)
+        res = self.validator.validate_task(task_state, purpose="runtime_execution")
         c_ids = {v.constraint_id for v in res.violations}
         self.assertIn("C017", c_ids)
         self.assertEqual(res.overall_status, "blocked_hard")
@@ -96,12 +96,12 @@ class TestGetUnitStateSnapshotStrict(unittest.TestCase):
         self.kb.state_info.set_status("LROV-150-002", {"overall_status": "available", "current_velocity": 1.5})
 
         task1 = {"equipment_unit_id": "LROV-150-001", "task_type_key": "pipeline_inspection"}
-        res1 = self.validator.validate_task(task1)
+        res1 = self.validator.validate_task(task1, purpose="runtime_execution")
         self.assertEqual(res1.overall_status, "valid")
         self.assertEqual(res1.state_snapshot["unit_id"], "LROV-150-001")
 
         task2 = {"equipment_unit_id": "LROV-150-002", "task_type_key": "pipeline_inspection"}
-        res2 = self.validator.validate_task(task2)
+        res2 = self.validator.validate_task(task2, purpose="runtime_execution")
         self.assertEqual(res2.overall_status, "blocked_hard")
         self.assertEqual(res2.state_snapshot["unit_id"], "LROV-150-002")
 

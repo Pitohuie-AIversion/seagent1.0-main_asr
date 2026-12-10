@@ -172,12 +172,12 @@ def test_fuzzy_recommendation_uses_semantic_choice_not_list_order() -> None:
     }
     dm._last_missing = [
         {
-            "key": "equipment_class",
-            "label": "机器人类别",
-            "allowed_values": ["观察级ROV", "AUV"],
+            "key": "equipment_family",
+            "label": "机器人系列",
+            "allowed_values": ["观察级深海机器人", "水下无人自主航行器"],
         }
     ]
-    dm.extractor.resolve_allowed_candidate = MagicMock(return_value="AUV")
+    dm.extractor.resolve_allowed_candidate = MagicMock(return_value="水下无人自主航行器")
     route = validate_interaction_plan(
         make_plan(
             "READ",
@@ -191,8 +191,8 @@ def test_fuzzy_recommendation_uses_semantic_choice_not_list_order() -> None:
 
     reply = dm._build_grounded_recommendation(route)
 
-    assert "明确推荐机器人类别【AUV】" in reply
-    assert "建议选择【观察级ROV】" not in reply
+    assert "明确推荐机器人系列【水下无人自主航行器】" in reply
+    assert "建议选择【观察级深海机器人】" not in reply
 
 
 def test_exact_planner_recommendation_is_rechecked_against_user_preference() -> None:
@@ -205,19 +205,19 @@ def test_exact_planner_recommendation_is_rechecked_against_user_preference() -> 
     # carries only the validation domain rather than the richer semantic catalog.
     dm._last_missing = [
         {
-            "key": "equipment_class",
-            "label": "机器人类别",
+            "key": "equipment_family",
+            "label": "机器人系列",
             "type": "string",
-            "allowed_values": ["观察级ROV", "AUV"],
+            "allowed_values": ["观察级深海机器人", "水下无人自主航行器"],
         }
     ]
-    dm.extractor.resolve_allowed_candidate = MagicMock(return_value="AUV")
+    dm.extractor.resolve_allowed_candidate = MagicMock(return_value="水下无人自主航行器")
     route = validate_interaction_plan(
         make_plan(
             "READ",
             query_intent="KNOWLEDGE_QA",
             subject_type="device_class",
-            subject_text="观察级ROV",
+            subject_text="观察级深海机器人",
             relation="recommend",
             source_policy="project_kb",
         )
@@ -225,19 +225,19 @@ def test_exact_planner_recommendation_is_rechecked_against_user_preference() -> 
 
     reply = dm._build_grounded_recommendation(
         route,
-        user_message="推荐适合长航程自主巡检的机器人类别",
+        user_message="推荐适合长航程自主巡检的机器人系列",
     )
 
-    assert "明确推荐机器人类别【AUV】" in reply
+    assert "明确推荐机器人系列【水下无人自主航行器】" in reply
     resolver_input = dm.extractor.resolve_allowed_candidate.call_args.args[0]
     resolver_field = dm.extractor.resolve_allowed_candidate.call_args.args[2]
     assert "长航程自主巡检" in resolver_input
-    assert "观察级ROV" not in resolver_input
-    assert resolver_field["allowed_values"] == ["观察级ROV", "AUV"]
+    assert "观察级深海机器人" not in resolver_input
+    assert resolver_field["allowed_values"] == ["观察级深海机器人", "水下无人自主航行器"]
     auv_evidence = next(
         item
         for item in resolver_field["candidate_evidence"]
-        if item["canonical_value"] == "AUV"
+        if item["canonical_value"] == "水下无人自主航行器"
     )
     assert "长航程" in auv_evidence["description"]
     assert "自主" in auv_evidence["description"]
@@ -248,9 +248,9 @@ def test_unresolved_multi_candidate_recommendation_does_not_pick_first() -> None
     dm.task_state = {"task_type_key": "pipeline_inspection"}
     dm._last_missing = [
         {
-            "key": "equipment_class",
-            "label": "机器人类别",
-            "allowed_values": ["观察级ROV", "AUV"],
+            "key": "equipment_family",
+            "label": "机器人系列",
+            "allowed_values": ["观察级深海机器人", "水下无人自主航行器"],
         }
     ]
     dm.extractor.resolve_allowed_candidate = MagicMock(return_value=None)
@@ -267,8 +267,8 @@ def test_unresolved_multi_candidate_recommendation_does_not_pick_first() -> None
 
     reply = dm._build_grounded_recommendation(route)
 
-    assert "观察级ROV" in reply and "AUV" in reply
-    assert "建议选择【观察级ROV】" not in reply
+    assert "观察级深海机器人" in reply and "水下无人自主航行器" in reply
+    assert "建议选择【观察级深海机器人】" not in reply
     assert "请补充偏好" in reply
 
 
@@ -313,16 +313,16 @@ def test_terminal_task_write_enters_safe_new_draft_pipeline() -> None:
     assert dm.phase == "done"
 
 
-def test_robot_class_candidates_include_authoritative_semantic_evidence() -> None:
+def test_robot_family_candidates_include_authoritative_semantic_evidence() -> None:
     required = OutputBuilder(KnowledgeBase()).get_required(
         "pipeline_inspection",
         task_state={"task_type_key": "pipeline_inspection"},
     )
-    class_field = next(item for item in required if item["key"] == "equipment_class")
+    family_field = next(item for item in required if item["key"] == "equipment_family")
     auv = next(
         item
-        for item in class_field["candidate_evidence"]
-        if item["canonical_value"] == "AUV"
+        for item in family_field["candidate_evidence"]
+        if item["canonical_value"] == "水下无人自主航行器"
     )
 
     assert "AUV" in auv["aliases"]

@@ -365,9 +365,9 @@ class TestRuntimeV2Integration(unittest.TestCase):
                 {
                     "field": "payload",
                     "operation": "add",
-                    "items": ["高清水下摄像机"],
+                    "items": ["单目水下成像系统"],
                     "target_items": [],
-                    "raw_text": "配备高清水下摄像机",
+                    "raw_text": "配备单目水下成像系统",
                     "confidence": 1.0,
                     "source": "user_input",
                 }
@@ -378,11 +378,11 @@ class TestRuntimeV2Integration(unittest.TestCase):
 
         with patch("src.dialogue_manager.is_task_patch_v2_enabled", return_value=True), \
              patch("src.dialogue_manager.is_normalization_contract_v2_enabled", return_value=True):
-            self.dm.process("配备高清水下摄像机")
+            self.dm.process("配备单目水下成像系统")
 
         payload_slot = self.dm.slot_store.slots.get("payload")
         self.assertIsNotNone(payload_slot)
-        self.assertIn("高清水下摄像机", payload_slot.value)
+        self.assertIn("单目水下成像系统", payload_slot.value)
         self.assertEqual(payload_slot.status, "valid")
 
     def test_v2_normalization_does_not_force_stage1_schema(self):
@@ -887,9 +887,9 @@ class TestRuntimeV2Integration(unittest.TestCase):
                 {
                     "field": "payload",
                     "operation": "add",
-                    "items": ["液压剪切器"],
+                    "items": ["液压剪切 / 水下锯切工具"],
                     "target_items": [],
-                    "raw_text": "添加液压剪切器",
+                    "raw_text": "添加液压剪切 / 水下锯切工具",
                     "confidence": 1.0,
                     "source": "user_input",
                 }
@@ -931,10 +931,10 @@ class TestRuntimeV2Integration(unittest.TestCase):
                     "src.dialogue_manager.is_normalization_contract_v2_enabled",
                     return_value=normalization_flag,
                 ):
-                    dm.process("改成采油树控制面板插入并添加液压剪切器")
+                    dm.process("改成采油树控制面板插入并添加液压剪切 / 水下锯切工具")
 
                 self.assertEqual(dm.task_state.get("task_type_key"), "tree_valve_operation")
-                self.assertEqual(dm.task_state.get("payload"), ["液压剪切器"])
+                self.assertEqual(dm.task_state.get("payload"), ["液压剪切 / 水下锯切工具"])
                 self.assertNotIn("TSS管缆跟踪传感器", dm.task_state.get("payload", []))
 
     def test_all_tools_natural_language_phrases_select_all_allowed(self):
@@ -968,7 +968,7 @@ class TestRuntimeV2Integration(unittest.TestCase):
         target_pass = extraction_result(
             slot_candidate("task_type", "采油树控制面板插入"),
             slot_candidate("task_type_key", "tree_valve_operation"),
-            slot_candidate("payload", ["液压剪切器"]),
+            slot_candidate("payload", ["液压剪切 / 水下锯切工具"]),
         )
 
         for name, task_patch_flag, normalization_flag in (
@@ -1004,10 +1004,10 @@ class TestRuntimeV2Integration(unittest.TestCase):
                     "src.dialogue_manager.is_normalization_contract_v2_enabled",
                     return_value=normalization_flag,
                 ):
-                    dm.process("改成采油树插入并携带液压剪切器")
+                    dm.process("改成采油树插入并携带液压剪切 / 水下锯切工具")
 
                 self.assertEqual(dm.task_state.get("task_type_key"), "tree_valve_operation")
-                self.assertEqual(dm.task_state.get("payload"), ["液压剪切器"])
+                self.assertEqual(dm.task_state.get("payload"), ["液压剪切 / 水下锯切工具"])
 
     def test_task_switch_target_robot_uses_same_turn_depth_not_stale_depth(self):
         """目标机器人候选必须按本轮新水深生成，不能被旧水深提前过滤。"""
@@ -2043,9 +2043,9 @@ class TestRuntimeV2Integration(unittest.TestCase):
             {
                 "field": "payload",
                 "operation": "remove",
-                "items": ["LED水下照明灯"],
+                "items": ["激光标尺"],
                 "target_items": [],
-                "raw_text": "移除LED水下照明灯",
+                "raw_text": "移除激光标尺",
                 "confidence": 1.0,
                 "source": "user_input",
             }
@@ -2055,7 +2055,7 @@ class TestRuntimeV2Integration(unittest.TestCase):
             dm = DialogueManager(llm=MagicMock())
             self._setup_stage2_task("pipeline_inspection", dm=dm)
             p_slot = Slot("payload", value_type="list")
-            p_slot.value = ["高清水下摄像机", "LED水下照明灯"]
+            p_slot.value = ["单目水下成像系统", "激光标尺"]
             p_slot.status = "valid"
             ttk_slot = dm.slot_store.slots["task_type_key"]
             tt_slot = dm.slot_store.slots["task_type"]
@@ -2065,12 +2065,12 @@ class TestRuntimeV2Integration(unittest.TestCase):
             dm.extractor.extract_updates = MagicMock(return_value=res)
             with patch("src.dialogue_manager.is_task_patch_v2_enabled", return_value=flag_v2), \
                  patch("src.dialogue_manager.is_normalization_contract_v2_enabled", return_value=flag_norm):
-                dm.process("移除LED水下照明灯")
+                dm.process("移除激光标尺")
             snapshots[mode_name] = get_effect_snapshot(dm, ["payload"])
 
         self.assertEqual(snapshots["Legacy"], snapshots["G2.1"])
         self.assertEqual(snapshots["Legacy"], snapshots["V2"])
-        self.assertEqual(snapshots["V2"]["slots"]["payload"]["value"], ["高清水下摄像机"])
+        self.assertEqual(snapshots["V2"]["slots"]["payload"]["value"], ["单目水下成像系统"])
         self.assertEqual(snapshots["V2"]["slots"]["payload"]["status"], "valid")
 
     def test_v2_payload_replace_parity(self):
@@ -2078,9 +2078,9 @@ class TestRuntimeV2Integration(unittest.TestCase):
             {
                 "field": "payload",
                 "operation": "replace",
-                "items": ["成像声呐"],
-                "target_items": ["高清水下摄像机"],
-                "raw_text": "将高清水下摄像机替换为成像声呐",
+                "items": ["多波束声呐系统"],
+                "target_items": ["单目水下成像系统"],
+                "raw_text": "将单目水下成像系统替换为多波束声呐系统",
                 "confidence": 1.0,
                 "source": "user_input",
             }
@@ -2090,7 +2090,7 @@ class TestRuntimeV2Integration(unittest.TestCase):
             dm = DialogueManager(llm=MagicMock())
             self._setup_stage2_task("pipeline_inspection", dm=dm)
             p_slot = Slot("payload", value_type="list")
-            p_slot.value = ["高清水下摄像机"]
+            p_slot.value = ["单目水下成像系统"]
             p_slot.status = "valid"
             ttk_slot = dm.slot_store.slots["task_type_key"]
             tt_slot = dm.slot_store.slots["task_type"]
@@ -2100,12 +2100,12 @@ class TestRuntimeV2Integration(unittest.TestCase):
             dm.extractor.extract_updates = MagicMock(return_value=res)
             with patch("src.dialogue_manager.is_task_patch_v2_enabled", return_value=flag_v2), \
                  patch("src.dialogue_manager.is_normalization_contract_v2_enabled", return_value=flag_norm):
-                dm.process("将高清水下摄像机替换为成像声呐")
+                dm.process("将单目水下成像系统替换为多波束声呐系统")
             snapshots[mode_name] = get_effect_snapshot(dm, ["payload"])
 
         self.assertEqual(snapshots["Legacy"], snapshots["G2.1"])
         self.assertEqual(snapshots["Legacy"], snapshots["V2"])
-        self.assertEqual(snapshots["V2"]["slots"]["payload"]["value"], ["成像声呐"])
+        self.assertEqual(snapshots["V2"]["slots"]["payload"]["value"], ["多波束声呐系统"])
         self.assertEqual(snapshots["V2"]["slots"]["payload"]["status"], "valid")
 
     def test_v2_payload_clear_parity(self):

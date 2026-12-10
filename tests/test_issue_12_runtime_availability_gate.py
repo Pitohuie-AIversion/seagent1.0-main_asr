@@ -386,10 +386,11 @@ class Issue12RuntimeAvailabilityGateTest(unittest.TestCase):
         variant_name = "light_work_class_rov_150hp"
         intent_id = self._setup_confirming_task(variant_name)
 
-        reply = self.dm.process("确认发布")
+        self.dm.process("确认发布")
 
         self.assertNotEqual(self.dm.phase, "done")
-        self.assertIn("未在系统中注册", reply)
+        errors = self.dm.slot_store.validation_result.violations
+        self.assertIn("UNIT_NOT_FOUND", {item.constraint_id for item in errors})
         task_dir = get_task_dir("final")
         final_file = task_dir / f"task_intent_{intent_id}.json"
         self.assertFalse(final_file.exists(), "Final file should not be created for non-exact unit_id")
@@ -471,19 +472,19 @@ class Issue12RuntimeAvailabilityGateTest(unittest.TestCase):
 
 
     def test_14_auto_bound_unit_does_not_bypass_runtime_gate(self):
-        """Test 14: 四级自动收敛绑定的 equipment_unit_id (WROV-250-001) 若运行时离线，仍必须被 Runtime Availability Gate 阻断发布。"""
-        intent_id = self._setup_confirming_task("WROV-250-001")
+        """Test 14: 四级自动收敛绑定的 equipment_unit_id (AUV-324cc-001) 若运行时离线，仍必须被 Runtime Availability Gate 阻断发布。"""
+        intent_id = self._setup_confirming_task("AUV-324cc-001")
         slots = self.dm.slot_store.slots
         slots["equipment_unit_id"].source = "auto"
-        self.assertEqual(slots["equipment_unit_id"].value, "WROV-250-001")
+        self.assertEqual(slots["equipment_unit_id"].value, "AUV-324cc-001")
         self.assertEqual(slots["equipment_unit_id"].status, "valid")
         self.assertEqual(slots["equipment_unit_id"].source, "auto")
 
-        # 模拟 WROV-250-001 离线
+        # 模拟 AUV-324cc-001 离线
         now_dt = get_current_datetime()
         ts_fresh = now_dt.isoformat(timespec="microseconds")
         self._set_raw_state(
-            "WROV-250-001",
+            "AUV-324cc-001",
             {
                 "overall_status": "offline",
                 "updated_at": ts_fresh,
@@ -495,7 +496,9 @@ class Issue12RuntimeAvailabilityGateTest(unittest.TestCase):
         self.dm.phase = "confirming"
         reply = self.dm.process("确认发布")
 
-        self.assertNotEqual(self.dm.phase, "done")
+        self.assertEqual(self.dm.phase, "blocked_hard")
+        self.assertIn("C020", {item.constraint_id for item in self.dm._blocking_violations})
+        self.assertFalse((get_task_dir("final") / f"task_intent_{intent_id}.json").exists())
         self.assertIn("离线", reply)
 
 

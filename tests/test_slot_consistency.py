@@ -4,6 +4,7 @@ import time
 import io
 import json
 import logging
+import shutil
 import tempfile
 from unittest.mock import MagicMock, patch
 from pathlib import Path
@@ -47,6 +48,13 @@ from web_backend import app
 
 def seed_complete_valid_pipeline_task(dm, kb):
     """Fills all required slots for pipeline_inspection in normal mode with dynamically retrieved valid KB values."""
+    source_state = PROJECT_ROOT / "config" / "state.yaml"
+    if kb.state_info.state_file.resolve() == source_state.resolve():
+        result_root = os.environ.get("SEAGENT_TEST_RESULT_DIR")
+        state_dir = Path(tempfile.mkdtemp(prefix="robot-state-", dir=result_root))
+        kb.state_info.state_file = state_dir / "state.yaml"
+        shutil.copyfile(source_state, kb.state_info.state_file)
+
     dm.reset()
     store = dm.slot_store
 
@@ -123,13 +131,6 @@ def seed_complete_valid_pipeline_task(dm, kb):
 
     for key, (val, vtype) in slots_to_seed.items():
         store.slots[key] = Slot(slot_name=key, value=val, value_type=vtype, status="valid", source="user_input")
-
-    if str(kb.state_info.state_file).endswith("config/state.yaml"):
-        temp_state_file = Path(tempfile.gettempdir()) / f"state_seeded_{os.getpid()}_{id(kb)}.yaml"
-        if not temp_state_file.exists() and Path(kb.state_info.state_file).exists():
-            import shutil
-            shutil.copy(kb.state_info.state_file, temp_state_file)
-        kb.state_info.state_file = temp_state_file
 
     kb.state_info.set_status(equipment_unit_id, {"overall_status": "available"})
 
@@ -439,13 +440,13 @@ class SlotConsistencyTest(unittest.TestCase):
 
         self.llm.extract_json.return_value = {
             "slot_candidates": [
-                {"raw_key": "负载工具", "canonical_key": "payload", "raw_value": "水下成像系统,前视声呐系统", "normalized_value": ["水下成像系统", "前视声呐系统"], "confidence": 1.0}
+                {"raw_key": "负载工具", "canonical_key": "payload", "raw_value": "单目水下成像系统,前视声呐系统", "normalized_value": ["单目水下成像系统", "前视声呐系统"], "confidence": 1.0}
             ],
             "list_mutations": [],
             "unresolved": []
         }
-        self.dm.process("负载为水下成像系统和前视声呐系统")
-        self.assertEqual(self.dm.slot_store.slots["payload"].value, ["水下成像系统", "前视声呐系统"])
+        self.dm.process("负载为单目水下成像系统和前视声呐系统")
+        self.assertEqual(self.dm.slot_store.slots["payload"].value, ["单目水下成像系统", "前视声呐系统"])
         assert_ssot_consistency(self, self.dm)
 
     # 4. 重复输入按明确规则处理
@@ -1278,7 +1279,7 @@ class SlotConsistencyTest(unittest.TestCase):
                     file_data = json.load(f)
 
                 self.assertEqual(intent_slot.value, file_data.get("intent_id"))
-                self.assertTrue("下发" in reply or "已加入计划池" in reply)
+                self.assertIn("工单已发布归档", reply)
 
                 self.assertEqual(self.dm.task_state, self.dm.slot_store.get_task_state())
                 self.assertEqual(self.dm._last_built_json, self.dm.slot_store.get_built_json())

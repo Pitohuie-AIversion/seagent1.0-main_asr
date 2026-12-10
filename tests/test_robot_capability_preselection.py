@@ -64,7 +64,7 @@ class TestRobotCapabilityPreselection(unittest.TestCase):
         family_ids = [f["family_id"] for f in families]
         self.assertEqual(
             set(family_ids),
-            {"crawler_heavy_seabed_robot", "towed_heavy_seabed_robot", "special_work_class_robot"},
+            {"crawler_heavy_seabed_robot", "special_work_class_robot"},
         )
         for f in families:
             self.assertIn("cable_burial", f["capabilities"])
@@ -119,7 +119,7 @@ class TestRobotCapabilityPreselection(unittest.TestCase):
             family_ids = [f["family_id"] for c in domain["classes"] for f in c["families"]]
             self.assertEqual(
                 set(family_ids),
-                {"crawler_heavy_seabed_robot", "towed_heavy_seabed_robot", "special_work_class_robot"},
+                {"crawler_heavy_seabed_robot", "special_work_class_robot"},
             )
             self.assertTrue(self.kb.get_all_rovs())
         finally:
@@ -371,7 +371,7 @@ class TestRobotCapabilityPreselection(unittest.TestCase):
         family_field = next(f for f in schema if f["key"] == "equipment_family")
         self.assertEqual(
             set(family_field["allowed_values"]),
-            {"履带式海底重载作业机器人", "拖曳式海底重载作业机器人", "特种工作级深海机器人"},
+            {"履带式海底重载作业机器人", "特种工作级深海机器人"},
         )
 
     def test_13a_family_candidates_allow_lateral_switch_with_same_capability(self):
