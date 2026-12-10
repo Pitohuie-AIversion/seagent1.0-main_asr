@@ -23,27 +23,6 @@ class IntakeFixesTest(unittest.TestCase):
         self.assertEqual(schema["maxItems"], 3)
         self.assertNotIn("uniqueItems", schema)
 
-    def test_implicit_emergency_requires_clear_dispatch_and_zero_priority(self):
-        llm = Mock()
-        llm.extract_json.return_value = {"slot_candidates": []}
-        extractor = ParameterExtractor(llm)
-        task_type = "tree_valve_operation"
-
-        for message, task, expected in (
-            ("请立即下达面板插入任务，优先级为０！", task_type, [True]),
-            ("马上下达面板插入任务，优先级 0？", task_type, []),
-            ("马上下达面板插入任务，优先级 10！", task_type, []),
-            ("马上下达面板插入任务，优先级 0，按普通模式", task_type, []),
-            ("今天就要做面板插入，优先级 0", task_type, []),
-            ("马上下达买咖啡的任务，优先级 0！", None, []),
-        ):
-            with self.subTest(message=message):
-                updates = extractor.extract_updates(message, {}, task)["slot_candidates"]
-                self.assertEqual(
-                    [row["normalized_value"] for row in updates if row["canonical_key"] == "emergency_mode"],
-                    expected,
-                )
-
     def test_partial_emergency_reply_still_lists_all_missing_fields(self):
         reply = DialogueManager._ground_write_reply(
             "仍需补充任务开始时间。",

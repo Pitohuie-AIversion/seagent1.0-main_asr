@@ -76,6 +76,8 @@ class InteractionPlan:
     reason_code: str
     warning_action: str | None = None
     pending_action: str | None = None
+    task_urgency: str | None = None
+    urgency_evidence: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -92,6 +94,8 @@ class InteractionPlan:
             "warning_action": self.warning_action,
             "emergency_action": self.emergency_action,
             "pending_action": self.pending_action,
+            **({"task_urgency": self.task_urgency, "urgency_evidence": self.urgency_evidence}
+               if self.task_urgency is not None else {}),
             "confidence": self.confidence,
             "reason_code": self.reason_code,
         }
@@ -290,6 +294,13 @@ def validate_interaction_plan(
             else None
         )
 
+        urgency_raw = data.get("task_urgency")
+        evidence_raw = data.get("urgency_evidence")
+        has_urgency_evidence = (
+            isinstance(urgency_raw, str) and urgency_raw in {"emergency", "normal"}
+            and isinstance(evidence_raw, str) and bool(evidence_raw.strip()) and len(evidence_raw) <= 240
+        )
+
         reason_raw = data.get("reason_code", "OK")
         reason_code = (
             reason_raw.strip()
@@ -300,6 +311,8 @@ def validate_interaction_plan(
         return InteractionPlan(
             schema_version=schema_version,
             operation=operation,
+            task_urgency=urgency_raw if has_urgency_evidence else None,
+            urgency_evidence=evidence_raw.strip() if has_urgency_evidence else None,
             warning_action=warning_action,
             dialogue_mode=dialogue_mode,
             query_intent=query_intent,

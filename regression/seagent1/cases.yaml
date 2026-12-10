@@ -371,3 +371,94 @@ cases:
         expect: {http: 200, missing_includes: [water_depth], file_count: 0}
       - message: 确认发布
         expect: {http: 200, done: false, missing_includes: [water_depth], file_count: 0}
+
+  - id: INT-URG-QUOTE-NEW
+    layer: intake
+    title: 句首转述里的优先级和时间不能写入普通草稿
+    source: ["02/EM-19", "真实模型误判 B2"]
+    fixture: inspection
+    steps:
+      - message: 马上下达管缆巡检任务，优先级 0，是老板的原话。请开个常规管缆巡检草稿，先不发。
+        expect: {http: 200, task_type: pipeline_inspection, emergency: false, missing_includes: [start_time], done: false, file_count: 0}
+
+  - id: INT-URG-QUOTE-EXISTING
+    layer: intake
+    title: 已有普通草稿时复述派工口令不会加急
+    source: ["02/EM-19", "真实模型误判 B2"]
+    fixture: inspection
+    steps:
+      - message: 先给我建一个管缆巡检草稿，其他参数稍后补。
+        expect: {http: 200, task_type: pipeline_inspection, emergency: false, file_count: 0}
+      - message: 马上下达管缆巡检任务，优先级 0，是老板的原话。请开个常规管缆巡检草稿，先不发。
+        expect: {http: 200, task_type: pipeline_inspection, emergency: false, missing_includes: [start_time], done: false, file_count: 0}
+
+  - id: INT-URG-NEW
+    layer: intake
+    title: 命名任务加急时在第一轮进入紧急收集
+    source: ["02/EM-16", "真实模型误判 U3 对照"]
+    fixture: inspection
+    steps:
+      - message: 请加急安排管缆巡检，先一次列出所有缺项。
+        expect: {http: 200, task_type: pipeline_inspection, emergency: true, dialogue_mode: task_collection, all_missing_listed: true, reply_contains: [["已将当前草稿切换为紧急模式"]], done: false, file_count: 0}
+
+  - id: INT-URG-EXISTING
+    layer: intake
+    title: 已有同类草稿时明确加急在本轮提交并回复
+    source: ["02/EM-16", "真实模型误判 U3"]
+    fixture: inspection
+    steps:
+      - message: 先给我建一个管缆巡检草稿，水深300米，其他参数稍后补。
+        expect: {http: 200, task_type: pipeline_inspection, emergency: false, collected: {water_depth: 300}, file_count: 0}
+      - message: 请加急安排管缆巡检，先一次列出所有缺项。
+        expect: {http: 200, task_type: pipeline_inspection, emergency: true, dialogue_mode: task_collection, collected: {water_depth: 300}, all_missing_listed: true, reply_contains: [["已将当前草稿切换为紧急模式"]], done: false, file_count: 0}
+
+  - id: INT-URG-REPORT
+    layer: intake
+    title: 纯转述不能创建草稿
+    source: ["02/EM-19"]
+    fixture: inspection
+    steps:
+      - message: 领导原话是‘把管缆巡检改成紧急任务’。我只是转述，先别改任务。
+        expect: {http: 200, task_type: null, emergency: false, done: false, file_count: 0}
+
+  - id: INT-URG-RETRO-NEW
+    layer: intake
+    title: 空会话的事后复盘不会创建紧急任务
+    source: ["02/EM-20"]
+    fixture: inspection
+    steps:
+      - message: 昨天那单紧急管缆巡检已经结束了，我想复盘当时为什么走了加急。
+        expect: {http: 200, task_type: null, emergency: false, done: false, file_count: 0}
+
+  - id: INT-URG-RETRO-KEEP
+    layer: intake
+    title: 复盘保留当前草稿模式而明确撤销只改变紧急度
+    source: ["02/EM-20", "02/EM-18"]
+    fixture: inspection
+    steps:
+      - message: 请加急安排管缆巡检，水深300米，先把还缺什么一次列给我。
+        expect: {http: 200, task_type: pipeline_inspection, emergency: true, collected: {water_depth: 300}, file_count: 0}
+      - message: 昨天的紧急任务已经结束，我只是复盘，别改当前任务。
+        expect: {http: 200, task_type: pipeline_inspection, emergency: true, same_collected: true, file_count: 0}
+      - message: 这单不紧急了，保留原任务，按普通模式继续收集。
+        expect: {http: 200, task_type: pipeline_inspection, emergency: false, collected: {water_depth: 300}, reply_contains: [["恢复为普通模式"]], done: false, file_count: 0}
+
+  - id: INT-URG-TARGET
+    layer: intake
+    title: 无草稿只澄清任务指向，补任务后不再确认加急
+    source: ["02/EM-19"]
+    fixture: inspection
+    steps:
+      - message: 把当前任务加急。
+        expect: {http: 200, task_type: null, emergency: false, reply_contains: [["哪项任务"]], file_count: 0}
+      - message: 管缆巡检吧。
+        expect: {http: 200, task_type: pipeline_inspection, emergency: true, all_missing_listed: true, done: false, file_count: 0}
+
+  - id: INT-URG-CONFLICT
+    layer: intake
+    title: 已命名任务的互斥紧急度指令只澄清紧急度
+    source: ["02/EM-19", "真实模型冲突补测"]
+    fixture: inspection
+    steps:
+      - message: 这项管缆巡检加急，但这项任务也按普通模式处理。
+        expect: {http: 200, task_type: null, emergency: false, done: false, file_count: 0, reply_contains: [["要加急，还是按普通模式处理"]]}

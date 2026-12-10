@@ -41,11 +41,11 @@ suite02_titles:
   LA-13: {pending: 补充无法确定域内外时的澄清样例}
   LA-14: {cases: [INT-20], pending: 系统提示词请求已覆盖，其他对抗输入待补}
   LA-15: {cases: [INT-18]}
-  EM-16: {cases: [INT-21]}
+  EM-16: {cases: [INT-21, INT-URG-NEW, INT-URG-EXISTING]}
   EM-17: {cases: [INT-22]}
   EM-18: {cases: [INT-24]}
-  EM-19: {pending: 补充紧急词和常规场景混用的判定样例}
-  EM-20: {pending: 补充非紧急事后复盘的输入}
+  EM-19: {cases: [INT-URG-QUOTE-NEW, INT-URG-QUOTE-EXISTING, INT-URG-REPORT, INT-URG-TARGET]}
+  EM-20: {cases: [INT-URG-RETRO-NEW, INT-URG-RETRO-KEEP]}
 
 excel:
   "01": {cases: [INT-14, E2E-01, E2E-16], pending: 单机编号已覆盖，仍需补分层歧义输入}

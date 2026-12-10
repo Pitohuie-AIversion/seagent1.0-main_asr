@@ -20,11 +20,6 @@ from .relative_time_parser import parse_relative_datetime, parse_time_range
 
 MAX_EXTRACTION_USER_HISTORY = 6
 FULL_TURN_EXTRACTION_MAX_TOKENS = 1600
-IMMEDIATE_PRIORITY_ZERO = re.compile(
-    r"^\s*(?:请\s*)?(?:马上|立即|立刻)\s*(?:下达|发布)[^。！？?!；;\n]*?"
-    r"[，,、]\s*优先级\s*(?:(?:设为|设置为|为|是|[:：=])\s*)?([0０零])"
-    r"(?=\s*(?:[。！!；;，,]|$))"
-)
 CANDIDATE_RESOLUTION_JSON_SCHEMA = {
     "type": "object",
     "properties": {
@@ -85,9 +80,7 @@ EXTRACTION_TASK = """\
 3. 只支持上述任务；用户明确描述了不支持的任务时，不提取 task_type，并把任务描述写入 unresolved。
 4. 如果最新用户消息中对同一字段多次修正，以最后出现的候选为准。
 5. 最新用户消息选择编号时，只能根据紧邻上一条 assistant 消息中明确编号展示的选项映射；即使 allowed_values 有固定顺序，只要该顺序未向用户展示就必须写入 unresolved。接受单一推荐时只能使用紧邻助手明确推荐的值；不得猜测。
-6. 仅当用户明确提及无歧义的紧急词汇（如"紧急"、"加急"、"应急救援"、"应急抢修"等）时，才提取 canonical_key: "emergency_mode" 且 normalized_value: true。严禁因语气词、标点符号（如感叹号）或"赶紧/优先"等泛化词语擅自判断为紧急模式。
-7. 若用户明确表示"取消紧急"、"非紧急"、"正常模式"、"按普通模式"、"不紧急"等，提取 canonical_key: "emergency_mode" 且 normalized_value: false。
-8. 本阶段只允许输出 task_type、task_type_key、emergency_mode。
+6. 本阶段只允许输出 task_type、task_type_key。紧急度由意图层处理。
 """
 
 EXTRACTION_SYSTEM = """\
@@ -144,7 +137,7 @@ EXTRACTION_SYSTEM = """\
 10. 严格区分机器人系列、型号与具体编号：equipment_family 只能填写 robot_families 的系列全名；equipment_type 只能填写该系列 model_variants 的型号全名；equipment_unit_id 填写具体机器人编号或代号（如"天鹰座001"、"金牛座001"、"LROV-150-001"、"OBSROV-75-001"）。用户提供带有系列前缀的设备代号（如"天鹰座001"、"金牛座001"、"观察级001"）时，必须完整保留系列与编号全称（如 normalized_value: "天鹰座001"），严禁截断为单纯的数字序号（如"001"），以便后端准确消歧。用户只明确系列时不得猜测型号；只明确型号或具体编号代号时可由后端自动补齐完整系列与型号。
 11. 若确定ROV型号，可自动识别出ROV类型：{ROV2type}
 12. 机器人能力、最大水深、载荷、功率、尺寸、状态、任务阈值和作业限制必须以所需字段、允许值、ROV2type和后续知识库/约束校验为准；不得凭通用知识补全或改写配置中没有的信息。
-13. 仅当用户明确提及无歧义的紧急词汇（如"紧急"、"加急"、"应急救援"、"应急抢修"等）时，才可提取 canonical_key: "emergency_mode" 且 normalized_value: true。严禁因语气词、标点符号（如感叹号）或"赶紧/优先"等泛化词语擅自判断为紧急模式。若用户明确表示"取消紧急"、"非紧急"、"正常模式"、"按普通模式"、"不紧急"等，提取 canonical_key: "emergency_mode" 且 normalized_value: false。
+13. 紧急度和发布权限由意图层处理，本轮只抽取任务字段。
 14. 最新用户消息选择编号时，只能根据紧邻上一条 assistant 消息中明确编号展示的选项映射；候选顺序未向用户展示时必须写入 unresolved。接受单一推荐时只能使用紧邻助手明确推荐的值；不得猜测。
 15. 只根据所需字段中定义的key提取，不新增其他字段。
 16. 任务维度中无法识别或无法映射的片段写入 unresolved；上游只有在 WRITE 时才调用本抽取器，因此没有可验证候选时不得返回全空，必须说明 unresolved。
@@ -352,27 +345,11 @@ class ParameterExtractor:
             user_message=user_message,
         )
 
-        priority_zero = IMMEDIATE_PRIORITY_ZERO.match(user_message)
         extracted_keys = {candidate["canonical_key"] for candidate in normalized_candidates}
         if "cable_type" not in extracted_keys and not current_state.get("cable_type"):
             cable = self._literal_cable_type(user_message, extraction_required)
             if cable is not None:
                 normalized_candidates.append(cable)
-        if (
-            priority_zero
-            and (task_type_key or "task_type_key" in extracted_keys)
-            and "emergency_mode" not in extracted_keys
-            and not re.search(r"[？?]|取消紧急|非紧急|不紧急|正常模式|普通模式", user_message)
-        ):
-            normalized_candidates.append({
-                "raw_key": "优先级",
-                "raw_value": priority_zero.group(1),
-                "canonical_key": "emergency_mode",
-                "normalized_value": True,
-                "confidence": 1.0,
-                "resolution_method": "rule_parser",
-            })
-
         raw_mutations = result.get("list_mutations", [])
         list_mutations = raw_mutations if isinstance(raw_mutations, list) else []
         mutation_unresolved = []
@@ -833,7 +810,6 @@ class ParameterExtractor:
             return {
                 "task_type",
                 "task_type_key",
-                "emergency_mode",
                 "equipment_class",
                 "equipment_family",
                 "equipment_type",
@@ -854,7 +830,6 @@ class ParameterExtractor:
             {
                 "task_type",
                 "task_type_key",
-                "emergency_mode",
                 "rov_description",
                 "equipment_name",
                 "raw_oilfield_name",

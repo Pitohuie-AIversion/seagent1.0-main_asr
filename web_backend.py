@@ -4,6 +4,7 @@ web_backend.py - Web 后端主控
 共享只读模型（LLMClient, KnowledgeBase）。
 """
 
+from contextlib import ExitStack
 import json
 from hmac import compare_digest
 import re
@@ -99,6 +100,8 @@ _MODULES_TO_WATCH = [
     "src.extractor",
     "src.slot_store",
     "src.task_intent_builder",
+    "src.task_urgency",
+    "src.interaction_plan",
     "src.intent_router",
     "src.output_builder",
     "src.ui_state_builder",
@@ -713,7 +716,8 @@ def api_chat():
 
         mgr = get_or_create_manager(sid)
 
-        with mgr._session_lock:
+        with ExitStack() as session_locks:
+            session_locks.enter_context(mgr._session_lock)
             with _sessions_lock:
                 if _sessions_manager.get(sid) is not mgr:
                     return jsonify({
@@ -724,6 +728,11 @@ def api_chat():
                         "request_id": request_id,
                         "retryable": True,
                     }), 409
+            new_draft = getattr(mgr, "starts_separate_urgency_draft", None)
+            if new_draft is not None and new_draft(msg) is True:
+                sid = str(uuid.uuid4())
+                mgr = get_or_create_manager(sid)
+                session_locks.enter_context(mgr._session_lock)
             with _sess_lock:
                 if sid not in _sessions:
                     _sessions[sid] = Session(sid)

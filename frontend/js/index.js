@@ -141,7 +141,8 @@
         restoreNetError: "还原失败，请检查网络",
         networkError: "网络错误，请重试。",
         resetFailed: "重新开始失败，当前会话已保留，请重试。",
-        emergencyBadge: "紧急",
+        emergencyBadge: "紧急任务",
+        emergencyInterventionBadge: "紧急干预",
 
         // Telemetry labels
         labelLink: "通信链强",
@@ -241,7 +242,8 @@ Please describe your operational requirements directly, or ask the question you 
         restoreNetError: "Restore failed, please check network",
         networkError: "Network error, please try again.",
         resetFailed: "Restart failed. The current session was preserved; please try again.",
-        emergencyBadge: "Emergency",
+        emergencyBadge: "Urgent task",
+        emergencyInterventionBadge: "Emergency intervention",
 
         // Telemetry labels
         labelLink: "LINK STRENGTH",
@@ -831,6 +833,7 @@ Please describe your operational requirements directly, or ask the question you 
       let taskTypeDisplay = '未识别';
       let displayedTaskId = '';
       let isEmergency = false;
+      let isEmergencyIntervention = false;
       let taskIdIsPreview = false;
 
       if (uiState) {
@@ -845,7 +848,8 @@ Please describe your operational requirements directly, or ask the question you 
           displayedTaskId = uiState.task_id_preview;
           taskIdIsPreview = true;
         }
-        isEmergency = uiState.mode === 'emergency' || uiState.dialogue_mode === 'emergency_intervention';
+        isEmergency = uiState.mode === 'emergency';
+        isEmergencyIntervention = uiState.dialogue_mode === 'emergency_intervention';
       } else {
         const collected = data.collected || {};
         if (collected.task_type) {
@@ -879,10 +883,11 @@ Please describe your operational requirements directly, or ask the question you 
         taskIdElement.textContent = `${taskIdPrefix}${displayedTaskId}`;
         taskInfo.appendChild(taskIdElement);
       }
-      if (isEmergency) {
+      if (isEmergency || isEmergencyIntervention) {
         const emergencyElement = document.createElement('span');
         emergencyElement.className = 'badge emergency';
-        emergencyElement.textContent = I18N[currentLang].emergencyBadge;
+        emergencyElement.textContent = isEmergencyIntervention
+          ? I18N[currentLang].emergencyInterventionBadge : I18N[currentLang].emergencyBadge;
         taskInfo.appendChild(emergencyElement);
       }
 
@@ -1106,7 +1111,8 @@ Please describe your operational requirements directly, or ask the question you 
           : { collecting: 'Task collection', validating: 'Constraint check', confirming: 'Confirming', done: 'Done', rejected: 'Rejected' };
         let phaseLabel = taskPhaseLabels[phase] || phase || (currentLang === 'zh' ? '暂无' : 'None');
         if (uiState.dialogue_mode === 'knowledge_qa') phaseLabel = currentLang === 'zh' ? '知识问答' : 'Knowledge Q&A';
-        if (uiState.dialogue_mode === 'emergency_intervention' || uiState.mode === 'emergency') phaseLabel = currentLang === 'zh' ? '紧急模式' : 'Emergency';
+        if (uiState.dialogue_mode === 'emergency_intervention') phaseLabel = I18N[currentLang].emergencyInterventionBadge;
+        else if (uiState.mode === 'emergency') phaseLabel = currentLang === 'zh' ? '紧急模式' : 'Emergency';
         const phasePrefix = currentLang === 'zh' ? '阶段：' : 'Phase: ';
         const statusHtml = `<div class="phase-badge" style="margin-bottom:6px; font-size:0.85em;"><span style="opacity:0.75;">${phasePrefix}</span><span style="color:var(--accent-cyan); font-weight:600;">${phaseLabel}</span></div>`;
         let constraintHtml = '';

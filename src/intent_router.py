@@ -38,6 +38,7 @@ INTENT_ROUTER_SYSTEM = """\
 operation 只能是：
 - READ：只回答问题或聊天，不修改任务；
 - WRITE：创建任务、补充或修改任务信息；即使同时要求解释，也选择 WRITE；
+  对当前可编辑草稿明确要求加急或恢复普通也是 WRITE，即使没有同时提供其他参数。
 - CONTROL：请求停止、暂停、终止或取消运行控制；
 - CLARIFY：上下文仍不足以安全判断。
 
@@ -71,11 +72,17 @@ allowed_values 或 alias_mappings 时，应按该待填字段候选处理为 WRI
   "emergency_action": "stop|pause|abort|cancel|null",
   "pending_action": "confirm|reject|null",
   "warning_action": "acknowledge|null",
+  "task_urgency": "emergency|normal|null",
+  "urgency_evidence": "最新输入中用户本人的可执行紧急度指令原文|null",
   "confidence": 0.0,
   "reason_code": "short_machine_readable_code"
 }
 
 CONTROL 必须给出 emergency_action；涉及写入或控制且语义不确定时应选择 CLARIFY。
+紧急度是草稿字段，与 CONTROL、开始时间和发布确认独立。只有在最新用户输入中
+明确要求把目标任务设为紧急或恢复普通，才给出 task_urgency 和原文证据。
+老板催进度、他人原话、举例、查询或事后复盘本身均取 null。无草稿时仍可按明确要求创建
+新任务；明确改「当前任务」但没有可编辑草稿时应先问任务是什么。
 当用户要求系统从当前待填字段的合法候选中推荐一个时，READ 且 relation=recommend；
 subject_type 应对应被推荐字段。subject_text 可以是用户的自然描述、候选别名或你
 根据候选证据推荐的标准值；执行器会再用 expected_slot_options 的 allowed_values

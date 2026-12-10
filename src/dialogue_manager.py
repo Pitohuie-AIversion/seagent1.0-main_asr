@@ -151,6 +151,10 @@ from .prompts import (
     build_knowledge_responder_messages,
     build_status_responder_messages,
 )
+from .task_urgency import (
+    analyze_urgency, answers_task_question, mentioned_tasks, model_urgency_mode, refers_to_current_task,
+    requests_execution_control, requests_new_task, urgency_claim,
+)
 from .task_intent_builder import TaskIntentBuilder
 from .simulated_time import get_current_datetime
 from .time_context import get_time_context, is_standalone_time_query
@@ -352,6 +356,7 @@ class DialogueManager:
         self.slot_store = SlotStore(kb)
         self.task_state: dict = self.slot_store.get_task_state()
         self.mode: str = "normal"
+        self._pending_urgency: bool | None = None
         self.phase: str = "collecting"
         self.final_result: dict | None = None
         self.awaiting_final_confirm = False
@@ -538,7 +543,21 @@ class DialogueManager:
             # State refreshes belong to telemetry updates and task transitions.
             self._reply_in_english = wants_english_reply(user_message, language)
             try:
+                urgency = analyze_urgency(user_message)
+                history_start = len(self.conversation_history)
+                before_mode = self.mode
                 reply = self._process_internal(user_message, request_id)
+                if urgency.related and before_mode == self.mode and urgency_claim(reply) and (
+                    self.mode == "normal" or self.dialogue_mode != "task_collection"
+                ):
+                    reply = self._current_urgency_summary()
+                if len(self.conversation_history) > history_start:
+                    for message in self.conversation_history[history_start:]:
+                        if message["role"] == "user":
+                            message["content"] = user_message
+                            break
+                    if self.conversation_history[-1]["role"] == "assistant":
+                        self.conversation_history[-1]["content"] = reply
             finally:
                 self._reply_in_english = False
             self._run_session_state_shadow_check(checkpoint="process", request_id=request_id)
@@ -2091,7 +2110,62 @@ class DialogueManager:
             self.conversation_history.append({"role": "assistant", "content": reply})
             return reply
 
+    def starts_separate_urgency_draft(self, message: str) -> bool:
+        """Use a separate session for an explicitly named new draft."""
+        if not self.task_state.get("task_type_key"):
+            return False
+        urgency = analyze_urgency(message)
+        return bool(
+            not urgency.read_only and not urgency.conflict and urgency.mode is not None
+            and requests_new_task(urgency.text) and not requests_execution_control(urgency.text)
+            and len(mentioned_tasks(urgency.text, self.kb.get_task_type_map())) == 1
+        )
+
+    def _current_urgency_summary(self) -> str:
+        task = self.task_state.get("task_type_key")
+        english = getattr(self, "_reply_in_english", False)
+        if not task:
+            return "There is no current draft. Which task should we prepare?" if english else "当前没有任务草稿。请说明要安排哪项任务。"
+        if self.mode == "emergency":
+            return "The current draft remains urgent." if english else "当前草稿保持紧急模式。"
+        return "The current draft remains in normal mode." if english else "当前草稿保持普通模式。"
+
+    def _record_urgency_reply(self, message: str, reply: str) -> str:
+        self.conversation_history.append({"role": "user", "content": message})
+        self.conversation_history.append({"role": "assistant", "content": reply})
+        return reply
+
+    def _urgency_transition_reply(self, previous_mode: str) -> str:
+        english = getattr(self, "_reply_in_english", False)
+        if self.mode == "emergency":
+            if previous_mode == self.mode:
+                return "The current draft is already urgent." if english else "当前草稿已是紧急模式。"
+            return "The current draft is now urgent." if english else "已将当前草稿切换为紧急模式。"
+        if previous_mode == self.mode:
+            return "The current draft remains in normal mode." if english else "当前草稿保持普通模式。"
+        return "The current draft is now in normal mode." if english else "已将当前草稿恢复为普通模式。"
+
+    @staticmethod
+    def _scope_urgency_candidates(extraction: dict, actionable: str, scoped: bool) -> dict:
+        # Urgency comes from turn intent. Parameters sourced from removed
+        # reported speech are ineligible, even if the extractor returns them.
+        def from_current_message(candidate):
+            if not isinstance(candidate, dict) or candidate.get("canonical_key") == "emergency_mode":
+                return not isinstance(candidate, dict)
+            if not scoped or candidate.get("canonical_key") not in {"start_time", "end_time"}:
+                return True
+            raw = candidate.get("raw_value")
+            return isinstance(raw, str) and bool(raw.strip()) and raw.strip().casefold() in actionable.casefold()
+
+        candidates = extraction.get("slot_candidates")
+        if not isinstance(candidates, list):
+            return extraction
+        return {**extraction, "slot_candidates": [candidate for candidate in candidates if from_current_message(candidate)]}
+
     def _process_internal(self, user_message: str, request_id: str = "req_default") -> str:
+        pending_urgency, self._pending_urgency = self._pending_urgency, None
+        urgency = analyze_urgency(user_message)
+        mode_before = self.mode
         old_phase = self.phase
 
         off_topic_reply = _check_off_topic_gate(user_message)
@@ -2223,13 +2297,68 @@ class DialogueManager:
         #   会把原本的 task_collection 先覆盖成 knowledge_qa，
         #   后续 _already_in_task 检测（用 self.dialogue_mode）永远 False。
         route = self.intent_router.route(
-            user_message=user_message,
+            user_message=urgency.text if urgency.scoped and not urgency.read_only else user_message,
             conversation_history=self.conversation_history,
             task_state=self.task_state,
             phase=self.phase,
             expected_slots=expected_slots,
             expected_slot_options=expected_slot_options,
         )
+
+        plan = route.interaction_plan
+        urgency_mode = model_urgency_mode(urgency, plan)
+        named_tasks = mentioned_tasks(urgency.text, self.kb.get_task_type_map()) if (
+            urgency_mode is not None or pending_urgency is not None
+        ) else {}
+        draft_key = self.task_state.get("task_type_key")
+        if pending_urgency is not None and not draft_key and not urgency.related and answers_task_question(
+            urgency.text, named_tasks,
+        ):
+            urgency_mode = pending_urgency
+
+        draft_name = self.task_state.get("task_type")
+        other_task = bool(draft_key and named_tasks and (
+            draft_key not in named_tasks.values() or (draft_name and draft_name not in named_tasks)
+        ))
+        if urgency.conflict:
+            reply = (
+                "Should this task be urgent or stay in normal mode?"
+                if self._reply_in_english else "请明确这项任务要加急，还是按普通模式处理？"
+            )
+            return self._record_urgency_reply(user_message, reply)
+        if urgency_mode is not None and (len(named_tasks) > 1 or other_task):
+            reply = (
+                "Which task do you want to update?"
+                if self._reply_in_english else "请明确要调整哪项任务，是当前草稿还是另建任务？"
+            )
+            return self._record_urgency_reply(user_message, reply)
+        if urgency_mode is not None and requests_execution_control(urgency.text):
+            reply = (
+                "Do you want to change the draft's urgency or control an executing task?"
+                if self._reply_in_english else "请明确要调整草稿紧急度，还是下达执行控制指令？"
+            )
+            return self._record_urgency_reply(user_message, reply)
+        if urgency_mode is not None and not draft_key and not named_tasks and (
+            route.interaction_type == "QUERY" or refers_to_current_task(urgency.text)
+        ):
+            self._pending_urgency = urgency_mode
+            reply = "Which task do you want to prepare?" if self._reply_in_english else "请告诉我需要处理哪项任务？"
+            return self._record_urgency_reply(user_message, reply)
+        if urgency_mode is not None and draft_key and requests_new_task(urgency.text):
+            reply = (
+                "The current draft is preserved. Open a new conversation for the separate task."
+                if self._reply_in_english else "当前草稿已保留。请在新会话中创建这项独立任务。"
+            )
+            return self._record_urgency_reply(user_message, reply)
+
+        if urgency.read_only and (route.interaction_type == "WRITE" or route.dialogue_mode == "emergency_intervention"):
+            route = IntentRouteResult("QUERY", 1.0, "reported_or_read_only_urgency",
+                                      query_intent="KNOWLEDGE_QA", dialogue_mode="knowledge_qa")
+        elif urgency_mode is not None and route.interaction_type != "WRITE":
+            route = IntentRouteResult("WRITE", 1.0, "explicit_task_urgency")
+        if urgency.scoped and not urgency.read_only:
+            user_message = urgency.text
+        working_mode = self.mode if urgency_mode is None else ("emergency" if urgency_mode else "normal")
 
         self._switch_dialogue_mode(
             route.dialogue_mode,
@@ -2242,8 +2371,10 @@ class DialogueManager:
         is_ignore_warning_cmd = self._is_ignore_warning(user_message)
         english_question = getattr(self, "_reply_in_english", False) and bool(re.search(r"[?？]", user_message))
         has_acknowledge_action = bool(
-            (plan and plan.warning_action == "acknowledge" and not english_question)
-            or (self.phase == "blocked_soft" and is_ignore_warning_cmd)
+            urgency_mode is None and (
+                (plan and plan.warning_action == "acknowledge" and not english_question)
+                or (self.phase == "blocked_soft" and is_ignore_warning_cmd)
+            )
         )
 
         if has_acknowledge_action:
@@ -2256,8 +2387,8 @@ class DialogueManager:
         pending_reply = self._resolve_pending_oilfield_confirmation(
             user_message,
             request_id=request_id,
-            pending_action=plan.pending_action if plan else None,
-            subject_text=plan.subject_text if plan else None,
+            pending_action=plan.pending_action if plan and urgency_mode is None else None,
+            subject_text=plan.subject_text if plan and urgency_mode is None else None,
         )
         if pending_reply is not None:
             self._switch_dialogue_mode(
@@ -2323,7 +2454,7 @@ class DialogueManager:
         state_before_turn = dict(current_state)
 
         if task_type_key:
-            schema = self.builder.get_schema(task_type_key, self.mode)
+            schema = self.builder.get_schema(task_type_key, working_mode)
             for f in schema:
                 k = f.get("key")
                 if k and k not in new_slots:
@@ -2424,6 +2555,14 @@ class DialogueManager:
             self.conversation_history.append({"role": "assistant", "content": reply})
             return reply
 
+        if not task_type_key and urgency_mode is not None and len(named_tasks) == 1:
+            known_task_name, known_task_key = next(iter(named_tasks.items()))
+            self._apply_updates_in_transaction(
+                {"task_type_key": known_task_key, "task_type": known_task_name}, new_slots,
+            )
+            task_type_key = new_slots["task_type_key"].value
+            merged_updates.update(task_type_key=task_type_key, task_type=known_task_name)
+
         if task_type_key is None:
             # Stage 1: Extract task type
             extraction_res = self.extractor.extract_updates(
@@ -2435,8 +2574,9 @@ class DialogueManager:
                 allow_empty_for_side_effect=has_acknowledge_action,
             )
 
+            extraction_res = self._scope_urgency_candidates(extraction_res, user_message, urgency.scoped)
             if is_task_patch_v2_enabled():
-                allowed_stage1 = {"task_type", "task_type_key", "emergency_mode"}
+                allowed_stage1 = {"task_type", "task_type_key"}
                 patch = build_task_patch(extraction_res, allowed_keys=allowed_stage1)
                 stage1_updates, _, patch_unresolved = task_patch_to_legacy_updates(patch)
                 for u in patch_unresolved:
@@ -2503,8 +2643,8 @@ class DialogueManager:
         if should_extract_task_parameters:
             # Stage 2: Extract task parameters
             current_state = {k: s.value for k, s in new_slots.items() if s.status == "valid" and s.value is not None}
-            field_defs = self.builder.get_schema(task_type_key, self.mode)
-            required_field_defs = self.builder.get_required(task_type_key, self.mode, current_state)
+            field_defs = self.builder.get_schema(task_type_key, working_mode)
+            required_field_defs = self.builder.get_required(task_type_key, working_mode, current_state)
             extraction_res = self.extractor.extract_updates(
                 user_message, current_state,
                 task_type_key=task_type_key,
@@ -2515,6 +2655,7 @@ class DialogueManager:
                 allow_empty_for_side_effect=has_acknowledge_action,
                 allow_task_type_transition=True,
             )
+            extraction_res = self._scope_urgency_candidates(extraction_res, user_message, urgency.scoped)
             if task_patch_v2_active:
                 # Validate the raw extractor protocol before any semantic or
                 # target-schema projection can remove malformed foreign
@@ -2597,7 +2738,7 @@ class DialogueManager:
                 transition_state.update(discovery_updates)
                 target_required = self.builder.get_required(
                     pending_task_type_key,
-                    self.mode,
+                    working_mode,
                     transition_state,
                 )
                 target_extraction = self.extractor.extract_updates(
@@ -2711,7 +2852,7 @@ class DialogueManager:
                 user_message,
                 self.builder.get_required(
                     effective_task_type_key,
-                    self.mode,
+                    working_mode,
                     transition_state,
                 ),
             )
@@ -2722,7 +2863,7 @@ class DialogueManager:
                 self._scope_deferred_robot_unit(
                     extraction_res, user_message, effective_task_type_key, defer_robot_unit,
                 )
-            field_defs = self.builder.get_schema(effective_task_type_key, self.mode)
+            field_defs = self.builder.get_schema(effective_task_type_key, working_mode)
             effective_schema_keys = {
                 str(field.get("key"))
                 for field in field_defs
@@ -2806,7 +2947,7 @@ class DialogueManager:
             )
             required_field_defs = self.builder.get_required(
                 effective_task_type_key,
-                self.mode,
+                working_mode,
                 effective_state,
             )
             self._restore_explicit_payload_addition(
@@ -3028,7 +3169,7 @@ class DialogueManager:
 
             _has_conflict = any(s.status == "conflict" for s in new_slots.values())
             has_successful_mutation = any(m.get("field") == "payload" for m in list_mutations)
-            if not defer_robot_unit and not stage2_updates and not _has_conflict and not turn_unresolved and not has_successful_mutation and (apply_plan is None or not apply_plan.failures):
+            if urgency_mode is None and not defer_robot_unit and not stage2_updates and not _has_conflict and not turn_unresolved and not has_successful_mutation and (apply_plan is None or not apply_plan.failures):
                 if new_unresolved:
                     self.slot_store.commit_transaction(
                         new_slots,
@@ -3192,12 +3333,12 @@ class DialogueManager:
                 except Exception:
                     pass
 
-        # Compute proposed mode change without mutating self.mode before commit
         proposed_mode = self.mode
-        if merged_updates.get("emergency_mode") is True:
-            proposed_mode = "emergency"
-        elif merged_updates.get("emergency_mode") is False:
-            proposed_mode = "normal"
+        if urgency_mode is not None and task_type_key:
+            proposed_mode = working_mode
+            new_slots["emergency_mode"] = Slot(
+                "emergency_mode", value=urgency_mode, status="valid", value_type="boolean", source="user",
+            )
 
         # Compute changed fields based on proposed updates
         changed_fields = set()
@@ -3226,7 +3367,8 @@ class DialogueManager:
             # safely keep the V2 single-normalization fast path.
             dynamic_keys = self._dynamic_allowed_schema_keys(field_defs)
             skip_keys = set(apply_plan.normalized_schema_keys) - dynamic_keys
-        self._normalize_and_validate_in_transaction(new_slots, curr_task_type_key, skip_schema_keys=skip_keys)
+        self._normalize_and_validate_in_transaction(new_slots, curr_task_type_key, skip_schema_keys=skip_keys,
+                                                    mode=proposed_mode)
 
         curr_task_type_key = new_slots.get("task_type_key").value if (new_slots.get("task_type_key") and new_slots.get("task_type_key").status == "valid") else None
 
@@ -3279,30 +3421,14 @@ class DialogueManager:
 
         proposed_phase = self.phase
 
-        # Check required missing in working new_slots
-        if curr_task_type_key:
-            required_schema = self.builder.get_schema(curr_task_type_key, proposed_mode)
-            user_req_schema = [f for f in required_schema if f.get("type") not in ("auto", "fixed")]
-            built = self.slot_store.get_built_json()
-            missing = self.slot_store.get_missing_slots(
-                user_req_schema,
-                allowed_values_resolver=lambda field: self.builder.resolve_allowed_values(
-                    field,
-                    curr_task_type_key,
-                    self.task_state,
-                ),
-            )
-            self._last_missing = missing
-            cand_missing = [f for f in required_schema if f.get("type") not in ("auto", "fixed") and (not new_slots.get(f["key"]) or new_slots[f["key"]].status != "valid" or new_slots[f["key"]].value is None)]
-        else:
-            built = {}
-            missing = [{"key": "task_type", "label": "任务类型", "type": "string",
-                        "allowed_values": self.kb.get_all_task_type_values()}]
-            self._last_missing = missing
-            cand_missing = missing
-
-        # 维持严格 SSOT：_last_built_json 完全由 self.slot_store.get_built_json() 派生
-        self._last_built_json = built
+        # Preview the proposed schema without changing the visible draft
+        # until the SlotStore transaction has committed.
+        required_schema = self.builder.get_schema(curr_task_type_key, proposed_mode) if curr_task_type_key else []
+        cand_missing = not curr_task_type_key or any(
+            field["type"] not in ("auto", "fixed")
+            and (not (slot := new_slots.get(field["key"])) or slot.status != "valid" or slot.value is None)
+            for field in required_schema
+        )
 
         # Auto-generate intent_id inside new_slots BEFORE commit when all required slots are present or when revising a done task
         if old_phase == "done" or (curr_task_type_key and not cand_missing):
@@ -3322,6 +3448,8 @@ class DialogueManager:
 
         if old_phase == "done":
             proposed_phase = "confirming" if not cand_missing else "collecting"
+        elif cand_missing and proposed_mode != mode_before and proposed_phase == "confirming":
+            proposed_phase = "collecting"
         elif not cand_missing and proposed_phase not in ("blocked_hard", "blocked_soft", "confirming", "done"):
             proposed_phase = "confirming"
 
@@ -3369,6 +3497,8 @@ class DialogueManager:
 
         pending_oilfield_reply = self._build_pending_oilfield_reply()
         if pending_oilfield_reply:
+            if urgency_mode is not None:
+                pending_oilfield_reply = self._urgency_transition_reply(mode_before) + "\n" + pending_oilfield_reply
             self._transition_phase("collecting", reason="oilfield_clarification_needed")
             self.conversation_history.append({"role": "user", "content": user_message})
             self.conversation_history.append({"role": "assistant", "content": pending_oilfield_reply})
@@ -3409,26 +3539,31 @@ class DialogueManager:
             state_before_turn,
         )
 
-        # 生成回复
-        messages = build_responder_messages(
-            task_state=self.task_state,
-            built_json=built,
-            missing_fields=missing,
-            mode=self.mode,
-            phase=self.phase,
-            knowledge_context=knowledge_context,
-            constraint_context=constraint_context,
-            conversation_history=self.conversation_history,
-            latest_user_message=user_message,
-            ROV2type=self.kb.ROV2type,
-            support_task=self.kb.get_supported_task(),
-            slot_snapshot=self.slot_store.get_slot_snapshot(),
-            accepted_updates=accepted_updates,
-            unresolved_inputs=turn_unresolved,
-            english=getattr(self, "_reply_in_english", False),
-        )
-        reply = self._safe_llm_chat(messages, temperature=0.7, max_tokens=1500, role=ModelRole.TASK_RESPONDER)
-        reply = self._safe_llm_filter_reply(reply, role=ModelRole.FILTER_REPLY)
+        if urgency_mode is not None:
+            reply = self._urgency_transition_reply(mode_before)
+        elif urgency.scoped:
+            reply = self._current_urgency_summary()
+        else:
+            # 生成回复
+            messages = build_responder_messages(
+                task_state=self.task_state,
+                built_json=built,
+                missing_fields=missing,
+                mode=self.mode,
+                phase=self.phase,
+                knowledge_context=knowledge_context,
+                constraint_context=constraint_context,
+                conversation_history=self.conversation_history,
+                latest_user_message=user_message,
+                ROV2type=self.kb.ROV2type,
+                support_task=self.kb.get_supported_task(),
+                slot_snapshot=self.slot_store.get_slot_snapshot(),
+                accepted_updates=accepted_updates,
+                unresolved_inputs=turn_unresolved,
+                english=getattr(self, "_reply_in_english", False),
+            )
+            reply = self._safe_llm_chat(messages, temperature=0.7, max_tokens=1500, role=ModelRole.TASK_RESPONDER)
+            reply = self._safe_llm_filter_reply(reply, role=ModelRole.FILTER_REPLY)
         reply = self._ground_write_reply(
             reply,
             accepted_updates=accepted_updates,
@@ -6476,11 +6611,12 @@ class DialogueManager:
         new_slots: dict,
         task_type_key: str | None,
         skip_schema_keys: set[str] | frozenset[str] | None = None,
+        *, mode: str | None = None,
     ):
         if not task_type_key:
             return
 
-        schema = self.builder.get_schema(task_type_key, self.mode)
+        schema = self.builder.get_schema(task_type_key, mode or self.mode)
 
         for field_def in schema:
             key = field_def["key"]
@@ -7630,6 +7766,7 @@ class DialogueManager:
             self.slot_store = SlotStore(self.kb)
             self.task_state = self.slot_store.get_task_state()
             self.mode = "normal"
+            self._pending_urgency = None
             self.phase = "collecting"
             self.final_result = None
             self.awaiting_final_confirm = False
