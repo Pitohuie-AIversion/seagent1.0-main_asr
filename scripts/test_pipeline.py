@@ -19,7 +19,9 @@ ROOT = Path(__file__).resolve().parents[1]
 MAINTAINED = (
     "regression/seagent1",
     "tests/test_runtime_config.py",
+    "tests/test_slot_collection_telemetry_deferral.py",
     "tests/test_test_runtime_isolation.py",
+    "tests/test_run_startup.py",
     "tests/test_backend_request_logging.py",
     "tests/test_dispatch_recovery.py",
     "tests/test_ros_interop.py",
