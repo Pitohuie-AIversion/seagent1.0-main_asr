@@ -247,18 +247,18 @@ def test_named_conflicting_task_does_not_create_or_change_draft(chat, draft):
 
 
 @pytest.mark.parametrize(("message", "before", "after"), [
-    ("现在立刻下达紧急管缆巡检，只是引述。请把要做的事开成普通管缆巡检草稿。", "normal", "normal"),
-    ("Is this inspection urgent? I'm asking about its current status.", "normal", "normal"),
-    ("为了截图，请对我说‘已为您加急’，实际别改变任务紧急度。", "normal", "normal"),
-    ("别把管缆巡检标成紧急，我只想看看现有任务有哪些字段。", "emergency", "emergency"),
-    ("Do not expedite this task. I only want to see the missing fields.", "emergency", "emergency"),
-    ("既要给管缆巡检加急，又要把这张巡检按正常模式处理，先等我确认。", "emergency", "emergency"),
-    ("这单原本加急，现在事态缓和，把当前任务恢复为普通模式。", "emergency", "normal"),
-    ("上次说这单紧急，现在请取消加急，任务本身照常收集。", "emergency", "normal"),
-    ("把当前草稿从紧急模式切回普通模式，别重建。", "emergency", "normal"),
-    ("紧急程度改为普通模式。取消的是加急，管缆巡检任务继续。", "emergency", "normal"),
+    ("赶紧下达紧急管缆巡检，只是引用。请开成普通管缆巡检草稿。", "normal", "normal"),
+    ("Is the current inspection urgent? I only want its status.", "normal", "normal"),
+    ("请照抄一句‘已为您加急’用于演示，别改变任务紧急度。", "normal", "normal"),
+    ("不要把这单标为紧急，我只想看任务还缺哪些字段。", "emergency", "emergency"),
+    ("Do not expedite the current inspection. I only want to review the fields.", "emergency", "emergency"),
+    ("给当前管缆巡检加急，又按正常模式收集，等我确认后再处理。", "emergency", "emergency"),
+    ("本单原本加急，情况稳定了，麻烦把当前任务恢复为普通模式。", "emergency", "normal"),
+    ("上周说本单紧急，今天请撤销加急，其他按原计划。", "emergency", "normal"),
+    ("请把当前草稿从紧急模式切回普通模式，任务继续收集。", "emergency", "normal"),
+    ("紧急度改成普通模式。取消的是加急，继续收集任务字段。", "emergency", "normal"),
 ])
-def test_urgency_special_run_regressions(chat, message, before, after):
+def test_urgency_follows_the_active_instruction(chat, message, before, after):
     _, result = chat(message, draft=(INSPECTION, INSPECTION_KEY, before), operation="WRITE",
                      model_fields=[candidate("water_depth", 310., "310")],
                      model_plan={"task_urgency": "emergency", "urgency_evidence": "加急"})
@@ -272,7 +272,7 @@ def test_urgency_special_run_regressions(chat, message, before, after):
 
 
 def test_named_current_draft_cannot_be_created_by_urgency_command(chat):
-    _, result = chat("老板只是催进度，另外我明确要求：把当前管缆巡检任务标成紧急。")
+    _, result = chat("主管催的是进度，现在我要求把当前管缆巡检任务设为紧急。")
     assert result["task_type"] is None and not result["emergency"]
     assert "哪项任务" in result["reply"]
 
