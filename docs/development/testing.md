@@ -2,38 +2,43 @@
 
 ## CPU 开发环境
 
-CI 使用 Linux 和 Python 3.12.3。`requirements/base.txt` 固定基础运行依赖，`requirements/test.txt` 固定 CPU 测试依赖。使用独立环境可以复验 CI 的安装结果。
+CPU 管线使用 Linux x86_64、Python 3.12.3 和带 `libopus` 的 FFmpeg。所有虚拟环境由 uv 管理。为测试创建独立环境，避免推理环境里的可选包和 pytest 插件改变结果。在 Ubuntu 上可以用 `sudo apt-get install ffmpeg` 安装系统依赖。
 
 ```bash
-python3.12 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements/test.txt
-python -m pip check
-python -m src.runtime_config --profile cpu
+uv venv --python 3.12.3 "$HOME/.venvs/seagent1.0-test"
+uv pip sync --python "$HOME/.venvs/seagent1.0-test/bin/python" requirements/test-cpu.lock
+uv pip check --python "$HOME/.venvs/seagent1.0-test/bin/python"
+make test
+make test-full
 ```
 
-从工程根目录执行以下受维护的测试。未指定 `SEAGENT_TEST_RESULT_DIR` 时，pytest 使用一次性产物目录。
+| 入口 | 验证内容 |
+|---|---|
+| `make test` | 编译检查、受维护的 CPU 回归（包括 WebM/Opus）、热重载专项和 17 条准入用例 |
+| `make test-full` | 历史全量 pytest。用例失败时命令退出非零，可用 JUnit 定位失败及子用例 |
+| GPU 工作流 | 真实模型推理和浏览器联调，使用单独的 GPU Runner 和模型环境 |
+
+### 隔离与结果比较
+
+一次运行先复制 Git 跟踪和未忽略的工作区文件，记录提交、工作区是否有修改和快照 SHA-256。每阶段从此快照创建独立工程副本，再启动独立 Python 进程。测试使用单独的 HOME、临时目录、业务产物和日志目录。阶段超时会终止该阶段的进程组。普通 pytest 在收集前关闭两处自动热重载入口。热重载专项通过 Flask 手动入口和独立子进程内实际修改临时 YAML 验证；后者会检查类重新加载后的 ASR 错误响应。
+
+命令会打印报告目录，包含 `pipeline.json`、各阶段退出码和日志、pytest JUnit、准入 JSON。需要指定报告路径时，可用以下命令，目录须位于项目外且尚未存在。
 
 ```bash
-python -m compileall -q backend_logging.py run.py web_backend.py src regression/seagent1
-TRANSFORMERS_OFFLINE=1 HF_HUB_OFFLINE=1 ENABLE_MCP=0 \
-  python -m pytest -q regression/seagent1 tests/test_runtime_config.py \
-    tests/test_backend_request_logging.py tests/test_dispatch_recovery.py tests/test_asr_api.py tests/test_asr_hot_reload.py \
-    tests/test_environment_config_contract.py tests/test_task_patch.py tests/test_payload_mutation_restoration.py
-python regression/seagent1/run_suite.py --suite full --layer admission --output /tmp/seagent1-admission.json
+"$HOME/.venvs/seagent1.0-test/bin/python" scripts/test_pipeline.py --suite gate --output /tmp/seagent-gate-example
 ```
 
-[CPU 工作流](../../.github/workflows/tests.yml) 在工程分支提交和主分支 PR 上运行以上验证，将依赖预检、JUnit、pytest 日志和 17 条准入结果归档。单元用例检验确定性逻辑和接口边界。准入用例以结构化数据检查实际约束。
+[CPU 工作流](../../.github/workflows/tests.yml) 与本地使用同一个入口。历史全量可通过手动触发工作流并选择 `historical_full` 运行。跨机器比较时，使用相同提交、相同快照 SHA-256 和相同命令，核对报告中 Python、FFmpeg 及依赖版本，再按 JUnit 的用例 ID 比较失败、跳过和超时。对全量失败，先在干净副本单独重跑，再用相反顺序组合重跑。历史全量进程内仍可能有夹具共享状态，独立执行也失败的用例应按各自断言核查。
 
 ## GPU 运行与全量回归
 
-GPU 验证使用 Linux x86_64、Python 3.12.3、CUDA 12.8 对应的 PyTorch 运行库，以及磁盘上的 Qwen3.5-9B 和 Qwen ASR。`requirements/gpu.txt` 固定推理、语音和相关兼容性依赖，可在单独环境安装。仓库根目录的 `requirements.txt` 保存历史机器的环境快照。现场已有 CUDA 和模型环境时，可以在继承其系统包的独立 venv 中安装 GPU 约束，再运行 `pip check`。P2 使用此方式复验，基础 GPU 环境中的包继续由服务器维护。
+GPU 验证使用 Linux x86_64、Python 3.12.3、CUDA 12.8 对应的 PyTorch 运行库，以及磁盘上的 Qwen3.5-9B 和 Qwen ASR。`requirements/gpu.txt` 固定推理、语音和相关兼容性依赖，可在单独环境安装。仓库根目录的 `requirements.txt` 保存历史机器的环境快照。现场已有 CUDA 和模型环境时，可以通过 uv 建立独立环境复验。基础 GPU 环境中的包由服务器维护。
 
 ```bash
-python3.12 -m venv .venv-gpu
+uv venv --python 3.12.3 .venv-gpu
 source .venv-gpu/bin/activate
-python -m pip install -r requirements/gpu.txt
-python -m pip check
+uv pip install -r requirements/gpu.txt
+uv pip check
 python -m src.runtime_config --profile gpu
 python regression/seagent1/run_suite.py --suite full --output /tmp/seagent1-full.json
 ```

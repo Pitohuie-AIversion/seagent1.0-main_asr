@@ -110,6 +110,9 @@ _module_mtimes = {}
 def check_and_hot_reload_modules():
     """Hot-reload business logic Python modules when files are edited on disk, without re-loading heavy GPU LLM/ASR models."""
     global DialogueManager
+    if os.environ.get("DISABLE_HOT_RELOAD") == "1":
+        return
+
     for mod_name in _MODULES_TO_WATCH:
         try:
             mod = sys.modules.get(mod_name)

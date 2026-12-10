@@ -6,56 +6,50 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      historical_full:
+        description: Run the historical full CPU suite as a separate job
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   cpu-regression:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ${{ fromJSON(inputs.historical_full && '["gate","full"]' || '["gate"]') }}
+    name: CPU / ${{ matrix.suite }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    env:
-      TRANSFORMERS_OFFLINE: "1"
-      HF_HUB_OFFLINE: "1"
-      ENABLE_MCP: "0"
+    timeout-minutes: ${{ matrix.suite == 'full' && 50 || 40 }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12.3"
-          cache: pip
-          cache-dependency-path: |
-            requirements/base.txt
-            requirements/test.txt
-      - name: Set the CPU evidence directory
-        run: echo "SEAGENT_TEST_RESULT_DIR=$RUNNER_TEMP/seagent-cpu-tests-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
-      - name: Install and verify the CPU dependencies
-        run: |
-          python -m pip install -r requirements/test.txt
-          python -m pip check
-          mkdir -p "$SEAGENT_TEST_RESULT_DIR"
-          python -m src.runtime_config --profile cpu > "$SEAGENT_TEST_RESULT_DIR/cpu-runtime.json"
-      - name: Compile code, run maintained deterministic tests, and validate admission
+      - name: Install the CPU test environment with uv
         shell: bash
         run: |
-          python -m compileall -q backend_logging.py run.py web_backend.py dashboard_server.py src mcp scripts regression/seagent1
-          exit_code=0
-          python -m pytest -q regression/seagent1 tests/test_runtime_config.py tests/test_backend_request_logging.py \
-            tests/test_dispatch_recovery.py tests/test_ros_interop.py tests/test_ros_sensor_messages.py \
-            tests/test_ros_weak_comm.py tests/test_dashboard_bridge_only.py tests/test_robot_state_api_contract.py \
-            mcp/tests/test_bridge_runtime_contract.py tests/test_asr_api.py tests/test_asr_hot_reload.py \
-            tests/test_environment_config_contract.py tests/test_task_patch.py tests/test_payload_mutation_restoration.py \
-            --junitxml="$SEAGENT_TEST_RESULT_DIR/pytest.xml" 2>&1 | tee "$SEAGENT_TEST_RESULT_DIR/pytest.log" || exit_code=1
-          python regression/seagent1/run_suite.py --suite full --layer admission --output "$SEAGENT_TEST_RESULT_DIR/admission.json" || exit_code=1
-          exit "$exit_code"
+          python -m pip install uv==0.13.13
+          uv venv --python "$(command -v python)" "$RUNNER_TEMP/seagent-test"
+          uv pip sync --python "$RUNNER_TEMP/seagent-test/bin/python" requirements/test-cpu.lock
+          uv pip check --python "$RUNNER_TEMP/seagent-test/bin/python"
+          if ! command -v ffmpeg; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+      - name: Run the CPU test pipeline
+        shell: bash
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: |
+          "$RUNNER_TEMP/seagent-test/bin/python" scripts/test_pipeline.py \
+            --suite "$SUITE" --output "$RUNNER_TEMP/seagent-evidence"
       - name: Upload CPU verification evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: seagent-cpu-evidence
-          path: |
-            ${{ env.SEAGENT_TEST_RESULT_DIR }}/cpu-runtime.json
-            ${{ env.SEAGENT_TEST_RESULT_DIR }}/pytest.xml
-            ${{ env.SEAGENT_TEST_RESULT_DIR }}/pytest.log
-            ${{ env.SEAGENT_TEST_RESULT_DIR }}/admission.json
-            ${{ env.SEAGENT_TEST_RESULT_DIR }}/admission.log
+          name: seagent-cpu-${{ matrix.suite }}-evidence
+          path: ${{ runner.temp }}/seagent-evidence/

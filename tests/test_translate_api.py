@@ -4,15 +4,9 @@ Covers: dirty detection, quality validation, chunked translation, input limits,
         target_lang validation, cache bypass, and retries.
 """
 
-import sys
+import unittest
 from unittest.mock import MagicMock
 
-# Mock deep learning modules before importing web_backend
-for mod in ['vllm', 'vllm.SamplingParams']:
-    sys.modules[mod] = MagicMock()
-sys.modules['transformers'] = MagicMock()
-
-import unittest
 from flask import json
 import web_backend
 

@@ -2,17 +2,11 @@
 tests/test_asr_api.py - Unit tests for the ASR API route
 """
 
-import sys
 import io
+import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-# Mock deep learning modules before importing web_backend which imports src modules
-sys.modules['vllm'] = MagicMock()
-sys.modules['vllm.SamplingParams'] = MagicMock()
-sys.modules['transformers'] = MagicMock()
-
-import unittest
 from flask import json
 import web_backend
 from src.asr_service import ASRInputError, ASRUnavailableError
