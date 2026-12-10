@@ -103,6 +103,7 @@ _EXPEDITE = re.compile(
     r"|(?:请|现在|立即|立刻|马上|帮我|另(?:外)?|先)(?:为[^，,。；;]{1,18})?(?:立刻|立即|马上|新)?"
     r"(?:建立?|创建|下达|发布|安排|开)[^，,。；;]{0,20}(?:加急|紧急|应急(?:救援|抢修))"
     r"|按(?:加急|紧急|应急)(?:任务|模式|流程|优先级)"
+    r"|^(?:(?:请|现在|立即|先)\s*)*(?:进入|启用|启动|切换到|切换为)(?:加急|紧急|应急)模式(?=$|[！!])"
     r"|\b(?:expedite\s+(?:this|the|a|our|my|current|new)\b|(?:make|mark|set|switch|change|treat)\b.{1,55}"
     r"\b(?:as|to|into)\s+(?:urgent|emergency)\b|(?:create|draft|arrange|schedule)\s+(?:an?\s+)?(?:urgent|emergency)\b)",
     re.I,
