@@ -22,6 +22,7 @@ MAINTAINED = (
     "tests/test_slot_collection_telemetry_deferral.py",
     "tests/test_test_runtime_isolation.py",
     "tests/test_run_startup.py",
+    "tests/test_internal_beta_runtime.py",
     "tests/test_backend_request_logging.py",
     "tests/test_dispatch_recovery.py",
     "tests/test_failure_recovery_benchmark.py",
@@ -215,7 +216,7 @@ def main():
             evidence.mkdir()
             if name == "compile":
                 command = ["-m", "compileall", "-q", "backend_logging.py", "run.py",
-                           "web_backend.py", "dashboard_server.py", "src", "mcp", "scripts", "regression/seagent1"]
+                           "web_backend.py", "dashboard_server.py", "internal_beta.py", "src", "mcp", "scripts", "regression/seagent1"]
             elif name == "admission":
                 command = ["regression/seagent1/run_suite.py", "--suite", "full", "--layer", "admission",
                            "--output", str(evidence / "admission.json")]

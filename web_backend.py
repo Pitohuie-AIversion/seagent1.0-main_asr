@@ -194,12 +194,44 @@ def print_status(manager: DialogueManager):
     print()
 
 
+_beta_model_slot = threading.BoundedSemaphore(1)
+
+
 app = Flask(
     __name__,
     template_folder=str(FRONTEND_DIR),
     static_folder=str(FRONTEND_DIR),
     static_url_path="/static",
 )
+
+@app.before_request
+def _protect_beta_runtime():
+    if not app.config.get("INTERNAL_BETA"):
+        return
+    if request.endpoint == "dev_reload_events" and request.method == "GET":
+        return jsonify({"code": 200, "ok": True, "events": []})
+    if request.path.startswith("/api/dev/") or (
+        request.method == "POST" and request.endpoint in {
+            "set_robot_state_info", "set_current_time", "mcp_gateway", "reload_mcp_runtime",
+            "mcp_task_manage", "mcp_ctrl_task",
+        }
+    ):
+        return jsonify({"code": 403, "msg": "内测环境的全局配置和设备控制已锁定"}), 403
+
+
+@app.before_request
+def _limit_beta_model_requests():
+    if app.config.get("INTERNAL_BETA") and request.endpoint in {"api_chat", "api_asr", "api_translate"}:
+        if not _beta_model_slot.acquire(blocking=False):
+            return jsonify({"code": 429, "msg": "内测模型正在处理请求，请稍后重试"}), 429, {"Retry-After": "2"}
+        g.beta_model_slot = True
+
+
+@app.teardown_request
+def _release_beta_model_slot(_error):
+    if g.pop("beta_model_slot", False):
+        _beta_model_slot.release()
+
 
 @app.before_request
 def _hot_reload_check_before_request():

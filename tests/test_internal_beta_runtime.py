@@ -1,0 +1,64 @@
+from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
+
+from internal_beta import isolated_runtime
+
+
+def test_beta_runtime_does_not_reuse_or_overwrite_inherited_paths(tmp_path, monkeypatch):
+    import os
+
+    existing = tmp_path / "existing"
+    existing.mkdir()
+    sentinel = existing / "state.yaml"
+    sentinel.write_text("existing instance")
+    monkeypatch.setenv("SEAGENT_STATE_FILE", str(sentinel))
+    root = tmp_path / "beta"
+    with isolated_runtime(root):
+        assert root.stat().st_mode & 0o777 == 0o700
+        assert Path(os.environ["SEAGENT_STATE_FILE"]) == root / "state.yaml"
+        assert Path(os.environ["SEAGENT_LOG_DIR"]) == root / "log"
+        with pytest.raises(BlockingIOError), isolated_runtime(root):
+            pass
+    assert os.environ["SEAGENT_STATE_FILE"] == str(sentinel)
+    assert sentinel.read_text() == "existing instance"
+    with pytest.raises(ValueError), isolated_runtime(existing):
+        pass
+
+
+def test_beta_shared_model_check_does_not_start_any_service(monkeypatch):
+    import run
+
+    ensure = Mock()
+    monkeypatch.setattr(run, "ensure_service", ensure)
+    monkeypatch.setattr(run, "model_ready", Mock(return_value=False))
+    with pytest.raises(RuntimeError, match="Existing model"):
+        run.start_shared_models(reuse_only=True)
+    ensure.assert_not_called()
+
+
+def test_beta_ignores_real_gateway_environment_and_refuses_global_controls(tmp_path, monkeypatch):
+    import run
+    from src.knowledge_retriever import KnowledgeBase
+
+    monkeypatch.setenv("MCP_HOST", "192.0.2.1")
+    monkeypatch.setenv("MCP_MODE", "real")
+    monkeypatch.setattr(run, "_mock_rosbridge_srv", None)
+    monkeypatch.setattr(run.web_backend, "_shared_mcp_bridge", None)
+    monkeypatch.setitem(run.app.config, "INTERNAL_BETA", True)
+    with isolated_runtime(tmp_path / "beta"):
+        kb = KnowledgeBase()
+        run._init_mcp_service_if_requested(kb, strict_mock=True)
+        bridge = run.web_backend.get_mcp_bridge()
+        try:
+            assert (bridge.host, bridge.port, bridge.gateway_mode) == ("127.0.0.1", run._mock_rosbridge_srv.port, "mock")
+            assert set(bridge.gateway_locked_fields) == {"host", "port", "mode"}
+            client = run.app.test_client()
+            assert client.get("/api/dev/reload-events").get_json()["events"] == []
+            for url in ("/api/time/set", "/api/mcp/gateway", "/api/mcp/task-manage",
+                        "/api/robot/set-state-info", "/api/dev/reload"):
+                assert client.post(url, json={"mode": "real"}).status_code == 403
+        finally:
+            bridge.stop()
+            run._mock_rosbridge_srv.stop()

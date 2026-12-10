@@ -38,7 +38,7 @@ from src.runtime_config import llm_model_path, load_asr_config
 from src.simulated_time import get_simulated_time
 from src.asr_service import ASRConfig, ASRService, RemoteASRService
 from src.model_http import ModelHTTP
-from scripts.ensure_local_models import ASR_ID, ASR_URL, QWEN_ID, QWEN_URL, ensure_service
+from scripts.ensure_local_models import ASR_ID, ASR_URL, QWEN_ID, QWEN_URL, ensure_service, model_ready
 
 # 强制离线
 os.environ["TRANSFORMERS_OFFLINE"] = "1"
@@ -159,12 +159,20 @@ def startup():
     print("✅ Model loaded successfully")
 
 
-def start_shared_models():
+def _connect_shared_model(service, url, model, key, *, reuse_only):
+    if not reuse_only:
+        return ensure_service(service, url, model, key)
+    if not model_ready(url, model, key):
+        raise RuntimeError(f"Existing model {model} is unavailable at {url}")
+    return "reused"
+
+
+def start_shared_models(*, reuse_only=False):
     logger = logging.getLogger(__name__)
     qwen_url = os.environ.get("SEAGENT_MODEL_URL", QWEN_URL)
     qwen_id = os.environ.get("SEAGENT_SERVED_MODEL_NAME", QWEN_ID)
     qwen_key = os.environ.get("SEAGENT_MODEL_API_KEY")
-    status = ensure_service("qwen4", qwen_url, qwen_id, qwen_key)
+    status = _connect_shared_model("qwen4", qwen_url, qwen_id, qwen_key, reuse_only=reuse_only)
     logger.info("Qwen4 service %s at %s", status, qwen_url)
     kb = KnowledgeBase()
     web_backend.init_manager(DialogueManager(LLMClient(remote=ModelHTTP(qwen_url, qwen_id, qwen_key)), kb))
@@ -174,12 +182,14 @@ def start_shared_models():
     asr_key = os.environ.get("SEAGENT_ASR_API_KEY")
     try:
         asr_config, _ = load_asr_config(CONFIG_DIR)
-        status = ensure_service("asr", asr_url, asr_id, asr_key)
+        status = _connect_shared_model("asr", asr_url, asr_id, asr_key, reuse_only=reuse_only)
         web_backend.init_asr_service(
             RemoteASRService(ModelHTTP(asr_url, asr_id, asr_key), asr_config.get("language", "Chinese"))
         )
         logger.info("ASR service %s at %s", status, asr_url)
     except (OSError, RuntimeError, ValueError) as exc:
+        if reuse_only:
+            raise
         logger.error("ASR unavailable: %s", exc)
         web_backend.init_asr_service(None)
     return kb
@@ -203,11 +213,11 @@ def _warmup_llm_client(llm_client: LLMClient) -> None:
 _mock_rosbridge_srv = None
 
 
-def _init_mcp_service_if_requested(kb, is_mock: bool = False):
+def _init_mcp_service_if_requested(kb, is_mock: bool = False, *, strict_mock=False):
     """Initialize one bridge with the configured runtime policy."""
     global _mock_rosbridge_srv
     enabled = os.environ.get("ENABLE_MCP")
-    if enabled == "0" or not (enabled == "1" or "--mcp" in sys.argv or is_mock):
+    if not strict_mock and (enabled == "0" or not (enabled == "1" or "--mcp" in sys.argv or is_mock)):
         return
 
     from mcp.core.bridge_service import SEAgentMCPBridgeService
@@ -216,11 +226,17 @@ def _init_mcp_service_if_requested(kb, is_mock: bool = False):
 
     runtime = Path(os.environ.get("SEAGENT_ROS2_RUNTIME_CONFIG") or CONFIG_DIR / "ros2_runtime.yaml")
     protocol = CONFIG_DIR / "ros2_protocol_spec.yaml"
+    server = None
     try:
         config = load_ros2_runtime_config(runtime, protocol)
         embedded = is_mock and os.environ.get("MCP_EMBEDDED_MOCK", "1") != "0"
         port = os.environ.get("MCP_PORT")
-        if embedded:
+        if strict_mock:
+            server = MockRosbridgeServer(port=0)
+            server.start()
+            _mock_rosbridge_srv = server
+            override = GatewayOverride("127.0.0.1", server.port, "mock")
+        elif embedded:
             override = GatewayOverride("127.0.0.1", 9091 if port is None else int(port), "mock")
         else:
             override = GatewayOverride(
@@ -244,6 +260,10 @@ def _init_mcp_service_if_requested(kb, is_mock: bool = False):
         web_backend.init_mcp_bridge_service(bridge)
         bridge.start()
     except Exception as exc:
+        if strict_mock:
+            if server is not None:
+                server.stop()
+            raise
         import logging
         logging.getLogger(__name__).warning("MCP 桥接服务暂不可用: %s", exc)
 
