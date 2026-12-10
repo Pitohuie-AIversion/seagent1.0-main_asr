@@ -688,15 +688,41 @@ class OutputBuilder:
                     )
             return catalog
 
+        aliases_by_name = {}
+        if field_def.get("key") == "payload":
+            assets = getattr(self.kb, "assets", {}) or {}
+            aliases_by_name = {
+                item["name"]: item.get("aliases") or []
+                for item in (assets.get("payload_catalog") or {}).values()
+                if item.get("name")
+            }
         return [
             {
                 "canonical_value": value,
-                "aliases": [],
+                "aliases": aliases_by_name.get(value, []),
                 "display_name": None,
                 "parent": None,
             }
             for value in self._resolve_allowed(field_def, task_type_key, task_state)
         ]
+
+    @staticmethod
+    def canonicalize_payload_list(value: Any, field: dict) -> Any:
+        """Map exact registered aliases without widening the allowed payloads."""
+        if not isinstance(value, list):
+            return value
+        key = FieldNormalizer.make_match_key
+        names = {key(name): name for name in field.get("allowed_values", [])}
+        for alias, name in field.get("alias_mappings", {}).items():
+            names.setdefault(key(alias), name)
+        mapped = [names.get(key(item), item) if isinstance(item, str) else item for item in value]
+        if mapped == value:
+            return value
+        result = []
+        for item in mapped:
+            if item not in result:
+                result.append(item)
+        return result
 
     def _build_alias_indexes(
         self,

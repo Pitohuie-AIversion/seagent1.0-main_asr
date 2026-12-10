@@ -2802,6 +2802,13 @@ class DialogueManager:
             self._restore_explicit_payload_addition(
                 extraction_res, user_message, required_field_defs, effective_state,
             )
+            payload_field = next((field for field in required_field_defs if field["key"] == "payload"), None)
+            if payload_field is not None:
+                for candidate in extraction_res.get("slot_candidates", []):
+                    if candidate.get("canonical_key") == "payload":
+                        candidate["normalized_value"] = self.builder.canonicalize_payload_list(
+                            candidate.get("normalized_value"), payload_field,
+                        )
 
             if task_patch_v2_active:
                 allowed_stage2 = self.extractor._allowed_candidate_keys(
@@ -7349,10 +7356,8 @@ class DialogueManager:
             return
         clause = clauses[0][0] or clauses[0][1]
         by_label = {label.casefold(): label for label in payload_field["allowed_values"]}
-        by_label.update({
-            alias.casefold(): canonical for alias, canonical in payload_field.get("alias_mappings", {}).items()
-            if canonical in payload_field["allowed_values"]
-        })
+        for alias, canonical in payload_field.get("alias_mappings", {}).items():
+            by_label.setdefault(alias.casefold(), canonical)
         items = [by_label.get(item.strip().casefold()) for item in re.split(r"、|\s+and\s+", clause, flags=re.I)]
         if any(item is None for item in items):
             return
@@ -7783,6 +7788,27 @@ class DialogueManager:
         for field_name in runtime_fields:
             setattr(self, field_name, getattr(candidate, field_name))
 
+    def _migrate_draft_payload_names(self, store: SlotStore, mode: str) -> None:
+        state = store.get_task_state()
+        task_type = state.get("task_type_key")
+        payload = store.slots.get("payload")
+        if not task_type or payload is None:
+            return
+        fields = self.builder.get_required(task_type, mode, state)
+        field = next((entry for entry in fields if entry["key"] == "payload"), None)
+        if field is None:
+            return
+
+        value = self.builder.canonicalize_payload_list(payload.value, field)
+        candidate_value = self.builder.canonicalize_payload_list(payload.candidate_value, field)
+        if value == payload.value and candidate_value == payload.candidate_value:
+            return
+        slots, unresolved, version = store.snapshot()
+        slots["payload"].value = value
+        slots["payload"].candidate_value = candidate_value
+        store.commit_transaction(slots, unresolved, expected_version=version)
+        store.validation_result = None
+
     def _load_snapshot_in_place(
         self,
         snapshot: dict,
@@ -7947,6 +7973,9 @@ class DialogueManager:
             del slots["support_vessel"]
             candidate_store.commit_transaction(slots, unresolved, expected_version=version)
             candidate_store.validation_result = None
+
+        if phase not in ("done", "rejected"):
+            self._migrate_draft_payload_names(candidate_store, mode)
 
         # 候选 SlotStore 校验系统标识合法性与互斥结构完整性
         cand_internal_slot = candidate_store.slots.get("internal_id")

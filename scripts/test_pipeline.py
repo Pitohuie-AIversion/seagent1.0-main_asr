@@ -25,6 +25,7 @@ MAINTAINED = (
     "tests/test_backend_request_logging.py",
     "tests/test_dispatch_recovery.py",
     "tests/test_failure_recovery_benchmark.py",
+    "tests/test_assets_contract.py",
     "tests/test_issue_14_dialogue_validation_gate.py",
     "tests/test_blocker_priority_transitions.py",
     "tests/test_query_write_mixed_benchmark.py",

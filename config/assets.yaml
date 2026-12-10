@@ -107,10 +107,8 @@ payload_options:
       - TSS管缆跟踪系统
       - 独立采样器
       - USBL辅助定位模块
-      - 侧扫声呐
       - 合成孔径声呐
       - 浅地层剖面仪
-      - 多波束测深声呐
       - CTD
       - 溶解氧传感器
       - 浊度传感器
@@ -127,7 +125,7 @@ payload_options:
       - 高压水射流喷冲埋设模块
       - 压缆器
       - 埋深感应装置
-      - 水下成像系统
+      - 单目水下成像系统
       - 云台摄像机
       - 履带模块
       - 前视声呐系统
@@ -173,8 +171,7 @@ payload_options:
       - 机械臂相关采样工具
       - 液压剪切 / 水下锯切工具
       - 液压电缆剪切器
-      - 水下成像系统
-      - 三维视觉系统
+      - 单目水下成像系统
       - 激光标尺
       - 前视声呐系统
       - ROV液压热插拔接头
@@ -198,7 +195,7 @@ payload_catalog:
     weight_in_air_kg: null
     weight_in_water_kg: null
   side_scan_sonar:
-    name: 侧扫声呐
+    name: 侧扫声呐系统
     aliases:
       - 侧扫声呐
       - 侧扫声纳
@@ -208,21 +205,6 @@ payload_catalog:
       - 海底扫测
       - 管缆路由巡检
       - 目标物搜寻
-    weight_in_air_kg: null
-    weight_in_water_kg: null
-  forward_looking_sonar:
-    name: 前视声呐
-    aliases:
-      - 前视声呐
-      - 前视声纳
-      - 避障声呐
-      - FLS声呐
-      - FLS
-    description: 用于机器人前方水域远距离障碍物探测、地形识别与水下碰撞预警的声学感知设备。
-    capabilities:
-      - 水下避障
-      - 前方地形探测
-      - 导航辅助
     weight_in_air_kg: null
     weight_in_water_kg: null
   imaging_sonar:
@@ -400,6 +382,7 @@ payload_catalog:
       - 多波束声呐
       - 多波束声纳
       - 多波束测深声呐
+      - 多波束测深声纳
       - multibeam sonar
       - multibeam sonar system
     description: 通过多个声学波束对海床和水下目标进行条带式测量与成像，用于地形测绘、目标轮廓获取和管缆路由调查。
@@ -407,6 +390,7 @@ payload_catalog:
       - 海床测绘
       - 地形测量
       - 目标轮廓成像
+      - 多波束测深
     weight_in_air_kg: null
     weight_in_water_kg: null
   mechanical_scanning_sonar:
@@ -927,6 +911,8 @@ payload_catalog:
       - FLS声呐
       - FLS
       - 前视声呐
+      - 前视声纳
+      - 避障声呐
     description: 用于机器人前方水域远距离障碍物探测、地形识别与水下碰撞预警的前视声学感知系统。
     capabilities:
       - 水下避障
@@ -1050,18 +1036,6 @@ payload_catalog:
       - 轻型替换操作
       - 抓取
       - 阀门干预
-  multibeam_depth_sonar:
-    name: 多波束声呐系统
-    aliases:
-      - 多波束测深声呐
-      - 多波束测深声纳
-      - multibeam sonar
-      - multibeam sonar system
-    description: 通过多个声学波束对海床和水下目标进行高精度条带式测深与三维地形测绘的多波束声呐系统。
-    capabilities:
-      - 海床测绘
-      - 地形测量
-      - 多波束测深
   mechanical_scanning_sonar_sys:
     name: 机械扫描声呐
     aliases:

@@ -1250,7 +1250,7 @@ class TestRuntimeV2Integration(unittest.TestCase):
                     )
                     self.assertEqual(
                         dm.task_state.get("payload"),
-                        ["侧扫声呐"],
+                        ["侧扫声呐系统"],
                     )
 
     def test_unit_only_replaces_old_complete_cascade_before_payload_validation(self):
@@ -1299,7 +1299,7 @@ class TestRuntimeV2Integration(unittest.TestCase):
                     )
                     self.assertEqual(
                         dm.task_state.get("payload"),
-                        ["侧扫声呐"],
+                        ["侧扫声呐系统"],
                     )
 
     def test_same_turn_robot_payload_list_mutation_uses_post_update_variant(self):
@@ -1350,13 +1350,46 @@ class TestRuntimeV2Integration(unittest.TestCase):
                         "AUV-324cc-001",
                     )
                     if should_succeed:
-                        self.assertEqual(dm.task_state.get("payload"), [payload_name])
+                        self.assertEqual(dm.task_state.get("payload"), ["侧扫声呐系统"])
                     else:
                         self.assertNotEqual(
                             dm.slot_store.slots["payload"].status,
                             "valid",
                         )
                         self.assertNotIn("payload", dm.task_state)
+
+    def test_confirmed_payload_alias_is_accepted_as_a_direct_slot_value(self):
+        for enabled in (False, True):
+            with self.subTest(v2=enabled):
+                dm = DialogueManager(llm=MagicMock())
+                self._setup_stage2_task("pipeline_inspection", dm=dm)
+                dm.extractor.extract_updates = MagicMock(return_value=extraction_result(
+                    slot_candidate("equipment_unit_id", "AUV-324cc-001"),
+                    slot_candidate("payload", ["侧扫声呐", "多波束测深声呐"]),
+                ))
+                with patch("src.dialogue_manager.is_task_patch_v2_enabled", return_value=enabled), \
+                     patch("src.dialogue_manager.is_normalization_contract_v2_enabled", return_value=enabled):
+                    dm.process("使用AUV一号机，载荷设为侧扫声呐和多波束测深声呐")
+
+                self.assertEqual(dm.task_state["payload"], ["侧扫声呐系统", "多波束声呐系统"])
+
+    def test_restored_draft_canonicalizes_and_deduplicates_legacy_payload(self):
+        dm = DialogueManager(llm=MagicMock())
+        self._setup_stage2_task("pipeline_inspection", dm=dm)
+        dm._handle_equipment_updates_in_transaction(
+            {"equipment_unit_id": "AUV-324cc-001"}, dm.slot_store.slots, allow_overwrite=True,
+        )
+        dm.slot_store.slots["payload"] = Slot(
+            "payload", ["侧扫声呐", "侧扫声呐系统", "多波束测深声呐"], "list", status="valid",
+        )
+        dm.slot_store.slots["intent_id"] = Slot("intent_id", "TI2026121001", "string", status="valid")
+        original = dm.export_snapshot()
+
+        dm.load_snapshot(original)
+
+        self.assertEqual(dm.task_state["payload"], ["侧扫声呐系统", "多波束声呐系统"])
+        self.assertEqual(original["slot_store"]["slots"]["payload"]["value"],
+                         ["侧扫声呐", "侧扫声呐系统", "多波束测深声呐"])
 
     def test_task_switch_target_oilfield_is_linked_after_old_task_slots_clear(self):
         """清除旧任务专属槽位不能误删目标二抽后产生的油田实体。"""

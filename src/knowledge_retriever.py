@@ -2526,32 +2526,33 @@ class KnowledgeBase:
         payload_catalog: dict,
         user_message: str,
     ) -> list[dict]:
-        """Match canonical payload names before considering their aliases.
-
-        A broad alias such as ``视觉系统`` must never override a more specific
-        catalog name such as ``三维视觉系统`` that appears in the same query.
-        Multiple explicit canonical names are preserved for comparison queries.
-        """
+        """Give a canonical name precedence over aliases at the same location."""
         message_key = _norm(user_message)
         canonical_matches = []
-        alias_matches = []
-
+        canonical_spans = []
+        remaining = []
         for payload_info in payload_catalog.values():
             if not isinstance(payload_info, dict):
                 continue
             name_key = _norm(payload_info.get("name"))
             if name_key and name_key in message_key:
                 canonical_matches.append(payload_info)
-                continue
+                canonical_spans.extend(
+                    match.span() for match in re.finditer(re.escape(name_key), message_key)
+                )
+            else:
+                remaining.append(payload_info)
 
-            aliases = payload_info.get("aliases", [])
+        alias_matches = []
+        for payload_info in remaining:
+            keys = filter(None, map(_norm, payload_info.get("aliases") or []))
             if any(
-                alias_key and alias_key in message_key
-                for alias_key in (_norm(alias) for alias in aliases)
+                all(match.end() <= start or match.start() >= end for start, end in canonical_spans)
+                for key in keys
+                for match in re.finditer(re.escape(key), message_key)
             ):
                 alias_matches.append(payload_info)
-
-        return canonical_matches or alias_matches
+        return canonical_matches + alias_matches
 
     def execute_typed_query(
         self,
