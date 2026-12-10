@@ -5123,7 +5123,16 @@ class DialogueManager:
                     slot.source = "system_candidate_resolution"
                     slot.validation_error = f"No fleet units configured for variant '{cur_type_val}'"
                 return
-            elif len(units) == 1:
+
+            # For an imminent task, live status can resolve a choice among
+            # units of the same model. Keep the configured choices available
+            # for manual selection when there is no unique idle unit.
+            if len(units) > 1 and self.kb._task_starts_within_runtime_window(task_state):
+                units = [
+                    unit for unit in units
+                    if self.kb.check_runtime_availability(unit["unit_id"])["available"]
+                ]
+            if len(units) == 1:
                 unit_info = units[0]
                 if "equipment_unit_id" not in new_slots:
                     new_slots["equipment_unit_id"] = Slot("equipment_unit_id")
@@ -5134,9 +5143,6 @@ class DialogueManager:
                 unit_slot.raw_value = unit_info["unit_id"]
                 unit_slot.confidence = 1.0
                 unit_slot.validation_error = None
-            else:
-                # > 1 候选且未指定 -> 停止自动收敛
-                return
 
     def _handle_equipment_updates_in_transaction(
         self,

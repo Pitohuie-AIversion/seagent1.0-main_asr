@@ -723,6 +723,28 @@ class TestRobotConstraintAndAvailabilityPreselection(unittest.TestCase):
         self.assertEqual(unit_slot.status, "valid")
         self.assertEqual(unit_slot.source, "auto")
 
+    def test_no_idle_unit_leaves_choice_open(self):
+        self._seed_unit("LROV-150-001", available=False)
+        self._seed_unit("LROV-150-002", available=False)
+        self._init_task("pipeline_inspection")
+        start_time = (
+            get_current_datetime() + timedelta(minutes=5)
+        ).strftime("%Y-%m-%dT%H:%M:%S")
+
+        self._apply_updates(
+            {
+                "start_time": start_time,
+                "equipment_class": "observation_rov",
+                "equipment_family": "light_work_class_rov",
+                "equipment_type": "light_work_class_rov_150hp",
+            },
+            "pipeline_inspection",
+        )
+
+        unit_slot = self.dm.slot_store.slots["equipment_unit_id"]
+        self.assertIsNone(unit_slot.value)
+        self.assertEqual(unit_slot.status, "missing")
+
     def test_27_two_available_units_remain_ambiguous(self):
         self._seed_unit("LROV-150-001", available=True)
         self._seed_unit("LROV-150-002", available=True)

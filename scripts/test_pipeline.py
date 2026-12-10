@@ -41,6 +41,7 @@ MAINTAINED = (
     "tests/test_environment_config_contract.py",
     "tests/test_task_patch.py",
     "tests/test_payload_mutation_restoration.py",
+    "tests/test_robot_capability_preselection.py",
 )
 RELOAD = ("tests/test_hot_reload.py", "tests/test_asr_hot_reload.py")
 
