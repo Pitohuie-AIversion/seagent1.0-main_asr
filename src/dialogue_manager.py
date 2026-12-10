@@ -152,8 +152,8 @@ from .prompts import (
     build_status_responder_messages,
 )
 from .task_urgency import (
-    analyze_urgency, answers_task_question, mentioned_tasks, model_urgency_mode, refers_to_current_task,
-    requests_execution_control, requests_new_task, urgency_claim,
+    analyze_urgency, answers_task_question, mentioned_tasks, refers_to_current_task,
+    requests_execution_control, requests_new_task, resolve_urgency_change, urgency_claim,
 )
 from .task_intent_builder import TaskIntentBuilder
 from .simulated_time import get_current_datetime
@@ -2116,9 +2116,11 @@ class DialogueManager:
             return False
         urgency = analyze_urgency(message)
         return bool(
-            not urgency.read_only and not urgency.conflict and urgency.mode is not None
-            and requests_new_task(urgency.text) and not requests_execution_control(urgency.text)
-            and len(mentioned_tasks(urgency.text, self.kb.get_task_type_map())) == 1
+            urgency.change is not None
+            and requests_new_task(urgency.change.evidence)
+            and not refers_to_current_task(urgency.change.evidence)
+            and not requests_execution_control(urgency.text)
+            and len(mentioned_tasks(urgency.change.evidence, self.kb.get_task_type_map())) == 1
         )
 
     def _current_urgency_summary(self) -> str:
@@ -2146,15 +2148,17 @@ class DialogueManager:
         return "The current draft is now in normal mode." if english else "已将当前草稿恢复为普通模式。"
 
     @staticmethod
-    def _scope_urgency_candidates(extraction: dict, actionable: str, scoped: bool) -> dict:
-        # Urgency comes from turn intent. Parameters sourced from removed
-        # reported speech are ineligible, even if the extractor returns them.
+    def _scope_urgency_candidates(extraction: dict, actionable: str, require_evidence: bool) -> dict:
+        # Urgency comes from turn intent. Other values must be stated in the
+        # actionable text on a scoped turn or alongside an urgency change.
         def from_current_message(candidate):
             if not isinstance(candidate, dict) or candidate.get("canonical_key") == "emergency_mode":
                 return not isinstance(candidate, dict)
-            if not scoped or candidate.get("canonical_key") not in {"start_time", "end_time"}:
+            if not require_evidence or candidate.get("canonical_key") in {"task_type_key", "task_type"}:
                 return True
             raw = candidate.get("raw_value")
+            if isinstance(raw, (int, float)):
+                raw = str(raw)
             return isinstance(raw, str) and bool(raw.strip()) and raw.strip().casefold() in actionable.casefold()
 
         candidates = extraction.get("slot_candidates")
@@ -2306,10 +2310,18 @@ class DialogueManager:
         )
 
         plan = route.interaction_plan
-        urgency_mode = model_urgency_mode(urgency, plan)
-        named_tasks = mentioned_tasks(urgency.text, self.kb.get_task_type_map()) if (
-            urgency_mode is not None or pending_urgency is not None
-        ) else {}
+
+        change = resolve_urgency_change(urgency, plan)
+        urgency_mode = change.mode if change is not None else None
+        urgency_target = change.evidence if change is not None else urgency.text
+        new_task_requested = requests_new_task(urgency_target)
+        current_task_requested = refers_to_current_task(urgency_target)
+        named_tasks = {}
+        if urgency_mode is not None or pending_urgency is not None:
+            task_types = self.kb.get_task_type_map()
+            named_tasks = mentioned_tasks(urgency_target, task_types)
+            if not named_tasks and not current_task_requested:
+                named_tasks = mentioned_tasks(urgency.text, task_types)
         draft_key = self.task_state.get("task_type_key")
         if pending_urgency is not None and not draft_key and not urgency.related and answers_task_question(
             urgency.text, named_tasks,
@@ -2326,7 +2338,8 @@ class DialogueManager:
                 if self._reply_in_english else "请明确这项任务要加急，还是按普通模式处理？"
             )
             return self._record_urgency_reply(user_message, reply)
-        if urgency_mode is not None and (len(named_tasks) > 1 or other_task):
+        ambiguous_target = len(named_tasks) > 1 or other_task or (new_task_requested and current_task_requested)
+        if urgency_mode is not None and ambiguous_target:
             reply = (
                 "Which task do you want to update?"
                 if self._reply_in_english else "请明确要调整哪项任务，是当前草稿还是另建任务？"
@@ -2338,20 +2351,20 @@ class DialogueManager:
                 if self._reply_in_english else "请明确要调整草稿紧急度，还是下达执行控制指令？"
             )
             return self._record_urgency_reply(user_message, reply)
-        if urgency_mode is not None and not draft_key and not named_tasks and (
-            route.interaction_type == "QUERY" or refers_to_current_task(urgency.text)
-        ):
+        if urgency_mode is not None and not draft_key and (current_task_requested or not named_tasks):
             self._pending_urgency = urgency_mode
             reply = "Which task do you want to prepare?" if self._reply_in_english else "请告诉我需要处理哪项任务？"
             return self._record_urgency_reply(user_message, reply)
-        if urgency_mode is not None and draft_key and requests_new_task(urgency.text):
+        if urgency_mode is not None and draft_key and new_task_requested:
             reply = (
                 "The current draft is preserved. Open a new conversation for the separate task."
                 if self._reply_in_english else "当前草稿已保留。请在新会话中创建这项独立任务。"
             )
             return self._record_urgency_reply(user_message, reply)
 
-        if urgency.read_only and (route.interaction_type == "WRITE" or route.dialogue_mode == "emergency_intervention"):
+        if urgency.read_only and (
+            route.interaction_type != "QUERY" or route.dialogue_mode == "emergency_intervention"
+        ):
             route = IntentRouteResult("QUERY", 1.0, "reported_or_read_only_urgency",
                                       query_intent="KNOWLEDGE_QA", dialogue_mode="knowledge_qa")
         elif urgency_mode is not None and route.interaction_type != "WRITE":
@@ -2366,6 +2379,9 @@ class DialogueManager:
             confidence=route.confidence,
             reason=route.reason,
         )
+
+        if urgency.read_only:
+            return self._handle_non_task_route(user_message, route, request_id)
 
         plan = route.interaction_plan
         is_ignore_warning_cmd = self._is_ignore_warning(user_message)
@@ -2574,7 +2590,9 @@ class DialogueManager:
                 allow_empty_for_side_effect=has_acknowledge_action,
             )
 
-            extraction_res = self._scope_urgency_candidates(extraction_res, user_message, urgency.scoped)
+            extraction_res = self._scope_urgency_candidates(
+                extraction_res, user_message, urgency.scoped or change is not None,
+            )
             if is_task_patch_v2_enabled():
                 allowed_stage1 = {"task_type", "task_type_key"}
                 patch = build_task_patch(extraction_res, allowed_keys=allowed_stage1)
@@ -2655,7 +2673,9 @@ class DialogueManager:
                 allow_empty_for_side_effect=has_acknowledge_action,
                 allow_task_type_transition=True,
             )
-            extraction_res = self._scope_urgency_candidates(extraction_res, user_message, urgency.scoped)
+            extraction_res = self._scope_urgency_candidates(
+                extraction_res, user_message, urgency.scoped or change is not None,
+            )
             if task_patch_v2_active:
                 # Validate the raw extractor protocol before any semantic or
                 # target-schema projection can remove malformed foreign
@@ -3570,6 +3590,7 @@ class DialogueManager:
             unresolved_inputs=turn_unresolved,
             missing_fields=missing,
             list_all_missing=self.mode == "emergency",
+            urgency_changed=self.mode != mode_before,
             display_updates=self._get_committed_update_display_values(
                 accepted_updates
             ),
@@ -3599,6 +3620,7 @@ class DialogueManager:
         missing_fields: list[dict] | None = None,
         display_updates: dict | None = None,
         list_all_missing: bool = False,
+        urgency_changed: bool = False,
     ) -> str:
         """在 LLM 自然语言回复后追加事实锚点摘要，防止回复内容与实际写入状态不一致。
 
@@ -3702,8 +3724,9 @@ class DialogueManager:
             elif user_visible_updates:
                 suffix_parts.append("All required fields are recorded. The task has not been published." if english_reply else "所有必填字段已收集完成，任务尚未发布。")
 
+        has_writes = bool(accepted_updates) or urgency_changed
         if english_reply:
-            if not accepted_updates:
+            if not has_writes:
                 suffix_parts.insert(0, "No task fields were recorded in this turn.")
             model_text = str(actual_model_reply or "").strip()
             if is_chinese_prose(model_text):
@@ -3719,7 +3742,7 @@ class DialogueManager:
         # 区分有提交和无提交的响应安全规则：
         # 1. 若 LLM 回复为空，退化为纯摘要模式（兜底）。
         if not actual_model_reply or not str(actual_model_reply).strip():
-            if not accepted_updates:
+            if not has_writes:
                 reply = "本轮没有任务字段通过验证，因此未写入任务状态。"
                 if suffix:
                     reply = f"{reply}\n{suffix}"
@@ -3728,7 +3751,7 @@ class DialogueManager:
 
         # 2. 若有 LLM 回复，以 LLM 自然语言回复为主体，末尾追加规则生成的客观校验/记录摘要。
         model_reply_str = str(actual_model_reply)
-        if not accepted_updates:
+        if not has_writes:
             for false_claim in ("已创建", "指令已下发", "已经设置"):
                 if false_claim in model_reply_str:
                     model_reply_str = model_reply_str.replace(false_claim, "未写入任务状态")
