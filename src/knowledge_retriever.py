@@ -441,6 +441,44 @@ class KnowledgeBase:
 
         return None
 
+    def _validated_robot_families(self) -> dict:
+        families = self.robot_fleet.get("robot_families", {})
+        if not isinstance(families, dict):
+            raise RobotSelectionDataError(
+                "robot_families in configuration must be a dictionary.",
+                error_code="INVALID_ROBOT_FAMILIES_CONFIG",
+                expected_field="robot_families",
+                actual_value=families,
+            )
+        robot_classes = self.get_robot_classes()
+        for family_id, family in families.items():
+            if not isinstance(family, dict):
+                raise RobotSelectionDataError(
+                    f"Family '{family_id}' must be a dictionary.",
+                    error_code="INVALID_ROBOT_FAMILIES_CONFIG",
+                    family_id=family_id,
+                    actual_value=family,
+                )
+            class_id = family.get("robot_class")
+            if not isinstance(class_id, str) or not class_id.strip():
+                raise RobotSelectionDataError(
+                    f"Family '{family_id}' must declare a non-empty robot_class.",
+                    error_code="INVALID_ROBOT_CLASS_REFERENCE",
+                    family_id=family_id,
+                    expected_field="robot_families.robot_class",
+                    actual_value=class_id,
+                )
+            # Older registries derive class groups from their families.
+            if robot_classes and class_id not in robot_classes:
+                raise RobotSelectionDataError(
+                    f"Family '{family_id}' references unregistered robot_class '{class_id}'.",
+                    error_code="INVALID_ROBOT_CLASS_REFERENCE",
+                    family_id=family_id,
+                    expected_field="robot_classes",
+                    actual_value=class_id,
+                )
+        return families
+
     def _validate_model_variants_integrity(self) -> None:
         variants = self.robot_fleet.get("model_variants")
         if variants is None or not isinstance(variants, dict):
@@ -450,14 +488,7 @@ class KnowledgeBase:
                 expected_field="model_variants",
                 actual_value=variants,
             )
-        families = self.robot_fleet.get("robot_families", {})
-        if not isinstance(families, dict):
-            raise RobotSelectionDataError(
-                "robot_families in configuration must be a dictionary.",
-                error_code="INVALID_ROBOT_FAMILIES_CONFIG",
-                expected_field="robot_families",
-                actual_value=families,
-            )
+        families = self._validated_robot_families()
         for variant_id, variant in variants.items():
             if not isinstance(variant, dict):
                 raise RobotSelectionDataError(
@@ -1024,7 +1055,6 @@ class KnowledgeBase:
         这里仅按任务类型所需 capability 收窄选择域；水深、载荷、实时状态等
         作业条件属于准入约束，由 TaskValidator 的 C004/载荷/遥测规则报告。
         """
-        self._validate_model_variants_integrity()
         self._validate_fleet_units_integrity()
 
         template = self._validate_task_type_key(task_type_key)
@@ -1040,19 +1070,9 @@ class KnowledgeBase:
         rejected_variants: list[dict] = []
         rejected_units: list[dict] = []
 
-        # 1. 筛选符合 capability 的 feasible families。robot_classes/allowed_robot_classes
-        # 是历史分类元数据，不再作为任务适配硬约束。
+        # 1. 设备类别用于分组，任务适配按系列的 capability 筛选。
         feasible_families: dict[str, dict] = {}
         for family_id, family in robot_families.items():
-            f_class = family.get("robot_class")
-            if not f_class or not isinstance(f_class, str):
-                raise RobotSelectionDataError(
-                    f"Family '{family_id}' is missing robot_class grouping metadata '{f_class}'.",
-                    error_code="INVALID_ROBOT_CLASS_REFERENCE",
-                    expected_field="robot_families.robot_class",
-                    actual_value=f_class,
-                )
-
             caps = family.get("capabilities", [])
             if caps is None or not isinstance(caps, list):
                 raise RobotSelectionDataError(
@@ -1166,9 +1186,7 @@ class KnowledgeBase:
             ]
         robot_classes = self.get_robot_classes()
         family_class_ids = [
-            family.get("robot_class")
-            for family in (self.robot_fleet.get("robot_families", {}) or {}).values()
-            if isinstance(family, dict) and family.get("robot_class")
+            family["robot_class"] for family in self._validated_robot_families().values()
         ]
         class_ids = list(robot_classes.keys()) or list(dict.fromkeys(family_class_ids))
         return [
@@ -1219,15 +1237,7 @@ class KnowledgeBase:
         result = []
         robot_families = self.robot_fleet.get("robot_families", {})
         for family_id, family in robot_families.items():
-            f_class = family.get("robot_class")
-            if not f_class or not isinstance(f_class, str):
-                raise RobotSelectionDataError(
-                    f"Family '{family_id}' is missing robot_class grouping metadata '{f_class}'.",
-                    error_code="INVALID_ROBOT_CLASS_REFERENCE",
-                    expected_field="robot_families.robot_class",
-                    actual_value=f_class,
-                )
-            if f_class != class_id:
+            if family["robot_class"] != class_id:
                 continue
             caps = family.get("capabilities")
             if caps is None or not isinstance(caps, list):
@@ -1522,19 +1532,8 @@ class KnowledgeBase:
         required = set(required_capabilities or [])
         allowed_classes = set(robot_class_keys or [])
         result: list[tuple[str, dict]] = []
-        robot_families = self.robot_fleet.get("robot_families", {})
-
-        for family_id in robot_families:
-            family = robot_families.get(family_id, {})
-            f_class = family.get("robot_class")
-            if not f_class or not isinstance(f_class, str):
-                raise RobotSelectionDataError(
-                    f"Family '{family_id}' is missing robot_class grouping metadata '{f_class}'.",
-                    error_code="INVALID_ROBOT_CLASS_REFERENCE",
-                    expected_field="robot_families.robot_class",
-                    actual_value=f_class,
-                )
-            if allowed_classes and f_class not in allowed_classes:
+        for family_id, family in self._validated_robot_families().items():
+            if allowed_classes and family["robot_class"] not in allowed_classes:
                 continue
             if not required.issubset(set(family.get("capabilities", []))):
                 continue

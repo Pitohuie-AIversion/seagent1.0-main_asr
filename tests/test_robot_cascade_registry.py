@@ -233,10 +233,24 @@ class TestRobotCascadeRegistry(unittest.TestCase):
         """27. family 引用不存在的 robot_class"""
         custom_kb = KnowledgeBase()
         custom_kb.robot_fleet = copy.deepcopy(self.kb.robot_fleet)
-        custom_kb.robot_fleet["robot_families"]["general_work_class_rov"]["robot_class"] = "missing_class"
-        with self.assertRaises(RobotSelectionDataError) as cm:
-            custom_kb.list_robot_families("work_class_rov")
-        self.assertEqual(cm.exception.error_code, "INVALID_ROBOT_CLASS_REFERENCE")
+        family_id = "general_work_class_rov"
+        custom_kb.robot_fleet["robot_families"][family_id]["robot_class"] = "missing_class"
+        custom_kb._robot_variants_cache = None
+
+        queries = {
+            "family_list": lambda: custom_kb.list_robot_families("work_class_rov"),
+            "task_domain": lambda: custom_kb.get_feasible_robot_selection_domain(
+                "tree_valve_operation"
+            ),
+            "variant_index": custom_kb.get_all_rovs,
+        }
+        for entry_point, query in queries.items():
+            with self.subTest(entry_point=entry_point):
+                with self.assertRaises(RobotSelectionDataError) as cm:
+                    query()
+                self.assertEqual(cm.exception.error_code, "INVALID_ROBOT_CLASS_REFERENCE")
+                self.assertEqual(cm.exception.family_id, family_id)
+                self.assertEqual(cm.exception.actual_value, "missing_class")
 
     def test_28_variant_references_non_existent_family(self):
         """28. variant 引用不存在的 family 必触发 INVALID_FAMILY_REFERENCE"""
