@@ -143,7 +143,7 @@ def sanitize_user_facing_json(data: dict) -> dict:
 
 from .normalizer import FieldNormalizer
 from .output_builder import OutputBuilder
-from .validator import TaskValidator, Violation, ValidationResult
+from .validator import TaskValidator, Violation, ValidationResult, is_telemetry_readiness
 from .prompts import (
     OFF_TOPIC_REJECT_TEMPLATE,
     build_responder_messages,
@@ -1582,7 +1582,7 @@ class DialogueManager:
         hard = [v for v in violations if v.severity == "hard"]
         soft = [
             v for v in violations
-            if v.severity == "soft" and not self._is_whitelisted(v)
+            if v.severity == "soft" and not is_telemetry_readiness(v) and not self._is_whitelisted(v)
         ]
 
         if hard or val_res.overall_status == "validation_error":
@@ -1677,6 +1677,8 @@ class DialogueManager:
 
         if self._blocking_violations:
             for v in self._blocking_violations:
+                if is_telemetry_readiness(v):
+                    continue
                 if getattr(v, "severity", "soft") == "soft":
                     ack = ValidationAcknowledgement(
                         constraint_id=v.constraint_id,
@@ -1701,7 +1703,7 @@ class DialogueManager:
         res = self._refresh_validation(purpose=target_purpose)
         all_violations = self._merge_oilfield_context_violations(res.violations)
         remaining_soft = [v for v in all_violations
-                          if v.severity == "soft" and not self._is_whitelisted(v)]
+                          if v.severity == "soft" and not is_telemetry_readiness(v) and not self._is_whitelisted(v)]
         remaining_hard = [v for v in all_violations if v.severity == "hard"]
 
         if remaining_hard:
@@ -1797,7 +1799,11 @@ class DialogueManager:
         val_res = self._refresh_validation(purpose="publish")
         all_violations = self._merge_oilfield_context_violations(val_res.violations)
         has_hard = self.validator.has_hard_violations(all_violations) or val_res.overall_status == "validation_error"
-        unwhitelisted_soft = [v for v in all_violations if v.severity == "soft" and not self._is_whitelisted(v)]
+        telemetry_readiness = [v for v in all_violations if is_telemetry_readiness(v)]
+        unwhitelisted_soft = [
+            v for v in all_violations
+            if v.severity == "soft" and not is_telemetry_readiness(v) and not self._is_whitelisted(v)
+        ]
 
         # 检查缺失（排除 auto 和 fixed 等由系统自动管理的字段，如 task_id）
         if task_type_key:
@@ -1807,7 +1813,7 @@ class DialogueManager:
         else:
             missing = [{"key": "task_type", "label": "任务类型"}]
 
-        if missing or has_hard or unwhitelisted_soft:
+        if missing or has_hard or telemetry_readiness or unwhitelisted_soft:
             if has_hard:
                 self._transition_phase("blocked_hard", reason="publish_hard_constraint_detected")
                 hard_violations = [v for v in all_violations if v.severity == "hard"]
@@ -1816,6 +1822,8 @@ class DialogueManager:
                     reply = "\n".join(v.message for v in hard_violations)
                 else:
                     reply = val_res.error.get("message") if (val_res and val_res.error) else "当前任务参数包含硬性约束冲突，无法发布。"
+            elif telemetry_readiness and not missing:
+                reply = "\n".join(v.message for v in telemetry_readiness)
             elif unwhitelisted_soft:
                 self._transition_phase("blocked_soft", reason="publish_soft_warning_detected")
                 self._blocking_violations = unwhitelisted_soft
@@ -1880,11 +1888,12 @@ class DialogueManager:
                         if re_val_res.overall_status in ("blocked_hard", "validation_error"):
                             raise TaskPersistenceError(f"单机 {unit_id} 的状态遥测在确认发布过程中发生变更，触发阻断告警。")
                         elif re_val_res.overall_status == "blocked_soft":
-                            valid_acks = self._get_valid_acknowledgements(re_val_res)
-                            unacked = [
-                                v for v in (re_val_res.violations or [])
-                                if getattr(v, "severity", "") == "soft" and not any(a.constraint_id == v.constraint_id for a in valid_acks)
-                            ]
+                            readiness = [v.message for v in re_val_res.violations if is_telemetry_readiness(v)]
+                            if readiness:
+                                raise TaskPersistenceError("\n".join(readiness))
+                            valid_acks = {ack.constraint_id for ack in self._get_valid_acknowledgements(re_val_res)}
+                            unacked = [v for v in re_val_res.violations
+                                       if v.severity == "soft" and v.constraint_id not in valid_acks]
                             if unacked:
                                 self._transition_phase("blocked_soft", reason="telemetry_soft_warning_detected")
                                 self._blocking_violations = unacked
@@ -1912,7 +1921,8 @@ class DialogueManager:
             staging_file = ti_builder.create_staging(ti_json_artifact)
 
             expected_state_ver = val_res.state_snapshot.get("state_version") if (val_res and val_res.state_snapshot) else None
-            if unit_id and expected_state_ver is not None and hasattr(self.kb, "state_info") and hasattr(self.kb.state_info, "guard_unit_state_version"):
+            if (is_task_now and unit_id and expected_state_ver is not None
+                    and hasattr(getattr(self.kb, "state_info", None), "guard_unit_state_version")):
                 with self.kb.state_info.guard_unit_state_version(str(unit_id), expected_state_ver):
                     ti_builder.publish_staging(staging_file, ti_json_artifact)
             else:
@@ -6838,7 +6848,7 @@ class DialogueManager:
         ]
         current_soft = [
             v for v in new_violations
-            if v.severity == "soft" and not self._is_whitelisted(v)
+            if v.severity == "soft" and not is_telemetry_readiness(v) and not self._is_whitelisted(v)
         ]
         current_blockers = current_hard + current_soft
 

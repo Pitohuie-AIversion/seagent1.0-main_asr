@@ -34,6 +34,8 @@ MAINTAINED = (
     "tests/test_ros_weak_comm.py",
     "tests/test_dashboard_bridge_only.py",
     "tests/test_robot_state_api_contract.py",
+    "tests/test_telemetry_observations.py",
+    "tests/test_issue_12_runtime_availability_gate.py",
     "mcp/tests/test_bridge_runtime_contract.py",
     "tests/test_asr_api.py",
     "tests/test_asr_audio_validation.py",

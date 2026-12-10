@@ -156,7 +156,7 @@ python regression/seagent1/run_suite.py --suite full --output /tmp/seagent1-full
 - **状态**：Phase 2 阶段，LLM 语义权威路由（ADR-005）、约束驱动机器人候选收敛（ADR-008）与快照恢复内存原子性（ADR-007）已合并 main。核心架构闭环完成，CI 测试防线建立。
 - **已知限制**：
   - 极度冷门或未录入别名表的设备俗称仍需依赖 LLM 语义解析，可能带来微小延时。
-  - 遥测快照窗口为 24 小时；超时遥测数据阻断发布。
+  - 环境观测和设备状态分别计算有效期，当前默认均为 30 分钟。即时任务遥测过期时保留待确认，刷新后再归档。端侧联调待办见 [ROS 2 联调说明](docs/development/ros-integration.md#todo端侧实机联调时验证遥测上报与有效期)。
   - TaskIntent 原子落盘依靠底层硬链接 `os.link` 保证，若在跨网络挂载盘（如 NFS）运行需确保跨文件系统链接支持。
   - `burial_depth`、航程、续航过滤暂未接入约束驱动候选域（当前 schema 无对应任务字段）。
   - `ui_state_builder.py` 任务终态与会话交互终态过紧耦合（KD-01，待修复）。

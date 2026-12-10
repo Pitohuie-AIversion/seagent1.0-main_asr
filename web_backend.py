@@ -378,6 +378,9 @@ def set_robot_state_info():
         robot_name = data.get("robot_name")
         params = data.get("params")
         expected_version = data.get("expected_version")
+        observation = data.get("observation")
+        if "observation" in data and not isinstance(observation, dict):
+            raise ValueError("observation must be an object")
 
         if not isinstance(robot_name, str) or not robot_name.strip():
             raise ValueError("robot_name must be a non-empty string")
@@ -393,11 +396,17 @@ def set_robot_state_info():
             robot_name,
             params,
             expected_version=expected_version,
+            **({"observation": observation} if observation is not None else {}),
             **({"trusted_ros": True} if live else {}),
         )
         refreshed_sessions = []
         with _sessions_lock:
-            active_sessions = list(_sessions_manager.items())
+            active_sessions = list(_sessions_manager.items()) if result.get("observation_applied", True) else []
+        if observation is not None:
+            g.seagent_task_event = {
+                "status_ref": result["status_ref"], "observation_group": observation["group"],
+                "observed_at": observation["observed_at"], "observation_applied": result["observation_applied"],
+            }
         for sid, mgr in active_sessions:
             try:
                 with mgr._session_lock:
@@ -438,6 +447,7 @@ def set_robot_state_info():
             "updated_at": result["updated_at"],
             "state": result["state"],
             "refreshed_sessions": refreshed_sessions,
+            **({"observation_applied": result["observation_applied"]} if observation is not None else {}),
             "request_id": request_id,
         })
     except StateVersionConflict as exc:

@@ -377,6 +377,7 @@ def test_live_profile_requires_trusted_ingress_before_real_policy_loopback(tmp_p
     from src.dispatch_journal import DispatchJournal
     from src.knowledge_retriever import KnowledgeBase
     from src.simulated_time import get_business_timezone
+    from src.telemetry_observations import GROUP_FIELDS
 
     for key, value in {
         "SEAGENT_RESULT_DIR": str(tmp_path), "SEAGENT_ROS2_ID_DIR": str(tmp_path),
@@ -425,6 +426,16 @@ def test_live_profile_requires_trusted_ingress_before_real_policy_loopback(tmp_p
                 json={"robot_name": unit, "params": dataset["normal_telemetry"]},
                 headers={"X-ROS-Telemetry-Token": "fixture-telemetry"})
             assert ingress.status_code == 200, ingress.json
+            assert client.post("/api/mcp/execution-review", json=ref, headers=headers).status_code == 409
+            for group, fields in GROUP_FIELDS.items():
+                ingress = client.post(
+                    "/api/robot/set-state-info",
+                    json={"robot_name": unit,
+                          "params": {key: value for key, value in dataset["normal_telemetry"].items() if key in fields},
+                          "observation": {"group": group, "source": "fixture-collector", "observed_at": due.isoformat()}},
+                    headers={"X-ROS-Telemetry-Token": "fixture-telemetry"},
+                )
+                assert ingress.status_code == 200, ingress.json
             reviewed = client.post("/api/mcp/execution-review", json=ref, headers=headers)
             assert reviewed.status_code == 200 and reviewed.json["risk_token"] is None, reviewed.json
             sent = client.post("/api/mcp/dispatch", json=ref, headers=headers)

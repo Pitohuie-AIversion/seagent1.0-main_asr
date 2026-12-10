@@ -24,7 +24,7 @@ python dashboard_server.py
 
 网关操作环境设定 `SEAGENT_ROS_OPERATOR_TOKEN`，操作页转发 `X-ROS-Operator-Token`。按归档编号执行复检或补发时，同时要求独立的 `SEAGENT_DISPATCH_RECOVERY_TOKEN`。建议通过部署环境注入令牌。真实网关和非环回地址的写操作走运维凭据。
 
-实机部署设置 `SEAGENT_ROS_SITE_MODE=real`，使网关断开或切换期间继续使用系统时钟和实机权限。实机单机状态写入使用独立的 `SEAGENT_ROS_TELEMETRY_TOKEN`，采集端通过 `X-ROS-Telemetry-Token` 上报完整的已对齐单机观测，服务端按系统时钟登记接收时间。旧记录和模拟记录须等待受信来源重新上报。模拟时钟在实机模式下关闭。若需要在独立测试环境调时，使用离线 Mock 或显式设置 `SEAGENT_ALLOW_SIMULATION_CONTROLS=1`。
+实机部署设置 `SEAGENT_ROS_SITE_MODE=real`，使网关断开或切换期间继续使用系统时钟和实机权限。实机单机状态写入使用独立的 `SEAGENT_ROS_TELEMETRY_TOKEN`，采集端通过 `X-ROS-Telemetry-Token` 分组上报已对齐的单机观测，服务端记录独立的采样时间和接收时间。旧记录和模拟记录须等待受信来源重新上报。模拟时钟在实机模式下关闭。若需要在独立测试环境调时，使用离线 Mock 或显式设置 `SEAGENT_ALLOW_SIMULATION_CONTROLS=1`。
 
 ## 联调顺序
 
@@ -57,6 +57,27 @@ python -m pytest -q tests/test_dispatch_recovery.py tests/test_ros_interop.py te
 本轮 ROS 工程化收尾前的代码回退点为 `3c93491`，回退时同样先处理 (或交接) 未知下发和控制记录。
 
 此次网关持久化、控制入口和模拟状态修复的代码回退点为 `21076a7`。如果运行目录留有 `.ros2_runtime.yaml.gateway-rollback`，回退前先恢复已确认的运行配置。
+
+## 单机观测上报
+
+采集端通过 `POST /api/robot/set-state-info` 按单机和数据组上报实际观测字段。每个请求只包含一组。示例中的采样时间应由采集端填入实际值。
+
+```json
+{
+  "robot_name": "OBSROV-75-001",
+  "params": {"water_current_velocity": 0.3, "water_turbidity": 4},
+  "observation": {
+    "group": "environment",
+    "source": "site-environment-collector",
+    "observed_at": "2026-12-10T10:00:00+08:00"
+  }
+}
+```
+
+- `environment` 接收海流、浑浊度等现场观测，可以带 `location`（`latitude`、`longitude`、`depth_m`）。位置目前用于记录观测来源范围，SEAgent 按单机使用观测。
+- `device` 接收 `overall_status`、在线、忙闲、设备健康等运行状态。`quality` 缺省为 `good`，可明确标为 `unknown` 或 `bad`。本轮只更新实际提交的字段。服务器另记接收时间，旧包和同一采样时刻的冲突值被拒绝，相同样本重试保留原版本和时间。
+- 实机准入要求受信且有采样时间的观测。未迁移的旧上报仍可读取和展示。已开始按组上报的单机应持续使用新合同。可通过 `SEAGENT_STATE_FILE` 指定部署数据目录中的状态文件，默认路径兼容现有配置。每次有效更新仍使用跨进程锁和原子落盘。
+- `C019` 的 `max_age_seconds` 和 `device_max_age_seconds` 分别控制环境和设备时效。目前两者默认均为 1800 秒。即时任务过期时留在待确认，等新观测后重新确认归档；远期工单先归档，到时间复检。发送前仍检查最新观测和实质变化。实机上报频率与过期时间按下面的 TODO 验证后调整。
 
 ## TODO：端侧实机联调时验证遥测上报与有效期
 

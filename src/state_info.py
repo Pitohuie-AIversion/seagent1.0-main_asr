@@ -26,6 +26,9 @@ from .exceptions import (
     StateVersionConflict,
 )
 from .simulated_time import get_current_datetime, uses_system_clock
+from .telemetry_observations import (
+    DEFAULT_MAX_AGE_SECONDS, OBSERVATIONS, merge_observation, observation_problems,
+)
 
 
 _SYSTEM_OWNED_FIELDS = {
@@ -34,9 +37,10 @@ _SYSTEM_OWNED_FIELDS = {
     "updated_at",
     "update_timestamp",
     "_telemetry_source",
+    OBSERVATIONS,
 }
 
-ROBOT_STATE_MAX_AGE_SECONDS = 30 * 60
+ROBOT_STATE_MAX_AGE_SECONDS = DEFAULT_MAX_AGE_SECONDS
 TELEMETRY_MAX_FUTURE_SKEW_SECONDS = 5 * 60
 
 
@@ -68,9 +72,12 @@ class RobotStateInfo:
         self,
         state_file: Path | str | None = None,
         fleet_file: Path | str | None = None,
+        *,
+        device_max_age_seconds: int = ROBOT_STATE_MAX_AGE_SECONDS,
     ):
         config_dir = Path(__file__).parent.parent / "config"
-        self.state_file = Path(state_file) if state_file else config_dir / "state.yaml"
+        self.state_file = Path(state_file or os.environ.get("SEAGENT_STATE_FILE") or config_dir / "state.yaml")
+        self.device_max_age_seconds = device_max_age_seconds
         self.fleet_file = (
             Path(fleet_file) if fleet_file else config_dir / "robot_fleet.yaml"
         )
@@ -83,6 +90,7 @@ class RobotStateInfo:
         expected_version: int | None = None,
         *,
         trusted_ros: bool = False,
+        observation: dict | None = None,
     ) -> dict:
         """Atomically merge one robot telemetry update and return its versions."""
         self._validate_update_request(equipment_name, params, expected_version)
@@ -107,22 +115,23 @@ class RobotStateInfo:
                     current_version,
                 )
 
-            # A trusted update is a complete observation from the authenticated source.
-            next_state = {} if trusted_ros else copy.deepcopy(current_state)
-            next_state.pop("_telemetry_source", None)
-            for key, value in params.items():
-                if key in _SYSTEM_OWNED_FIELDS:
-                    continue
-                next_state[key] = value
-                if key == "current_velocity":
-                    next_state["water_current_velocity"] = value
-                elif key == "water_current_velocity":
-                    next_state["current_velocity"] = value
-                elif key == "turbidity":
-                    next_state["water_turbidity"] = value
-                elif key == "water_turbidity":
-                    next_state["turbidity"] = value
-            updated_at = get_current_datetime().isoformat(timespec="microseconds")
+            now = get_current_datetime()
+            if observation is None:
+                if OBSERVATIONS in current_state:
+                    raise ValueError("sample metadata is required for a robot using observations")
+                next_state = self._merge_legacy_params(current_state, params, trusted_ros)
+            else:
+                previously_trusted = current_state.get("_telemetry_source") == "registered_ros_ingress"
+                if previously_trusted and not trusted_ros:
+                    raise ValueError("a trusted robot requires authenticated observations")
+                # On migration, measurements have to be observed again under the new contract.
+                base = current_state if OBSERVATIONS in current_state and previously_trusted == trusted_ros else {}
+                next_state = merge_observation(base, params, observation, now)
+                if next_state is None:
+                    result = self._update_result(status_ref, current_state, snapshot["store_version"])
+                    return {**result, "observation_applied": False}
+
+            updated_at = now.isoformat(timespec="microseconds")
             next_state["version"] = current_version + 1
             next_state["updated_at"] = updated_at
             next_state["update_timestamp"] = updated_at
@@ -132,13 +141,28 @@ class RobotStateInfo:
             robots[status_ref] = next_state
 
             self._save_state_unlocked(snapshot)
-            return {
-                "status_ref": status_ref,
-                "state": copy.deepcopy(next_state),
-                "version": next_state["version"],
-                "store_version": snapshot["store_version"],
-                "updated_at": updated_at,
-            }
+            result = self._update_result(status_ref, next_state, snapshot["store_version"])
+            if observation is not None:
+                result["observation_applied"] = True
+            return result
+
+    @staticmethod
+    def _update_result(status_ref, state, store_version):
+        return {"status_ref": status_ref, "state": copy.deepcopy(state), "version": state["version"],
+                "store_version": store_version, "updated_at": state["updated_at"]}
+
+    @staticmethod
+    def _merge_legacy_params(current_state, params, trusted_ros):
+        state = {} if trusted_ros else copy.deepcopy(current_state)
+        state.pop("_telemetry_source", None)
+        alias_pairs = {"current_velocity": "water_current_velocity", "water_current_velocity": "current_velocity",
+                       "turbidity": "water_turbidity", "water_turbidity": "turbidity"}
+        for key, value in params.items():
+            if key not in _SYSTEM_OWNED_FIELDS:
+                state[key] = value
+                if key in alias_pairs:
+                    state[alias_pairs[key]] = value
+        return state
 
     def get_unit_state_snapshot(self, unit_id: str) -> dict:
         """
@@ -219,38 +243,15 @@ class RobotStateInfo:
         在共享锁保护下确认 unit_id 的 state_version 与预期一致，
         并在上下文退出前持续持有共享锁。
         """
-        if not isinstance(unit_id, str) or not unit_id.strip():
-            raise StateSelectorError("unit_id 必须为非空字符串")
-
-        clean_unit_id = unit_id.strip()
-        fleet = self._load_fleet()
-        units = fleet.get("fleet_units", [])
-        matched_unit = None
-        if isinstance(units, list):
-            for u in units:
-                if isinstance(u, dict) and u.get("unit_id") == clean_unit_id:
-                    matched_unit = u
-                    break
-
-        if matched_unit is None:
-            raise StateSelectorError(f"未找到匹配的单机 ID: {clean_unit_id}")
-
-        canonical_unit_id = str(matched_unit["unit_id"])
-        status_ref = str(matched_unit.get("status_ref") or canonical_unit_id)
-
-        snap = self.get_unit_state_snapshot(canonical_unit_id)
-        current_version = snap.get("state_version")
-        if current_version is None or not isinstance(current_version, int) or current_version < 0:
-            raise StateSnapshotValidationError(
-                f"单机 {canonical_unit_id} 状态版本非法: {current_version}"
-            )
-        if current_version != expected_state_version:
-            raise StateVersionConflict(
-                status_ref=status_ref,
-                expected_version=expected_state_version,
-                current_version=current_version,
-            )
-        yield
+        with self._snapshot_lock(exclusive=False):
+            snapshot = self.get_unit_state_snapshot(unit_id)
+            if snapshot["state_version"] != expected_state_version:
+                raise StateVersionConflict(
+                    status_ref=snapshot["status_ref"],
+                    expected_version=expected_state_version,
+                    current_version=snapshot["state_version"],
+                )
+            yield
 
     def resolve_status_ref(self, equipment_selector: str) -> Optional[str]:
         if not isinstance(equipment_selector, str) or not equipment_selector.strip():
@@ -359,6 +360,16 @@ class RobotStateInfo:
             }
 
         state_updated_at_str = state.get("updated_at") or state.get("update_timestamp")
+        if OBSERVATIONS in state or uses_system_clock():
+            limits = {"device": self.device_max_age_seconds}
+            issues = observation_problems(state, now_dt, limits)
+            if issues or (uses_system_clock() and state.get("_telemetry_source") != "registered_ros_ingress"):
+                return {
+                    "available": False, "reason_code": "STATE_EXPIRED" if "已过期" in issues.values() else "INVALID_STATE_DATA",
+                    "message": "单机设备状态已过期或缺少可信观测，请刷新设备状态。",
+                    "unit_id": clean_unit_id, "checked_at": checked_at_str,
+                    "state_updated_at": state_updated_at_str,
+                }
 
         # 3 & 4. 严格检查所有存在的状态指标 (Fail Closed: 任何负面/矛盾信号均阻断)
         OFFLINE_STATUSES = {"offline", "disconnected"}
@@ -531,7 +542,7 @@ class RobotStateInfo:
                     "checked_at": checked_at_str,
                     "state_updated_at": str(state_updated_at_str),
                 }
-            if age_seconds > max_age_seconds:
+            if OBSERVATIONS not in state and age_seconds > max_age_seconds:
                 return {
                     "available": False,
                     "reason_code": "STATE_EXPIRED",

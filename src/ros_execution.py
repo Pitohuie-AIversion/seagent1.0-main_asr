@@ -9,7 +9,10 @@ from src.dispatch_journal import DispatchPreflightBlocked, DispatchStateError, i
 from src.exceptions import StateSelectorError, StateSnapshotValidationError
 from src.simulated_time import evaluate_at, uses_system_clock
 from src.task_intent_builder import needs_runtime_validation
-from src.validator import TaskValidator
+from src.telemetry_observations import (
+    OBSERVATIONS, observation_age_limits, observation_problem_message, observation_problems,
+)
+from src.validator import TaskValidator, is_telemetry_readiness
 
 BEIJING_TZ = timezone(timedelta(hours=8))
 
@@ -71,6 +74,9 @@ def review_scheduled(intent: dict, kb, now: datetime) -> dict:
         "state_snapshot": result.state_snapshot,
         "violations": violations,
     }
+    readiness = [violation.message for violation in result.violations if is_telemetry_readiness(violation)]
+    if readiness:
+        raise ExecutionReviewRequired("\n".join(readiness), review=review, retry_allowed=True)
     if hard:
         raise ExecutionReviewRequired("执行前校验未通过", review=review, retry_allowed=True)
     soft = [v for v in violations if v["severity"] == "soft"]
@@ -112,7 +118,18 @@ def validate_current_intent(intent: dict, kb, now: datetime) -> None:
                 current = kb.get_unit_state_snapshot(unit_id) or {}
         except (OSError, StateSelectorError, StateSnapshotValidationError) as exc:
             raise DispatchStateError("无法核对单机遥测，请重新校验任务后下发") from exc
-        if (current.get("status_ref"), current.get("state_version")) != (validated.get("status_ref"), validated["state_version"]):
+        if current.get("status_ref") != validated.get("status_ref"):
+            raise DispatchPreflightBlocked("单机遥测已变更，请重新校验任务后下发")
+        state = current.get("state") or {}
+        if OBSERVATIONS in state or uses_system_clock():
+            problems = observation_problems(state, now, observation_age_limits(kb.constraints))
+            if problems:
+                raise DispatchPreflightBlocked(observation_problem_message(problems))
+            archived_state = validated.get("state") or {}
+            if OBSERVATIONS not in archived_state or _observation_values(state) != _observation_values(archived_state):
+                raise DispatchPreflightBlocked("单机遥测已变更，请重新校验任务后下发")
+            return
+        if current.get("state_version") != validated["state_version"]:
             raise DispatchPreflightBlocked("单机遥测已变更，请重新校验任务后下发")
         if validated.get("updated_at") and current.get("updated_at") != validated["updated_at"]:
             raise DispatchPreflightBlocked("单机遥测时间戳已变更，请重新校验任务后下发")
@@ -127,3 +144,10 @@ def validate_current_intent(intent: dict, kb, now: datetime) -> None:
                 updated_at = updated_at.replace(tzinfo=BEIJING_TZ)
             if (now - updated_at).total_seconds() > max_age:
                 raise DispatchPreflightBlocked("单机遥测已过期，请重新校验任务后下发")
+
+
+def _observation_values(state):
+    return {
+        field: (state.get(field), item.get("source"), item.get("quality"), item.get("location"))
+        for field, item in state[OBSERVATIONS].items()
+    }

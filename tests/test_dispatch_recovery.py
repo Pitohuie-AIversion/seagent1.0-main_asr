@@ -602,14 +602,18 @@ def test_control_receipt_is_reused_and_uncertain_control_is_not_reissued(archive
 
 def test_real_gateway_requires_independent_operator_credential(archive, intent, monkeypatch):
     import shutil
-    from src.simulated_time import system_clock_scope
+    from src.simulated_time import get_current_datetime, system_clock_scope
 
     builder, task_dir = archive
     kb = web_backend._shared_kb
     kb.state_info.state_file = task_dir.parent / "state.yaml"
     shutil.copy2("config/state.yaml", kb.state_info.state_file)
     with system_clock_scope(True):
-        kb.state_info.set_status("OBSROV-75-001", {"is_online": True, "water_turbidity": 4}, trusted_ros=True)
+        sample = {"source": "fixture-collector", "observed_at": get_current_datetime().isoformat()}
+        kb.state_info.set_status("OBSROV-75-001", {"overall_status": "available", "is_online": True},
+                                 trusted_ros=True, observation={**sample, "group": "device"})
+        kb.state_info.set_status("OBSROV-75-001", {"water_current_velocity": 0.3, "water_turbidity": 4},
+                                 trusted_ros=True, observation={**sample, "group": "environment"})
         snapshot = kb.get_unit_state_snapshot("OBSROV-75-001")
     intent["conditions"]["validation"] = {"state_snapshot": snapshot}
     builder.persist(intent)

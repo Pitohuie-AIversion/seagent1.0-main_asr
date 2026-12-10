@@ -6,7 +6,7 @@ tests/test_issue_12_runtime_availability_gate.py — 运行时设备可用性门
 2. Test 2：设备离线 → 阻止发布
 3. Test 3：设备忙碌 → 阻止发布
 4. Test 4：状态记录不存在 → 阻止发布
-5. Test 5：状态快照过期 → 边界判断（一天内有效，超过一天过期）
+5. Test 5：状态快照过期 → 边界判断（30 分钟内有效，超过 30 分钟过期）
 6. Test 6：确认发布时重新检查 → 不使用预览缓存，重读最新状态
 """
 
@@ -26,7 +26,6 @@ from tests.test_slot_consistency import seed_complete_valid_pipeline_task
 
 
 STATE_MAX_AGE_SECONDS = 30 * 60
-ONE_DAY_SECONDS = STATE_MAX_AGE_SECONDS
 
 
 class Issue12RuntimeAvailabilityGateTest(unittest.TestCase):
@@ -110,7 +109,7 @@ class Issue12RuntimeAvailabilityGateTest(unittest.TestCase):
             self.kb.state_info._save_state_unlocked(snap)
 
     def test_1_online_idle_fresh_state_allows_publish(self):
-        """Test 1：设备在线、空闲且状态更新时间在一天以内 → 允许发布。"""
+        """Test 1：设备在线、空闲且状态更新时间在 30 分钟以内 → 允许发布。"""
         intent_id = self._setup_confirming_task(self.unit_id)
         now_dt = get_current_datetime()
         ts_fresh = (now_dt - timedelta(seconds=10)).isoformat(timespec="microseconds")
@@ -209,39 +208,39 @@ class Issue12RuntimeAvailabilityGateTest(unittest.TestCase):
         self.assertFalse(final_file.exists(), "Final file should not be created")
 
     def test_5_expired_state_blocks_publish_with_boundary_check(self):
-        """Test 5：状态快照在一天内有效，超过一天则阻止发布。"""
-        # 边界 1：距离一天还差 10 秒 -> 有效
+        """Test 5：状态快照在 30 分钟内有效，超过 30 分钟则阻止发布。"""
+        # 边界 1：距离 30 分钟还差 10 秒 -> 有效
         self._setup_confirming_task(self.unit_id)
         now_dt = get_current_datetime()
-        ts_within_one_day = (
-            now_dt - timedelta(seconds=ONE_DAY_SECONDS - 10)
+        ts_within_window = (
+            now_dt - timedelta(seconds=STATE_MAX_AGE_SECONDS - 10)
         ).isoformat(timespec="microseconds")
         self._set_raw_state(
             self.unit_id,
             {
                 "overall_status": "available",
-                "updated_at": ts_within_one_day,
-                "update_timestamp": ts_within_one_day,
+                "updated_at": ts_within_window,
+                "update_timestamp": ts_within_window,
                 "version": 1,
             },
         )
-        within_one_day = self.kb.state_info.check_runtime_availability(self.unit_id)
+        within_window = self.kb.state_info.check_runtime_availability(self.unit_id)
         self.assertTrue(
-            within_one_day["available"],
-            "a state snapshot younger than one day should remain valid",
+            within_window["available"],
+            "a state snapshot younger than 30 minutes should remain valid",
         )
 
-        # 边界 2：超过一天 10 秒 -> 过期阻止发布
+        # 边界 2：超过 30 分钟 10 秒 -> 过期阻止发布
         intent_id = self._setup_confirming_task(self.unit_id)
-        ts_over_one_day = (
-            now_dt - timedelta(seconds=ONE_DAY_SECONDS + 10)
+        ts_over_window = (
+            now_dt - timedelta(seconds=STATE_MAX_AGE_SECONDS + 10)
         ).isoformat(timespec="microseconds")
         self._set_raw_state(
             self.unit_id,
             {
                 "overall_status": "available",
-                "updated_at": ts_over_one_day,
-                "update_timestamp": ts_over_one_day,
+                "updated_at": ts_over_window,
+                "update_timestamp": ts_over_window,
                 "version": 1,
             },
         )
@@ -305,11 +304,11 @@ class Issue12RuntimeAvailabilityGateTest(unittest.TestCase):
         self.assertFalse(final_file.exists(), "Final file should not be created")
 
     def test_7_version_0_expired_state_blocks_publish(self):
-        """Test 7: version=0 且时间戳超过一天 → 阻止发布 (STATE_EXPIRED)。"""
+        """Test 7: version=0 且时间戳超过 30 分钟 → 阻止发布 (STATE_EXPIRED)。"""
         intent_id = self._setup_confirming_task(self.unit_id)
         now_dt = get_current_datetime()
         ts_expired = (
-            now_dt - timedelta(seconds=ONE_DAY_SECONDS + 100)
+            now_dt - timedelta(seconds=STATE_MAX_AGE_SECONDS + 100)
         ).isoformat(timespec="microseconds")
 
         self._set_raw_state(

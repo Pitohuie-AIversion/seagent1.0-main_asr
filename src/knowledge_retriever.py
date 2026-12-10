@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 from .environment_info import EnvironmentInfo
 from .simulated_time import get_current_datetime
 from .state_info import RobotStateInfo
+from .telemetry_observations import observation_age_limits
 
 CONFIG_DIR = Path(__file__).parent.parent / "config"
 
@@ -216,7 +217,7 @@ class KnowledgeBase:
         self.environment: dict = _load("oilfield.yaml")
 
         self.env_info = EnvironmentInfo()
-        self.state_info = RobotStateInfo()
+        self.state_info = RobotStateInfo(device_max_age_seconds=observation_age_limits(self.constraints)["device"])
         self._robot_variants_cache: list[dict] | None = None
         self.ROV2type = self.get_ROV2type()
         self._build_hierarchy_graph()

@@ -11,6 +11,7 @@ import sys
 import os
 import tempfile
 import uuid
+from datetime import datetime
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -20,7 +21,7 @@ sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.knowledge_retriever import KnowledgeBase
 from src.dialogue_manager import DialogueManager
-from src.simulated_time import get_current_datetime
+from src.simulated_time import evaluate_at
 from tests.interaction_plan_support import (
     ScriptedLLM,
     extraction_result,
@@ -34,10 +35,14 @@ class TestSlotCollectionTelemetryDeferral(unittest.TestCase):
         result_dir = self.enterContext(tempfile.TemporaryDirectory(prefix="seagent_test_"))
         self.enterContext(patch.dict(os.environ, {"SEAGENT_RESULT_DIR": result_dir}))
         self.kb = KnowledgeBase()
+        self.kb.state_info.state_file = Path(result_dir) / "state.yaml"
+        self.enterContext(evaluate_at(datetime.fromisoformat("2026-08-24T08:55:00+08:00")))
+        self.kb.state_info.set_status("CRAWLER-1600-001", {
+            "overall_status": "available", "water_current_velocity": 0.3, "water_turbidity": 8,
+        })
 
     def test_telemetry_check_deferred_until_slots_complete(self):
         """测试：槽位收集中途不报软警告，收集完毕后统一展示遥测与警告"""
-        now = get_current_datetime()
         start_iso = "2026-08-24T09:00:00"
         end_iso = "2026-08-24T17:00:00"
 
@@ -93,8 +98,11 @@ class TestSlotCollectionTelemetryDeferral(unittest.TestCase):
         # Turn 2: 补全所有剩余必填槽位
         reply_2 = dm.process("使用CRAWLER-1600-001，水深130米，电缆，海洋石油681")
         # 验证：槽位全部收集完毕后，触发全量动态遥测校核，切至 blocked_soft 或 confirming 阶段
-        self.assertIn(dm.phase, ("confirming", "blocked_soft"))
+        self.assertEqual(dm.phase, "blocked_soft")
         self.assertEqual(len(dm._last_missing), 0)
+        violation_ids = {violation.constraint_id for violation in dm.slot_store.validation_result.violations}
+        self.assertIn("C013", violation_ids)
+        self.assertNotIn("C019", violation_ids)
 
         # Turn 3: 忽略警告与确认发布
         if dm.phase == "blocked_soft":

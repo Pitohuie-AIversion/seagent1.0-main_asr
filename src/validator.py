@@ -24,8 +24,11 @@ from .knowledge_retriever import (
     RobotSelectionDataError,
     robot_selection_result_contract_error,
 )
-from .simulated_time import get_current_datetime
+from .simulated_time import get_current_datetime, uses_system_clock
 from .state_info import TELEMETRY_MAX_FUTURE_SKEW_SECONDS
+from .telemetry_observations import (
+    FIELD_ALIASES, OBSERVATIONS, observation_age_limits, observation_problem_message, observation_problems,
+)
 
 
 START_TIME_PAST_GRACE_MINUTES = 5
@@ -183,6 +186,10 @@ _DYNAMIC_CHECKS = {
     "robot_manipulator_status",
     "robot_communication_status",
 }
+
+
+def is_telemetry_readiness(violation: Violation) -> bool:
+    return violation.constraint_id == "C019" and violation.check_type == "state_timestamp"
 
 
 def _compute_fingerprint(
@@ -725,17 +732,16 @@ class TaskValidator:
                 )
 
             violations: list[Violation] = []
-            is_future_pending_telemetry = (
-                not is_now
-                and purpose != "runtime_execution"
+            defer_telemetry_error = (
+                (purpose == "interactive" or (not is_now and purpose != "runtime_execution"))
                 and error_dict is not None
                 and error_dict.get("code") in ("INVALID_STATE_SNAPSHOT", "MISSING_TELEMETRY", "EXPIRED_TELEMETRY", "INVALID_STATE_DATA", "STATE_READ_FAILED")
             )
 
             if error_dict is None:
                 violations = self._run_checks(task_state, trigger_fields=None, state_snapshot=state_snapshot, purpose=purpose)
-            elif is_future_pending_telemetry:
-                # 未来任务且已注册单机遥测缺失/过期：不阻断为 validation_error，按 pending_runtime_validation 处理
+            elif defer_telemetry_error:
+                # Missing live evidence does not stop collection or static planning.
                 violations = self._run_checks(task_state, trigger_fields=None, state_snapshot=None, purpose=purpose)
                 error_dict = None
             else:
@@ -1041,10 +1047,10 @@ class TaskValidator:
         state_dict = snapshot.get("state")
         if not isinstance(state_dict, dict):
             return {"code": "INVALID_STATE_DATA", "message": f"单机 '{unit_id}' 的状态记录不存在或非字典"}
-        if "overall_status" not in state_dict or state_dict.get("overall_status") is None:
+        if OBSERVATIONS not in state_dict and state_dict.get("overall_status") is None:
             return {"code": "INVALID_STATE_DATA", "message": f"单机 '{unit_id}' 缺少状态指标 (overall_status)。"}
         overall_val = state_dict.get("overall_status")
-        if overall_val == "unknown":
+        if OBSERVATIONS not in state_dict and overall_val == "unknown":
             return {"code": "INVALID_STATE_DATA", "message": f"单机 '{unit_id}' 的 overall_status 为无法识别的值 'unknown'。"}
         timestamp_values = [
             ("state.updated_at", state_dict.get("updated_at")),
@@ -1120,6 +1126,19 @@ class TaskValidator:
             )
         )
 
+        visible_snapshot = state_snapshot
+        readiness = None
+        state = state_snapshot.get("state") if state_snapshot else None
+        dynamic = purpose in ("preview", "publish", "runtime_execution")
+        runtime_window = purpose == "runtime_execution" or self._is_task_start_now(task_state)
+        if isinstance(state, dict) and (OBSERVATIONS in state or uses_system_clock()) and dynamic and runtime_window:
+            readiness = observation_problems(state, get_current_datetime(), observation_age_limits(self.kb.get_constraints()))
+            if readiness:
+                # Unusable values cannot cause operational warnings or clear a hard check.
+                stale_fields = set(readiness) | {alias for alias, field in FIELD_ALIASES.items() if field in readiness}
+                visible_snapshot = {**state_snapshot, "state": {key: value for key, value in state.items()
+                                                                if key not in stale_fields}}
+
         for c in self.kb.get_constraints():
             check = c["check_type"]
 
@@ -1138,9 +1157,16 @@ class TaskValidator:
                 if not task_type or task_type not in applies:
                     continue
 
+            if check == "state_timestamp" and readiness is not None:
+                if readiness:
+                    violations.append(Violation(
+                        c["id"], c["name"], observation_problem_message(readiness), c["severity"],
+                        _CHECK_FIELDS[check], check_type=check, observed_value=readiness,
+                    ))
+                continue
             v = self._check_one(
                 c, check, task_state, rov, water_depth, tree_type,
-                state_snapshot, purpose=purpose
+                visible_snapshot, purpose=purpose
             )
             if v:
                 violations.append(v)
@@ -1446,8 +1472,6 @@ class TaskValidator:
                     )
 
         elif check == "state_timestamp":
-            if not self._is_task_start_now(task_state):
-                return None
             if state_dict and isinstance(state_dict, dict):
                 timestamp_str = (
                     state_dict.get("update_timestamp")
