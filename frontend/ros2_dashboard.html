@@ -365,6 +365,9 @@
       target.replaceChildren(...entries);
     }
 
+    const linkedIntent = new URLSearchParams(window.location.search).get('intent_id');
+    if (linkedIntent) document.getElementById('integrationIntent').value = linkedIntent;
+
     document.querySelectorAll('[data-execution]').forEach(button => {
       button.addEventListener('click', async () => {
         const intentId = document.getElementById('integrationIntent').value.trim();

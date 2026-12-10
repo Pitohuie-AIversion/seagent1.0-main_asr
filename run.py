@@ -32,6 +32,7 @@ from src.llm_client import LLMClient
 from src.knowledge_retriever import KnowledgeBase
 from src.dialogue_manager import DialogueManager
 from src.dispatch_journal import DispatchJournal
+from src.review_events import review_event_worker
 from src.result_paths import get_result_dir, get_task_dir
 from src.runtime_config import llm_model_path, load_asr_config
 from src.simulated_time import get_simulated_time
@@ -256,4 +257,5 @@ if __name__ == "__main__":
     setup_backend_logging()
     startup()
     print(f"🌐 Server running at http://localhost:{PORT}")
-    app.run(host="0.0.0.0", port=PORT, debug=False, threaded=True)
+    with review_event_worker(web_backend.scan_due_review_events):
+        app.run(host="0.0.0.0", port=PORT, debug=False, threaded=True)

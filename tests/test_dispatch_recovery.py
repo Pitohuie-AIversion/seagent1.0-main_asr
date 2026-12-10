@@ -838,3 +838,116 @@ def test_real_clock_and_trusted_telemetry_are_independent_of_simulation(archive,
     assert snapshot["state"].get("water_current_velocity") != 9
     trusted = datetime.fromisoformat(snapshot["updated_at"])
     assert abs((trusted - datetime.now(timezone.utc)).total_seconds()) < 10
+
+
+def _schedule_review_event(intent, now):
+    intent["time"] = {"start": now.isoformat(), "end": (now + timedelta(minutes=30)).isoformat()}
+    intent["conditions"]["runtime_validation"] = {
+        "required": True, "status": "pending_runtime_validation", "task_state": {"equipment_unit_id": "OBSROV-75-001"},
+    }
+
+
+def test_due_review_event_is_durable_and_consumable(archive, intent, monkeypatch):
+    from src.review_events import scan_due_reviews
+
+    builder, task_dir = archive
+    now = datetime.fromisoformat("2026-07-21T10:00:00+08:00")
+    _schedule_review_event(intent, now)
+    builder.persist(intent)
+    journal = DispatchJournal(task_dir)
+    assert scan_due_reviews(journal, builder.kb.task_schemas, now - timedelta(seconds=1)) == 0
+    assert scan_due_reviews(journal, builder.kb.task_schemas, now) == 1
+    assert scan_due_reviews(DispatchJournal(task_dir), builder.kb.task_schemas, now) == 0
+    assert journal.get(intent)["state"] == "PENDING"
+    assert journal.get(intent)["task_id"] is None
+
+    monkeypatch.setattr(web_backend, "_shared_mcp_bridge", None)
+    monkeypatch.setattr(web_backend, "_execution_now", lambda: now)
+    url = "/api/mcp/execution-review-events"
+    assert web_backend.app.test_client().get(url).status_code == 403
+    client = _operator_client()
+    response = client.get(url).get_json()
+    event, = response["events"]
+    assert event["intent_id"] == intent["intent_id"]
+    assert datetime.fromisoformat(event["scheduled_for"]) == now
+    assert event["review_url"] == f"/dashboard?intent_id={intent['intent_id']}"
+    assert "confirmation_token" not in event
+    assert client.get(url, query_string={"after_id": response["next_cursor"]}).json["events"] == []
+    assert client.get(url, query_string={"after_id": "-1"}).status_code == 400
+    journal.control_pending(intent, "cancel")
+    assert client.get(url).json["events"] == []
+
+
+@pytest.mark.parametrize("scenario", ["expired", "cancelled", "paused", "unconfirmed", "tampered", "immediate"])
+def test_due_review_scan_ignores_ineligible_orders(archive, intent, scenario):
+    from src.review_events import scan_due_reviews
+
+    builder, task_dir = archive
+    due = datetime.fromisoformat("2026-07-21T10:00:00+08:00")
+    now = due + timedelta(minutes=30) if scenario == "expired" else due
+    if scenario != "immediate":
+        _schedule_review_event(intent, due)
+    persisted = task_dir / builder.persist(intent)
+    journal = DispatchJournal(task_dir)
+    if scenario in {"cancelled", "paused"}:
+        journal.control_pending(intent, {"cancelled": "cancel", "paused": "pause"}[scenario])
+    elif scenario == "unconfirmed":
+        with closing(sqlite3.connect(journal.path)) as db, db:
+            db.execute("DELETE FROM dispatch_archives")
+    elif scenario == "tampered":
+        persisted.write_text(json.dumps({**intent, "priority": 1}))
+    assert scan_due_reviews(journal, builder.kb.task_schemas, now) == 0
+    assert journal.review_events(now) == []
+
+
+def test_simultaneous_review_event_scans_emit_once(archive, intent):
+    from src.review_events import scan_due_reviews
+
+    builder, task_dir = archive
+    now = datetime.fromisoformat("2026-07-21T10:00:00+08:00")
+    _schedule_review_event(intent, now)
+    builder.persist(intent)
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        runs = [executor.submit(scan_due_reviews, DispatchJournal(task_dir), builder.kb.task_schemas, now) for _ in range(4)]
+    assert sum(run.result() for run in runs) == 1
+    assert len(DispatchJournal(task_dir).review_events(now)) == 1
+
+
+def test_review_worker_finds_due_order_without_a_request(archive, intent):
+    from src.review_events import review_event_worker, scan_due_reviews
+
+    builder, task_dir = archive
+    now = datetime.fromisoformat("2026-07-21T10:00:00+08:00")
+    _schedule_review_event(intent, now)
+    builder.persist(intent)
+    journal = DispatchJournal(task_dir)
+    finished = threading.Event()
+
+    def scan():
+        created = scan_due_reviews(journal, builder.kb.task_schemas, now)
+        finished.set()
+        return created
+
+    with review_event_worker(scan):
+        assert finished.wait(5)
+    assert len(journal.review_events(now)) == 1
+    assert journal.review_events(now + timedelta(minutes=30)) == []
+    assert journal.get(intent)["task_id"] is None
+
+
+def test_resume_allows_first_review_reminder_after_start(archive, intent):
+    from src.review_events import scan_due_reviews
+
+    builder, task_dir = archive
+    now = datetime.fromisoformat("2026-07-21T10:00:00+08:00")
+    _schedule_review_event(intent, now)
+    builder.persist(intent)
+    journal = DispatchJournal(task_dir)
+    journal.control_pending(intent, "pause")
+    assert scan_due_reviews(journal, builder.kb.task_schemas, now) == 0
+    journal.control_pending(intent, "resume")
+    assert scan_due_reviews(journal, builder.kb.task_schemas, now) == 1
+    journal.control_pending(intent, "pause")
+    assert journal.review_events(now) == []
+    journal.control_pending(intent, "resume")
+    assert scan_due_reviews(journal, builder.kb.task_schemas, now) == 0

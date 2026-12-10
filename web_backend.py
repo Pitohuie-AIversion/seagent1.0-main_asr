@@ -35,6 +35,7 @@ from src.simulated_time import (
     get_current_datetime, get_simulated_time, reset_system_clock, system_clock_scope, use_system_clock,
 )
 from src.history_manager import save_conversation, list_history, load_history
+from src.review_events import scan_due_reviews
 from src.result_paths import get_result_dir, get_task_dir
 from src.task_intent_builder import BEIJING_TZ, load_published_intent, needs_runtime_validation
 from src.asr_normalizer import normalize_terminology
@@ -1571,6 +1572,36 @@ def get_mcp_dispatch_state():
                 "verification_token": intent_digest(control),
             }
     return jsonify(response)
+
+
+def scan_due_review_events() -> int:
+    """Scheduled service work. No request or ROS gateway connection is needed."""
+    if _shared_kb is None:
+        return 0
+    return scan_due_reviews(DispatchJournal(get_task_dir()), _shared_kb.task_schemas, _execution_now())
+
+
+@app.get("/api/mcp/execution-review-events")
+def get_execution_review_events():
+    """Authenticated, read-only cursor feed for notification consumers."""
+    if not _recovery_operator_allowed() or not _ros_operator_allowed(get_mcp_bridge()):
+        return jsonify({"code": 403, "msg": "读取执行复检提醒需要运维凭据"}), 403
+    try:
+        cursor = int(request.args.get("after_id", "0"))
+        if not 0 <= cursor < 2**63:
+            raise ValueError
+    except ValueError:
+        return jsonify({"code": 400, "msg": "无效的提醒游标"}), 400
+    try:
+        events = DispatchJournal(get_task_dir()).review_events(_execution_now(), after_id=cursor)
+    except (OSError, DispatchStateError):
+        logging.exception("读取到期工单提醒失败")
+        return jsonify({"code": 503, "msg": "暂时无法读取执行复检提醒"}), 503
+    for event in events:
+        event["review_url"] = "/dashboard?intent_id=" + event["intent_id"]
+    response = jsonify({"code": 200, "events": events, "next_cursor": events[-1]["event_id"] if events else cursor})
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @app.post("/api/mcp/execution-review")

@@ -36,8 +36,12 @@ def intent_digest(intent: dict) -> str:
     return sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def _utc_time(value: datetime) -> str:
+    return value.astimezone(timezone.utc).isoformat(timespec="microseconds")
+
+
 def _now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="microseconds")
+    return _utc_time(datetime.now(timezone.utc))
 
 
 class DispatchJournal:
@@ -86,6 +90,12 @@ class DispatchJournal:
                         review_id INTEGER PRIMARY KEY, intent_id TEXT NOT NULL, action TEXT NOT NULL,
                         command_id INTEGER, gateway TEXT NOT NULL, verdict TEXT NOT NULL,
                         evidence TEXT NOT NULL, reviewed_at TEXT NOT NULL
+                    )
+                """)
+                db.execute("""
+                    CREATE TABLE IF NOT EXISTS execution_review_events (
+                        event_id INTEGER PRIMARY KEY, intent_id TEXT NOT NULL, digest TEXT NOT NULL,
+                        scheduled_for TEXT NOT NULL, expires_at TEXT, UNIQUE(intent_id, scheduled_for)
                     )
                 """)
                 yield db
@@ -316,6 +326,53 @@ class DispatchJournal:
                   AND ? >= COALESCE(
                     (SELECT started_at FROM dispatch_send_attempts WHERE intent_id = dispatch.intent_id), updated_at)
             """, [(_now(), gateway, task_id, task_type, observed_at) for task_id, task_type in observed_tasks])
+
+    def review_candidates(self) -> list[str]:
+        """Include existing durable archives and exclude already recorded reminders."""
+        if not self.path.exists():
+            return []
+        with self._db() as db:
+            return [row["intent_id"] for row in db.execute("""
+                SELECT d.intent_id FROM dispatch AS d
+                JOIN dispatch_archives AS a USING (intent_id, digest)
+                LEFT JOIN dispatch_execution AS x USING (intent_id)
+                WHERE d.state = 'PENDING' AND x.control IS NULL
+                  AND NOT EXISTS (
+                    SELECT 1 FROM execution_review_events AS e
+                    WHERE e.intent_id = d.intent_id AND e.digest = d.digest
+                  )
+                ORDER BY d.intent_id
+            """)]
+
+    def record_review_due(self, intent: dict, scheduled_for: datetime, expires_at: datetime | None) -> bool:
+        """Recheck eligibility and enqueue the event atomically across processes."""
+        with self._db() as db:
+            result = db.execute("""
+                INSERT INTO execution_review_events (intent_id, digest, scheduled_for, expires_at)
+                SELECT d.intent_id, d.digest, ?, ? FROM dispatch AS d
+                JOIN dispatch_archives AS a USING (intent_id, digest)
+                LEFT JOIN dispatch_execution AS x USING (intent_id)
+                WHERE d.intent_id = ? AND d.digest = ? AND d.state = 'PENDING' AND x.control IS NULL
+                ON CONFLICT(intent_id, scheduled_for) DO NOTHING
+            """, (_utc_time(scheduled_for), _utc_time(expires_at) if expires_at else None,
+                  intent["intent_id"], intent_digest(intent)))
+            return result.rowcount == 1
+
+    def review_events(self, now: datetime, *, after_id: int = 0, limit: int = 100) -> list[dict]:
+        """Read reminders that still refer to due and actionable archived work."""
+        if not self.path.exists():
+            return []
+        current = _utc_time(now)
+        with self._db() as db:
+            return [dict(row) for row in db.execute("""
+                SELECT e.event_id, e.intent_id, e.scheduled_for FROM execution_review_events AS e
+                JOIN dispatch AS d USING (intent_id, digest)
+                JOIN dispatch_archives AS a USING (intent_id, digest)
+                LEFT JOIN dispatch_execution AS x USING (intent_id)
+                WHERE e.event_id > ? AND e.scheduled_for <= ? AND (e.expires_at IS NULL OR e.expires_at > ?)
+                  AND d.state = 'PENDING' AND x.control IS NULL
+                ORDER BY e.event_id LIMIT ?
+            """, (after_id, current, current, limit))]
 
     def records(self, *, gateway: str | None = None, limit: int = 200) -> list[dict]:
         if not self.path.exists():
