@@ -12,6 +12,29 @@ _REPLACEMENT_RE = re.compile(
 )
 
 
+_QUOTED_TEXT = re.compile(r'“[^”]*”|‘[^’]*’|「[^」]*」|『[^』]*』|"[^"]*"')
+_DRAFT_CONTEXT_BLOCK = re.compile(
+    r"[？?]|(?:假如|假设|如果|倘若|原话|转述|引述|引用|示例|演练|演示|举例|复盘|昨天|上周|上次|当时)"
+    r"|(?:老板|领导|主管|客户|同事|对方)(?:说|要求|让|提到)"
+    r"|(?:等|等待|等到).{0,16}(?:确认|批准|审批|结论)"
+    r"|(?:不要|别|不用|无需|暂不|先不|不想)(?:先|现在|再|给我|帮我)?"
+    r"(?:(?:把|将)[^，,。；;]{1,22})?(?:创建|新建|建立|建|开|安排|准备|收集|做|改(?:动|变)?|修改|写入)"
+    r"|(?:不要|别|暂不)(?:先|现在)?(?:动|碰)(?:现有|当前|这个|这项)?(?:草稿|任务)"
+)
+_DRAFT_ACTION = re.compile(
+    r"^(?:(?:请|现在|先|帮我|给我|麻烦)\s*)*(?:"
+    r"(?:创建|新建|建立|建|开|准备)[^。]{0,30}草稿"
+    r"|(?:把|将)[^。]{1,34}(?:(?:准备|整理|做|开)成(?:一(?:个|份|张))?(?:普通|常规)?草稿|排上)"
+    r"|(?:开始)?收集(?:任务|作业)?(?:参数|资料|信息))(?:吧|就行)?$"
+)
+_CONTINUE_COLLECTION = re.compile(
+    r"(?:\s*(?:我\s*)?(?:并\s*)?不是(?:要|想)(?:把|将|给)?[^，,。]{0,24}"
+    r"(?:加急|紧急)(?:模式)?[，,])?\s*"
+    r"(?:请\s*)?(?:继续|接着)(?:按(?:普通模式|正常方式|常规方式)|正常|照常)?"
+    r"收集(?:任务|作业)?(?:参数|资料|信息)?[。！!\s]*"
+)
+
+
 @dataclass(frozen=True)
 class TaskRequestAnalysis:
     detected_task_types: tuple[str, ...] = ()
@@ -92,3 +115,20 @@ def _is_explicit_replacement(
         if before and after and before[-1] != after[0]:
             return True
     return False
+
+
+def explicit_draft_task(text: str, supported_task_types: Iterable[str]) -> str | None:
+    """Find the single named catalog task in a direct request to start collecting."""
+    actionable = _QUOTED_TEXT.sub(" ", text)
+    if _DRAFT_CONTEXT_BLOCK.search(actionable):
+        return None
+    clauses = re.split(r"[，,。！!；;\n]", actionable)
+    if not any(_DRAFT_ACTION.fullmatch(clause.strip()) for clause in clauses):
+        return None
+    tasks = analyze_task_request(actionable, supported_task_types).detected_task_types
+    return tasks[0] if len(tasks) == 1 else None
+
+
+def continues_draft_collection(text: str) -> bool:
+    """A request to resume collection with no other field updates."""
+    return bool(_CONTINUE_COLLECTION.fullmatch(text))

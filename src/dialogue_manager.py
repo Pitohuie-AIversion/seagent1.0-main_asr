@@ -120,6 +120,15 @@ _RETIRED_VESSEL_REMOVAL_COMMAND = re.compile(
     re.IGNORECASE,
 )
 
+_DRAFT_WRITE_CLAIM = re.compile(
+    r"(?:已(?:经)?|成功)(?:(?:为您|帮您|给您|为你|帮你|将|把)\s*)*"
+    r"(?:锁定|创建|新建|建立|建好|写入|记录|保存|确认|下发|发布)"
+    r"|(?:草稿|任务|工单|任务类型).{0,22}(?:建好了|创建成功|已(?:经)?(?:创建|建好|锁定|写入|保存|发布|下发))"
+    r"|\b(?:created|saved|recorded|locked in|published|dispatched)\b.{0,30}\b(?:draft|task|inspection)\b"
+    r"|\b(?:draft|task|inspection)\b.{0,30}\b(?:created|saved|recorded|locked in|published|dispatched)\b",
+    re.I,
+)
+
 _REALTIME_STATUS_TERMS = (
     "现在",
     "当前",
@@ -156,6 +165,7 @@ from .task_urgency import (
     requests_execution_control, requests_new_task, resolve_urgency_change, urgency_claim,
 )
 from .task_intent_builder import TaskIntentBuilder
+from .relative_time_parser import TemporalKind, parse_relative_datetime_detail
 from .simulated_time import get_current_datetime
 from .time_context import get_time_context, is_standalone_time_query
 from .coord_parser import parse_coordinate_updates
@@ -177,7 +187,7 @@ from .slot_store import (
 
 from .exceptions import TaskPersistenceError, IntentIdConflict, IdReservationError, TaskRollbackError
 from .intent_router import IntentRouter, IntentRouteResult
-from .task_request_guard import analyze_task_request
+from .task_request_guard import analyze_task_request, continues_draft_collection, explicit_draft_task
 from .result_paths import get_task_dir
 from .visible_selection_provenance import (
     build_candidate_terms,
@@ -2148,13 +2158,18 @@ class DialogueManager:
         return "The current draft is now in normal mode." if english else "已将当前草稿恢复为普通模式。"
 
     @staticmethod
-    def _scope_urgency_candidates(extraction: dict, actionable: str, require_evidence: bool) -> dict:
+    def _scope_extraction_candidates(
+        extraction: dict, actionable: str, require_evidence: bool, *, date_without_time: bool = False,
+    ) -> dict:
         # Urgency comes from turn intent. Other values must be stated in the
         # actionable text on a scoped turn or alongside an urgency change.
         def from_current_message(candidate):
-            if not isinstance(candidate, dict) or candidate.get("canonical_key") == "emergency_mode":
-                return not isinstance(candidate, dict)
-            if not require_evidence or candidate.get("canonical_key") in {"task_type_key", "task_type"}:
+            if not isinstance(candidate, dict):
+                return True
+            key = candidate.get("canonical_key")
+            if key == "emergency_mode" or (date_without_time and key in {"start_time", "end_time"}):
+                return False
+            if not require_evidence or key in {"task_type_key", "task_type"}:
                 return True
             raw = candidate.get("raw_value")
             if isinstance(raw, (int, float)):
@@ -2309,8 +2324,28 @@ class DialogueManager:
             expected_slot_options=expected_slot_options,
         )
 
-        plan = route.interaction_plan
+        draft_key = self.task_state.get("task_type_key")
+        if old_phase == "collecting" and continues_draft_collection(user_message):
+            if not draft_key:
+                reply = (
+                    "There is no current draft. Which task do you want to continue collecting information for?"
+                    if self._reply_in_english else "当前没有草稿。请告诉我你想继续收集哪项任务？"
+                )
+            else:
+                self._switch_dialogue_mode("task_collection", source="continue_draft_collection")
+                missing = self._missing_user_fields(draft_key)
+                task_name = self.task_state.get("task_type") or draft_key
+                if self._reply_in_english:
+                    fields = [EN_FIELD_LABELS.get(field["key"], field["key"]) for field in missing[:3]]
+                    reply = f"Continuing the {EN_MISSION_VALUES.get(task_name, task_name)} draft."
+                    reply += " Still required: " + ", ".join(fields) + "." if fields else " The required fields are recorded."
+                else:
+                    fields = [field.get("label") or field["key"] for field in missing[:3]]
+                    reply = f"继续收集「{task_name}」草稿。"
+                    reply += "仍需补充：" + "、".join(fields) + "。" if fields else "必填字段已收齐。"
+            return self._record_urgency_reply(user_message, reply)
 
+        plan = route.interaction_plan
         change = resolve_urgency_change(urgency, plan)
         urgency_mode = change.mode if change is not None else None
         urgency_target = change.evidence if change is not None else urgency.text
@@ -2322,7 +2357,6 @@ class DialogueManager:
             named_tasks = mentioned_tasks(urgency_target, task_types)
             if not named_tasks and not current_task_requested:
                 named_tasks = mentioned_tasks(urgency.text, task_types)
-        draft_key = self.task_state.get("task_type_key")
         if pending_urgency is not None and not draft_key and not urgency.related and answers_task_question(
             urgency.text, named_tasks,
         ):
@@ -2362,6 +2396,14 @@ class DialogueManager:
             )
             return self._record_urgency_reply(user_message, reply)
 
+        ordinary_draft_task = None
+        if (
+            not draft_key and old_phase == "collecting" and urgency_mode is None
+            and not urgency.read_only and not current_task_requested
+            and route.dialogue_mode != "emergency_intervention" and not requests_execution_control(urgency.text)
+        ):
+            ordinary_draft_task = explicit_draft_task(urgency.text, self.kb.get_all_task_type_values())
+
         if urgency.read_only and (
             route.interaction_type != "QUERY" or route.dialogue_mode == "emergency_intervention"
         ):
@@ -2369,6 +2411,8 @@ class DialogueManager:
                                       query_intent="KNOWLEDGE_QA", dialogue_mode="knowledge_qa")
         elif urgency_mode is not None and route.interaction_type != "WRITE":
             route = IntentRouteResult("WRITE", 1.0, "explicit_task_urgency")
+        elif ordinary_draft_task and route.interaction_type != "WRITE":
+            route = IntentRouteResult("WRITE", 1.0, "explicit_draft_collection")
         if urgency.scoped and not urgency.read_only:
             user_message = urgency.text
         working_mode = self.mode if urgency_mode is None else ("emergency" if urgency_mode else "normal")
@@ -2551,6 +2595,8 @@ class DialogueManager:
                 role=ModelRole.TASK_RESPONDER,
             )
             model_reply = self._safe_llm_filter_reply(model_reply, role=ModelRole.FILTER_REPLY)
+            if not self.task_state.get("task_type_key") and _DRAFT_WRITE_CLAIM.search(model_reply):
+                model_reply = ""
 
             reply = self._ground_write_reply(
                 model_reply,
@@ -2590,9 +2636,34 @@ class DialogueManager:
                 allow_empty_for_side_effect=has_acknowledge_action,
             )
 
-            extraction_res = self._scope_urgency_candidates(
+            extraction_res = self._scope_extraction_candidates(
                 extraction_res, user_message, urgency.scoped or change is not None,
             )
+            candidates = extraction_res.get("slot_candidates") or []
+            if ordinary_draft_task and not any(
+                isinstance(candidate, dict) and candidate.get("canonical_key") in {"task_type", "task_type_key"}
+                for candidate in candidates
+            ):
+                # A direct request names one supported task. Use that catalog
+                # type when the extractor cannot supply a structured candidate.
+                catalog_key = self.kb.get_task_type_map()[ordinary_draft_task]
+                extraction_res = {
+                    "slot_candidates": candidates + [
+                        {
+                            "raw_key": field,
+                            "canonical_key": field,
+                            "raw_value": ordinary_draft_task,
+                            "normalized_value": value,
+                            "confidence": 1.0,
+                            "resolution_method": "canonical_exact",
+                        }
+                        for field, value in (
+                            ("task_type", ordinary_draft_task),
+                            ("task_type_key", catalog_key),
+                        )
+                    ],
+                    "unresolved": [],
+                }
             if is_task_patch_v2_enabled():
                 allowed_stage1 = {"task_type", "task_type_key"}
                 patch = build_task_patch(extraction_res, allowed_keys=allowed_stage1)
@@ -2673,8 +2744,15 @@ class DialogueManager:
                 allow_empty_for_side_effect=has_acknowledge_action,
                 allow_task_type_transition=True,
             )
-            extraction_res = self._scope_urgency_candidates(
+            date_without_time = False
+            if ordinary_draft_task:
+                temporal = parse_relative_datetime_detail(user_message)
+                date_without_time = temporal.kind == TemporalKind.DATE_ONLY or (
+                    temporal.kind == TemporalKind.INVALID and temporal.ir.day_offset is not None
+                )
+            extraction_res = self._scope_extraction_candidates(
                 extraction_res, user_message, urgency.scoped or change is not None,
+                date_without_time=date_without_time,
             )
             if task_patch_v2_active:
                 # Validate the raw extractor protocol before any semantic or
@@ -3189,7 +3267,11 @@ class DialogueManager:
 
             _has_conflict = any(s.status == "conflict" for s in new_slots.values())
             has_successful_mutation = any(m.get("field") == "payload" for m in list_mutations)
-            if urgency_mode is None and not defer_robot_unit and not stage2_updates and not _has_conflict and not turn_unresolved and not has_successful_mutation and (apply_plan is None or not apply_plan.failures):
+            if (
+                had_task_type_key_at_turn_start and urgency_mode is None and not defer_robot_unit
+                and not stage2_updates and not _has_conflict and not turn_unresolved
+                and not has_successful_mutation and (apply_plan is None or not apply_plan.failures)
+            ):
                 if new_unresolved:
                     self.slot_store.commit_transaction(
                         new_slots,
@@ -3561,6 +3643,12 @@ class DialogueManager:
 
         if urgency_mode is not None:
             reply = self._urgency_transition_reply(mode_before)
+        elif not had_task_type_key_at_turn_start and self.task_state.get("task_type"):
+            task_name = self.task_state["task_type"]
+            if self._reply_in_english:
+                reply = f"Created a draft for {EN_MISSION_VALUES.get(task_name, task_name)}."
+            else:
+                reply = f"已创建「{task_name}」草稿。"
         elif urgency.scoped:
             reply = self._current_urgency_summary()
         else:
