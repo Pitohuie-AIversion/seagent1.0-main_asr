@@ -41,6 +41,7 @@ def depth(value):
     "领导说：给管缆巡检选天鹰座，水深改成 500 米。",
     "只是在转述：“给巡检用天鹰座，把水深改成 500 米。”",
     "假设给管缆巡检用天鹰座，就把水深改成 500 米。",
+    "领导说水深 500 米，不按他说的改当前草稿。",
 ])
 def test_non_action_context_cannot_create_or_mutate(tmp_path, with_draft, message):
     dm = manager(tmp_path, plans=[make_plan("WRITE")], extractions=[inspection_fields(), depth(500)])
@@ -110,11 +111,18 @@ def test_missing_or_fabricated_clause_cannot_write(tmp_path, evidence):
     assert dm.slot_store.export_snapshot() == before
 
 
-def test_user_adopts_reported_value_in_same_turn(tmp_path):
+@pytest.mark.parametrize("message", [
+    "领导说水深 500 米，按他说的改当前草稿。",
+    "领导说「水深 500 米」。现在按他说的更新当前草稿。",
+])
+def test_user_adopts_reported_value_in_same_turn(tmp_path, message):
     dm = manager(tmp_path, plans=[make_plan("WRITE")], extractions=[depth(500)])
     seed_draft(dm)
-    dm.process("领导说水深 500 米，按他说的改当前草稿。")
+    dm.process(message)
     assert dm.task_state["water_depth"] == 500.0
+    extraction_text = dm.llm.extract_calls[0][-1]["content"]
+    assert "当前草稿：水深 500 米" in extraction_text
+    assert "领导说" not in extraction_text
 
 
 def test_contextual_answer_needs_no_extra_confirmation(tmp_path):

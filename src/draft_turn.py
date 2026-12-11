@@ -27,11 +27,14 @@ _REPORTED = re.compile(
     r"|^(?:just quoting|hypothetically|suppose|for example|in (?:a|the) story|if)\b",
     re.I,
 )
+_REPORTED_VALUE = re.compile(
+    r"^(?:老板|领导|客户|主管|同事|对方|他|她)(?:刚才|昨天|以前|曾)?"
+    r"(?:的原话(?:是)?|说(?:过)?|提到|要求)\s*[：:]?\s*"
+)
 _ADOPT = re.compile(
-    r"(?:按|照|就按)(?:他|她|老板|领导|客户|同事|对方)(?:刚才)?说的"
-    r".{0,12}(?:更新|修改|改|填|写入|建|安排|执行|应用)"
-    r"|(?:请|现在|这次)?(?:按|照)(?:以上|上述|引号内|下面引用的)(?:指令|要求|内容)(?:来)?(?:执行|建|改|更新)",
-    re.I,
+    r"^(?:(?:请|现在|那就|就|这次|帮我|给我|我决定)\s*)*"
+    r"(?:按|照)(?:他|她|老板|领导|客户|主管|同事|对方)(?:刚才)?说的"
+    r"(?:来)?(?P<action>(?:更新|修改|改|填|写入|建|安排|执行|应用).*)",
 )
 _ACTION = re.compile(
     r"^(?:(?:但是|不过|另外|接下来|实际(?:上)?|真正要做的是|我(?:只|现在)?(?:想|要)|"
@@ -81,12 +84,9 @@ def _parts(text: str, separator: re.Pattern[str]) -> list[str]:
 def scope_draft_turn(message: str) -> DraftTurn:
     """Exclude recognizable non-action clauses without guessing valid field values."""
     actions = []
+    reported_values: list[str] = []
     excluded = off_topic = in_background = False
     for sentence in _parts(message, _SENTENCE_END):
-        if _ADOPT.search(_QUOTED.sub("", sentence)) and not _OFF_TOPIC.search(sentence):
-            actions.append(sentence)
-            in_background = False
-            continue
         # A wholly quoted command is background. Quoted field values within
         # an instruction remain part of that instruction.
         unquoted = _QUOTED.sub("", sentence).strip(" 。！？!?；;，,")
@@ -97,9 +97,23 @@ def scope_draft_turn(message: str) -> DraftTurn:
         for clause in _parts(sentence, _CLAUSE_END):
             surface = _QUOTED.sub("", clause).strip()
             is_off_topic = bool(_OFF_TOPIC.search(surface))
-            if is_off_topic or _REPORTED.search(surface):
+            adoption = _ADOPT.match(surface)
+            if adoption and len(reported_values) == 1 and reported_values[0] and not is_off_topic:
+                value = reported_values[0].strip(" 。！？!?；;，,")
+                if _QUOTED.fullmatch(value):
+                    value = value[1:-1]
+                action = adoption["action"].rstrip(" 。！？!?；;，,")
+                actions.append(f"{action}：{value}。")
+                reported_values.clear()
+                in_background = False
+            elif is_off_topic or _REPORTED.search(surface):
                 excluded = in_background = True
                 off_topic |= is_off_topic
+                report = _REPORTED_VALUE.match(clause)
+                if report and not is_off_topic:
+                    reported_values.append(clause[report.end():])
+                else:
+                    reported_values.clear()
             elif in_background and not (
                 (_INDEPENDENT_ACTION.match(surface) and _ACTION.match(surface))
                 or (clause == sentence and _FIELD_UPDATE.match(surface))
@@ -107,6 +121,7 @@ def scope_draft_turn(message: str) -> DraftTurn:
                 continue
             else:
                 in_background = False
+                reported_values.clear()
                 actions.append(clause)
     return DraftTurn(" ".join(actions) if excluded else message, excluded, off_topic)
 
