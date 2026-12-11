@@ -130,6 +130,22 @@ _DRAFT_WRITE_CLAIM = re.compile(
     re.I,
 )
 
+_DRAFT_MUTATION_CLAIM = re.compile(
+    r"(?:已(?:经)?|成功)(?:为[您你]|帮[您你]|替[您你]|给[您你])?\s*"
+    r"(?:修改|更新|改成|改为|设(?:置)?为|切换|建好|(?:创|新)建.{0,18}草稿|记录[:：])"
+    r"|(?:已(?:经)?|成功)(?:把|将)[^。！？；;\n]{0,50}(?:修改|更新|改[为成]|设为|切换|加急)"
+    r"|\b(?:I(?:'ve| have)?|we(?:'ve| have)?)\s+(?:updated|changed|edited|created|saved|switched)\b"
+    r"|\b(?:draft|depth|priority|mode)\b[^.!?\n]{0,28}\b(?:has been|was|is now)\s+"
+    r"(?:updated|changed|edited|created|saved|switched)\b",
+    re.I,
+)
+
+
+def _without_draft_mutation_claims(reply: str) -> str:
+    sentences = re.split(r"(?<=[。！？!?；;\n])|(?<=\.)(?=\s)", reply)
+    return "".join(sentence for sentence in sentences if not _DRAFT_MUTATION_CLAIM.search(sentence)).strip()
+
+
 _REALTIME_STATUS_TERMS = (
     "现在",
     "当前",
@@ -189,7 +205,7 @@ from .slot_store import (
 from .exceptions import TaskPersistenceError, IntentIdConflict, IdReservationError, TaskRollbackError
 from .intent_router import IntentRouter, IntentRouteResult
 from .draft_turn import (
-    evidence_text, explicit_depth_with_followup, has_business_question, requires_existing_draft, scope_draft_turn,
+    evidence_text, explicit_current_draft_edits, has_business_question, requires_existing_draft, scope_draft_turn,
     select_current_draft_condition, select_turn_segments, stated_in_draft_text, turn_segments,
     write_projection,
 )
@@ -684,6 +700,11 @@ class DialogueManager:
         else:
             reply = self._handle_unknown_intent(user_message, route)
 
+        if _DRAFT_MUTATION_CLAIM.search(reply):
+            reply = _without_draft_mutation_claims(reply) or (
+                "No task fields were recorded in this turn."
+                if self._reply_in_english else "本轮未写入任务状态。"
+            )
         self.conversation_history.append({"role": "user", "content": user_message})
         self.conversation_history.append({"role": "assistant", "content": reply})
 
@@ -2426,16 +2447,48 @@ class DialogueManager:
         )
 
         plan = route.interaction_plan
-        if has_draft and plan and plan.operation == "READ" and self._read_projection(route_text, route):
-            write_ids = explicit_depth_with_followup(route_text, plan.read_segments)
-            if write_ids:
+        request_scope = plan.request_scope if plan else None
+        edit_ids = explicit_current_draft_edits(route_text)
+        followup_plan = None
+        if edit_ids and plan and plan.operation == "READ":
+            parts = turn_segments(route_text)
+            read_ids = tuple(
+                number for number in plan.read_segments
+                if number not in edit_ids and (
+                    has_business_question(parts.get(number, "")) or parts.get(number, "").endswith(("?", "？"))
+                )
+            )
+            if read_ids:
+                followup_plan = replace(plan, read_segments=read_ids)
+            if has_draft:
                 plan = replace(
                     plan, operation="WRITE", dialogue_mode="task_collection", query_intent=None,
-                    request_scope="mixed", write_segments=write_ids,
-                    read_followup=replace(plan, read_segments=(2,)),
+                    request_scope="mixed_off_topic" if draft_turn.off_topic else "mixed",
+                    write_segments=edit_ids, read_followup=followup_plan,
                 )
                 route = plan.to_intent_route_result()
-        request_scope = plan.request_scope if plan else None
+                request_scope = plan.request_scope
+        needs_existing_draft = bool(edit_ids) or (
+            request_scope not in {"off_topic", "reported"}
+            and plan and plan.operation in {"WRITE", "CLARIFY"} and requires_existing_draft(route_text)
+        )
+        if not has_draft and needs_existing_draft:
+            written_text = select_turn_segments(route_text, edit_ids) if edit_ids else route_text
+            named_tasks = mentioned_tasks(written_text, self.kb.get_task_type_map())
+            name = next(iter(named_tasks)) if len(named_tasks) == 1 else None
+            if self._reply_in_english:
+                reply = "There is no current draft to update. Would you like to create one?"
+            elif name:
+                reply = f"当前没有可修改的{name}草稿。要创建这张草稿吗？"
+            else:
+                reply = "当前没有可修改的草稿。你想为哪项任务创建草稿？"
+            if followup_plan:
+                followup_route = followup_plan.to_intent_route_result()
+                read_text = self._read_projection(route_text, followup_route)
+                followup = self._answer_projected_read(read_text, followup_route, request_id) if read_text else ""
+            else:
+                followup = self._answer_followup_read(route_text, plan, request_id)
+            return self._record_urgency_reply(user_message, f"{reply}\n\n{followup}" if followup else reply)
         if (
             plan and plan.operation == "READ" and self._read_projection(route_text, route)
             and urgency.change is None and not urgency.conflict
@@ -2446,17 +2499,6 @@ class DialogueManager:
         if request_scope in {"off_topic", "reported"}:
             self._pending_urgency = pending_urgency
             return self._reply_outside_draft(user_message, off_topic=request_scope == "off_topic")
-        if plan and plan.operation in {"WRITE", "CLARIFY"} and not has_draft and requires_existing_draft(route_text):
-            named_tasks = mentioned_tasks(route_text, self.kb.get_task_type_map())
-            name = next(iter(named_tasks)) if len(named_tasks) == 1 else None
-            if self._reply_in_english:
-                reply = "There is no current draft to update. Would you like to create one?"
-            elif name:
-                reply = f"当前没有可修改的{name}草稿。要创建这张草稿吗？"
-            else:
-                reply = "当前没有可修改的草稿。你想为哪项任务创建草稿？"
-            followup = self._answer_followup_read(route_text, plan, request_id)
-            return self._record_urgency_reply(user_message, f"{reply}\n\n{followup}" if followup else reply)
 
         if plan and plan.operation in {"WRITE", "CONTROL"} and (
             request_scope in {"mixed", "mixed_off_topic"} or plan.write_segments
@@ -3814,6 +3856,7 @@ class DialogueManager:
             missing_fields=missing,
             list_all_missing=self.mode == "emergency",
             urgency_changed=self.mode != mode_before,
+            model_generated=urgency_mode is None and not ordinary_draft_task and not urgency.scoped,
             display_updates=self._get_committed_update_display_values(
                 accepted_updates
             ),
@@ -3852,6 +3895,7 @@ class DialogueManager:
         display_updates: dict | None = None,
         list_all_missing: bool = False,
         urgency_changed: bool = False,
+        model_generated: bool = True,
     ) -> str:
         """在 LLM 自然语言回复后追加事实锚点摘要，防止回复内容与实际写入状态不一致。
 
@@ -3869,6 +3913,8 @@ class DialogueManager:
             actual_model_reply = model_reply
         if _RETIRED_VESSEL_FIELD_TEXT.search(str(actual_model_reply or "")):
             actual_model_reply = ""
+        if model_generated and actual_model_reply:
+            actual_model_reply = _without_draft_mutation_claims(str(actual_model_reply))
         english_reply = self_obj is not None and getattr(self_obj, "_reply_in_english", False)
         field_labels = EN_FIELD_LABELS if english_reply else FIELD_LABELS
 

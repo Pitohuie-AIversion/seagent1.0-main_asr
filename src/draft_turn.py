@@ -204,19 +204,25 @@ _EXAMPLE_DATA = re.compile(
     r"|\b(?:fictional|example ticket|sample value|for illustration)\b",
     re.I,
 )
-_EXPLICIT_DEPTH_CHANGE = re.compile(
-    r"^(?:(?:请|先|现在|帮我|麻烦)\s*)*(?:把|将)(?:当前|这张|这份)草稿(?:的)?"
-    r"(?:作业)?水深(?:改成|改为|调整为|设为|设置为)\s*\d+(?:\.\d+)?\s*(?:米|m)\s*[。.!！；;]$",
+_CURRENT_DRAFT_TARGET = r"(?:(?:当前|现有|这张|这份)(?:任务)?草稿|本单|这单)"
+_CURRENT_DRAFT_EDIT_DIRECTIVE = re.compile(
+    r"^(?:(?:请|先|现在|帮我|麻烦)\s*)*"
+    rf"(?:(?:把|将)\s*{_CURRENT_DRAFT_TARGET}[^，,。；;！？!?]{{0,26}}?"
+    r"(?:改成|改为|调到|调整为|更新到|更新为|设为|设置为|修改为)"
+    rf"|(?:修改|调整|更新|编辑)\s*{_CURRENT_DRAFT_TARGET}(?!怎么|如何|的(?:流程|方式|规则)))"
+    r"|^(?:(?:please|now)\s+)*(?:update|edit|change|set)\b[^。;!?]{0,48}"
+    r"\b(?:this|the current|the existing)\s+draft\b",
     re.I,
 )
-_INDEPENDENT_READ = re.compile(r"^(?:顺便|另外|再请|再帮我|also\b|separately\b)", re.I)
 
-def explicit_depth_with_followup(message: str, read_ids: tuple[int, ...]) -> tuple[int, ...]:
-    """Recover an explicit current-draft edit when the model only reports its follow-up query."""
-    parts = turn_segments(message)
-    if len(parts) != 2 or 2 not in read_ids or not _INDEPENDENT_READ.match(parts[2]):
-        return ()
-    return (1,) if _EXPLICIT_DEPTH_CHANGE.fullmatch(parts[1]) else ()
+
+def explicit_current_draft_edits(message: str) -> tuple[int, ...]:
+    """Find direct edits that require an existing draft, even on a mistaken READ route."""
+    return tuple(
+        number for number, text in turn_segments(message).items()
+        if _CURRENT_DRAFT_EDIT_DIRECTIVE.match(_QUOTED.sub("", text))
+        and not text.endswith(("?", "？")) and eligible_write_text(text)
+    )
 
 
 _CURRENT_DRAFT_CONDITION = re.compile(

@@ -107,3 +107,53 @@ def test_continue_collection_is_never_swallowed_by_a_read_projection(tmp_path):
     reply = dm.process("不是要把这项任务设为紧急，请继续正常收集。")
     assert "没有草稿" in reply and "哪项任务" in reply
     assert dm.task_state.get("task_type_key") is None
+
+
+@pytest.mark.parametrize("with_draft", [False, True])
+def test_current_draft_edit_is_resolved_even_when_routed_as_read(tmp_path, with_draft):
+    plan = dict(make_plan("READ", query_intent="KNOWLEDGE_QA"), read_segments=[2])
+    dm = manager(tmp_path, plans=[plan], extractions=[depth(441)], replies=[
+        "好的，已将当前草稿任务中的作业水深修改为 **620米**，其余字段均保持原值不变。",
+    ])
+    if with_draft:
+        seed_draft(dm)
+    reply = dm.process("别把水深设置成620米；把当前草稿的水深改成441米。其余字段保持原值。")
+    assert len(dm.llm.classify_calls) == 1
+    assert "620" not in reply
+    if with_draft:
+        assert dm.task_state["water_depth"] == 441
+        assert "已记录" in reply and "441" in reply
+    else:
+        assert dm.task_state.get("task_type_key") is None
+        assert not dm.llm.extract_calls
+        assert "没有可修改的草稿" in reply and "已将" not in reply
+
+
+def test_no_current_draft_still_answers_the_independent_read(tmp_path):
+    plan = dict(
+        make_plan("READ", query_intent="DEVICE_CAPABILITY", subject_type="device_family", relation="capabilities"),
+        read_segments=[1, 2],
+    )
+    dm = manager(tmp_path, plans=[plan])
+    reply = dm.process("把当前草稿的水深改成441米。顺便查一下天鹰座能在620米水深作业吗？")
+    assert "没有可修改的草稿" in reply
+    assert "600 米" in reply and "不满足 620 米" in reply
+    assert not dm.llm.extract_calls
+
+
+def test_read_reply_cannot_claim_draft_writes(tmp_path):
+    dm = manager(tmp_path, plans=[make_plan("READ", query_intent="GENERAL_CHAT")], replies=[
+        "已将当前草稿的水深改为441米。",
+    ])
+    reply = dm.process("请介绍一下水下巡检。")
+    assert "已将" not in reply
+    assert dm.slot_store.version == 0
+
+
+def test_question_about_a_possible_edit_remains_read_only(tmp_path):
+    plan = dict(make_plan("READ", query_intent="KNOWLEDGE_QA"), read_segments=[1])
+    dm = manager(tmp_path, plans=[plan], extractions=[depth(620)])
+    seed_draft(dm)
+    dm.process("把当前草稿的水深改成620米会触发什么校验？")
+    assert dm.task_state["water_depth"] == 300
+    assert not dm.llm.extract_calls
