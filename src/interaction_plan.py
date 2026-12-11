@@ -82,6 +82,8 @@ class InteractionPlan:
     request_scope: str | None = None
     draft_evidence: tuple[str, ...] = ()
     read_segments: tuple[int, ...] = ()
+    write_segments: tuple[int, ...] = ()
+    read_followup: InteractionPlan | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -103,6 +105,8 @@ class InteractionPlan:
             **({"request_scope": self.request_scope, "draft_evidence": list(self.draft_evidence)}
                if self.request_scope else {}),
             **({"read_segments": list(self.read_segments)} if self.read_segments else {}),
+            **({"write_segments": list(self.write_segments)} if self.write_segments else {}),
+            **({"read_followup": self.read_followup.to_dict()} if self.read_followup else {}),
             "confidence": self.confidence,
             "reason_code": self.reason_code,
         }
@@ -333,6 +337,13 @@ def validate_interaction_plan(
             and all(isinstance(text, str) and 0 < len(text.strip()) <= 500 for text in raw_evidence)
         ) else ()
 
+        read_followup = None
+        followup = data.get("read_followup")
+        if operation == "WRITE" and isinstance(followup, dict):
+            candidate = validate_interaction_plan(dict(followup, schema_version=1, operation="READ"))
+            if candidate.operation == "READ" and candidate.read_segments:
+                read_followup = candidate
+
         return InteractionPlan(
             schema_version=schema_version,
             operation=operation,
@@ -341,6 +352,8 @@ def validate_interaction_plan(
             request_scope=request_scope,
             draft_evidence=draft_evidence,
             read_segments=_segment_ids(data.get("read_segments")),
+            write_segments=_segment_ids(data.get("write_segments")),
+            read_followup=read_followup,
             warning_action=warning_action,
             dialogue_mode=dialogue_mode,
             query_intent=query_intent,

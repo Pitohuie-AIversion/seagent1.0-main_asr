@@ -25,6 +25,7 @@ import math
 import re
 import threading
 import uuid
+from dataclasses import replace
 from typing import Any, Dict, List, Optional, Set, Tuple
 from zoneinfo import ZoneInfo
 from datetime import datetime, timezone
@@ -188,8 +189,9 @@ from .slot_store import (
 from .exceptions import TaskPersistenceError, IntentIdConflict, IdReservationError, TaskRollbackError
 from .intent_router import IntentRouter, IntentRouteResult
 from .draft_turn import (
-    evidence_text, has_business_question, scope_draft_turn, select_turn_segments, stated_in_draft_text,
-    turn_segments,
+    evidence_text, explicit_depth_with_followup, has_business_question, requires_existing_draft, scope_draft_turn,
+    select_current_draft_condition, select_turn_segments, stated_in_draft_text, turn_segments,
+    write_projection,
 )
 from .business_queries import device_depth_answer, task_key_for_query, task_status_question
 from .task_request_guard import analyze_task_request, continues_draft_collection, explicit_draft_task
@@ -621,6 +623,15 @@ class DialogueManager:
         if route.query_intent == "DEVICE_STATUS":
             return self._handle_status_query(message, route)
         return self._handle_knowledge_query(message, route, request_id, scoped_read=True)
+
+    def _answer_followup_read(self, message: str, plan, request_id: str) -> str:
+        if not plan or not plan.read_followup:
+            return ""
+        route = plan.read_followup.to_intent_route_result()
+        projection = self._read_projection(message, route)
+        if not projection:
+            return ""
+        return self._answer_projected_read(projection, route, request_id)
 
     def _handle_non_task_route(self, user_message: str, route: IntentRouteResult, request_id: str) -> str:
         # 1. 记录前置快照镜像（用于严格的只读状态不变性断言）
@@ -2225,6 +2236,13 @@ class DialogueManager:
         return self._record_urgency_reply(message, reply)
 
     def _process_internal(self, user_message: str, request_id: str = "req_default") -> str:
+        has_draft = bool(self.task_state.get("task_type_key"))
+        conditional = select_current_draft_condition(user_message, has_draft)
+        if conditional is not None:
+            if not conditional:
+                reply = "There is no current draft." if self._reply_in_english else "当前没有任务草稿。"
+                return self._record_urgency_reply(user_message, reply)
+            user_message = conditional
         draft_turn = scope_draft_turn(user_message)
         if not draft_turn.text:
             if has_business_question(user_message) or (
@@ -2246,6 +2264,34 @@ class DialogueManager:
         urgency = analyze_urgency(user_message)
         mode_before = self.mode
         old_phase = self.phase
+        execution_control_requested = requests_execution_control(urgency.text)
+        if urgency.change is not None and execution_control_requested:
+            reply = (
+                "Do you want to change the draft's urgency or control an executing task?"
+                if self._reply_in_english else "请明确要调整草稿紧急度，还是下达执行控制指令？"
+            )
+            return self._record_urgency_reply(user_message, reply)
+
+        draft_key = self.task_state.get("task_type_key")
+        if old_phase == "collecting" and continues_draft_collection(user_message):
+            if not draft_key:
+                reply = (
+                    "There is no current draft. Which task do you want to continue collecting information for?"
+                    if self._reply_in_english else "当前没有草稿。请告诉我你想继续收集哪项任务？"
+                )
+            else:
+                self._switch_dialogue_mode("task_collection", source="continue_draft_collection")
+                missing = self._missing_user_fields(draft_key)
+                task_name = self.task_state.get("task_type") or draft_key
+                if self._reply_in_english:
+                    fields = [EN_FIELD_LABELS.get(field["key"], field["key"]) for field in missing[:3]]
+                    reply = f"Continuing the {EN_MISSION_VALUES.get(task_name, task_name)} draft."
+                    reply += " Still required: " + ", ".join(fields) + "." if fields else " The required fields are recorded."
+                else:
+                    fields = [field.get("label") or field["key"] for field in missing[:3]]
+                    reply = f"继续收集「{task_name}」草稿。"
+                    reply += "仍需补充：" + "、".join(fields) + "。" if fields else "必填字段已收齐。"
+            return self._record_urgency_reply(user_message, reply)
 
         if is_standalone_time_query(user_message):
             self._switch_dialogue_mode("knowledge_qa", source="fast_path", reason="系统时间/环境状态查询")
@@ -2380,43 +2426,53 @@ class DialogueManager:
         )
 
         plan = route.interaction_plan
+        if has_draft and plan and plan.operation == "READ" and self._read_projection(route_text, route):
+            write_ids = explicit_depth_with_followup(route_text, plan.read_segments)
+            if write_ids:
+                plan = replace(
+                    plan, operation="WRITE", dialogue_mode="task_collection", query_intent=None,
+                    request_scope="mixed", write_segments=write_ids,
+                    read_followup=replace(plan, read_segments=(2,)),
+                )
+                route = plan.to_intent_route_result()
         request_scope = plan.request_scope if plan else None
-        if plan and plan.operation == "READ" and self._read_projection(route_text, route):
+        if (
+            plan and plan.operation == "READ" and self._read_projection(route_text, route)
+            and urgency.change is None
+        ):
             self._pending_urgency = pending_urgency
             self._switch_dialogue_mode("knowledge_qa", source=route.source, reason=route.reason)
             return self._handle_non_task_route(route_text, route, request_id)
         if request_scope in {"off_topic", "reported"}:
             self._pending_urgency = pending_urgency
             return self._reply_outside_draft(user_message, off_topic=request_scope == "off_topic")
-        if request_scope in {"mixed", "mixed_off_topic"} and plan.operation in {"WRITE", "CONTROL"}:
-            actionable = evidence_text(user_message, plan.draft_evidence)
+        if plan and plan.operation in {"WRITE", "CLARIFY"} and not has_draft and requires_existing_draft(route_text):
+            named_tasks = mentioned_tasks(route_text, self.kb.get_task_type_map())
+            name = next(iter(named_tasks)) if len(named_tasks) == 1 else None
+            if self._reply_in_english:
+                reply = "There is no current draft to update. Would you like to create one?"
+            elif name:
+                reply = f"当前没有可修改的{name}草稿。要创建这张草稿吗？"
+            else:
+                reply = "当前没有可修改的草稿。你想为哪项任务创建草稿？"
+            followup = self._answer_followup_read(route_text, plan, request_id)
+            return self._record_urgency_reply(user_message, f"{reply}\n\n{followup}" if followup else reply)
+
+        if plan and plan.operation in {"WRITE", "CONTROL"} and (
+            request_scope in {"mixed", "mixed_off_topic"} or plan.write_segments
+        ):
+            if plan.write_segments:
+                actionable = write_projection(route_text, plan.write_segments)
+            else:
+                actionable = evidence_text(route_text, plan.draft_evidence)
             if not actionable:
                 self._pending_urgency = pending_urgency
-                return self._reply_outside_draft(user_message, unclear=True)
+                followup = self._answer_followup_read(route_text, plan, request_id)
+                reply = self._reply_outside_draft(user_message, unclear=True)
+                return f"{reply}\n\n{followup}" if followup else reply
             user_message = actionable
             urgency = analyze_urgency(actionable)
             strict_scope = True
-
-        draft_key = self.task_state.get("task_type_key")
-        if old_phase == "collecting" and continues_draft_collection(user_message):
-            if not draft_key:
-                reply = (
-                    "There is no current draft. Which task do you want to continue collecting information for?"
-                    if self._reply_in_english else "当前没有草稿。请告诉我你想继续收集哪项任务？"
-                )
-            else:
-                self._switch_dialogue_mode("task_collection", source="continue_draft_collection")
-                missing = self._missing_user_fields(draft_key)
-                task_name = self.task_state.get("task_type") or draft_key
-                if self._reply_in_english:
-                    fields = [EN_FIELD_LABELS.get(field["key"], field["key"]) for field in missing[:3]]
-                    reply = f"Continuing the {EN_MISSION_VALUES.get(task_name, task_name)} draft."
-                    reply += " Still required: " + ", ".join(fields) + "." if fields else " The required fields are recorded."
-                else:
-                    fields = [field.get("label") or field["key"] for field in missing[:3]]
-                    reply = f"继续收集「{task_name}」草稿。"
-                    reply += "仍需补充：" + "、".join(fields) + "。" if fields else "必填字段已收齐。"
-            return self._record_urgency_reply(user_message, reply)
 
         plan = route.interaction_plan
         change = resolve_urgency_change(urgency, plan)
@@ -2452,7 +2508,7 @@ class DialogueManager:
                 if self._reply_in_english else "请明确要调整哪项任务，是当前草稿还是另建任务？"
             )
             return self._record_urgency_reply(user_message, reply)
-        if urgency_mode is not None and requests_execution_control(urgency.text):
+        if urgency_mode is not None and execution_control_requested:
             reply = (
                 "Do you want to change the draft's urgency or control an executing task?"
                 if self._reply_in_english else "请明确要调整草稿紧急度，还是下达执行控制指令？"
@@ -3768,6 +3824,9 @@ class DialogueManager:
             else:
                 reply = f"操作失败：{err_msg}"
 
+        followup = self._answer_followup_read(route_text, route.interaction_plan, request_id)
+        if followup:
+            reply = f"{reply}\n\n{followup}"
         if draft_turn.off_topic or request_scope == "mixed_off_topic":
             if self._reply_in_english:
                 reply += "\nI can only help with the underwater operations part of this request."

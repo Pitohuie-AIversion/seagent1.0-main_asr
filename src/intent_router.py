@@ -51,10 +51,13 @@ operation 只能是：
 遇到真正的任务操作夹杂故事、转述、域外请求或业务问答时，只执行明确授权的操作及参数。
 设置 request_scope 为 off_topic（纯域外）、reported（仅转述、举例或假设）、
 mixed_off_topic（真实任务操作夹杂域外）、mixed（真实任务操作夹杂转述或业务问答）或 task（普通业务）。
-off_topic 和 reported 应选 READ。mixed 和 mixed_off_topic 若选 WRITE，draft_evidence
-必须逐条复制最新输入中用户亲自要求操作的完整短句和实际给出的参数短句，以逗号、分号或句号为界。
-每条只复制原文，禁止省略、改写或包含故事、转述、历史猜测和假设里的参数。
-例如「请建管缆巡检草稿，故事里的水深是 500 米」应返回 ["请建管缆巡检草稿"]。
+off_topic 和 reported 应选 READ。WRITE 或 CONTROL 的 write_segments 只列最新输入中用户
+授权执行的操作片段和属于这些操作的字段值片段，允许相邻多段。禁止选入引用、虚构参数、
+旧记录、被否定的动作和未成立的条件。若提供 draft_evidence 兼容旧计划，仍只复制原文。
+例如「[1]请建管缆巡检草稿，[2]作业水深432米。[3]之前的620米是示例。」选 [1,2]。
+若同轮有 WRITE 和合法查询，主 operation 仍为 WRITE，并在 read_followup 给出查询字段
+query_intent、subject_type、subject_text、relation、source_policy 以及查询用的 read_segments。
+无现有草稿时，「在某草稿修改/写入」只要求修改；「新建/准备某草稿，写入某值」才授权新建。
 READ 必须输出 read_segments，列出本轮可回答的水下业务问题及其必要条件的编号。
 业务问题就算使用假设或有引用也仍为 READ，例如「假设水深620米，哪种ROV适合」。
 合法问题夹带无关内容时，read_segments 只列业务部分，request_scope 为 mixed_off_topic。
@@ -100,6 +103,8 @@ allowed_values 或 alias_mappings 时，应按该待填字段候选处理为 WRI
   "request_scope": "task|off_topic|reported|mixed|mixed_off_topic|null",
   "draft_evidence": ["最新输入中完整、可执行的原文分句"],
   "read_segments": [1],
+  "write_segments": [2],
+  "read_followup": {"query_intent":"TASK_STATUS","subject_type":"task","relation":"missing_fields","read_segments":[3]},
   "confidence": 0.0,
   "reason_code": "short_machine_readable_code"
 }

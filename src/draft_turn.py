@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 
 
@@ -49,6 +50,7 @@ _ACTION = re.compile(
     r"^(?:(?:但是|不过|另外|接下来|实际(?:上)?|真正要做的是|我(?:只|现在)?(?:想|要)|"
     r"另请|请|麻烦|现在|先|再|也|顺便|帮我|给我|替我|我(?:现在|明确)*要求[：:]?)\s*)*"
     r"(?:(?:按|以)(?:普通|常规|正常|加急|紧急)(?:模式|流程|方式|优先级)?\s*)?"
+    r"(?:(?:给|为)[^，,。；;]{1,24}?(?=(?:准备|新建|创建|建|安排)))?"
     r"(?:把|将|新建|创建|建|开(?:成)?|安排|准备|收集|改(?:成|为)?|修改|调整|更新|"
     r"设置|补充|填(?:入|上)?|选(?:择)?用?|采用|用|换(?:成|用)|加急|恢复)"
     r"|^(?:(?:please|now|actually|also)\s+)*(?:create|draft|update|change|set|select|use|switch|expedite)\b",
@@ -188,23 +190,92 @@ def scope_draft_turn(message: str) -> DraftTurn:
     return DraftTurn(" ".join(actions) if excluded else message, excluded, off_topic)
 
 
+_EXAMPLE_DATA = re.compile(
+    r"旧记录|仅供参考|只作示例|作为.{0,8}(?:示例|素材)|是.{0,10}(?:引文|示例|例子|占位)"
+    r"|\b(?:fictional|example ticket|sample value|for illustration)\b",
+    re.I,
+)
+_EXPLICIT_DEPTH_CHANGE = re.compile(
+    r"^(?:(?:请|先|现在|帮我|麻烦)\s*)*(?:把|将)(?:当前|这张|这份)草稿(?:的)?"
+    r"(?:作业)?水深(?:改成|改为|调整为|设为|设置为)\s*\d+(?:\.\d+)?\s*(?:米|m)\s*[。.!！；;]$",
+    re.I,
+)
+_INDEPENDENT_READ = re.compile(r"^(?:顺便|另外|再请|再帮我|also\b|separately\b)", re.I)
+
+def explicit_depth_with_followup(message: str, read_ids: tuple[int, ...]) -> tuple[int, ...]:
+    """Recover an explicit current-draft edit when the model only reports its follow-up query."""
+    parts = turn_segments(message)
+    if len(parts) != 2 or 2 not in read_ids or not _INDEPENDENT_READ.match(parts[2]):
+        return ()
+    return (1,) if _EXPLICIT_DEPTH_CHANGE.fullmatch(parts[1]) else ()
+
+
+_CURRENT_DRAFT_CONDITION = re.compile(
+    r"^(?:如|如果|若)有(?:当前|现有)?草稿[，,:：]\s*(?P<update>[^。；;]+)"
+    r"[。；;]\s*(?:如|如果|若)没有(?:草稿)?请(?:告诉|提醒)我[，,]?\s*(?:先|暂时)?不(?:要)?新建"
+)
+_EXISTING_DRAFT_EDIT = re.compile(
+    r"(?:当前|现有|这张|本单|这单).{0,12}草稿"
+    r"|(?:请)?在[^，,。；;]{0,22}草稿(?:中|里|内)?(?:写入|填写|填入|修改|更新)"
+    r"|\b(?:this|the current|the existing) draft\b",
+    re.I,
+)
+
+
+def select_current_draft_condition(message: str, has_draft: bool) -> str | None:
+    matched = _CURRENT_DRAFT_CONDITION.match(message)
+    if not matched:
+        return None
+    return matched["update"] if has_draft else ""
+
+
+def requires_existing_draft(message: str) -> bool:
+    return bool(_EXISTING_DRAFT_EDIT.search(message))
+
+
+def _stable_text(text: str) -> str:
+    punctuation = str.maketrans({"‘": chr(39), "’": chr(39), "“": chr(34), "”": chr(34)})
+    normalized = unicodedata.normalize("NFKC", text).translate(punctuation)
+    return re.sub(r"\s+", "", normalized).rstrip(".,;:!?。")
+
+
+def eligible_write_text(text: str) -> bool:
+    turn = scope_draft_turn(text)
+    return bool(turn.text and not turn.excluded and not _EXAMPLE_DATA.search(text))
+
+
+def write_projection(message: str, segment_ids: tuple[int, ...]) -> str:
+    selected = select_turn_segments(message, segment_ids)
+    return selected if eligible_write_text(selected) else ""
+
+
 def evidence_text(message: str, evidence: tuple[str, ...]) -> str:
-    """Resolve evidence to complete clauses, in original order and outside quotes."""
-    clauses = [
-        clause for sentence in _parts(message, _SENTENCE_END)
-        for clause in _parts(sentence, _CLAUSE_END)
-    ]
-    picked = []
-    remaining = set(evidence)
-    for clause in clauses:
-        key = clause.rstrip(" 。！？!?；;，,.").strip()
-        # The planner may omit the speaker's lead-in while quoting their
-        # full instruction. Other colon prefixes can introduce background.
-        matches = remaining.intersection({key, _OWN_DIRECTIVE_INTRO.sub("", key)})
-        if matches and scope_draft_turn(clause).text:
-            remaining.difference_update(matches)
-            picked.append(clause)
-    return " ".join(picked) if not remaining else ""
+    """Align legacy quotes to contiguous original clauses. Numbered plans use write_projection."""
+    clauses = list(turn_segments(message).values())
+    if not evidence or len(clauses) > 64:
+        return ""
+    ranges: set[int] = set()
+    for item in evidence:
+        key = _stable_text(item)
+        if not key:
+            return ""
+        matched = False
+        for start in range(len(clauses)):
+            for stop in range(start + 1, len(clauses) + 1):
+                piece = "".join(clauses[start:stop])
+                candidates = {_stable_text(piece), _stable_text(_OWN_DIRECTIVE_INTRO.sub("", piece))}
+                if key in candidates and eligible_write_text(piece):
+                    ranges.update(range(start, stop))
+                    matched = True
+                    break
+                if all(len(candidate) > len(key) for candidate in candidates):
+                    break
+            if matched:
+                break
+        if not matched:
+            return ""
+    selected = " ".join(clauses[index] for index in sorted(ranges))
+    return selected if eligible_write_text(selected) else ""
 
 
 def stated_in_draft_text(value: object, message: str) -> bool:
