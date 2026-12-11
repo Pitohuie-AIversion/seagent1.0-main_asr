@@ -99,3 +99,11 @@ def test_operation_can_start_now_and_end_in_two_hours(tmp_path):
     assert dm.phase == "collecting"
     assert dm.task_state.get("start_time") == NOW
     assert dm.task_state.get("end_time") == "2026-12-11T12:00:46"
+
+
+def test_workflow_arrange_now_does_not_supply_work_start_time(tmp_path):
+    dm = dialogue(tmp_path, extraction_result(start_candidate("立刻")))
+    dm.process("立刻安排管缆巡检，优先级 0.0 只是表格里的占位，按普通流程准备。")
+    assert dm.mode == "normal"
+    assert dm.task_state["task_type_key"] == INSPECTION_KEY
+    assert dm.task_state.get("start_time") is None

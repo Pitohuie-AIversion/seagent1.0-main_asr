@@ -125,11 +125,23 @@ def test_user_adopts_reported_value_in_same_turn(tmp_path, message):
     assert "领导说" not in extraction_text
 
 
-def test_contextual_answer_needs_no_extra_confirmation(tmp_path):
-    dm = manager(tmp_path, plans=[make_plan("WRITE")], extractions=[depth(420)])
+@pytest.mark.parametrize("response", ["420 米", "420", "0.42 km"])
+def test_contextual_answer_needs_no_extra_confirmation(tmp_path, response):
+    dm = manager(tmp_path, plans=[make_plan("CLARIFY")])
     seed_draft(dm, ask_depth=True)
-    dm.process("420 米")
+    dm.process(response)
     assert dm.task_state["water_depth"] == 420.0
+    assert not dm.llm.classify_calls
+    assert not dm.llm.extract_calls
+
+
+def test_bare_length_after_an_unrelated_question_does_not_preset_depth(tmp_path):
+    dm = manager(tmp_path, plans=[make_plan("CLARIFY")])
+    seed_draft(dm)
+    dm.conversation_history.append({"role": "assistant", "content": "管段长度是多少？"})
+    dm.process("420 米")
+    assert dm.task_state["water_depth"] == 300.0
+    assert dm.llm.classify_calls
 
 
 def test_read_route_with_device_alias_stays_read_only(tmp_path):

@@ -8,7 +8,7 @@ import json
 import re
 from datetime import datetime
 
-from .draft_turn import stated_in_draft_text
+from .draft_turn import answers_water_depth_question, stated_in_draft_text
 from .duration_parser import (
     parse_chinese_number,
     parse_duration_spec,
@@ -267,19 +267,32 @@ class ParameterExtractor:
             {"role": "user", "content": user_message},
         ]
 
-        try:
-            result = self.llm.extract_json(
-                messages,
-                max_tokens=FULL_TURN_EXTRACTION_MAX_TOKENS,
-                role=ModelRole.EXTRACTOR,
-            )
-        except TypeError as exc:
-            if not _is_unsupported_role_keyword_error(exc):
-                raise
-            result = self.llm.extract_json(
-                messages,
-                max_tokens=FULL_TURN_EXTRACTION_MAX_TOKENS,
-            )
+        if task_type_key and answers_water_depth_question(user_message, conversation_history or []):
+            value = user_message.strip().rstrip("。！!").strip()
+            result = {
+                "slot_candidates": [{
+                    "raw_key": "water_depth",
+                    "canonical_key": "water_depth",
+                    "raw_value": value,
+                    "normalized_value": value,
+                    "confidence": 1.0,
+                }],
+                "time_relation": {},
+            }
+        else:
+            try:
+                result = self.llm.extract_json(
+                    messages,
+                    max_tokens=FULL_TURN_EXTRACTION_MAX_TOKENS,
+                    role=ModelRole.EXTRACTOR,
+                )
+            except TypeError as exc:
+                if not _is_unsupported_role_keyword_error(exc):
+                    raise
+                result = self.llm.extract_json(
+                    messages,
+                    max_tokens=FULL_TURN_EXTRACTION_MAX_TOKENS,
+                )
 
         if not isinstance(result, dict):
             result = {}

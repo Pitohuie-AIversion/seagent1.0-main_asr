@@ -71,6 +71,17 @@ _FIELD_UPDATE = re.compile(
     r"\s*(?:请)?(?:改成|改为|调整为|设为|换成|修改为)"
 )
 
+_DEPTH_QUESTION = re.compile(
+    r"(?:(?:请问)?(?:当前草稿的)?(?:作业)?水深(?:是|有)?多少(?:米)?[？?]"
+    r"|(?:请提供|请填写|请告诉我)(?:本次)?(?:作业)?水深(?:[（(]米[）)])?[。！：:]?"
+    r"|what is the (?:working |operation )?water depth(?: in meters)?[?])",
+    re.I,
+)
+_DEPTH_ANSWER = re.compile(
+    r"[0-9]+(?:\.[0-9]+)?\s*(?:米|m|meters?|千米|公里|km|英尺|ft|feet)?[。！!]?",
+    re.I,
+)
+
 
 @dataclass(frozen=True)
 class DraftTurn:
@@ -187,4 +198,14 @@ def asks_for_selection_advice(message: str) -> bool:
         for sentence in _parts(unquoted, _SENTENCE_END)
         for clause in _parts(sentence, _CLAUSE_END)
         if not _ADVICE.search(clause)
+    )
+
+
+def answers_water_depth_question(message: str, history: list[dict]) -> bool:
+    """A bare length is actionable when the immediately preceding turn asks for water depth."""
+    return bool(
+        history
+        and history[-1].get("role") == "assistant"
+        and _DEPTH_QUESTION.fullmatch(str(history[-1].get("content", "")).strip())
+        and _DEPTH_ANSWER.fullmatch(message.strip())
     )

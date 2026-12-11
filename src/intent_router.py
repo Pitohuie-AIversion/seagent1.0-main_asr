@@ -11,7 +11,7 @@ import logging
 import re
 from typing import Any
 
-from .draft_turn import asks_for_selection_advice
+from .draft_turn import answers_water_depth_question, asks_for_selection_advice
 from .interaction_plan import (
     build_clarify_fallback_plan,
     validate_interaction_plan,
@@ -228,6 +228,15 @@ class IntentRouter:
         message = (user_message or "").strip()
         if not message:
             raise IntentRoutingError("用户输入为空")
+
+        if (
+            phase in {"collecting", "confirming", "blocked_soft"}
+            and task_state.get("task_type_key")
+            and answers_water_depth_question(message, conversation_history)
+        ):
+            return IntentRouteResult(
+                "WRITE", 1.0, "answer_to_water_depth_question", source="direct_field_answer",
+            )
 
         try:
             return self._call_llm_router(

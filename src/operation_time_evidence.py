@@ -6,7 +6,7 @@ from datetime import datetime
 from .relative_time_parser import parse_relative_datetime
 
 _WORKFLOW_ACTION = (
-    r"(?:下达|下发|派发|发布|提交|"
+    r"(?:下达|下发|派发|发布|提交|安排|"
     r"(?:新建|创建|建立|建|开|生成|准备)[^，,。；;！？!?\n]{0,18}(?:草稿|工单|任务))"
 )
 _WORKFLOW_IMMEDIACY = re.compile(
