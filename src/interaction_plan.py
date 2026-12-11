@@ -57,6 +57,7 @@ VALID_SOURCE_POLICIES = {
 VALID_PENDING_ACTIONS = {"confirm", "reject"}
 VALID_WARNING_ACTIONS = {"acknowledge"}
 MIN_PLAN_CONFIDENCE = 0.6
+VALID_REQUEST_SCOPES = {"task", "off_topic", "reported", "mixed", "mixed_off_topic"}
 
 
 @dataclass(frozen=True)
@@ -78,6 +79,8 @@ class InteractionPlan:
     pending_action: str | None = None
     task_urgency: str | None = None
     urgency_evidence: str | None = None
+    request_scope: str | None = None
+    draft_evidence: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -96,6 +99,8 @@ class InteractionPlan:
             "pending_action": self.pending_action,
             **({"task_urgency": self.task_urgency, "urgency_evidence": self.urgency_evidence}
                if self.task_urgency is not None else {}),
+            **({"request_scope": self.request_scope, "draft_evidence": list(self.draft_evidence)}
+               if self.request_scope else {}),
             "confidence": self.confidence,
             "reason_code": self.reason_code,
         }
@@ -308,11 +313,23 @@ def validate_interaction_plan(
             else "OK"
         )
 
+        raw_scope = data.get("request_scope")
+        request_scope = raw_scope if isinstance(raw_scope, str) and raw_scope in VALID_REQUEST_SCOPES else None
+        raw_evidence = data.get("draft_evidence")
+        draft_evidence = tuple(
+            text.strip().rstrip(" 。！？!?；;，,.").strip() for text in raw_evidence
+        ) if (
+            isinstance(raw_evidence, list) and len(raw_evidence) <= 12
+            and all(isinstance(text, str) and 0 < len(text.strip()) <= 500 for text in raw_evidence)
+        ) else ()
+
         return InteractionPlan(
             schema_version=schema_version,
             operation=operation,
             task_urgency=urgency_raw if has_urgency_evidence else None,
             urgency_evidence=evidence_raw.strip() if has_urgency_evidence else None,
+            request_scope=request_scope,
+            draft_evidence=draft_evidence,
             warning_action=warning_action,
             dialogue_mode=dialogue_mode,
             query_intent=query_intent,

@@ -65,6 +65,13 @@ INTERACTION_PLAN_JSON_SCHEMA: dict[str, Any] = {
             "type": ["string", "null"],
             "enum": ["acknowledge", None],
         },
+        "task_urgency": {"type": ["string", "null"], "enum": ["emergency", "normal", None]},
+        "urgency_evidence": {"type": ["string", "null"]},
+        "request_scope": {
+            "type": ["string", "null"],
+            "enum": ["task", "off_topic", "reported", "mixed", "mixed_off_topic", None],
+        },
+        "draft_evidence": {"type": ["array", "null"], "items": {"type": "string"}},
         "confidence": {"type": "number", "minimum": 0, "maximum": 1},
         "reason_code": {"type": "string"},
     },

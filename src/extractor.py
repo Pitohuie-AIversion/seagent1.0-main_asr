@@ -8,6 +8,7 @@ import json
 import re
 from datetime import datetime
 
+from .draft_turn import stated_in_draft_text
 from .duration_parser import (
     parse_chinese_number,
     parse_duration_spec,
@@ -214,6 +215,7 @@ class ParameterExtractor:
         conversation_history: list[dict] | None = None,
         allow_empty_for_side_effect: bool = False,
         allow_task_type_transition: bool = False,
+        restrict_to_message: bool = False,
     ) -> dict:
         from .simulated_time import get_current_datetime
         now = get_current_datetime()
@@ -301,6 +303,13 @@ class ParameterExtractor:
                 if key not in ("intent", "unresolved", "slot_candidates")
             ]
 
+        if restrict_to_message:
+            raw_candidates = [
+                candidate for candidate in raw_candidates
+                if not isinstance(candidate, dict)
+                or stated_in_draft_text(candidate.get("raw_value"), user_message)
+            ]
+
         unresolved = result.get("unresolved")
         if not isinstance(unresolved, list):
             unresolved = []
@@ -316,7 +325,7 @@ class ParameterExtractor:
             time_relation = result.get("time_relation")
             if time_relation is None and "end_time" in allowed_keys:
                 time_relation = self._extract_temporal_relation(time_message, current_state)
-            if time_message != user_message and isinstance(time_relation, dict):
+            if (restrict_to_message or time_message != user_message) and isinstance(time_relation, dict):
                 duration_evidence = str(time_relation.get("raw_text") or "").strip()
                 if not duration_evidence or duration_evidence not in time_message:
                     time_relation = None
@@ -362,6 +371,12 @@ class ParameterExtractor:
         raw_mutations = result.get("list_mutations", [])
         list_mutations = raw_mutations if isinstance(raw_mutations, list) else []
         mutation_unresolved = []
+        if restrict_to_message:
+            list_mutations = [
+                mutation for mutation in list_mutations
+                if not isinstance(mutation, dict)
+                or stated_in_draft_text(mutation.get("raw_text"), user_message)
+            ]
 
         if list_mutations:
             normalized_candidates = [

@@ -187,6 +187,7 @@ from .slot_store import (
 
 from .exceptions import TaskPersistenceError, IntentIdConflict, IdReservationError, TaskRollbackError
 from .intent_router import IntentRouter, IntentRouteResult
+from .draft_turn import evidence_text, scope_draft_turn, stated_in_draft_text
 from .task_request_guard import analyze_task_request, continues_draft_collection, explicit_draft_task
 from .result_paths import get_task_dir
 from .visible_selection_provenance import (
@@ -197,87 +198,6 @@ from .visible_selection_provenance import (
 
 
 HARD_REFUSAL_LIMIT = 4   # 连续拒绝上限
-
-_OFF_TOPIC_BLACKLIST_RE = re.compile(
-    r"七言|绝句|律诗|写诗|写词|诗歌|作诗|赋词|笑话|段子|讲个笑|讲个段子|讲故事|小说创作|"
-    r"安装\s*Python|pip\s*install|conda\s*install|安装包|软件安装|教程怎么装|Python\s*3\.|环境配置|"
-    r"菜谱|做饭|怎么煮|怎么炒|食谱|今天吃什么|菜怎么做|"
-    r"今天天气|天气预报|多少度|下雨吗|晴天吗|"
-    r"星座|算命|运势|塔罗|占卜|生辰八字|面相|手相|"
-    r"编程作业|C\+\+作业|Python作业|写代码|帮我写|代写代码|作业题|"
-    r"闲聊|陪聊|打发时间|聊天|说说话|逗我|"
-    r"早安|晚安|节日祝福|生日快乐|拜年",
-    re.IGNORECASE,
-)
-
-_STRONG_DOMAIN_WHITELIST_RE = re.compile(
-    r"水下|油田|ROV|机器人|AUV|管缆|管线|电缆|巡检|检测|维修|阀门|采油树|井口|海底|海床|深海|浅海|"
-    r"海流|水流|浑浊|清澈|浑浊度|能见度|障碍物|礁石|沉积物|"
-    r"载荷|工具|传感器|声呐|机械臂|摄像机|相机|采样器|切割器|扳手|FLS|DVL|USBL|MBES|SBL|LBL|CTD|ADCP|"
-    r"阴极电位|电位计|厚度测定|探伤仪|液压扳手|切断刀|空化水射流|水射流|刷洗工具|"
-    r"导管架|水下生产系统|SPS|脐带缆|PLET|PLEM|Manifold|管汇|飞线|Jumper|防沉板|浮体|夹持器|软管|"
-    r"支持船|母船|作业船|支援船|热带风暴|波浪|快换接头|飞线插拔|海管|海缆|"
-    r"任务|准入|准入条件|任务状态|设备状态|运行状态|"
-    r"设备|装备|型号能力|参数|性能|功率|"
-    r"水深|作业深度|最大作业水深|经纬度|坐标|经度|纬度|起始点|结束点|定位|导航|"
-    r"水下作业|海上作业|船舶|作业现场|海洋工程|深水油田|浅水油田|海工|水下工程|油气田|平台|钻井|"
-    r"流花|陆丰|西江|番禺|惠州|崖城|东方|陵水|渤中|锦州|绥中|"
-    r"管缆类型|管道类型|电缆类型|油气管道|电力电缆|光纤通信缆|通信缆|光缆|配载|携带|带上|"
-    r"观察级|工作级|轻型|重型|履带式|作业级|通用型|专用|"
-    r"天鹰座|金牛座|御夫座|奇点|双子座|凤凰座|"
-    r"一号机|二号机|三号机|001号|002号|003号|"
-    r"起始点坐标|结束点坐标|起点|终点|"
-    r"管缆|巡检任务|作业任务|管缆巡检|阀门操作|采油树|CT任务|PI任务",
-    re.IGNORECASE,
-)
-
-_OFF_TOPIC_WHITELIST_RE = re.compile(
-    r"水下|油田|ROV|机器人|AUV|管缆|管线|电缆|巡检|检测|维修|阀门|采油树|井口|海底|海床|深海|浅海|"
-    r"海流|水流|浑浊|清澈|浑浊度|能见度|障碍物|礁石|沉积物|"
-    r"载荷|工具|传感器|声呐|机械臂|摄像机|相机|采样器|切割器|扳手|FLS|DVL|USBL|"
-    r"支持船|母船|作业船|支援船|热带风暴|波浪|快换接头|飞线插拔|海管|海缆|"
-    r"任务|状态|阶段|槽位|发布|准入|确认|发布管理|任务状态|设备状态|运行状态|"
-    r"设备|装备|型号|编号|系列|类别|型号能力|参数|性能|功率|尺寸|"
-    r"水深|作业深度|最大作业水深|经纬度|坐标|经度|纬度|起始点|结束点|位置|定位|导航|"
-    r"水下作业|海上作业|船舶|作业现场|海洋工程|油气田|平台|钻井|"
-    r"流花|陆丰|西江|番禺|惠州|崖城|东方|陵水|渤中|锦州|绥中|"
-    r"今天|明天|后天|大后天|昨日|前日|早上|早晨|上午|中午|下午|晚上|傍晚|凌晨|深夜|"
-    r"点钟|点半|点整|小时|分钟|持续时间|时长|多久|开始|结束|时间|日期|期限|计划|"
-    r"本周|上周|下周|星期一|星期二|星期三|星期四|星期五|星期六|星期日|周一|周二|周三|周四|周五|周六|周日|星期|本月|下月|下个月|"
-    r"修改|调整|更改|改为|换成|设置|补充|添加|删除|更新|修正|变更|指定|选择|选定|采用|使用|换成|改成|换成|保留|"
-    r"一样|相同|保持|不变|同样|照旧|一致|类似|差不多|沿用|继续|"
-    r"管缆类型|管道类型|电缆类型|油气管道|电力电缆|光纤通信缆|通信缆|光缆|配载|携带|带上|"
-    r"观察级|工作级|轻型|重型|履带式|作业级|通用型|专用|"
-    r"一号机|二号机|三号机|001号|002号|003号|"
-    r"开始时间|结束时间|起始点坐标|结束点坐标|起点|终点|"
-    r"管缆|巡检任务|作业任务|管缆巡检|阀门操作|采油树|CT任务|PI任务",
-    re.IGNORECASE,
-)
-
-_OFF_TOPIC_OUTPUT_BLACKLIST_RE = re.compile(
-    r"七言|绝句|律诗|诗歌|笑话|段子|Python\s*安装|pip\s*install|conda\s*install|菜谱|食谱|天气.*度|下雨|晴天|星座|运势",
-    re.IGNORECASE,
-)
-
-
-def _check_off_topic_gate(user_message: str) -> Optional[str]:
-    """L1 确定性离题正则门控（0 token，不进 LLM）。
-    返回 None 表示放行，返回 str 表示直接返回拒绝模板。"""
-    if not user_message:
-        return None
-    msg = user_message.strip()
-    if not msg:
-        return None
-    black_hit = _OFF_TOPIC_BLACKLIST_RE.search(msg) is not None
-    if black_hit:
-        # 当触发黑名单词汇时，只有命中强领域词汇（如 ROV、巡检、水深等）才允许放行
-        strong_white_hit = _STRONG_DOMAIN_WHITELIST_RE.search(msg) is not None
-        if not strong_white_hit:
-            logger.info("[OFF_TOPIC_GATE_L1] blocked blacklist_hit=%s strong_white_hit=%s msg=%r",
-                        black_hit, strong_white_hit, msg[:120])
-            return OFF_TOPIC_REJECT_TEMPLATE
-    return None
-
 
 FIELD_LABELS = {
     "task_id":             "任务编号",
@@ -1130,9 +1050,6 @@ class DialogueManager:
         route: IntentRouteResult,
         request_id: str = "req_default",
     ) -> str:
-        off_topic_reply = _check_off_topic_gate(user_message)
-        if off_topic_reply is not None:
-            return off_topic_reply
         grounded_recommendation = self._build_grounded_recommendation(
             route,
             user_message=user_message,
@@ -1265,12 +1182,7 @@ class DialogueManager:
             if kb_evidence.get("found"):
                 return self._build_knowledge_fallback(kb_evidence)
             return "当前知识库未提供该信息。"
-        filtered_reply = self._safe_llm_filter_reply(reply, role=ModelRole.FILTER_REPLY)
-        if _OFF_TOPIC_OUTPUT_BLACKLIST_RE.search(filtered_reply or ""):
-            logger.warning("[OFF_TOPIC_GATE_L3] knowledge_query output blocked, forcing reject template. preview=%r",
-                           (filtered_reply or "")[:120])
-            return OFF_TOPIC_REJECT_TEMPLATE
-        return filtered_reply
+        return self._safe_llm_filter_reply(reply, role=ModelRole.FILTER_REPLY)
 
 
     def _is_environment_status_query(self, user_message: str, route: IntentRouteResult) -> bool:
@@ -1481,19 +1393,11 @@ class DialogueManager:
         return reply
 
     def _handle_general_chat(self, user_message: str, route: IntentRouteResult) -> str:
-        off_topic_reply = _check_off_topic_gate(user_message)
-        if off_topic_reply is not None:
-            return off_topic_reply
         messages = build_general_chat_messages(self.conversation_history, user_message)
         reply = self._safe_llm_chat(messages, temperature=0.7, role=ModelRole.GENERAL_REASONING)
         if not reply or not reply.strip():
             reply = "您好！我是水下多智能体任务规划与决策助手。请问有什么可以帮您的？"
-        filtered_reply = self._safe_llm_filter_reply(reply, role=ModelRole.FILTER_REPLY)
-        if _OFF_TOPIC_OUTPUT_BLACKLIST_RE.search(filtered_reply or ""):
-            logger.warning("[OFF_TOPIC_GATE_L3] general_chat output blocked, forcing reject template. preview=%r",
-                           (filtered_reply or "")[:120])
-            return OFF_TOPIC_REJECT_TEMPLATE
-        return filtered_reply
+        return self._safe_llm_filter_reply(reply, role=ModelRole.FILTER_REPLY)
 
     def _handle_clarification(self, user_message: str, route: IntentRouteResult) -> str:
         plan = route.interaction_plan
@@ -2124,7 +2028,10 @@ class DialogueManager:
         """Use a separate session for an explicitly named new draft."""
         if not self.task_state.get("task_type_key"):
             return False
-        urgency = analyze_urgency(message)
+        text = scope_draft_turn(message).text
+        if not text:
+            return False
+        urgency = analyze_urgency(text)
         return bool(
             urgency.change is not None
             and requests_new_task(urgency.change.evidence)
@@ -2159,39 +2066,70 @@ class DialogueManager:
 
     @staticmethod
     def _scope_extraction_candidates(
-        extraction: dict, actionable: str, require_evidence: bool, *, date_without_time: bool = False,
+        extraction: dict,
+        actionable: str,
+        require_evidence: bool,
+        *,
+        strict_scope: bool = False,
+        date_without_time: bool = False,
     ) -> dict:
-        # Urgency comes from turn intent. Other values must be stated in the
-        # actionable text on a scoped turn or alongside an urgency change.
         def from_current_message(candidate):
             if not isinstance(candidate, dict):
                 return True
             key = candidate.get("canonical_key")
             if key == "emergency_mode" or (date_without_time and key in {"start_time", "end_time"}):
                 return False
-            if not require_evidence or key in {"task_type_key", "task_type"}:
+            if not strict_scope and (not require_evidence or key in {"task_type_key", "task_type"}):
                 return True
-            raw = candidate.get("raw_value")
-            if isinstance(raw, (int, float)):
-                raw = str(raw)
-            return isinstance(raw, str) and bool(raw.strip()) and raw.strip().casefold() in actionable.casefold()
+            return stated_in_draft_text(candidate.get("raw_value"), actionable)
 
+        scoped = dict(extraction)
         candidates = extraction.get("slot_candidates")
-        if not isinstance(candidates, list):
-            return extraction
-        return {**extraction, "slot_candidates": [candidate for candidate in candidates if from_current_message(candidate)]}
+        if isinstance(candidates, list):
+            scoped["slot_candidates"] = [candidate for candidate in candidates if from_current_message(candidate)]
+        mutations = extraction.get("list_mutations")
+        if strict_scope and isinstance(mutations, list):
+            scoped["list_mutations"] = [
+                mutation for mutation in mutations
+                if not isinstance(mutation, dict) or stated_in_draft_text(mutation.get("raw_text"), actionable)
+            ]
+        return scoped
+
+    def _reply_outside_draft(self, message: str, *, off_topic: bool = False, unclear: bool = False) -> str:
+        if off_topic:
+            reply = (
+                "I can help with underwater task planning, equipment and operational conditions."
+                if self._reply_in_english else OFF_TOPIC_REJECT_TEMPLATE
+            )
+        elif unclear:
+            reply = (
+                "Which task and fields do you want to update?"
+                if self._reply_in_english else "请说明你想建哪项任务，或要修改当前草稿的哪些字段。"
+            )
+        else:
+            reply = (
+                "The quoted or hypothetical content did not change the draft."
+                if self._reply_in_english else "这段转述或示例没有写入草稿。"
+            )
+        return self._record_urgency_reply(message, reply)
 
     def _process_internal(self, user_message: str, request_id: str = "req_default") -> str:
+        draft_turn = scope_draft_turn(user_message)
+        if not draft_turn.text:
+            if not draft_turn.off_topic and re.search(r"[？?]$", user_message.strip()):
+                route = self.intent_router.route(
+                    user_message, self.conversation_history, self.task_state, phase=self.phase,
+                )
+                plan = route.interaction_plan
+                if plan and plan.operation == "READ" and plan.request_scope not in {"off_topic", "reported"}:
+                    return self._handle_non_task_route(user_message, route, request_id)
+            return self._reply_outside_draft(user_message, off_topic=draft_turn.off_topic)
+        user_message = draft_turn.text
+        strict_scope = draft_turn.excluded
         pending_urgency, self._pending_urgency = self._pending_urgency, None
         urgency = analyze_urgency(user_message)
         mode_before = self.mode
         old_phase = self.phase
-
-        off_topic_reply = _check_off_topic_gate(user_message)
-        if off_topic_reply is not None:
-            self.conversation_history.append({"role": "user", "content": user_message})
-            self.conversation_history.append({"role": "assistant", "content": off_topic_reply})
-            return off_topic_reply
 
         if is_standalone_time_query(user_message):
             self._switch_dialogue_mode("knowledge_qa", source="fast_path", reason="系统时间/环境状态查询")
@@ -2323,6 +2261,20 @@ class DialogueManager:
             expected_slots=expected_slots,
             expected_slot_options=expected_slot_options,
         )
+
+        plan = route.interaction_plan
+        request_scope = plan.request_scope if plan else None
+        if request_scope in {"off_topic", "reported"}:
+            self._pending_urgency = pending_urgency
+            return self._reply_outside_draft(user_message, off_topic=request_scope == "off_topic")
+        if request_scope in {"mixed", "mixed_off_topic"} and plan.operation in {"WRITE", "CONTROL"}:
+            actionable = evidence_text(user_message, plan.draft_evidence)
+            if not actionable:
+                self._pending_urgency = pending_urgency
+                return self._reply_outside_draft(user_message, unclear=True)
+            user_message = actionable
+            urgency = analyze_urgency(actionable)
+            strict_scope = True
 
         draft_key = self.task_state.get("task_type_key")
         if old_phase == "collecting" and continues_draft_collection(user_message):
@@ -2634,10 +2586,12 @@ class DialogueManager:
                 required=None,
                 conversation_history=self.conversation_history,
                 allow_empty_for_side_effect=has_acknowledge_action,
+                restrict_to_message=strict_scope,
             )
 
             extraction_res = self._scope_extraction_candidates(
                 extraction_res, user_message, urgency.scoped or change is not None,
+                strict_scope=strict_scope,
             )
             candidates = extraction_res.get("slot_candidates") or []
             if ordinary_draft_task and not any(
@@ -2743,6 +2697,7 @@ class DialogueManager:
                 conversation_history=self.conversation_history,
                 allow_empty_for_side_effect=has_acknowledge_action,
                 allow_task_type_transition=True,
+                restrict_to_message=strict_scope,
             )
             date_without_time = False
             if ordinary_draft_task:
@@ -2752,7 +2707,7 @@ class DialogueManager:
                 )
             extraction_res = self._scope_extraction_candidates(
                 extraction_res, user_message, urgency.scoped or change is not None,
-                date_without_time=date_without_time,
+                strict_scope=strict_scope, date_without_time=date_without_time,
             )
             if task_patch_v2_active:
                 # Validate the raw extractor protocol before any semantic or
@@ -3692,6 +3647,11 @@ class DialogueManager:
             else:
                 reply = f"操作失败：{err_msg}"
 
+        if draft_turn.off_topic or request_scope == "mixed_off_topic":
+            if self._reply_in_english:
+                reply += "\nI can only help with the underwater operations part of this request."
+            else:
+                reply += "\n这条消息里的其他请求超出了水下作业支持范围。"
         self.conversation_history.append({"role": "user", "content": user_message})
         self.conversation_history.append({"role": "assistant", "content": reply})
         return reply

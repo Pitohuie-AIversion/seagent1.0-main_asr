@@ -11,6 +11,7 @@ import logging
 import re
 from typing import Any
 
+from .draft_turn import asks_for_selection_advice
 from .interaction_plan import (
     build_clarify_fallback_plan,
     validate_interaction_plan,
@@ -44,6 +45,18 @@ operation 只能是：
 - CONTROL：请求停止、暂停、终止或取消运行控制；
 - CLARIFY：上下文仍不足以安全判断。
 
+先区分用户当前直接要求做的事、仅被讲述的内容和系统范围外请求。
+谈论、举例、假设、转述、复盘、故事或要求创作本身不授权改变草稿。出现 ROV、巡检、
+设备别名、参数或命令词不改变这一点。用户明确采纳引述内容并当轮要求执行时，才可写入。
+遇到真正的任务操作夹杂故事、转述、域外请求或业务问答时，只执行明确授权的操作及参数。
+设置 request_scope 为 off_topic（纯域外）、reported（仅转述、举例或假设）、
+mixed_off_topic（真实任务操作夹杂域外）、mixed（真实任务操作夹杂转述或业务问答）或 task（普通业务）。
+off_topic 和 reported 应选 READ。mixed 和 mixed_off_topic 若选 WRITE，draft_evidence
+必须逐条复制最新输入中用户亲自要求操作的完整短句和实际给出的参数短句，以逗号、分号或句号为界。
+每条只复制原文，禁止省略、改写或包含故事、转述、历史猜测和假设里的参数。
+例如「请建管缆巡检草稿，故事里的水深是 500 米」应返回 ["请建管缆巡检草稿"]。
+查询真实天气或海况对作业的影响属于业务查询。暗示或聊天仅在明确回答上一轮的待填字段时可写。
+
 不要依赖固定句式。需要理解省略、指代、对上一轮建议的接受、任务中途闲聊，以及
 同一句中的问答和修改。已有任务或 expected_slots 不代表本轮一定要写入；反过来，
 自然表达没有出现字段名也不代表不能写入。
@@ -76,6 +89,8 @@ allowed_values 或 alias_mappings 时，应按该待填字段候选处理为 WRI
   "warning_action": "acknowledge|null",
   "task_urgency": "emergency|normal|null",
   "urgency_evidence": "最新输入中用户本人的可执行紧急度指令原文|null",
+  "request_scope": "task|off_topic|reported|mixed|mixed_off_topic|null",
+  "draft_evidence": ["最新输入中完整、可执行的原文分句"],
   "confidence": 0.0,
   "reason_code": "short_machine_readable_code"
 }
@@ -139,13 +154,6 @@ class IntentRouter:
             aliases.update(alias_map.keys())
             aliases.update(alias_map.values())
 
-        aliases.update([
-            "金牛座", "天鹰座", "御夫座", "凤凰座",
-            "金牛座001", "金牛座1号机", "金牛座一号机",
-            "天鹰座001", "天鹰座1号机", "天鹰座一号机",
-            "御夫座001", "御夫座1号机", "御夫座一号机",
-            "OBSROV-75-001", "CRAWLER-1600-001", "WROV-250-001", "LROV-150-001",
-        ])
         return {alias for alias in aliases if alias}
 
     @classmethod
@@ -170,31 +178,20 @@ class IntentRouter:
     ) -> bool:
         if cls._looks_like_read_question(user_message):
             return False
-        user_norm = cls._normalize_selector_text(user_message)
-        if not user_norm:
+        values = [
+            cls._normalize_selector_text(part)
+            for part in re.split(r"[、，,；;]|和|及|\band\b", user_message)
+            if part.strip()
+        ]
+        if len(values) < 2:
             return False
 
         for opt in expected_slot_options:
             if opt.get("type") != "list":
                 continue
-            allowed_values = [v for v in opt.get("allowed_values") or [] if v]
-            if not allowed_values:
-                continue
-
-            matched_values = {
-                value
-                for value in allowed_values
-                if cls._normalize_selector_text(value) in user_norm
-            }
-            alias_map = opt.get("alias_mappings") or {}
-            for alias, canonical in alias_map.items():
-                if (
-                    canonical in allowed_values
-                    and cls._normalize_selector_text(alias) in user_norm
-                ):
-                    matched_values.add(canonical)
-
-            if len(matched_values) >= 2:
+            aliases = cls._expected_slot_aliases([opt])
+            supported = {cls._normalize_selector_text(alias) for alias in aliases}
+            if all(value in supported for value in values):
                 return True
         return False
 
@@ -326,41 +323,36 @@ class IntentRouter:
 
         plan = validate_interaction_plan(candidate)
 
-        # 针对明确包含设备选择/使用意图（如“我要选择金牛座”、“选择金牛座001”）
-        # 或短输入精确命中当前待填候选别名的口语修正，防止误判为 READ/CLARIFY。
-        if plan.operation in ("READ", "CLARIFY"):
+        if plan.operation == "WRITE" and asks_for_selection_advice(user_message):
+            candidate.update(operation="READ", query_intent="DEVICE_CAPABILITY",
+                             reason_code="DEVICE_ADVICE_WITHOUT_SELECTION")
+            plan = validate_interaction_plan(candidate)
+
+        # A complete answer to a field we are collecting can repair a
+        # clarification. Never override a read request or use a global alias
+        # merely mentioned somewhere in a sentence.
+        if (
+            plan.operation == "CLARIFY"
+            and plan.request_scope in (None, "task")
+            and task_state.get("task_type_key")
+        ):
             user_msg_strip = user_message.strip()
-            has_select_verb = any(
-                v in user_msg_strip
-                for v in [
-                    "选择",
-                    "选",
-                    "使用",
-                    "用",
-                    "配",
-                    "配备",
-                    "切换",
-                    "换成",
-                    "安排",
-                ]
-            )
-            all_known_aliases = self._expected_slot_aliases(expected_slot_options)
-            explicit_selection = has_select_verb and any(
-                alias in user_msg_strip for alias in all_known_aliases
+            selection = re.sub(
+                r"^(?:(?:请|帮我|给我|那就|就|机器人)(?:给我)?\s*)*"
+                r"(?:选择|选用|选|使用|用|配备|配|切换到|换成|安排(?:个|一个)?|来(?:个|一个))\s*",
+                "",
+                user_msg_strip,
             )
             bare_expected_alias = (
                 not self._looks_like_read_question(user_msg_strip)
-                and self._matches_expected_slot_alias(
-                    user_msg_strip,
-                    expected_slot_options,
-                )
+                and self._matches_expected_slot_alias(selection, expected_slot_options)
             )
             expected_list_selection = self._matches_expected_list_selection(
                 user_msg_strip,
                 expected_slot_options,
             )
 
-            if explicit_selection or bare_expected_alias or expected_list_selection:
+            if bare_expected_alias or expected_list_selection:
                 logger.info(
                     "[IntentRouter] Correcting route to WRITE because user "
                     "selected an expected slot alias in: %s",

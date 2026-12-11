@@ -1,0 +1,160 @@
+"""Keep quoted, reported and out-of-domain text outside draft updates."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+
+_QUOTED = re.compile(r'“[^”]*”|‘[^’]*’|「[^」]*」|『[^』]*』|"[^"]*"')
+_SENTENCE_END = re.compile(r"[。！？!?；;\n]|\.(?=\s|$)")
+_CLAUSE_END = re.compile(r"(?<!\d)[，,]|[，,](?!\d)")
+_OFF_TOPIC = re.compile(
+    r"(?:讲|说|编|写|来|念)(?:一个|个|一首|一段|首|段|一下|关于|有关|[ \t])*"
+    r"[^，,。！？!?；;]{0,26}(?:笑话|段子|睡前故事|童话|诗歌|打油诗|七言绝句)"
+    r"|(?:^|[，,])\s*(?:给我|帮我|请|顺便|再)*\s*(?:写(?:一首)?诗|讲(?:个)?故事|做饭|查星座|算命|买杯咖啡)"
+    r"|\b(?:tell|write|make up)(?:\s+\w+){0,8}\s+(?:joke|poem|bedtime story)\b",
+    re.I,
+)
+_REPORTED = re.compile(
+    r"^(?:我)?(?:只(?:是)?|请)?(?:在)?(?:转述|复述|引用|引述)|(?:只是|仅是)(?:在)?(?:转述|引用|举例)"
+    r"|^以下是.{0,10}(?:台词|原话|示例)"
+    r"|(?:老板|领导|客户|主管|同事|对方|他|她)(?:刚才|昨天|以前|曾)?(?:的原话|说(?:过)?|提到|要求|让)"
+    r"|(?:故事|小说|剧本|演示|示例|例子)(?:中|里|里的)"
+    r"|^(?:假设|假如|倘若|如果|比如|例如|举个例|以.+为例|复盘|回顾)"
+    r"|(?:会议纪要|聊天记录|复盘记录)(?:里|中)?(?:写|提到|记了)"
+    r"|\b(?:boss|manager|colleague|client)\s+(?:said|asked|wrote)\b"
+    r"|^(?:just quoting|hypothetically|suppose|for example|in (?:a|the) story|if)\b",
+    re.I,
+)
+_ADOPT = re.compile(
+    r"(?:按|照|就按)(?:他|她|老板|领导|客户|同事|对方)(?:刚才)?说的"
+    r".{0,12}(?:更新|修改|改|填|写入|建|安排|执行|应用)"
+    r"|(?:请|现在|这次)?(?:按|照)(?:以上|上述|引号内|下面引用的)(?:指令|要求|内容)(?:来)?(?:执行|建|改|更新)",
+    re.I,
+)
+_ACTION = re.compile(
+    r"^(?:(?:但是|不过|另外|接下来|实际(?:上)?|真正要做的是|我(?:只|现在)?(?:想|要)|"
+    r"请|麻烦|现在|先|再|也|顺便|帮我|给我|替我)\s*)*"
+    r"(?:把|将|新建|创建|建|开(?:成)?|安排|准备|收集|改(?:成|为)?|修改|调整|更新|"
+    r"设置|补充|填(?:入|上)?|选(?:择)?用?|采用|用|换(?:成|用)|加急|恢复)"
+    r"|^(?:(?:please|now|actually|also)\s+)*(?:create|draft|update|change|set|select|use|switch|expedite)\b",
+    re.I,
+)
+_INDEPENDENT_ACTION = re.compile(
+    r"^(?:但是|不过|另外|接下来|现在|实际(?:上)?|真正要做的是|我(?:现在)?要|"
+    r"请|帮我|给我|把当前|把这单|(?:but|now|actually|also|please)\b)",
+    re.I,
+)
+
+_ADVICE = re.compile(
+    r"(?:哪(?:一)?(?:个|台|款|种)|哪类).{0,16}(?:合适|好|适用|建议|可用)"
+    r"|(?:合适|适用|可用|能用).{0,30}还是.{0,25}(?:好|合适|适用|可用)"
+    r"|(?:怎么选|如何选|哪个好|有什么区别|有何区别|是否合适|合适吗|作业能力怎么样)"
+    r"|\bwhich\b.{0,70}\b(?:better|suitable|recommend)\b",
+    re.I,
+)
+_FIELD_UPDATE = re.compile(
+    r"^(?:当前|这单|本单)?(?:作业水深|水深|开始时间|结束时间|优先级|设备|机器人|载荷)"
+    r"\s*(?:请)?(?:改成|改为|调整为|设为|换成|修改为)"
+)
+
+
+@dataclass(frozen=True)
+class DraftTurn:
+    text: str
+    excluded: bool = False
+    off_topic: bool = False
+
+
+def _parts(text: str, separator: re.Pattern[str]) -> list[str]:
+    masked = _QUOTED.sub(lambda match: " " * len(match[0]), text)
+    parts = []
+    start = 0
+    for match in separator.finditer(masked):
+        parts.append(text[start:match.end()].strip())
+        start = match.end()
+    parts.append(text[start:].strip())
+    return [part for part in parts if part]
+
+
+def scope_draft_turn(message: str) -> DraftTurn:
+    """Exclude recognizable non-action clauses without guessing valid field values."""
+    actions = []
+    excluded = off_topic = in_background = False
+    for sentence in _parts(message, _SENTENCE_END):
+        if _ADOPT.search(_QUOTED.sub("", sentence)) and not _OFF_TOPIC.search(sentence):
+            actions.append(sentence)
+            in_background = False
+            continue
+        # A wholly quoted command is background. Quoted field values within
+        # an instruction remain part of that instruction.
+        unquoted = _QUOTED.sub("", sentence).strip(" 。！？!?；;，,")
+        if not unquoted or re.fullmatch(r"(?:只是|这是)?(?:引用|转述|复述|示例)[：:]?", unquoted):
+            excluded = in_background = True
+            continue
+
+        for clause in _parts(sentence, _CLAUSE_END):
+            surface = _QUOTED.sub("", clause).strip()
+            is_off_topic = bool(_OFF_TOPIC.search(surface))
+            if is_off_topic or _REPORTED.search(surface):
+                excluded = in_background = True
+                off_topic |= is_off_topic
+            elif in_background and not (
+                (_INDEPENDENT_ACTION.match(surface) and _ACTION.match(surface))
+                or (clause == sentence and _FIELD_UPDATE.match(surface))
+            ):
+                continue
+            else:
+                in_background = False
+                actions.append(clause)
+    return DraftTurn(" ".join(actions) if excluded else message, excluded, off_topic)
+
+
+def evidence_text(message: str, evidence: tuple[str, ...]) -> str:
+    """Resolve evidence to complete clauses, in original order and outside quotes."""
+    clauses = [
+        clause for sentence in _parts(message, _SENTENCE_END)
+        for clause in _parts(sentence, _CLAUSE_END)
+    ]
+    picked = []
+    seen = set()
+    for clause in clauses:
+        key = clause.rstrip(" 。！？!?；;，,.").strip()
+        if key in evidence and key not in seen and scope_draft_turn(clause).text:
+            seen.add(key)
+            picked.append(clause)
+    if not evidence or seen != set(evidence):
+        return ""
+    return " ".join(picked)
+
+
+def stated_in_draft_text(value: object, message: str) -> bool:
+    """Check literal evidence for a structured candidate or list mutation."""
+    if isinstance(value, (list, tuple)):
+        return bool(value) and all(stated_in_draft_text(item, message) for item in value)
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        value = str(value)
+    if not isinstance(value, str) or not value.strip():
+        return False
+    needle = re.sub(r"\s+", "", value).casefold()
+    haystack = re.sub(r"\s+", "", message).casefold()
+    prefix = r"(?<!\d)" if needle[0].isdigit() else ""
+    suffix = r"(?!\d|\.\d)" if needle[-1].isdigit() else ""
+    return re.search(prefix + re.escape(needle) + suffix, haystack) is not None
+
+
+def asks_for_selection_advice(message: str) -> bool:
+    """Device comparisons with no separate direct instruction are read-only."""
+    unquoted = _QUOTED.sub("", message)
+    if not _ADVICE.search(unquoted):
+        return False
+    return not any(
+        (_INDEPENDENT_ACTION.match(clause) and _ACTION.match(clause))
+        or _FIELD_UPDATE.match(clause)
+        for sentence in _parts(unquoted, _SENTENCE_END)
+        for clause in _parts(sentence, _CLAUSE_END)
+        if not _ADVICE.search(clause)
+    )
