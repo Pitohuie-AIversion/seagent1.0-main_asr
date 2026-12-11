@@ -81,6 +81,7 @@ class InteractionPlan:
     urgency_evidence: str | None = None
     request_scope: str | None = None
     draft_evidence: tuple[str, ...] = ()
+    read_segments: tuple[int, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -101,6 +102,7 @@ class InteractionPlan:
                if self.task_urgency is not None else {}),
             **({"request_scope": self.request_scope, "draft_evidence": list(self.draft_evidence)}
                if self.request_scope else {}),
+            **({"read_segments": list(self.read_segments)} if self.read_segments else {}),
             "confidence": self.confidence,
             "reason_code": self.reason_code,
         }
@@ -167,6 +169,14 @@ def _enum_or_default(
     if not isinstance(value, str) or value not in allowed:
         raise ValueError(f"{key} 非法: {value!r}")
     return value
+
+
+def _segment_ids(value: Any) -> tuple[int, ...]:
+    if not isinstance(value, list) or len(value) > 64:
+        return ()
+    if not all(type(item) is int and item > 0 for item in value):
+        return ()
+    return tuple(dict.fromkeys(value))
 
 
 def validate_interaction_plan(
@@ -330,6 +340,7 @@ def validate_interaction_plan(
             urgency_evidence=evidence_raw.strip() if has_urgency_evidence else None,
             request_scope=request_scope,
             draft_evidence=draft_evidence,
+            read_segments=_segment_ids(data.get("read_segments")),
             warning_action=warning_action,
             dialogue_mode=dialogue_mode,
             query_intent=query_intent,

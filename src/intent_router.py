@@ -11,7 +11,7 @@ import logging
 import re
 from typing import Any
 
-from .draft_turn import answers_water_depth_question, asks_for_selection_advice
+from .draft_turn import answers_water_depth_question, asks_for_selection_advice, turn_segments
 from .interaction_plan import (
     build_clarify_fallback_plan,
     validate_interaction_plan,
@@ -55,6 +55,14 @@ off_topic 和 reported 应选 READ。mixed 和 mixed_off_topic 若选 WRITE，dr
 必须逐条复制最新输入中用户亲自要求操作的完整短句和实际给出的参数短句，以逗号、分号或句号为界。
 每条只复制原文，禁止省略、改写或包含故事、转述、历史猜测和假设里的参数。
 例如「请建管缆巡检草稿，故事里的水深是 500 米」应返回 ["请建管缆巡检草稿"]。
+READ 必须输出 read_segments，列出本轮可回答的水下业务问题及其必要条件的编号。
+业务问题就算使用假设或有引用也仍为 READ，例如「假设水深620米，哪种ROV适合」。
+合法问题夹带无关内容时，read_segments 只列业务部分，request_scope 为 mixed_off_topic。
+无关创作、生活建议、未被提问的转述与示例不进 read_segments，没有可答业务就返回 []。
+查询当前草稿、已填或待填字段时，即使 has_task=false，也选 READ / TASK_STATUS；
+关于草稿页面、能力、准入或流程的问题仍可回答。比较设备或两个深度时 relation=compare，
+保留用户要求比较的两到多个对象及各自条件。按深度选型用 recommend，subject_text
+可以为空，以深度等条件筛选，不能把「620米水深」或「巡检设备选型」当设备名。
 查询真实天气或海况对作业的影响属于业务查询。暗示或聊天仅在明确回答上一轮的待填字段时可写。
 
 不要依赖固定句式。需要理解省略、指代、对上一轮建议的接受、任务中途闲聊，以及
@@ -91,6 +99,7 @@ allowed_values 或 alias_mappings 时，应按该待填字段候选处理为 WRI
   "urgency_evidence": "最新输入中用户本人的可执行紧急度指令原文|null",
   "request_scope": "task|off_topic|reported|mixed|mixed_off_topic|null",
   "draft_evidence": ["最新输入中完整、可执行的原文分句"],
+  "read_segments": [1],
   "confidence": 0.0,
   "reason_code": "short_machine_readable_code"
 }
@@ -308,6 +317,7 @@ class IntentRouter:
                 "role": "user",
                 "content": (
                     f"【当前上下文状态】{json.dumps(context, ensure_ascii=False)}\n"
+                    f"【该输入的片段编号】{json.dumps(turn_segments(user_message), ensure_ascii=False)}\n"
                     f"【最新用户输入】{user_message}"
                 ),
             },

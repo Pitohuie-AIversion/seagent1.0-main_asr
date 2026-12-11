@@ -17,7 +17,7 @@ _OFF_TOPIC = re.compile(
     r"(?:讲|说|编|写|来|念)(?:一个|个|一首|一段|首|段|一下|关于|有关|[ \t])*"
     r"[^，,。！？!?；;]{0,26}(?:笑话|段子|睡前故事|童话|诗歌|打油诗|七言绝句)"
     r"|(?:^|[，,])\s*(?:给我|帮我|请|顺便|再)*\s*(?:写(?:一首)?诗|讲(?:个)?故事|做饭|查星座|算命|买杯咖啡)"
-    r"|\b(?:tell|write|make up)(?:\s+\w+){0,8}\s+(?:joke|poem|bedtime story)\b",
+    r"|\b(?:tell|write|make up|invent|compose)(?:\s+\w+){0,8}\s+(?:joke|poem|bedtime story)\b",
     re.I,
 )
 _REPORTED = re.compile(
@@ -105,6 +105,33 @@ def _parts(text: str, separator: re.Pattern[str]) -> list[str]:
     return [part for part in parts if part]
 
 
+def turn_segments(message: str) -> dict[int, str]:
+    """Number the user's own text, preserving punctuation and quoted examples."""
+    segments = [
+        clause for sentence in _parts(message, _SENTENCE_END)
+        for clause in _parts(sentence, _CLAUSE_END)
+    ]
+    return dict(enumerate(segments, start=1))
+
+
+def select_turn_segments(message: str, segment_ids: tuple[int, ...]) -> str:
+    """Select a complete, ordered projection of the original user text."""
+    segments = turn_segments(message)
+    if not segment_ids or not set(segment_ids).issubset(segments):
+        return ""
+    return " ".join(segments[key] for key in sorted(set(segment_ids)))
+
+
+def has_business_question(message: str) -> bool:
+    """A background-bearing request may still have a legitimate read."""
+    text = _QUOTED.sub("", message)
+    return bool(re.search(
+        r"(?:水深|巡检|作业|草稿|机器人|设备|准入|工单|ROV|AUV)"
+        r"[^。；;]{0,64}(?:[？?]|合适|怎么看|怎么填|区别|比较|有没有|能不能|缺哪些)",
+        text, re.I,
+    ))
+
+
 def scope_draft_turn(message: str) -> DraftTurn:
     """Exclude recognizable non-action clauses without guessing valid field values."""
     actions = []
@@ -136,6 +163,11 @@ def scope_draft_turn(message: str) -> DraftTurn:
                 reported_values.clear()
                 in_background = background_closed = False
             elif is_off_topic or _REPORTED.search(surface):
+                if (
+                    is_off_topic and len(actions) > sentence_start
+                    and actions[-1].strip(" ,").casefold() == "separately"
+                ):
+                    actions.pop()
                 excluded = in_background = True
                 background_closed = False
                 off_topic |= is_off_topic

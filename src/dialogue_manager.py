@@ -187,7 +187,11 @@ from .slot_store import (
 
 from .exceptions import TaskPersistenceError, IntentIdConflict, IdReservationError, TaskRollbackError
 from .intent_router import IntentRouter, IntentRouteResult
-from .draft_turn import evidence_text, scope_draft_turn, stated_in_draft_text
+from .draft_turn import (
+    evidence_text, has_business_question, scope_draft_turn, select_turn_segments, stated_in_draft_text,
+    turn_segments,
+)
+from .business_queries import device_depth_answer, task_key_for_query, task_status_question
 from .task_request_guard import analyze_task_request, continues_draft_collection, explicit_draft_task
 from .result_paths import get_task_dir
 from .visible_selection_provenance import (
@@ -537,6 +541,87 @@ class DialogueManager:
                 type(exc).__name__,
             )
 
+    def _read_projection(self, message: str, route: IntentRouteResult) -> str:
+        plan = route.interaction_plan
+        if not plan or plan.operation != "READ" or plan.request_scope == "off_topic":
+            return ""
+        parts = turn_segments(message)
+        if any(scope_draft_turn(parts[key]).off_topic for key in plan.read_segments if key in parts):
+            return ""
+        return select_turn_segments(message, plan.read_segments)
+
+    def _answer_projected_read(self, message: str, route: IntentRouteResult, request_id: str) -> str:
+        plan = route.interaction_plan
+        key = self.task_state.get("task_type_key")
+        query_task = task_key_for_query(self.kb, message, key)
+        if "草稿" in message and "水深" in message and re.search(r"(?:什么|哪个)阶段", message):
+            return "在草稿收集阶段可以查看和修改作业水深。发布后修改需要按工单变更流程处理。"
+        if query_task and re.search(
+            r"(?:必填|需要).{0,10}字段|字段.{0,12}(?:requires|required)|draft.{0,18}requires",
+            message, re.I,
+        ):
+            task_state = self.task_state if query_task == key else {}
+            required = self.builder.get_required(query_task, self.mode, task_state)
+            labels = [
+                (EN_FIELD_LABELS.get(field["key"], field["key"]) if self._reply_in_english
+                 else field.get("label") or FIELD_LABELS.get(field["key"], field["key"]))
+                for field in required if field.get("key")
+            ]
+            if labels:
+                if self._reply_in_english:
+                    return f"The draft requires: {', '.join(labels)}."
+                return f"这类任务草稿的必填字段有：{'、'.join(labels)}。"
+        if query_task and "管缆类型" in message and re.search(r"可选|哪些|支持", message):
+            schema = self.builder.get_schema(query_task, self.mode)
+            field = next((item for item in schema if item.get("key") == "cable_type"), {})
+            options = field.get("allowed_values") or []
+            if options:
+                return f"当前配置的管缆类型有：{'、'.join(options)}。"
+        if route.query_intent == "TASK_STATUS" or (
+            plan.subject_type == "task"
+            and plan.relation in {"status", "missing_fields", "filled_fields"}
+        ) or task_status_question(message):
+            if not key:
+                return "当前没有任务草稿。创建草稿后，可在任务参数中查看起止时间和待填字段。"
+            name = self.task_state.get("task_type") or key
+            missing = [field.get("label") or field.get("key") for field in self._last_missing]
+            filled = "、".join(
+                f"{FIELD_LABELS.get(field, field)} {self.task_state[field]}"
+                for field in ("water_depth", "start_time", "end_time", "cable_type")
+                if self.task_state.get(field) is not None
+            )
+            return (
+                f"当前有一张{name}草稿。"
+                + (f"已填写：{filled}。" if filled else "")
+                + (f"待补充：{'、'.join(missing)}。" if missing else "当前没有待填的必填项。")
+            )
+        if "准入" in message and "发布" in message and ("区别" in message or plan.relation == "compare"):
+            return (
+                "准入是发布前校验，依据任务参数、设备能力及环境约束判断任务能否继续。"
+                "工单发布是在任务信息齐全并经用户确认后，将任务正式记录为工单。"
+                "准入通过只是具备发布条件，是否下发仍由工单状态和下发前校验决定。"
+            )
+        if query_task and ("支持" in message or plan.relation == "supports") and (
+            "坐标" in message and ("起点" in message or "终点" in message)
+        ):
+            schema = self.builder.get_schema(query_task, self.mode)
+            keys = {item.get("key") for item in schema}
+            outputs = [
+                name for field, name in (("start_point", "起点坐标"), ("end_point", "终点坐标"))
+                if field in keys
+            ]
+            if outputs:
+                return f"该任务支持填写{'和'.join(outputs)}。请提供对应的经纬度。"
+        if plan.subject_type in {"device", "device_class", "device_family"}:
+            answer = device_depth_answer(self.kb, message, plan, key)
+            if answer:
+                return answer
+        if self._is_environment_status_query(message, route):
+            return self._handle_status_query(message, route, as_environment_status=True)
+        if route.query_intent == "DEVICE_STATUS":
+            return self._handle_status_query(message, route)
+        return self._handle_knowledge_query(message, route, request_id, scoped_read=True)
+
     def _handle_non_task_route(self, user_message: str, route: IntentRouteResult, request_id: str) -> str:
         # 1. 记录前置快照镜像（用于严格的只读状态不变性断言）
         initial_version = self.slot_store.version
@@ -551,7 +636,19 @@ class DialogueManager:
 
         query_intent = route.query_intent
 
-        if self._is_environment_status_query(user_message, route):
+        projection = self._read_projection(user_message, route)
+        plan = route.interaction_plan
+        if projection:
+            reply = self._answer_projected_read(projection, route, request_id)
+            if plan.request_scope == "mixed_off_topic":
+                reply += ("\nI can only help with the underwater operations part of this request."
+                          if self._reply_in_english else "\n这条消息里的其他请求超出了水下作业支持范围。")
+        elif plan and plan.operation == "READ" and (
+            plan.read_segments or plan.request_scope in {"off_topic", "reported", "mixed", "mixed_off_topic"}
+        ):
+            reply = OFF_TOPIC_REJECT_TEMPLATE if plan.request_scope in {"off_topic", "mixed_off_topic"} \
+                else "请单独说明本轮要查询的水下业务问题。"
+        elif self._is_environment_status_query(user_message, route):
             reply = self._handle_status_query(user_message, route, as_environment_status=True)
         elif query_intent in ("TOOL_QUERY", "DEVICE_CAPABILITY", "KNOWLEDGE_QA"):
             reply = self._handle_knowledge_query(user_message, route, request_id)
@@ -912,6 +1009,14 @@ class DialogueManager:
         mentioned = self._resolve_project_robot_classes(
             f"{plan.subject_text or ''} {user_message}"
         )
+        if plan.relation == "compare" and len(mentioned) < 2 and re.search(
+            r"两个|两类|两种|不同.{0,8}类型", user_message
+        ):
+            mentioned = [
+                (class_id, item.get("full_name", class_id))
+                for class_id, item in self.kb.get_robot_classes().items()
+                if class_id.endswith("_rov")
+            ][:2]
         if not mentioned:
             return None
 
@@ -1049,6 +1154,8 @@ class DialogueManager:
         user_message: str,
         route: IntentRouteResult,
         request_id: str = "req_default",
+        *,
+        scoped_read: bool = False,
     ) -> str:
         grounded_recommendation = self._build_grounded_recommendation(
             route,
@@ -1066,7 +1173,8 @@ class DialogueManager:
 
         plan = route.interaction_plan
         if (
-            plan is not None
+            not scoped_read
+            and plan is not None
             and plan.source_policy == "general_domain"
             and plan.subject_type in {"general_concept", "unknown"}
             and plan.relation != "status"
@@ -1074,7 +1182,10 @@ class DialogueManager:
             return self._handle_general_chat(user_message, route)
 
         context = {
-            "task_type_key": self.task_state.get("task_type_key"),
+            "task_type_key": (
+                task_key_for_query(self.kb, user_message, self.task_state.get("task_type_key"))
+                if scoped_read else self.task_state.get("task_type_key")
+            ),
             "equipment_type": (
                 self.task_state.get("equipment_type")
                 or self.task_state.get("equipment_name")
@@ -1114,7 +1225,7 @@ class DialogueManager:
             reason = kb_evidence.get("reason")
             is_system_query = (
                 reason == "system_identity"
-                or context.get("subject_type") in {"system_rule", "device_family"}
+                or (not scoped_read and context.get("subject_type") in {"system_rule", "device_family"})
                 or any(kw in user_message for kw in ("你具备", "你能干", "你会", "你的能力", "你能做", "干什么", "会什么", "自我介绍", "系统功能", "系统能力", "哪些能力", "能做什么"))
             )
             if is_system_query:
@@ -1161,7 +1272,7 @@ class DialogueManager:
 
         messages = build_knowledge_responder_messages(
             kb_evidence,
-            self.conversation_history,
+            [] if scoped_read else self.conversation_history,
             user_message,
             task_state=self.task_state,
         )
@@ -2116,12 +2227,17 @@ class DialogueManager:
     def _process_internal(self, user_message: str, request_id: str = "req_default") -> str:
         draft_turn = scope_draft_turn(user_message)
         if not draft_turn.text:
-            if not draft_turn.off_topic and re.search(r"[？?]$", user_message.strip()):
+            if has_business_question(user_message) or (
+                not draft_turn.off_topic and re.search(r"[？?]$", user_message.strip())
+            ):
                 route = self.intent_router.route(
                     user_message, self.conversation_history, self.task_state, phase=self.phase,
                 )
                 plan = route.interaction_plan
-                if plan and plan.operation == "READ" and plan.request_scope not in {"off_topic", "reported"}:
+                if plan and plan.operation == "READ" and (
+                    self._read_projection(user_message, route)
+                    or plan.request_scope not in {"off_topic", "reported"}
+                ):
                     return self._handle_non_task_route(user_message, route, request_id)
             return self._reply_outside_draft(user_message, off_topic=draft_turn.off_topic)
         user_message = draft_turn.text
@@ -2253,8 +2369,9 @@ class DialogueManager:
         #   否则 L1207-1212 _switch_dialogue_mode(route.dialogue_mode)
         #   会把原本的 task_collection 先覆盖成 knowledge_qa，
         #   后续 _already_in_task 检测（用 self.dialogue_mode）永远 False。
+        route_text = urgency.text if urgency.scoped and not urgency.read_only else user_message
         route = self.intent_router.route(
-            user_message=urgency.text if urgency.scoped and not urgency.read_only else user_message,
+            user_message=route_text,
             conversation_history=self.conversation_history,
             task_state=self.task_state,
             phase=self.phase,
@@ -2264,6 +2381,10 @@ class DialogueManager:
 
         plan = route.interaction_plan
         request_scope = plan.request_scope if plan else None
+        if plan and plan.operation == "READ" and self._read_projection(route_text, route):
+            self._pending_urgency = pending_urgency
+            self._switch_dialogue_mode("knowledge_qa", source=route.source, reason=route.reason)
+            return self._handle_non_task_route(route_text, route, request_id)
         if request_scope in {"off_topic", "reported"}:
             self._pending_urgency = pending_urgency
             return self._reply_outside_draft(user_message, off_topic=request_scope == "off_topic")
