@@ -2595,7 +2595,7 @@ class DialogueManager:
                 role=ModelRole.TASK_RESPONDER,
             )
             model_reply = self._safe_llm_filter_reply(model_reply, role=ModelRole.FILTER_REPLY)
-            if not self.task_state.get("task_type_key") and _DRAFT_WRITE_CLAIM.search(model_reply):
+            if not self.task_state.get("task_type_key") and _DRAFT_WRITE_CLAIM.search(str(model_reply or "")):
                 model_reply = ""
 
             reply = self._ground_write_reply(
@@ -3643,7 +3643,7 @@ class DialogueManager:
 
         if urgency_mode is not None:
             reply = self._urgency_transition_reply(mode_before)
-        elif not had_task_type_key_at_turn_start and self.task_state.get("task_type"):
+        elif ordinary_draft_task and self.task_state.get("task_type"):
             task_name = self.task_state["task_type"]
             if self._reply_in_english:
                 reply = f"Created a draft for {EN_MISSION_VALUES.get(task_name, task_name)}."
