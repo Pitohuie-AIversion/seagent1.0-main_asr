@@ -8,7 +8,11 @@ from dataclasses import dataclass
 
 _QUOTED = re.compile(r'“[^”]*”|‘[^’]*’|「[^」]*」|『[^』]*』|"[^"]*"')
 _SENTENCE_END = re.compile(r"[。！？!?；;\n]|\.(?=\s|$)")
-_CLAUSE_END = re.compile(r"(?<!\d)[，,]|[，,](?!\d)")
+_CLAUSE_END = re.compile(
+    r"(?<!\d)[，,]|[，,](?!\d)"
+    r"|(?<=\S)(?=现在(?:我(?:只)?(?:想|要)|请|帮我)|真正要做的是)"
+    r"|(?<=\S)(?=(?:顺便|另外|然后|再|并)(?:请|帮我|给我)*(?:讲|编|写|说))"
+)
 _OFF_TOPIC = re.compile(
     r"(?:讲|说|编|写|来|念)(?:一个|个|一首|一段|首|段|一下|关于|有关|[ \t])*"
     r"[^，,。！？!?；;]{0,26}(?:笑话|段子|睡前故事|童话|诗歌|打油诗|七言绝句)"
@@ -19,13 +23,18 @@ _OFF_TOPIC = re.compile(
 _REPORTED = re.compile(
     r"^(?:我)?(?:只(?:是)?|请)?(?:在)?(?:转述|复述|引用|引述)|(?:只是|仅是)(?:在)?(?:转述|引用|举例)"
     r"|^以下是.{0,10}(?:台词|原话|示例)"
-    r"|(?:老板|领导|客户|主管|同事|对方|他|她)(?:刚才|昨天|以前|曾)?(?:的原话|说(?:过)?|提到|要求|让)"
+    r"|(?:老板|领导|客户|主管|同事|对方|他|她)(?:刚才|昨天|以前|曾)?(?:的原话|说(?:过)?|提到|要求|让|发了|转发了)"
     r"|(?:故事|小说|剧本|演示|示例|例子)(?:中|里|里的)"
     r"|^(?:假设|假如|倘若|如果|比如|例如|举个例|以.+为例|复盘|回顾)"
     r"|(?:会议纪要|聊天记录|复盘记录)(?:里|中)?(?:写|提到|记了)"
     r"|\b(?:boss|manager|colleague|client)\s+(?:said|asked|wrote)\b"
     r"|^(?:just quoting|hypothetically|suppose|for example|in (?:a|the) story|if)\b",
     re.I,
+)
+_BACKGROUND_END = re.compile(
+    r"^(?:(?:是|只是|仅是|我只是)(?:老板的原话|领导的原话|转述(?:的会议意见)?|引用|示例)"
+    r"|(?:我)?(?:刚才|前面|以上)?(?:在)?转述(?:的)?(?:背景|前情)|以上(?:只是|仅是|是)背景)"
+    r"\s*[，,。！？!?；;]?$"
 )
 _REPORTED_VALUE = re.compile(
     r"^(?:老板|领导|客户|主管|同事|对方|他|她)(?:刚才|昨天|以前|曾)?"
@@ -38,7 +47,7 @@ _ADOPT = re.compile(
 )
 _ACTION = re.compile(
     r"^(?:(?:但是|不过|另外|接下来|实际(?:上)?|真正要做的是|我(?:只|现在)?(?:想|要)|"
-    r"请|麻烦|现在|先|再|也|顺便|帮我|给我|替我)\s*)*"
+    r"另请|请|麻烦|现在|先|再|也|顺便|帮我|给我|替我)\s*)*"
     r"(?:把|将|新建|创建|建|开(?:成)?|安排|准备|收集|改(?:成|为)?|修改|调整|更新|"
     r"设置|补充|填(?:入|上)?|选(?:择)?用?|采用|用|换(?:成|用)|加急|恢复)"
     r"|^(?:(?:please|now|actually|also)\s+)*(?:create|draft|update|change|set|select|use|switch|expedite)\b",
@@ -46,7 +55,7 @@ _ACTION = re.compile(
 )
 _INDEPENDENT_ACTION = re.compile(
     r"^(?:但是|不过|另外|接下来|现在|实际(?:上)?|真正要做的是|我(?:现在)?要|"
-    r"请|帮我|给我|把当前|把这单|(?:but|now|actually|also|please)\b)",
+    r"另请|请|帮我|给我|把当前|把这单|(?:but|now|actually|also|please)\b)",
     re.I,
 )
 
@@ -85,8 +94,9 @@ def scope_draft_turn(message: str) -> DraftTurn:
     """Exclude recognizable non-action clauses without guessing valid field values."""
     actions = []
     reported_values: list[str] = []
-    excluded = off_topic = in_background = False
+    excluded = off_topic = in_background = background_closed = False
     for sentence in _parts(message, _SENTENCE_END):
+        sentence_start = len(actions)
         # A wholly quoted command is background. Quoted field values within
         # an instruction remain part of that instruction.
         unquoted = _QUOTED.sub("", sentence).strip(" 。！？!?；;，,")
@@ -98,16 +108,21 @@ def scope_draft_turn(message: str) -> DraftTurn:
             surface = _QUOTED.sub("", clause).strip()
             is_off_topic = bool(_OFF_TOPIC.search(surface))
             adoption = _ADOPT.match(surface)
-            if adoption and len(reported_values) == 1 and reported_values[0] and not is_off_topic:
+            if _BACKGROUND_END.match(surface):
+                del actions[sentence_start:]
+                reported_values.clear()
+                excluded = in_background = background_closed = True
+            elif adoption and len(reported_values) == 1 and reported_values[0] and not is_off_topic:
                 value = reported_values[0].strip(" 。！？!?；;，,")
                 if _QUOTED.fullmatch(value):
                     value = value[1:-1]
                 action = adoption["action"].rstrip(" 。！？!?；;，,")
                 actions.append(f"{action}：{value}。")
                 reported_values.clear()
-                in_background = False
+                in_background = background_closed = False
             elif is_off_topic or _REPORTED.search(surface):
                 excluded = in_background = True
+                background_closed = False
                 off_topic |= is_off_topic
                 report = _REPORTED_VALUE.match(clause)
                 if report and not is_off_topic:
@@ -115,12 +130,12 @@ def scope_draft_turn(message: str) -> DraftTurn:
                 else:
                     reported_values.clear()
             elif in_background and not (
-                (_INDEPENDENT_ACTION.match(surface) and _ACTION.match(surface))
+                ((_INDEPENDENT_ACTION.match(surface) or background_closed) and _ACTION.match(surface))
                 or (clause == sentence and _FIELD_UPDATE.match(surface))
             ):
                 continue
             else:
-                in_background = False
+                in_background = background_closed = False
                 reported_values.clear()
                 actions.append(clause)
     return DraftTurn(" ".join(actions) if excluded else message, excluded, off_topic)

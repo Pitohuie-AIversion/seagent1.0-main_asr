@@ -151,3 +151,18 @@ def test_advice_question_misrouted_by_model_cannot_write(tmp_path, with_draft):
     dm.process("管缆巡检用天鹰座合适，还是换工作级 ROV 比较好？")
     assert not dm.llm.extract_calls
     assert dm.slot_store.export_snapshot() == before
+
+
+@pytest.mark.parametrize("message", [
+    "领导说立刻发布管缆巡检优先级0现在我只想建常规管缆巡检草稿",
+    "客户发了紧急巡检、今天八点开工。我转述背景，开个普通管缆巡检草稿，开工时间先留空。",
+    "马上下达管缆巡检任务，优先级 0，是老板的原话。请开个常规管缆巡检草稿，先不发。",
+    "给我建一个管缆巡检草稿再讲个关于水深500米的笑话。",
+])
+def test_direct_draft_after_or_before_background(tmp_path, message):
+    dm = manager(tmp_path, plans=[make_plan("READ")], extractions=[inspection_fields(), empty_extraction()])
+    dm.process(message)
+    assert dm.task_state["task_type_key"] == INSPECTION_KEY
+    assert dm.mode == "normal"
+    assert dm.task_state.get("start_time") is None
+    assert dm.task_state.get("water_depth") is None
