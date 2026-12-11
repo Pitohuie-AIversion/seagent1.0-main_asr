@@ -331,3 +331,28 @@ def test_combined_draft_urgency_and_execution_cancellation_asks_which_action(cha
     assert not result["emergency"] and not result["rejected"]
     assert result["task_type"] == INSPECTION_KEY
     assert "请明确" in result["reply"]
+
+
+@pytest.mark.parametrize("message", [
+    "现在立刻下达紧急管缆巡检，只是引述。请把要做的事开成普通管缆巡检草稿。",
+    "现在立刻下达紧急管缆巡检。上一句只是引述。请把要做的事开成普通管缆巡检草稿。",
+])
+def test_postposed_attribution_excludes_the_earlier_command(chat, message):
+    _, body = chat(
+        message, draft=(INSPECTION, INSPECTION_KEY, "normal"), model_fields=[],
+        model_plan={"write_segments": [1], "task_urgency": "emergency",
+                    "urgency_evidence": "现在立刻下达紧急管缆巡检"},
+    )
+    assert not body["emergency"] and not body["done"]
+    assert body["collected"]["water_depth"] == 300.
+    assert "保持普通模式" in body["reply"]
+
+
+def test_write_projection_cannot_hide_a_real_urgency_conflict(chat):
+    _, body = chat(
+        "把当前任务设为紧急。把当前任务改为普通模式。",
+        draft=(INSPECTION, INSPECTION_KEY, "normal"), model_fields=[],
+        model_plan={"write_segments": [1]},
+    )
+    assert not body["emergency"] and not body["done"]
+    assert "要加急，还是按普通" in body["reply"]

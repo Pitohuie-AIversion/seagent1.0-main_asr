@@ -2438,7 +2438,7 @@ class DialogueManager:
         request_scope = plan.request_scope if plan else None
         if (
             plan and plan.operation == "READ" and self._read_projection(route_text, route)
-            and urgency.change is None
+            and urgency.change is None and not urgency.conflict
         ):
             self._pending_urgency = pending_urgency
             self._switch_dialogue_mode("knowledge_qa", source=route.source, reason=route.reason)
@@ -2471,7 +2471,10 @@ class DialogueManager:
                 reply = self._reply_outside_draft(user_message, unclear=True)
                 return f"{reply}\n\n{followup}" if followup else reply
             user_message = actionable
-            urgency = analyze_urgency(actionable)
+            # The model's field projection cannot erase a conflicting or explicit
+            # urgency instruction established by the scoped user turn.
+            if urgency.change is None and not urgency.conflict and not urgency.read_only:
+                urgency = analyze_urgency(actionable)
             strict_scope = True
 
         plan = route.interaction_plan

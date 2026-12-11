@@ -33,8 +33,13 @@ _REPORTED = re.compile(
     re.I,
 )
 _BACKGROUND_END = re.compile(
-    r"^(?:(?:是|只是|仅是|我只是)(?:老板的原话|领导的原话|转述(?:的会议意见)?|引用|示例)"
+    r"^(?:(?:是|只是|仅是|我只是)(?:老板的原话|领导的原话|转述(?:的会议意见)?|复述|引用|引述|示例)"
     r"|(?:我)?(?:刚才|前面|以上)?(?:在)?转述(?:的)?(?:背景|前情)|以上(?:只是|仅是|是)背景)"
+    r"\s*[，,。！？!?；;]?$"
+)
+_PREVIOUS_SENTENCE_REPORT = re.compile(
+    r"^(?:(?:刚才的?|前面(?:那)?|前一|上一)(?:那)?(?:一)?句|刚才那段|前半句)"
+    r"\s*(?:只是|仅是|是)(?:在)?(?:转述|复述|引用|引述|示例|(?:老板|领导)的原话)"
     r"\s*[，,。！？!?；;]?$"
 )
 _REPORTED_VALUE = re.compile(
@@ -139,8 +144,9 @@ def scope_draft_turn(message: str) -> DraftTurn:
     actions = []
     reported_values: list[str] = []
     excluded = off_topic = in_background = background_closed = False
+    sentence_start = 0
     for sentence in _parts(message, _SENTENCE_END):
-        sentence_start = len(actions)
+        previous_sentence_start, sentence_start = sentence_start, len(actions)
         # A wholly quoted command is background. Quoted field values within
         # an instruction remain part of that instruction.
         unquoted = _QUOTED.sub("", sentence).strip(" 。！？!?；;，,")
@@ -152,8 +158,11 @@ def scope_draft_turn(message: str) -> DraftTurn:
             surface = _QUOTED.sub("", clause).strip()
             is_off_topic = bool(_OFF_TOPIC.search(surface))
             adoption = _ADOPT.match(surface)
-            if _BACKGROUND_END.match(surface):
-                del actions[sentence_start:]
+            previous_report = _PREVIOUS_SENTENCE_REPORT.fullmatch(surface)
+            if previous_report or _BACKGROUND_END.match(surface):
+                report_start = previous_sentence_start if previous_report else sentence_start
+                del actions[report_start:]
+                sentence_start = len(actions)
                 reported_values.clear()
                 excluded = in_background = background_closed = True
             elif adoption and len(reported_values) == 1 and reported_values[0] and not is_off_topic:
