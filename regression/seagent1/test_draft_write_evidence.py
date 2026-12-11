@@ -179,3 +179,23 @@ def test_direct_draft_after_or_before_background(tmp_path, message):
     assert dm.mode == "normal"
     assert dm.task_state.get("start_time") is None
     assert dm.task_state.get("water_depth") is None
+
+
+def test_own_directive_lead_in_does_not_block_urgent_change(tmp_path):
+    action = "把当前管缆巡检任务标成紧急"
+    dm = manager(tmp_path, plans=[
+        dict(make_plan("WRITE"), request_scope="mixed", draft_evidence=[action]),
+    ])
+    seed_draft(dm)
+    dm.process(f"老板只是催进度，另外我明确要求：{action}。")
+    assert dm.mode == "emergency"
+    assert dm.task_state["water_depth"] == 300.0
+
+
+def test_current_normal_directive_trumps_quoted_urgency(tmp_path):
+    dm = manager(tmp_path, plans=[make_plan("READ")])
+    seed_draft(dm)
+    dm.mode = "emergency"
+    dm.process("领导说‘当前任务继续加急’。我要求把这单改成普通模式。")
+    assert dm.mode == "normal"
+    assert dm.task_state["water_depth"] == 300.0

@@ -47,7 +47,7 @@ _ADOPT = re.compile(
 )
 _ACTION = re.compile(
     r"^(?:(?:但是|不过|另外|接下来|实际(?:上)?|真正要做的是|我(?:只|现在)?(?:想|要)|"
-    r"另请|请|麻烦|现在|先|再|也|顺便|帮我|给我|替我)\s*)*"
+    r"另请|请|麻烦|现在|先|再|也|顺便|帮我|给我|替我|我(?:现在|明确)*要求[：:]?)\s*)*"
     r"(?:(?:按|以)(?:普通|常规|正常|加急|紧急)(?:模式|流程|方式|优先级)?\s*)?"
     r"(?:把|将|新建|创建|建|开(?:成)?|安排|准备|收集|改(?:成|为)?|修改|调整|更新|"
     r"设置|补充|填(?:入|上)?|选(?:择)?用?|采用|用|换(?:成|用)|加急|恢复)"
@@ -56,10 +56,13 @@ _ACTION = re.compile(
 )
 _INDEPENDENT_ACTION = re.compile(
     r"^(?:但是|不过|另外|接下来|现在|实际(?:上)?|真正要做的是|我(?:现在)?要|"
-    r"另请|请|帮我|给我|把当前|把这单|(?:but|now|actually|also|please)\b)",
+    r"另请|请|帮我|给我|把当前|把这单|我(?:现在|明确)*要求|(?:but|now|actually|also|please)\b)",
     re.I,
 )
 
+_OWN_DIRECTIVE_INTRO = re.compile(
+    r"^(?:(?:另外|此外|接下来|现在)\s*)?我(?:现在|明确)*要求\s*[：:]\s*"
+)
 _ADVICE = re.compile(
     r"(?:哪(?:一)?(?:个|台|款|种)|哪类).{0,16}(?:合适|好|适用|建议|可用)"
     r"|(?:合适|适用|可用|能用).{0,30}还是.{0,25}(?:好|合适|适用|可用)"
@@ -160,15 +163,16 @@ def evidence_text(message: str, evidence: tuple[str, ...]) -> str:
         for clause in _parts(sentence, _CLAUSE_END)
     ]
     picked = []
-    seen = set()
+    remaining = set(evidence)
     for clause in clauses:
         key = clause.rstrip(" 。！？!?；;，,.").strip()
-        if key in evidence and key not in seen and scope_draft_turn(clause).text:
-            seen.add(key)
+        # The planner may omit the speaker's lead-in while quoting their
+        # full instruction. Other colon prefixes can introduce background.
+        matches = remaining.intersection({key, _OWN_DIRECTIVE_INTRO.sub("", key)})
+        if matches and scope_draft_turn(clause).text:
+            remaining.difference_update(matches)
             picked.append(clause)
-    if not evidence or seen != set(evidence):
-        return ""
-    return " ".join(picked)
+    return " ".join(picked) if not remaining else ""
 
 
 def stated_in_draft_text(value: object, message: str) -> bool:
