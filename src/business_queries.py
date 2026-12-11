@@ -3,7 +3,48 @@
 import re
 
 
-_DEPTH = re.compile(r"(?<![\d.])(\d+(?:\.\d+)?)\s*(?:米|m\b|meters?\b)", re.I)
+_DEPTH_AMOUNT = r"\d+(?:\.\d+)?"
+_DEPTH_UNIT = r"(?:米|m\b|meters?\b)"
+_DEPTH = re.compile(rf"(?<![\d.])({_DEPTH_AMOUNT})\s*{_DEPTH_UNIT}", re.I)
+_SCENARIO_DEPTH = re.compile(
+    rf"(?:水深(?:为|是|[:：])?|(?:作业|巡检)?场景(?:是|为|在|[:：])|\bat)\s*"
+    rf"(?P<stated>{_DEPTH_AMOUNT})\s*{_DEPTH_UNIT}"
+    rf"|(?<![\d.])(?P<implied>{_DEPTH_AMOUNT})\s*{_DEPTH_UNIT}"
+    r"(?=\s*(?:水深|深处|(?:的)?(?:管缆)?巡检|下潜|作业))",
+    re.I,
+)
+_NON_DEPTH_PREFIX = re.compile(r"(?:长|长度|距离|间距|半径|直径)(?:约|为|是|[:：]|\s)*$")
+_DEPTH_READ_CONTEXT = re.compile(
+    rf"(?:作业场景|巡检场景|场景|作业水深|水深)(?:为|是|在|[:：])?\s*"
+    rf"{_DEPTH_AMOUNT}\s*{_DEPTH_UNIT}[。.!！？?]?$",
+    re.I,
+)
+_CABLE_COMPARISON = re.compile(r"区别|比较|对比|\b(?:compare|difference)\b", re.I)
+
+
+def scenario_depths(text: str) -> list[float]:
+    """Recognize operating depths without turning a route length into a depth."""
+    return list(dict.fromkeys(
+        float(match["stated"] or match["implied"])
+        for match in _SCENARIO_DEPTH.finditer(text)
+        if match["stated"] or not _NON_DEPTH_PREFIX.search(text[max(0, match.start() - 10):match.start()])
+    ))
+
+
+def is_read_depth_context(text: str) -> bool:
+    return bool(_DEPTH_READ_CONTEXT.fullmatch(text.strip()))
+
+
+def _task_field(kb, task_key: str, name: str) -> dict:
+    template = kb.task_schemas.get("task_templates", {}).get(task_key, {})
+    return next((field for field in template.get("output_schema", {}).get("normal", [])
+                 if field.get("key") == name), {})
+
+
+def _mentioned_cable_options(kb, text: str) -> list[dict]:
+    allowed = _task_field(kb, "pipeline_inspection", "cable_type").get("allowed_values", [])
+    return [item for item in kb.assets.get("cable_types", [])
+            if item.get("label") in allowed and item["label"] in text]
 
 
 def task_status_question(text: str) -> bool:
@@ -19,15 +60,20 @@ def task_key_for_query(kb, text: str, current_key: str | None) -> str | None:
     matching = [key for name, key in kb.get_task_type_map().items() if name in text]
     if len(set(matching)) == 1:
         return matching[0]
-    if re.search(r"巡检|pipeline inspection", text, re.I):
+    if re.search(r"巡检|pipeline inspection", text, re.I) or (
+        _CABLE_COMPARISON.search(text) and len(_mentioned_cable_options(kb, text)) >= 2
+    ):
         return kb.get_task_type_map().get("管缆巡检") or current_key
     return current_key
 
 
-def device_depth_answer(kb, text: str, plan, current_key: str | None) -> str | None:
+def device_depth_answer(
+    kb, text: str, relation: str | None, current_key: str | None, *, depths: list[float] | None = None,
+) -> str | None:
     """Answer each stated depth independently, without treating a depth as a name."""
-    depths = list(dict.fromkeys(float(value) for value in _DEPTH.findall(text)))
-    if not depths or plan.relation not in {"compare", "recommend", "capabilities", "limitations", "supports"}:
+    if depths is None:
+        depths = list(dict.fromkeys(float(value) for value in _DEPTH.findall(text)))
+    if not depths or relation not in {"compare", "recommend", "capabilities", "limitations", "supports"}:
         return None
 
     key = task_key_for_query(kb, text, current_key)
@@ -64,7 +110,7 @@ def device_depth_answer(kb, text: str, plan, current_key: str | None) -> str | N
                 maximum = device["max_depth_m"]
                 result = "满足" if maximum >= depth else "不满足"
                 lines.append(f"【{alias}】{device['full_name']}最大作业水深 {maximum:g} 米，{result} {depth:g} 米的水深要求。")
-    elif plan.relation in {"compare", "recommend"} and (
+    elif relation in {"compare", "recommend"} and (
         len(depths) > 1 or re.search(r"候选|选型|设备建议|推荐", text)
     ):
         devices = kb.get_task_allowed_robot_variants(key) if key else kb.get_all_rovs()
@@ -81,4 +127,48 @@ def device_depth_answer(kb, text: str, plan, current_key: str | None) -> str | N
         else:
             lines.append("以上核对设备和水深，正式准入仍需按任务约束校验。")
         return "\n".join(lines)
+    return None
+
+
+def grounded_project_answer(kb, text: str, current_key: str | None) -> str | None:
+    """Render project facts shared with task configuration and admission checks."""
+    task_key = task_key_for_query(kb, text, current_key)
+    if task_key == "pipeline_inspection" and _CABLE_COMPARISON.search(text):
+        choices = _mentioned_cable_options(kb, text)
+        if len(choices) >= 2:
+            lines = [f"「{item['label']}」用于{item['purpose']}。" for item in choices if item.get("purpose")]
+            lines.append("这些选项属于同一管缆巡检模板，共享设备准入条件。")
+            classes = kb.get_robot_classes()
+            allowed_classes = kb.get_task_allowed_robot_classes(task_key)
+            names = "、".join(classes[key]["full_name"] for key in allowed_classes)
+            if names:
+                lines.append(f"当前允许的设备类别为{names}。")
+            allowed_devices = kb.get_task_allowed_robot_variants(task_key)
+            for depth in scenario_depths(text):
+                candidates = [f"{row['full_name']}（最大作业水深 {row['max_depth_m']:g} 米）"
+                              for row in allowed_devices if row.get("max_depth_m") is not None
+                              and row["max_depth_m"] >= depth]
+                if candidates:
+                    lines.append(f"{depth:g} 米场景下，满足水深条件的候选：{'、'.join(candidates)}。")
+                else:
+                    lines.append(f"当前没有满足 {depth:g} 米水深条件的候选型号。")
+            lines.append("完整准入仍需核对所选型号、载荷和其他适用条件。")
+            return "\n".join(lines)
+
+    if task_key and re.search(r"水深.{0,8}(?:怎么填|如何填|填写方式|填写规则)", text):
+        field = _task_field(kb, task_key, "water_depth")
+        if field and field.get("exclusive_minimum") is not None:
+            minimum = field["exclusive_minimum"]
+            lines = [f"在「{field['label']}」字段填写作业区域的实际水深，单位为米，数值必须大于 {minimum:g}。"]
+            checks = {rule["check_type"] for rule in kb.get_constraints(task_key)}
+            if "depth_vs_rov_limit" in checks:
+                lines.append("系统会按所选设备的最大作业水深校验，超出上限会触发硬性约束。")
+            if "oilfield_reference_depth_exceeded" in checks:
+                lines.append("任务关联油田时，还会校验该油田配置的参考水深上限。")
+            return "\n".join(lines)
+
+    if re.search(r"准入|admission", text, re.I) and kb._find_query_entity_targets(text)[1]:
+        depths = scenario_depths(text)
+        if depths:
+            return device_depth_answer(kb, text, "limitations", task_key, depths=depths)
     return None

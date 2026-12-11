@@ -52,6 +52,7 @@ vessels:
 cable_types:
   - id: submarine_pipeline
     label: 海底油气管道
+    purpose: 输送油气
     aliases:
       - 油气管道
       - 管道
@@ -62,6 +63,7 @@ cable_types:
       - subsea oil and gas pipeline
   - id: power_cable
     label: 电力电缆
+    purpose: 传输电力
     aliases:
       - 电缆
       - 电力缆
@@ -69,6 +71,7 @@ cable_types:
       - 电力线
   - id: fiber_optic
     label: 光纤通信缆
+    purpose: 以光信号传输通信数据
     aliases:
       - 光纤
       - 光缆

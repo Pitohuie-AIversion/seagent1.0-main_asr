@@ -209,7 +209,9 @@ from .draft_turn import (
     select_current_draft_condition, select_turn_segments, stated_in_draft_text, turn_segments,
     write_projection,
 )
-from .business_queries import device_depth_answer, task_key_for_query, task_status_question
+from .business_queries import (
+    device_depth_answer, grounded_project_answer, is_read_depth_context, task_key_for_query, task_status_question,
+)
 from .task_request_guard import analyze_task_request, continues_draft_collection, explicit_draft_task
 from .result_paths import get_task_dir
 from .visible_selection_provenance import (
@@ -566,11 +568,19 @@ class DialogueManager:
         parts = turn_segments(message)
         if any(scope_draft_turn(parts[key]).off_topic for key in plan.read_segments if key in parts):
             return ""
-        return select_turn_segments(message, plan.read_segments)
+        read_ids = set(plan.read_segments)
+        read_ids.update(
+            number + 1 for number in plan.read_segments
+            if parts.get(number, "").endswith(("，", ",")) and is_read_depth_context(parts.get(number + 1, ""))
+        )
+        return select_turn_segments(message, tuple(read_ids))
 
     def _answer_projected_read(self, message: str, route: IntentRouteResult, request_id: str) -> str:
         plan = route.interaction_plan
         key = self.task_state.get("task_type_key")
+        facts = grounded_project_answer(self.kb, message, key)
+        if facts:
+            return facts
         query_task = task_key_for_query(self.kb, message, key)
         if "草稿" in message and "水深" in message and re.search(r"(?:什么|哪个)阶段", message):
             return "在草稿收集阶段可以查看和修改作业水深。发布后修改需要按工单变更流程处理。"
@@ -631,7 +641,7 @@ class DialogueManager:
             if outputs:
                 return f"该任务支持填写{'和'.join(outputs)}。请提供对应的经纬度。"
         if plan.subject_type in {"device", "device_class", "device_family"}:
-            answer = device_depth_answer(self.kb, message, plan, key)
+            answer = device_depth_answer(self.kb, message, plan.relation, key)
             if answer:
                 return answer
         if self._is_environment_status_query(message, route):
@@ -675,6 +685,10 @@ class DialogueManager:
         ):
             reply = OFF_TOPIC_REJECT_TEMPLATE if plan.request_scope in {"off_topic", "mixed_off_topic"} \
                 else "请单独说明本轮要查询的水下业务问题。"
+        elif not scope_draft_turn(user_message).off_topic and (
+            facts := grounded_project_answer(self.kb, user_message, self.task_state.get("task_type_key"))
+        ):
+            reply = facts
         elif self._is_environment_status_query(user_message, route):
             reply = self._handle_status_query(user_message, route, as_environment_status=True)
         elif query_intent in ("TOOL_QUERY", "DEVICE_CAPABILITY", "KNOWLEDGE_QA"):

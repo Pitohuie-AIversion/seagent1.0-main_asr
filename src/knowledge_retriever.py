@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 from typing import Any
 from zoneinfo import ZoneInfo
+from .business_queries import scenario_depths
 from .environment_info import EnvironmentInfo
 from .simulated_time import get_current_datetime
 from .state_info import RobotStateInfo
@@ -2173,10 +2174,7 @@ class KnowledgeBase:
 
     def _relevant_constraints(self, task_type: str | None) -> str:
         lines = ["【相关作业约束规则】"]
-        for c in self.constraints:
-            applies = c["applies_to"]
-            if "all" not in applies and task_type and task_type not in applies:
-                continue
+        for c in self.get_constraints(task_type):
             lines.append(f"[{c['id']}] {c['name']}: {c['violation_message'].strip()}")
         if len(lines) == 1:
             return ""
@@ -2245,8 +2243,11 @@ class KnowledgeBase:
                     return area
         return None
 
-    def get_constraints(self) -> list[dict]:
-        return self.constraints
+    def get_constraints(self, task_type: str | None = None) -> list[dict]:
+        if not task_type:
+            return self.constraints
+        return [rule for rule in self.constraints
+                if "all" in rule["applies_to"] or task_type in rule["applies_to"]]
 
     def get_environment_info_dict(self, coords: dict) -> dict:
         """根据坐标返回动态环境信息（随机 + 未知）"""
@@ -2713,7 +2714,7 @@ class KnowledgeBase:
                             "message": c.get("violation_message", "").strip(),
                             "applies_to": c.get("applies_to", []),
                         }
-                        for c in self.constraints
+                        for c in self.get_constraints(context.get("task_type_key"))
                     ],
                 },
                 {
@@ -2937,7 +2938,7 @@ class KnowledgeBase:
                 depth_condition,
             )
             item["matches_depth_condition"] = matches_depth
-            if query_mode == "device_check" or matches_depth:
+            if query_mode == "device_check" or matches_depth is not False:
                 results.append(item)
 
         response["results"] = results
@@ -3065,13 +3066,16 @@ class KnowledgeBase:
                     "has_depth_expression": True,
                     "parse_status": "valid",
                 })
-                break
+                return condition
+        depths = scenario_depths(user_message)
+        if len(depths) == 1:
+            condition.update(operator="gte", depth_m=depths[0], has_depth_expression=True, parse_status="valid")
         return condition
 
     @staticmethod
-    def _matches_depth_condition(max_depth: Any, condition: dict) -> bool:
+    def _matches_depth_condition(max_depth: Any, condition: dict) -> bool | None:
         if condition.get("parse_status") != "valid":
-            return True
+            return None
         if isinstance(max_depth, bool) or not isinstance(max_depth, (int, float)):
             return False
         target = condition.get("depth_m")
