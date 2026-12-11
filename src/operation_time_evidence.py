@@ -13,6 +13,11 @@ _WORKFLOW_IMMEDIACY = re.compile(
     r"(?:现在|当前|此刻|此时|马上|立刻|立即)"
     r"(?=\s*(?:(?:就|先|帮我|为我|替我|给我|请|立即|马上|立刻)\s*)*" + _WORKFLOW_ACTION + r")"
 )
+_DRAFT_CREATION_DATE = re.compile(
+    r"(?:今天|明天|后天)"
+    r"(?=\s*(?:(?:就|先|帮我|为我|替我|给我|请)\s*)*"
+    r"(?:新建|创建|建立|建|开|生成|准备)[^，,。；;！？!?\n]{0,18}草稿)"
+)
 _CLAUSE_BREAK = re.compile(r"[，,。；;！？!?\n]")
 _OPERATION_EDGE = {
     "start_time": re.compile(r"开工|施工开始|开始时间|开始(?:作业|执行|巡检)|(?:巡检|作业|执行)[^，,。]{0,16}开始"),
@@ -65,7 +70,7 @@ def _point_evidence(
 
 def scope_operation_times(candidates: list, message: str, reference: datetime) -> tuple[list, str]:
     """Remove scheduling evidence belonging to draft creation or dispatch."""
-    masked = _WORKFLOW_IMMEDIACY.sub("", message)
+    masked = _DRAFT_CREATION_DATE.sub("", _WORKFLOW_IMMEDIACY.sub("", message))
     if masked == message:
         return candidates, message
 

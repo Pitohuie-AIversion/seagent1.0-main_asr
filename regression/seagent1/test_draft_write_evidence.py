@@ -170,6 +170,7 @@ def test_advice_question_misrouted_by_model_cannot_write(tmp_path, with_draft):
     "客户发了紧急巡检、今天八点开工。我转述背景，开个普通管缆巡检草稿，开工时间先留空。",
     "马上下达管缆巡检任务，优先级 0，是老板的原话。请开个常规管缆巡检草稿，先不发。",
     "给我建一个管缆巡检草稿再讲个关于水深500米的笑话。",
+    "「紧急！管缆巡检现在开始！」是示例。另请按常规流程准备管缆巡检草稿。",
 ])
 def test_direct_draft_after_or_before_background(tmp_path, message):
     dm = manager(tmp_path, plans=[make_plan("READ")], extractions=[inspection_fields(), empty_extraction()])

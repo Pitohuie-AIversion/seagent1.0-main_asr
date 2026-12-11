@@ -107,3 +107,12 @@ def test_workflow_arrange_now_does_not_supply_work_start_time(tmp_path):
     assert dm.mode == "normal"
     assert dm.task_state["task_type_key"] == INSPECTION_KEY
     assert dm.task_state.get("start_time") is None
+
+
+@pytest.mark.parametrize("word", ["今天", "明天"])
+def test_draft_creation_date_is_not_operation_schedule(tmp_path, word):
+    dm = dialogue(tmp_path, inspection_fields(), extraction_result(start_candidate(word)))
+    dm.process(f"麻烦{word}开个管缆巡检草稿，业务等级照旧。")
+    assert dm.task_state["task_type_key"] == INSPECTION_KEY
+    assert dm.task_state.get("start_time") is None
+    assert dm.task_state.get("end_time") is None
