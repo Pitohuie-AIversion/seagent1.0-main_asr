@@ -348,6 +348,9 @@
     }
 
     const proxyBase = location.pathname.match(/^(.*\/proxy\/\d+)\//)?.[1] || '';
+    if (/^\/trial\/[0-9a-f]{16}\/proxy\/\d+$/.test(proxyBase)) {
+      import(`${proxyBase}/static/js/trial-session.js`);
+    }
     const directBackend = location.pathname.slice(proxyBase.length) === '/dashboard';
     document.getElementById('conversationLink').hidden = !directBackend;
     document.getElementById('bridgeSource').textContent = directBackend ? window.location.host : 'SEAgent 网关代理';

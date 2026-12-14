@@ -11,6 +11,10 @@
       return proxyMatch ? proxyMatch[1] : '';
     })();
 
+    const managedTrial = /^\/trial\/[0-9a-f]{16}\/proxy\/\d+$/.test(API_BASE);
+    const sessionStorageKey = managedTrial ? `seagent_session_id:${API_BASE}` : 'seagent_session_id';
+    if (managedTrial) import('./trial-session.js');
+
     let sessionId = null;
     let isDone = false;
     // Issue #31: 并发请求防重控制
@@ -2144,7 +2148,7 @@ Please describe your operational requirements directly, or ask the question you 
         }
         if (data.session_id) sessionId = data.session_id;
         else sessionId = effectiveSessionId;
-        try { localStorage.setItem('seagent_session_id', sessionId); } catch(e){}
+        try { localStorage.setItem(sessionStorageKey, sessionId); } catch(e){}
 
         messageContainer.innerHTML = '';
         for (const msg of data.conversation_history) {
@@ -2247,7 +2251,7 @@ Please describe your operational requirements directly, or ask the question you 
 
         if (data.session_id) {
           sessionId = data.session_id;
-          try { localStorage.setItem('seagent_session_id', sessionId); } catch(e){}
+          try { localStorage.setItem(sessionStorageKey, sessionId); } catch(e){}
         }
 
         if (data.reply) {
@@ -2282,7 +2286,7 @@ Please describe your operational requirements directly, or ask the question you 
 
     async function restoreSessionFromStorage() {
       let savedSid = null;
-      try { savedSid = localStorage.getItem('seagent_session_id'); } catch(e){}
+      try { savedSid = localStorage.getItem(sessionStorageKey); } catch(e){}
       if (!savedSid) return false;
       try {
         const res = await fetch(API_BASE + '/api/session/state?session_id=' + encodeURIComponent(savedSid));
@@ -2344,7 +2348,7 @@ Please describe your operational requirements directly, or ask the question you 
         }
       }
 
-      try { localStorage.removeItem('seagent_session_id'); } catch(e){}
+      try { localStorage.removeItem(sessionStorageKey); } catch(e){}
       sessionId = null;
       lastResponseData = null;
       workspace.reset(currentLang);

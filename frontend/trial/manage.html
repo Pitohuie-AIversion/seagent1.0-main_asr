@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="trial-csrf" content="{{ csrf }}">
+  <title>SEAgent 内测管理</title>
+  <style>
+    body { margin: 0; padding: 24px; background: #edf2ff; color: #122752; font: 15px system-ui, sans-serif; }
+    main { width: min(100%, 720px); margin: 4vh auto; }
+    section { background: white; border: 1px solid #c9d7f6; border-radius: 12px; padding: 20px; margin-top: 16px; }
+    h1 { font-size: 24px; } h2 { font-size: 17px; margin: 0 0 14px; }
+    form, .actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
+    label { display: grid; gap: 4px; }
+    input, button { font: inherit; min-height: 36px; box-sizing: border-box; border: 1px solid #9ab1ed; border-radius: 6px; padding: 5px 9px; }
+    button { background: #eef3ff; color: #123888; cursor: pointer; }
+    button:disabled { opacity: .55; cursor: default; }
+    input[type=number] { width: 105px; }
+    #link { width: 100%; margin-bottom: 10px; }
+    pre { font: inherit; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+    #message { min-height: 1.5em; margin-top: 16px; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>SEAgent 1.0 内测管理</h1>
+    <section>
+      <h2>开启场次</h2>
+      <form id="create">
+        <label>领取时限（分钟）<input name="claim_minutes" type="number" min="1" max="1440" value="30" required></label>
+        <label>领取后试用时长（分钟）<input name="duration_minutes" type="number" min="1" max="1440" value="120" required></label>
+        <button type="submit">开启场次</button>
+      </form>
+    </section>
+    <section>
+      <h2>场次状态</h2>
+      <pre id="status" aria-live="polite">正在读取…</pre>
+      <div id="invite" hidden>
+        <label>试用链接<input id="link" readonly></label>
+        <div class="actions">
+          <button id="copy" type="button">复制链接</button>
+          <button id="reissue" type="button">按上方领取时限重发</button>
+        </div>
+      </div>
+      <form id="extend" hidden>
+        <label>延长（分钟）<input name="minutes" type="number" min="1" max="1440" value="30" required></label>
+        <button type="submit">延长试用</button>
+      </form>
+      <button id="end" type="button" hidden>结束场次</button>
+    </section>
+    <p id="message" role="status"></p>
+  </main>
+  <script>
+    const createForm = document.getElementById("create");
+    const extendForm = document.getElementById("extend");
+    const invite = document.getElementById("invite");
+    const link = document.getElementById("link");
+    const endButton = document.getElementById("end");
+    const message = document.getElementById("message");
+    const csrf = document.querySelector('meta[name="trial-csrf"]').content;
+    const states = { waiting: "未领取", active: "试用中", expired: "已到期", ended: "已结束" };
+    let current = null;
+    let busy = false;
+    let viewVersion = 0;
+
+    function render(data) {
+      current = data.trial;
+      const waiting = current?.status === "waiting";
+      const active = current?.status === "active";
+      invite.hidden = !waiting;
+      extendForm.hidden = !active;
+      endButton.hidden = !(waiting || active);
+      createForm.querySelector("button").disabled = Boolean(waiting || active);
+      link.value = data.link ? new URL(data.link, location.origin).href : "";
+      const lines = current ? [`场次 ${current.id} · ${states[current.status]}`] : ["暂无试用场次"];
+      if (waiting) lines.push(`领取截止 ${new Date(current.claim_expires_at).toLocaleString()}`);
+      if (active) lines.push(`试用截止 ${new Date(current.ends_at).toLocaleString()}`);
+      document.getElementById("status").textContent = lines.join("\n");
+    }
+
+    async function requestTrial(path, payload) {
+      const options = payload ? {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Trial-CSRF": csrf },
+        body: JSON.stringify(payload),
+      } : {};
+      const response = await fetch(path, options);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.msg);
+      return data;
+    }
+
+    async function refresh() {
+      const version = viewVersion;
+      try {
+        const data = await requestTrial("/manage/trial");
+        if (!busy && version === viewVersion) render(data);
+      } catch {
+        if (!busy && version === viewVersion) message.textContent = "暂时无法读取场次状态。";
+      }
+    }
+
+    async function update(path, payload, success) {
+      if (busy) return;
+      busy = true;
+      viewVersion++;
+      message.textContent = "正在处理…";
+      try {
+        render(await requestTrial(path, payload));
+        message.textContent = success;
+      } catch (error) {
+        message.textContent = error.message;
+      } finally {
+        busy = false;
+      }
+    }
+
+    const action = name => `/manage/trial/${current.id}/${name}`;
+    createForm.addEventListener("submit", event => {
+      event.preventDefault();
+      update("/manage/trial", {
+        claim_minutes: createForm.elements.claim_minutes.valueAsNumber,
+        duration_minutes: createForm.elements.duration_minutes.valueAsNumber,
+      }, "新场次已开启。");
+    });
+    document.getElementById("copy").addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(link.value);
+        message.textContent = "已复制试用链接。";
+      } catch {
+        link.select();
+        message.textContent = "链接已选中，请复制。";
+      }
+    });
+    document.getElementById("reissue").addEventListener("click", () => {
+      if (createForm.elements.claim_minutes.reportValidity()) {
+        update(action("reissue"), { claim_minutes: createForm.elements.claim_minutes.valueAsNumber }, "已生成新链接，旧链接已失效。");
+      }
+    });
+    extendForm.addEventListener("submit", event => {
+      event.preventDefault();
+      update(action("extend"), { minutes: extendForm.elements.minutes.valueAsNumber }, "已延长试用时长。");
+    });
+    endButton.addEventListener("click", () => update(action("end"), {}, "已结束场次。"));
+    refresh();
+    setInterval(() => { if (!busy) refresh(); }, 3000);
+  </script>
+</body>
+</html>

@@ -1,0 +1,223 @@
+import base64
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import re
+from threading import Thread
+
+import pytest
+
+from single_trial import create_app
+from src.trial_runtime import lock_trial_root
+from src.trial_sessions import TrialError, TrialRounds
+
+
+ORIGIN = "https://localhost"
+PASSWORD = "test-operator-key-only"
+
+
+class TestWorker:
+    __test__ = False
+
+    def __init__(self, directory):
+        self.directory = directory
+        self.http = None
+        self.recovery_token = directory.name
+
+    def start(self):
+        worker = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                state = worker.directory / "state"
+                value = {
+                    "value": state.read_text() if state.exists() else None,
+                    "recovery": self.headers.get("X-Dispatch-Recovery-Token") == worker.recovery_token,
+                    "received_privileged_headers": any(self.headers.get(name) for name in
+                                                       ("Authorization", "Cookie", "X-ROS-Operator-Token")),
+                    "path": self.path,
+                }
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps(value).encode())
+
+            def do_POST(self):
+                data = self.rfile.read(int(self.headers["Content-Length"]))
+                (worker.directory / "state").write_bytes(data)
+                self.do_GET()
+
+            def log_message(self, _format, *_args):
+                pass
+
+        self.http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self.http.server_port
+        self.thread = Thread(target=self.http.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+        self.thread.start()
+
+    def is_running(self):
+        return self.http is not None
+
+    def stop(self):
+        if self.http:
+            self.http.shutdown()
+            self.http.server_close()
+            self.thread.join()
+            self.http = None
+
+
+@pytest.fixture
+def trial_setup(tmp_path):
+    now = datetime(2026, 12, 14, 2, tzinfo=timezone.utc)
+    clock = {"tick": 0, "wall": now}
+    rounds = TrialRounds(tmp_path, runtime_factory=TestWorker, clock=lambda: clock["tick"],
+                        wall_clock=lambda: clock["wall"])
+    app = create_app(rounds, PASSWORD)
+    app.testing = True
+    try:
+        yield rounds, app, clock
+    finally:
+        rounds.close()
+
+
+def url(client, path, **kwargs):
+    return client.open(path, base_url=ORIGIN, **kwargs)
+
+
+def admin_headers(client):
+    basic = base64.b64encode(f"admin:{PASSWORD}".encode()).decode()
+    headers = {"Authorization": "Basic " + basic}
+    page = url(client, "/manage", headers=headers)
+    assert page.status_code == 200
+    headers["X-Trial-CSRF"] = re.search(rb'name="trial-csrf" content="([^"]+)"', page.data)[1].decode()
+    return headers
+
+
+def open_round(client, headers):
+    response = url(client, "/manage/trial", method="POST", headers=headers,
+                   json={"claim_minutes": 2, "duration_minutes": 4})
+    assert response.status_code == 201
+    return response.get_json()
+
+
+def claim(client, link):
+    return url(client, "/trial/join", method="POST", json={"token": link.split("#", 1)[1]})
+
+
+def test_admin_auth_origin_and_single_round(trial_setup):
+    _, app, _ = trial_setup
+    client = app.test_client()
+    assert url(client, "/manage").status_code == 401
+    headers = admin_headers(client)
+    for removed in ("Authorization", "X-Trial-CSRF"):
+        bad = {key: value for key, value in headers.items() if key != removed}
+        response = url(client, "/manage/trial", method="POST", headers=bad,
+                       json={"claim_minutes": 2, "duration_minutes": 4})
+        assert response.status_code == (401 if removed == "Authorization" else 403)
+    response = url(client, "/manage/trial", method="POST", headers={**headers, "Origin": "https://other.example"},
+                   json={"claim_minutes": 2, "duration_minutes": 4})
+    assert response.status_code == 403
+    invalid = url(client, "/manage/trial", method="POST", headers=headers,
+                  json={"claim_minutes": True, "duration_minutes": 4})
+    assert invalid.status_code == 400
+    current = open_round(client, headers)
+    assert url(client, "/manage/trial", headers=headers).get_json() == current
+    duplicate = url(client, "/manage/trial", method="POST", headers=headers,
+                    json={"claim_minutes": 2, "duration_minutes": 4})
+    assert duplicate.status_code == 409
+    data = (trial_setup[0].root / current["trial"]["id"] / "trial.json").read_text()
+    assert current["link"].split("#", 1)[1] not in data
+    assert "waiting" in data
+
+
+def test_rotation_never_leaks_previous_round_or_operator_headers(trial_setup):
+    _, app, _ = trial_setup
+    admin, first, second = (app.test_client() for _ in range(3))
+    headers = admin_headers(admin)
+    old = open_round(admin, headers)
+    old_id = old["trial"]["id"]
+    reissue = url(admin, f"/manage/trial/{old_id}/reissue", headers=headers, method="POST", json={"claim_minutes": 5})
+    assert reissue.status_code == 200
+    new_link = reissue.get_json()["link"]
+    assert claim(first, old["link"]).status_code == 410
+    result = claim(first, new_link)
+    assert result.status_code == 200 and claim(second, new_link).status_code == 410
+    cookie = result.headers["Set-Cookie"]
+    entry = result.json["entry"]
+    assert all(part in cookie for part in ("HttpOnly", "Secure", "SameSite=Strict", f"Path={entry}"))
+    assert url(second, entry).status_code == 410
+    assert url(first, entry + "api/example?task=one%20two", method="POST", data="old round").get_json() == {
+        "value": "old round", "recovery": False,
+        "received_privileged_headers": False, "path": "/api/example?task=one%20two",
+    }
+    recovered = url(first, entry + "api/mcp/dispatch", headers={
+        "Authorization": "Basic forged", "X-ROS-Operator-Token": "must not forward",
+    })
+    assert recovered.json["recovery"] is True and not recovered.json["received_privileged_headers"]
+
+    assert url(admin, f"/manage/trial/{old_id}/end", headers=headers, method="POST", json={}).status_code == 200
+    assert url(first, entry + "_trial/status").status_code == 410
+    new = open_round(admin, headers)
+    new_entry = claim(first, new["link"]).json["entry"]
+    assert new_entry != entry
+    assert url(first, entry + "api/example").status_code == 410
+    assert url(first, new_entry + "api/example").json["value"] is None
+    assert (trial_setup[0].root / old_id / "state").read_text() == "old round"
+
+
+def test_claim_and_use_deadlines_are_independent_and_extendable(trial_setup):
+    rounds, app, clock = trial_setup
+    client = app.test_client()
+    _, unused_token = rounds.create(1, 4)
+    clock["tick"] = 60
+    assert claim(client, f"#{unused_token}").status_code == 410
+    assert rounds.status()["status"] == "expired"
+    active, token = rounds.create(1, 4)
+    clock["tick"] = 115
+    result = claim(client, f"#{token}")
+    entry = result.json["entry"]
+    assert url(client, entry + "_trial/status").status_code == 200
+    with pytest.raises(TrialError, match="已领取"):
+        rounds.reissue(active["id"], 1)
+    rounds.extend(active["id"], 2)
+    clock["wall"] += timedelta(hours=3)
+    clock["tick"] = 474
+    assert url(client, entry + "_trial/status").status_code == 200
+    clock["tick"] = 475
+    assert url(client, entry + "_trial/status").status_code == 410
+    assert rounds.status()["status"] == "expired"
+
+
+def test_simultaneous_claims_give_one_browser_the_lease(trial_setup):
+    rounds, _, _ = trial_setup
+    _, token = rounds.create(1, 4)
+
+    def try_claim():
+        try:
+            return rounds.claim(token)
+        except TrialError as error:
+            assert error.status == 410
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        claims = list(pool.map(lambda _: try_claim(), range(2)))
+    assert sum(item is not None for item in claims) == 1
+
+
+def test_supervisor_recovery_closes_old_metadata_and_exclusively_locks_root(tmp_path):
+    with lock_trial_root(tmp_path / "manager") as root:
+        rounds = TrialRounds(root, runtime_factory=TestWorker)
+        record, token = rounds.create(1, 1)
+        try:
+            with pytest.raises(BlockingIOError), lock_trial_root(root):
+                pass
+            # Recover the record left by an interrupted supervisor.
+            recovered = TrialRounds(root, runtime_factory=TestWorker)
+            assert recovered.status() is None
+            with pytest.raises(TrialError):
+                recovered.claim(token)
+            summary = json.loads((root / record["id"] / "trial.json").read_text())
+            assert summary["status"] == "ended" and summary["reason"] == "supervisor_restarted"
+        finally:
+            rounds.close()

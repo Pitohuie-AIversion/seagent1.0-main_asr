@@ -3,11 +3,13 @@
 import argparse
 from contextlib import contextmanager
 import fcntl
+import json
 import logging
 import os
 from pathlib import Path
 import shutil
 from threading import Event, Thread
+import time
 
 CONFIG = Path(__file__).resolve().parent / "config"
 
@@ -107,29 +109,52 @@ def create_runtime():
     kb = run.start_shared_models(reuse_only=True)
     run._init_mcp_service_if_requested(kb, strict_mock=True)
     bridge = run.web_backend.get_mcp_bridge()
-    if not bridge.is_healthy():
-        bridge.stop()
-        run._mock_rosbridge_srv.stop()
-        raise RuntimeError("The embedded ROS simulator failed its connection check")
-    return run
+    deadline = time.monotonic() + 5
+    while bridge.is_healthy() and time.monotonic() < deadline:
+        if bridge.runtime_snapshot()["telemetry_fresh"]:
+            return run
+        time.sleep(0.1)
+    bridge.stop()
+    run._mock_rosbridge_srv.stop()
+    raise RuntimeError("The embedded ROS simulator did not provide fresh telemetry")
+
+
+def serve_runtime(run, root: Path, port: int, supervisor_fd: int | None):
+    from werkzeug.serving import make_server
+
+    server = make_server("127.0.0.1", port, run.app, threaded=True)
+    if supervisor_fd is not None:
+        def stop_when_supervisor_exits():
+            with os.fdopen(supervisor_fd, "rb") as control:
+                control.read(1)
+            server.shutdown()
+
+        Thread(target=stop_when_supervisor_exits, name="trial-supervisor", daemon=True).start()
+        ready = root / ".web-ready.json"
+        temporary = ready.with_suffix(".tmp")
+        temporary.write_text(json.dumps({"port": server.server_port}), encoding="utf-8")
+        temporary.replace(ready)
+    try:
+        server.serve_forever()
+    finally:
+        server.server_close()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-root", type=Path, required=True)
     parser.add_argument("--port", type=int, default=18890)
+    parser.add_argument("--supervisor-fd", type=int, default=None, help=argparse.SUPPRESS)
     args = parser.parse_args()
     with isolated_runtime(args.data_root):
         from backend_logging import setup_backend_logging
-        from run import check_port_available
 
-        check_port_available(args.port, host="127.0.0.1")
         setup_backend_logging()
         run = create_runtime()
         try:
             sample = simulator_observer(run.web_backend.get_mcp_bridge(), run.web_backend._shared_kb.state_info)
             with observation_worker(sample), run.review_event_worker(run.web_backend.scan_due_review_events):
-                run.app.run(host="127.0.0.1", port=args.port, debug=False, threaded=True)
+                serve_runtime(run, args.data_root, args.port, args.supervisor_fd)
         finally:
             run.web_backend.get_mcp_bridge().stop()
             run._mock_rosbridge_srv.stop()

@@ -1,0 +1,205 @@
+"""Serve a managed, single-browser SEAgent trial on a dedicated entry point."""
+
+import argparse
+import hmac
+from http.client import HTTPConnection, HTTPException
+from ipaddress import ip_address
+import logging
+import os
+from pathlib import Path
+import secrets
+import signal
+import ssl
+from threading import Event, Thread
+from urllib.parse import quote
+
+from flask import Flask, Response, jsonify, render_template, request, url_for
+
+from src.trial_runtime import lock_trial_root
+from src.trial_sessions import TrialError, TrialRounds
+
+
+COOKIE = "seagent_trial"
+RECOVERY_ROUTES = {
+    "api/mcp/dispatch", "api/mcp/execution-review", "api/mcp/execution-review-events",
+}
+TEMPLATES = Path(__file__).resolve().parent / "frontend" / "trial"
+LOGGER = logging.getLogger(__name__)
+
+
+def request_body():
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        raise TrialError("请提交有效的 JSON。", 400)
+    return body
+
+
+def proxy_to_runtime(runtime, path):
+    forwarded = {}
+    for name in ("Content-Type", "X-Request-ID"):
+        if name in request.headers:
+            forwarded[name] = request.headers[name]
+    if path in RECOVERY_ROUTES:
+        forwarded["X-Dispatch-Recovery-Token"] = runtime.recovery_token
+    # The target address always belongs to the worker started by this supervisor.
+    target = "/" + quote(path)
+    if request.query_string:
+        target += "?" + request.query_string.decode("latin-1")
+    connection = HTTPConnection("127.0.0.1", runtime.port, timeout=180)
+    try:
+        connection.request(request.method, target, body=request.get_data(), headers=forwarded)
+        incoming = connection.getresponse()
+        headers = {name: incoming.headers[name] for name in
+                   ("Content-Type", "X-Request-ID", "Retry-After", "Allow") if name in incoming.headers}
+        return Response(incoming.read(), status=incoming.status, headers=headers)
+    except (OSError, HTTPException, ValueError):
+        raise TrialError("试用服务暂不可用，请联系内测负责人。", 502)
+    finally:
+        connection.close()
+
+
+def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
+    app = Flask(__name__, template_folder=str(TEMPLATES), static_folder=None)
+    app.config["MAX_CONTENT_LENGTH"] = 26 * 1024 * 1024
+    csrf = secrets.token_urlsafe()
+
+    @app.before_request
+    def protect_routes():
+        if request.path == "/manage" or request.path.startswith("/manage/"):
+            auth = request.authorization
+            if (not auth or auth.type != "basic" or auth.username != "admin"
+                    or not hmac.compare_digest((auth.password or "").encode(), admin_token.encode())):
+                return Response("需要内测负责人凭据。", 401, {"WWW-Authenticate": 'Basic realm="SEAgent Trial"'})
+            if request.method == "POST" and not hmac.compare_digest(
+                request.headers.get("X-Trial-CSRF", "").encode(), csrf.encode()
+            ):
+                raise TrialError("管理页面已失效，请刷新后重试。", 403)
+        if request.method == "POST":
+            origin = request.headers.get("Origin")
+            allowed = {f"https://{request.host}"}
+            if not secure_cookies:
+                allowed.add(f"http://{request.host}")
+            if origin and origin not in allowed:
+                raise TrialError("请在试用入口中操作。", 403)
+
+    @app.after_request
+    def disable_caching(response):
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        return response
+
+    @app.errorhandler(TrialError)
+    def trial_error(error):
+        return jsonify({"code": error.status, "msg": str(error)}), error.status
+
+    def with_link(result):
+        trial, token = result
+        return {"trial": trial, "link": f"{url_for('join')}#{token}" if token else None}
+
+    @app.get("/")
+    def closed():
+        return render_template("join.html", join=False)
+
+    @app.get("/trial/join")
+    def join():
+        return render_template("join.html", join=True)
+
+    @app.post("/trial/join")
+    def claim():
+        entry, lease = rounds.claim(request_body().get("token"))
+        response = jsonify({"entry": entry})
+        response.set_cookie(COOKIE, lease, path=entry, secure=secure_cookies, httponly=True, samesite="Strict")
+        return response
+
+    @app.get("/manage")
+    def manage():
+        return render_template("manage.html", csrf=csrf)
+
+    @app.route("/manage/trial", methods=["GET", "POST"])
+    def manage_trial():
+        if request.method == "GET":
+            return jsonify(with_link(rounds.management_state()))
+        body = request_body()
+        try:
+            result = rounds.create(body.get("claim_minutes"), body.get("duration_minutes"))
+        except (OSError, RuntimeError) as error:
+            LOGGER.warning("Trial startup failed: %s", error)
+            raise TrialError("开启试用失败，请检查已运行的模型服务和试用进程日志。", 503)
+        return jsonify(with_link(result)), 201
+
+    @app.post("/manage/trial/<trial_id>/<action>")
+    def manage_action(trial_id, action):
+        body = request_body()
+        if action == "reissue":
+            return jsonify(with_link(rounds.reissue(trial_id, body.get("claim_minutes"))))
+        if action == "extend":
+            return jsonify(with_link((rounds.extend(trial_id, body.get("minutes")), None)))
+        if action == "end":
+            return jsonify(with_link((rounds.end(trial_id), None)))
+        raise TrialError("未知的场次操作。", 404)
+
+    @app.route("/trial/<trial_id>/proxy/<int:port>/", defaults={"path": ""}, methods=["GET", "POST"])
+    @app.route("/trial/<trial_id>/proxy/<int:port>/<path:path>", methods=["GET", "POST"])
+    def trial_request(trial_id, port, path):
+        try:
+            trial = rounds.authorize(trial_id, port, request.cookies.get(COOKIE))
+        except TrialError:
+            if request.method == "GET" and path in {"", "dashboard"}:
+                return render_template("join.html", join=False), 410
+            raise
+        if path == "_trial/status":
+            return jsonify({"ends_at": trial.ends_at.isoformat()})
+        return proxy_to_runtime(trial.runtime, path)
+
+    return app
+
+
+def watch_rounds(rounds, stop):
+    while not stop.wait(1):
+        try:
+            rounds.status()
+        except (OSError, RuntimeError):
+            LOGGER.exception("Could not close an expired trial")
+
+
+def shutdown_on_sigterm(_signal, _frame):
+    raise SystemExit(0)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data-root", required=True, type=Path)
+    parser.add_argument("--bind", default="127.0.0.1")
+    parser.add_argument("--port", default=18892, type=int)
+    parser.add_argument("--tls-cert", type=Path)
+    parser.add_argument("--tls-key", type=Path)
+    args = parser.parse_args()
+    admin = os.environ.get("SEAGENT_TRIAL_ADMIN_TOKEN", "")
+    if len(admin) < 16:
+        parser.error("请通过 SEAGENT_TRIAL_ADMIN_TOKEN 提供独立管理凭据，至少 16 字符。")
+    if bool(args.tls_cert) != bool(args.tls_key):
+        parser.error("TLS 证书和私钥必须同时提供。")
+    if not ip_address(args.bind).is_loopback and not args.tls_cert:
+        parser.error("对内网开放时请配置 TLS，或让回环入口通过 HTTPS 代理访问。")
+    ssl_context = None
+    if args.tls_cert:
+        ssl_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ssl_context.minimum_version = ssl.TLSVersion.TLSv1_2
+        ssl_context.load_cert_chain(args.tls_cert, args.tls_key)
+    logging.basicConfig(level=logging.INFO)
+    signal.signal(signal.SIGTERM, shutdown_on_sigterm)
+    with lock_trial_root(args.data_root) as root:
+        rounds = TrialRounds(root)
+        stop = Event()
+        watcher = Thread(target=watch_rounds, args=(rounds, stop), name="trial-expiry", daemon=True)
+        watcher.start()
+        try:
+            create_app(rounds, admin).run(host=args.bind, port=args.port, ssl_context=ssl_context, threaded=True)
+        finally:
+            stop.set()
+            watcher.join()
+            rounds.close()
+
+
+if __name__ == "__main__":
+    main()
