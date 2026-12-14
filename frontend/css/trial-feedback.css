@@ -18,6 +18,10 @@
   color: var(--feedback-ink);
   background: var(--feedback-surface);
   box-sizing: border-box;
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  height: fit-content;
   width: min(440px, calc(100% - 32px));
   max-height: calc(100dvh - 32px);
   border: 1px solid var(--feedback-line);

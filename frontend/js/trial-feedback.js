@@ -100,6 +100,7 @@ export function installFeedback(mount) {
     dialog.showModal();
   });
   dialog.querySelector("#feedbackClose").addEventListener("click", () => dialog.close());
+  pictures.addEventListener("change", () => showError(""));
   new MutationObserver(updateLabels).observe(document.documentElement, {
     attributeFilter: ["lang"],
   });
