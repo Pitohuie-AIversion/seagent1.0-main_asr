@@ -27,6 +27,7 @@
         message.textContent = "请打开内测负责人提供的完整试用链接。";
         return;
       }
+      message.textContent = "正在领取试用场次…";
       try {
         const response = await fetch(location.pathname, {
           method: "POST",
@@ -43,6 +44,8 @@
         message.textContent = "暂时无法领取试用，请重新打开原链接或联系内测负责人。";
       }
     }
+    // A reissued link can arrive as a same-page fragment change.
+    window.addEventListener("hashchange", claimTrial);
     claimTrial();
   </script>
   {% endif %}
