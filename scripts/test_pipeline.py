@@ -28,6 +28,7 @@ MAINTAINED = (
     "tests/test_trial_evidence.py",
     "tests/test_trial_usage.py",
     "tests/test_trial_followup.py",
+    "tests/test_leadership_trial_readiness.py",
     "tests/test_backend_request_logging.py",
     "tests/test_dispatch_recovery.py",
     "tests/test_failure_recovery_benchmark.py",

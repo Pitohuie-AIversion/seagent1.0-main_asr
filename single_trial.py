@@ -1,6 +1,7 @@
 """Serve a managed, single-browser SEAgent trial on a dedicated entry point."""
 
 import argparse
+from collections import Counter
 import hmac
 from http.client import HTTPConnection, HTTPException
 from ipaddress import ip_address
@@ -10,16 +11,15 @@ from pathlib import Path
 import secrets
 import signal
 import ssl
-import sqlite3
-from threading import Event, Thread
+from threading import Event, Lock, Thread
 from time import perf_counter
 from urllib.parse import quote
 
-from flask import Flask, Response, jsonify, make_response, render_template, request, url_for
+from flask import Flask, Response, g, jsonify, make_response, render_template, request, url_for
 from werkzeug.exceptions import HTTPException
 
 from src.trial_diagnostics import TrialDiagnostics
-from src.trial_evidence import ROUTES as EVIDENCE_ROUTES, TRIAL_REQUEST_HEADER, TrialEvidence
+from src.trial_evidence import ROUTES as EVIDENCE_ROUTES, STORAGE_ERRORS, TRIAL_REQUEST_HEADER, TrialEvidence
 from src.trial_feedback import TrialFeedback
 from src.trial_feedback_routes import (
     handle_trial_feedback, register_evidence_admin, register_feedback_admin, register_feedback_receipt,
@@ -27,10 +27,13 @@ from src.trial_feedback_routes import (
 from src.trial_metrics import BROWSER_EVENTS, REQUEST_STAGES, TrialMetrics
 from src.trial_metrics_routes import register_usage_admin
 from src.trial_runtime import lock_trial_root
-from src.trial_sessions import TrialError, TrialRounds
+from src.trial_schedule import TRIAL_END_HEADER
+from src.trial_sessions import TOKEN, TrialError, TrialRounds
 
 
 COOKIE = "seagent_trial"
+JOIN_COOKIE = "seagent_trial_browser"
+TRIAL_COOKIE_MAX_AGE = 48 * 60 * 60
 RECOVERY_ROUTES = {
     "api/mcp/dispatch", "api/mcp/execution-review", "api/mcp/execution-review-events",
 }
@@ -54,6 +57,8 @@ def proxy_to_runtime(runtime, path, request_id=None, *, capture=False):
         forwarded["X-Request-ID"] = request_id
         if capture:
             forwarded[TRIAL_REQUEST_HEADER] = request_id
+    if path == "api/chat" and getattr(g, "trial_ends_at", None):
+        forwarded[TRIAL_END_HEADER] = g.trial_ends_at
     if path in RECOVERY_ROUTES:
         forwarded["X-Dispatch-Recovery-Token"] = runtime.recovery_token
     # The target address always belongs to the worker started by this supervisor.
@@ -91,23 +96,34 @@ def record_submission(evidence, request_id, kind):
     evidence.begin(request_id, kind, submission)
 
 
-def finish_submission(evidence, request_id, status, result):
-    try:
-        evidence.finish(request_id, status, result)
-    except (OSError, sqlite3.Error, TypeError, ValueError):
-        LOGGER.warning("Could not preserve trial outcome for %s", request_id)
-
-
 def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
     app = Flask(__name__, template_folder=str(TEMPLATES), static_folder=None)
     app.config["MAX_CONTENT_LENGTH"] = 26 * 1024 * 1024
-    csrf = secrets.token_urlsafe()
+    csrf = secrets.token_urlsafe(32)
     diagnostics = TrialDiagnostics()
     feedback = TrialFeedback(rounds.root)
     register_feedback_admin(app, feedback, csrf)
     register_feedback_receipt(app, feedback)
     register_evidence_admin(app, rounds.root)
-    register_usage_admin(app, rounds.root)
+    capture_alerts = Counter()
+    capture_lock = Lock()
+
+    def capture_health(trial_id):
+        with capture_lock:
+            return {key: capture_alerts[trial_id, key] for key in ("input", "outcome")}
+
+    def evidence_fault(trial_id, kind, request_id):
+        with capture_lock:
+            capture_alerts[trial_id, kind] += 1
+        LOGGER.error("Trial evidence missing: round=%s request=%s part=%s", trial_id, request_id, kind)
+
+    def finish_submission(evidence, trial_id, request_id, status, result):
+        try:
+            evidence.finish(request_id, status, result)
+        except STORAGE_ERRORS:
+            evidence_fault(trial_id, "outcome", request_id)
+
+    register_usage_admin(app, rounds.root, capture_health)
 
     def record_outcome(trace, status, response=None):
         try:
@@ -146,21 +162,53 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
 
     def with_link(result):
         trial, token = result
-        return {"trial": trial, "link": f"{url_for('join')}#{token}" if token else None}
+        result = {"trial": trial, "link": f"{url_for('join')}#{token}" if token else None}
+        if trial:
+            alerts = capture_health(trial["id"])
+            if any(alerts.values()):
+                result["capture_alerts"] = alerts
+        return result
 
     @app.get("/")
     def closed():
         return render_template("join.html", join=False)
 
+    def join_cookie(response, browser):
+        response.set_cookie(JOIN_COOKIE, browser, path=url_for("join"), secure=secure_cookies,
+                            httponly=True, samesite="Strict", max_age=TRIAL_COOKIE_MAX_AGE)
+
     @app.get("/trial/join")
     def join():
-        return render_template("join.html", join=True)
+        response = make_response(render_template("join.html", join=True))
+        browser = request.cookies.get(JOIN_COOKIE, "")
+        if not TOKEN.fullmatch(browser):
+            join_cookie(response, secrets.token_urlsafe(32))
+        return response
 
     @app.post("/trial/join")
     def claim():
-        entry, lease = rounds.claim(request_body().get("token"))
-        response = jsonify({"entry": entry})
-        response.set_cookie(COOKIE, lease, path=entry, secure=secure_cookies, httponly=True, samesite="Strict")
+        browser = request.cookies.get(JOIN_COOKIE, "")
+        if not TOKEN.fullmatch(browser):
+            browser = secrets.token_urlsafe(32)
+        trial = rounds.claim(request_body().get("token"), browser)
+        response = jsonify({"entry": trial.entry, "session_id": trial.session_id})
+        response.set_cookie(COOKIE, trial.lease, path=trial.entry, secure=secure_cookies,
+                            httponly=True, samesite="Strict", max_age=TRIAL_COOKIE_MAX_AGE)
+        join_cookie(response, browser)
+        return response
+
+    @app.get("/trial/device-check")
+    def device_check():
+        response = make_response(render_template("device_check.html"))
+        response.set_cookie("seagent_trial_probe", secrets.token_urlsafe(32), path=url_for("device_check"),
+                            secure=secure_cookies, httponly=True, samesite="Strict", max_age=300)
+        return response
+
+    @app.get("/trial/device-check/status")
+    def device_check_status():
+        response = jsonify({"cookie": bool(TOKEN.fullmatch(request.cookies.get("seagent_trial_probe", "")))})
+        response.delete_cookie("seagent_trial_probe", path=url_for("device_check"),
+                               secure=secure_cookies, httponly=True, samesite="Strict")
         return response
 
     @app.get("/manage")
@@ -184,6 +232,8 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
         body = request_body()
         if action == "reissue":
             return jsonify(with_link(rounds.reissue(trial_id, body.get("claim_minutes"))))
+        if action == "recover":
+            return jsonify(with_link(rounds.recovery_link(trial_id)))
         if action == "extend":
             return jsonify(with_link((rounds.extend(trial_id, body.get("minutes")), None)))
         if action == "end":
@@ -193,14 +243,23 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
     @app.route("/trial/<trial_id>/proxy/<int:port>/", defaults={"path": ""}, methods=["GET", "POST"])
     @app.route("/trial/<trial_id>/proxy/<int:port>/<path:path>", methods=["GET", "POST"])
     def trial_request(trial_id, port, path):
+        lease = request.cookies.get(COOKIE)
+        feedback_only = False
         try:
-            trial = rounds.authorize(trial_id, port, request.cookies.get(COOKIE))
+            trial = rounds.authorize(trial_id, port, lease)
         except TrialError:
-            if request.method == "GET" and path in {"", "dashboard"}:
+            grace = rounds.feedback_grace(trial_id, port, lease)
+            if path == "_trial/status" and grace:
+                return jsonify({"feedback_until": grace[1].isoformat(), "server_now": rounds.wall_clock().isoformat()}), 410
+            if path == "_trial/feedback" and request.method == "POST" and grace:
+                trial, feedback_only = grace[0], True
+            elif request.method == "GET" and path in {"", "dashboard"}:
                 return render_template("join.html", join=False), 410
-            raise
+            else:
+                raise
         if path == "_trial/status":
-            return jsonify({"ends_at": trial.ends_at.isoformat()})
+            return jsonify({"ends_at": trial.ends_at.isoformat(), "server_now": rounds.wall_clock().isoformat(),
+                            "session_id": trial.session_id})
         if path == "_trial/usage":
             if request.method != "POST":
                 raise TrialError("请使用试用页面上报使用情况。", 405)
@@ -218,7 +277,7 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
         event_id = metrics.start(request_id, stage) if metrics else None
         try:
             if path.startswith("_trial/feedback"):
-                response = make_response(handle_trial_feedback(path, trial, feedback, diagnostics))
+                response = make_response(handle_trial_feedback(path, trial, feedback, diagnostics, grace=feedback_only))
             else:
                 response = forward_trial(trial, path, request_id)
         except (TrialError, HTTPException) as exc:
@@ -235,15 +294,15 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
         return response
 
     def forward_trial(trial, path, request_id):
+        g.trial_ends_at = trial.ends_at.isoformat()
         kind = EVIDENCE_ROUTES.get(path) if request.method == "POST" else None
         evidence = None
         if kind:
             evidence = TrialEvidence(trial.directory)
             try:
                 record_submission(evidence, request_id, kind)
-            except (OSError, sqlite3.Error, TypeError, ValueError):
-                LOGGER.warning("Could not preserve trial input for %s", request_id)
-                evidence = None
+            except STORAGE_ERRORS:
+                evidence_fault(trial.id, "input", request_id)
         trace = None
         try:
             trace = diagnostics.begin(trial.id, path, request.method, request_id)
@@ -255,25 +314,49 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
         except TrialError as error:
             record_outcome(trace, error.status)
             if evidence:
-                finish_submission(evidence, request_id, error.status, {"code": error.status, "msg": str(error)})
+                finish_submission(evidence, trial.id, request_id, error.status, {"code": error.status, "msg": str(error)})
             raise
         record_outcome(trace, response.status_code, response)
+        if path == "api/mcp/execution-review-events" and response.status_code == 200 and response.is_json:
+            feed = response.get_json()
+            for event in feed.get("events", []):
+                event["review_url"] = url_for("trial_request", trial_id=trial.id, port=trial.runtime.port,
+                                              path="dashboard", intent_id=event["intent_id"])
+            response.set_data(app.json.dumps(feed))
         if evidence:
             result = response.get_json(silent=True) if response.is_json else response.get_data(as_text=True)
-            finish_submission(evidence, request_id, response.status_code, result)
+            finish_submission(evidence, trial.id, request_id, response.status_code, result)
         if request_id:
             response.headers["X-Request-ID"] = request_id
+        if response.status_code < 400 and request.method == "POST" and path in {"api/chat", "api/history/load", "api/reset"}:
+            body = response.get_json(silent=True)
+            if isinstance(body, dict) and body.get("code", 200) == 200:
+                if path == "api/reset" and body.get("reset") is True:
+                    rounds.remember_session(trial, None)
+                elif isinstance(body.get("session_id"), str):
+                    rounds.remember_session(trial, body["session_id"])
         return response
 
     return app
 
 
 def watch_rounds(rounds, stop):
+    next_recovery = 0
     while not stop.wait(1):
         try:
             rounds.status()
         except (OSError, RuntimeError):
             LOGGER.exception("Could not close an expired trial")
+        now = perf_counter()
+        if now >= next_recovery:
+            next_recovery = now + 5
+            for pending in rounds.root.glob("*/turns_pending"):
+                if stop.is_set():
+                    return
+                try:
+                    TrialEvidence(pending.parent).recover()
+                except STORAGE_ERRORS:
+                    LOGGER.warning("Trial evidence recovery could not scan round %s", pending.parent.name)
 
 
 def shutdown_on_sigterm(_signal, _frame):

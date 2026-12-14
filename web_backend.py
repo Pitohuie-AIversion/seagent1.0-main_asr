@@ -8,6 +8,7 @@ from contextlib import ExitStack
 
 from src.trial_diagnostics import timestamp as trial_timestamp
 from src.trial_evidence import REQUEST_ID, TRIAL_REQUEST_HEADER, capture_trial_draft
+from src.trial_schedule import TRIAL_END_HEADER, trial_schedule_window
 from src.trial_metrics import (
     TrialMetrics, begin_steps, classify_automatic_dispatch, collected_steps, end_steps, measure_stage,
 )
@@ -791,8 +792,12 @@ def api_chat():
             with _sess_lock:
                 if sid not in _sessions:
                     _sessions[sid] = Session(sid)
+            trial_directory = os.environ.get("SEAGENT_TRIAL_EVIDENCE_DIR")
+            managed_request = REQUEST_ID.fullmatch(request.headers.get(TRIAL_REQUEST_HEADER, ""))
+            if trial_directory and managed_request:
+                session_locks.enter_context(trial_schedule_window(request.headers.get(TRIAL_END_HEADER)))
             session_locks.enter_context(capture_trial_draft(
-                os.environ.get("SEAGENT_TRIAL_EVIDENCE_DIR"), request.headers.get(TRIAL_REQUEST_HEADER), mgr, sid,
+                trial_directory, request.headers.get(TRIAL_REQUEST_HEADER), mgr, sid,
             ))
             phase_before = mgr.phase
             g.seagent_task_event = {"phase_from": phase_before}

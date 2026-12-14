@@ -205,6 +205,7 @@ from .slot_store import (
 from .exceptions import TaskPersistenceError, IntentIdConflict, IdReservationError, TaskRollbackError
 from .intent_router import IntentRouter, IntentRouteResult
 from .trial_metrics import classify_confirmation, classify_validation, measure_stage
+from .trial_schedule import plan_beyond_trial
 from .draft_turn import (
     evidence_text, explicit_current_draft_edits, has_business_question, requires_existing_draft, scope_draft_turn,
     select_current_draft_condition, select_turn_segments, stated_in_draft_text, turn_segments,
@@ -1865,6 +1866,18 @@ class DialogueManager:
         """
         if self.phase != "confirming":
             reply = "当前没有处于等待确认状态的任务。"
+            self.conversation_history.append({"role": "user", "content": user_message})
+            self.conversation_history.append({"role": "assistant", "content": reply})
+            return reply
+
+        deadline = plan_beyond_trial(self._last_built_json.get("start_time"))
+        if deadline:
+            limit = deadline.strftime("%Y-%m-%d %H:%M")
+            reply = (
+                f"This trial ends at {limit} Beijing time. Please change the start time to within this trial."
+                if self._reply_in_english
+                else f"本场试用将在北京时间 {limit} 结束。请把开工时间改到试用结束前，再确认发布。"
+            )
             self.conversation_history.append({"role": "user", "content": user_message})
             self.conversation_history.append({"role": "assistant", "content": reply})
             return reply

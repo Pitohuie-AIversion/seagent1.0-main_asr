@@ -1,5 +1,6 @@
 """Expose per-trial feedback and the existing administrator's private inbox."""
 
+import hmac
 from io import BytesIO
 import json
 import logging
@@ -25,7 +26,11 @@ def receipt_url(report):
     return None
 
 
-def handle_trial_feedback(path, trial, feedback, diagnostics):
+def feedback_permission(trial, nonce, view):
+    return hmac.digest(trial.feedback_key, f"{nonce}:{view}".encode(), "sha256").hex()
+
+
+def handle_trial_feedback(path, trial, feedback, diagnostics, *, grace=False):
     if request.method != "POST":
         raise TrialError("请通过反馈表单提交。", 405)
     if path == "_trial/feedback/context":
@@ -37,10 +42,14 @@ def handle_trial_feedback(path, trial, feedback, diagnostics):
             diagnostics.capture(trial.id, nonce, view)
         except Exception:
             LOGGER.warning("Failed to capture trial feedback context")
-        return jsonify({"code": 200})
+        return jsonify({"code": 200, "submit_token": feedback_permission(trial, nonce, view)})
     if path != "_trial/feedback":
         raise TrialError("未找到该反馈入口。", 404)
     nonce, view = feedback_context(request.form)
+    if grace and not hmac.compare_digest(
+        request.form.get("submit_token", "").encode(), feedback_permission(trial, nonce, view).encode()
+    ):
+        raise TrialError("场次已结束，只能提交结束前已打开的反馈。", 410)
     try:
         diagnostic = diagnostics.snapshot(trial.id, trial.directory, nonce, view)
     except Exception:

@@ -66,6 +66,14 @@
   </section>
   <section>
     <h2>上线核查证据</h2>
+    <p>原始记录 · 已接收 {{ report.evidence.accepted }} · 已保存 {{ report.evidence.saved }} ·
+      待补入 {{ report.evidence.staged }} · 缺失 {{ report.evidence.missing }}</p>
+    {% if not report.evidence.primary_readable %}
+    <p role="alert">原始记录主库暂不可读，已保存数和缺失数需要待主库恢复后重新核对。</p>
+    {% elif report.evidence.missing or report.evidence.outcome_errors %}
+    <p role="alert">存在证据写入故障。缺失原始输入 {{ report.evidence.missing }} 条，结果写入失败 {{ report.evidence.outcome_errors }} 次。</p>
+    {% endif %}
+
     <p class="note">这里显示本场实际覆盖的成功步骤。开放试用前还需完成隔离环境冒烟、访问权限与采集故障回归。</p>
     <ul>{% for check in report.checks %}<li>{{ check.label }} · {{ '已观测' if check.observed else '待验证' }}</li>{% endfor %}</ul>
   </section>

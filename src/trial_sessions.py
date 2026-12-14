@@ -1,9 +1,10 @@
 """One active tester, with independent link and trial lifetimes."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 import hmac
 import json
+import logging
 from pathlib import Path
 import re
 import secrets
@@ -14,6 +15,15 @@ from src.trial_runtime import TrialRuntime
 
 
 MAX_MINUTES = 24 * 60
+RECOVERY_MINUTES = 10
+FEEDBACK_GRACE_SECONDS = 5 * 60
+TOKEN = re.compile(r"[A-Za-z0-9_-]{43}\Z")
+LOGGER = logging.getLogger(__name__)
+
+
+def token_matches(left, right):
+    return (isinstance(left, str) and isinstance(right, str) and TOKEN.fullmatch(left) is not None
+            and TOKEN.fullmatch(right) is not None and hmac.compare_digest(left, right))
 
 
 class TrialError(ValueError):
@@ -43,6 +53,12 @@ class TrialRound:
     ends_at: datetime | None = None
     ended_at: datetime | None = None
     reason: str | None = None
+    browser: str | None = None
+    accepted_token: str | None = None
+    recovery_token: str | None = None
+    recovery_deadline: float | None = None
+    session_id: str | None = None
+    feedback_key: bytes = field(default_factory=lambda: secrets.token_bytes(32))
 
     @property
     def entry(self):
@@ -74,6 +90,7 @@ class TrialRounds:
         self.wall_clock = wall_clock
         self._lock = RLock()
         self._latest: TrialRound | None = None
+        self._feedback_grace = {}
         self._close_interrupted_rounds()
 
     @staticmethod
@@ -87,7 +104,13 @@ class TrialRounds:
         for path in self.root.glob("*/trial.json"):
             if not re.fullmatch(r"[a-f0-9]{16}", path.parent.name):
                 continue
-            summary = json.loads(path.read_text(encoding="utf-8"))
+            try:
+                summary = json.loads(path.read_text(encoding="utf-8"))
+                if not isinstance(summary, dict) or "status" not in summary:
+                    raise ValueError("invalid trial metadata")
+            except (OSError, ValueError):
+                LOGGER.warning("Skipping unreadable historical trial metadata for %s", path.parent.name)
+                continue
             if summary["status"] in {"waiting", "active"}:
                 summary.update(status="ended", reason="supervisor_restarted", ended_at=self.wall_clock().isoformat())
                 self._persist(path.parent, summary)
@@ -99,11 +122,15 @@ class TrialRounds:
         return value
 
     def _current(self):
+        now = self.clock()
+        self._feedback_grace = {
+            key: item for key, item in self._feedback_grace.items() if now < item[2]
+        }
         trial = self._latest
         if trial is None or trial.status not in {"waiting", "active"}:
             return None
         deadline = trial.deadline if trial.status == "active" else trial.claim_deadline
-        if self.clock() >= deadline:
+        if now >= deadline:
             self._end(trial, "expired", "time_limit")
             return None
         if not trial.runtime.is_running():
@@ -118,11 +145,19 @@ class TrialRounds:
         return trial
 
     def _end(self, trial, status, reason):
+        if reason == "time_limit" and trial.status == "active" and trial.lease:
+            self._feedback_grace[trial.id] = (
+                trial, trial.lease, trial.deadline + FEEDBACK_GRACE_SECONDS,
+                trial.ends_at + timedelta(seconds=FEEDBACK_GRACE_SECONDS),
+            )
         trial.status = status
         trial.reason = reason
         trial.ended_at = self.wall_clock()
         trial.claim_token = None
         trial.lease = None
+        trial.browser = None
+        trial.accepted_token = None
+        trial.recovery_token = None
         try:
             self._persist(trial.directory, trial.summary())
         finally:
@@ -153,7 +188,7 @@ class TrialRounds:
                 runtime.start()
                 now = self.wall_clock()
                 trial = TrialRound(
-                    trial_id, directory, runtime, secrets.token_urlsafe(), duration_minutes,
+                    trial_id, directory, runtime, secrets.token_urlsafe(32), duration_minutes,
                     self.clock() + claim_minutes * 60, now, now + timedelta(minutes=claim_minutes),
                 )
                 self._persist(directory, trial.summary())
@@ -170,37 +205,68 @@ class TrialRounds:
             if trial.status != "waiting":
                 raise TrialError("链接已领取，可延长或结束当前场次。", 409)
             trial = replace(
-                trial, claim_token=secrets.token_urlsafe(), claim_deadline=self.clock() + claim_minutes * 60,
+                trial, claim_token=secrets.token_urlsafe(32), claim_deadline=self.clock() + claim_minutes * 60,
                 claim_expires_at=self.wall_clock() + timedelta(minutes=claim_minutes),
             )
             self._persist(trial.directory, trial.summary())
             self._latest = trial
             return trial.summary(), trial.claim_token
 
-    def claim(self, token):
+    def recovery_link(self, trial_id):
+        with self._lock:
+            trial = self._require_current(trial_id)
+            if trial.status != "active":
+                raise TrialError("仅试用中的场次可补发恢复链接。", 409)
+            trial.recovery_token = secrets.token_urlsafe(32)
+            trial.recovery_deadline = min(trial.deadline, self.clock() + RECOVERY_MINUTES * 60)
+            return trial.summary(), trial.recovery_token
+
+    def claim(self, token, browser):
         with self._lock:
             trial = self._current()
-            if (not trial or trial.status != "waiting" or not isinstance(token, str)
-                    or not token.isascii() or not hmac.compare_digest(token, trial.claim_token)):
-                raise TrialError("试用链接无效、已被领取或已过期。", 410)
-            claimed_at = self.wall_clock()
-            trial = replace(
-                trial, status="active", claim_token=None, lease=secrets.token_urlsafe(),
-                claimed_at=claimed_at, deadline=self.clock() + trial.duration_minutes * 60,
-                ends_at=claimed_at + timedelta(minutes=trial.duration_minutes),
-            )
-            self._persist(trial.directory, trial.summary())
-            self._latest = trial
-            return trial.entry, trial.lease
+            if trial and trial.status == "waiting" and token_matches(token, trial.claim_token):
+                claimed_at = self.wall_clock()
+                trial = replace(
+                    trial, status="active", claim_token=None, lease=secrets.token_urlsafe(32),
+                    browser=browser, accepted_token=token,
+                    claimed_at=claimed_at, deadline=self.clock() + trial.duration_minutes * 60,
+                    ends_at=claimed_at + timedelta(minutes=trial.duration_minutes),
+                )
+                self._persist(trial.directory, trial.summary())
+                self._latest = trial
+                return trial
+            if trial and trial.status == "active":
+                if (token is None or token_matches(token, trial.accepted_token)) and token_matches(browser, trial.browser):
+                    return trial
+                if (token_matches(token, trial.recovery_token)
+                        and self.clock() < trial.recovery_deadline):
+                    trial.browser = browser
+                    trial.lease = secrets.token_urlsafe(32)
+                    trial.accepted_token = token
+                    trial.recovery_token = None
+                    trial.recovery_deadline = None
+                    return trial
+            raise TrialError("试用链接已过期或在其他浏览器领取，请联系内测负责人恢复。", 410)
 
     def authorize(self, trial_id, port, lease):
         with self._lock:
             trial = self._require_current(trial_id)
-            if trial.status != "active" or port != trial.runtime.port or not lease or not hmac.compare_digest(
-                lease.encode("utf-8"), trial.lease.encode("ascii")
-            ):
+            if trial.status != "active" or port != trial.runtime.port or not token_matches(lease, trial.lease):
                 raise TrialError("当前浏览器没有本场试用权限。", 403)
             return trial
+
+    def feedback_grace(self, trial_id, port, lease):
+        with self._lock:
+            self._current()
+            item = self._feedback_grace.get(trial_id)
+            if item and item[0].runtime.port == port and token_matches(lease, item[1]):
+                return item[0], item[3]
+            return None
+
+    def remember_session(self, trial, session_id):
+        with self._lock:
+            if self._latest and self._latest.id == trial.id and self._latest.status == "active":
+                self._latest.session_id = session_id
 
     def extend(self, trial_id, minutes):
         minutes = self._minutes(minutes)

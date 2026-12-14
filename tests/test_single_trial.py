@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import re
+import secrets
 from threading import Thread
 
 import pytest
@@ -195,7 +196,7 @@ def test_simultaneous_claims_give_one_browser_the_lease(trial_setup):
 
     def try_claim():
         try:
-            return rounds.claim(token)
+            return rounds.claim(token, secrets.token_urlsafe())
         except TrialError as error:
             assert error.status == 410
             return None
@@ -216,7 +217,7 @@ def test_supervisor_recovery_closes_old_metadata_and_exclusively_locks_root(tmp_
             recovered = TrialRounds(root, runtime_factory=TestWorker)
             assert recovered.status() is None
             with pytest.raises(TrialError):
-                recovered.claim(token)
+                recovered.claim(token, secrets.token_urlsafe())
             summary = json.loads((root / record["id"] / "trial.json").read_text())
             assert summary["status"] == "ended" and summary["reason"] == "supervisor_restarted"
         finally:

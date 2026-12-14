@@ -1,0 +1,23 @@
+.trial-session-bar {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .4rem 1rem;
+  padding: .4rem max(16px, 2vw);
+  font-size: .85rem;
+  color: var(--text-secondary, inherit);
+}
+.trial-session-bar a, .trial-plans a, .trial-plan-link { color: var(--brand-blue, #234cbb); }
+.trial-plans {
+  margin-block: 1rem;
+  padding: 1rem;
+  border: 1px solid var(--line, #c9d7f6);
+  border-radius: 12px;
+}
+.trial-plans h2, .trial-plans h3 { margin-top: 0; }
+.trial-plan-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.trial-plans [hidden], .trial-session-bar [hidden] { display: none; }
+.trial-plan-link { display: inline-block; padding: .2rem .75rem; }
+[data-theme="dark"] .trial-session-bar a,
+[data-theme="dark"] .trial-plans a,
+[data-theme="dark"] .trial-plan-link { color: #aac5ff; }

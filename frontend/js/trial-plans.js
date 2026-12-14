@@ -1,0 +1,192 @@
+import { beijingTime } from "./trial-session.js";
+
+const orderStates = {
+  SCHEDULED: "已排期，等待到点", DEFERRED: "已到点，待复检", SENT: "已模拟下发，等待回执",
+  CONFIRMED: "已收到模拟回执", BLOCKED: "执行条件未满足", UNKNOWN: "下发结果待核对",
+  PENDING: "待下发", UNTRACKED: "缺少可核对的归档",
+};
+
+function makePanel() {
+  const panel = document.createElement("section");
+  panel.id = "trialPlans";
+  panel.className = "trial-plans";
+  panel.innerHTML = `
+    <h2>计划工单</h2>
+    <p id="trialPlanFeedStatus" role="status">正在检查待复检工单…</p>
+    <ul id="trialPlanFeed"></ul>
+    <div id="trialPlanSelected" hidden>
+      <h3 id="trialPlanTitle"></h3>
+      <p id="trialPlanStatus" role="status"></p>
+      <ul id="trialPlanFindings"></ul>
+      <div class="trial-plan-actions">
+        <button type="button" class="btn" id="trialPlanReview">执行复检</button>
+        <button type="button" class="btn" id="trialPlanAcknowledge" hidden>确认本次软告警</button>
+        <button type="button" class="btn primary" id="trialPlanDispatch">确认模拟下发</button>
+        <button type="button" class="btn" id="trialPlanRefresh">刷新工单</button>
+      </div>
+    </div>`;
+  document.querySelector("main").prepend(panel);
+  return panel;
+}
+
+export function installTrialPlans(mount, monitor, bar) {
+  let ended = false;
+  let busy = false;
+  let selectedId = null;
+  let archive = null;
+  let reviewed = false;
+  let risk = null;
+  let panel;
+  const badge = document.createElement("a");
+  badge.href = `${mount}/dashboard#trialPlans`;
+  badge.hidden = true;
+  bar.append(badge);
+
+  const find = id => panel?.querySelector(`#${id}`);
+  if (monitor) {
+    panel = makePanel();
+    document.getElementById("gatewayButton").style.display = "none";
+    document.querySelector("#rosIntegration > details").style.display = "none";
+  }
+
+  async function request(path, body = null) {
+    const options = { cache: "no-store", signal: AbortSignal.timeout(body ? 20000 : 5000) };
+    if (body) Object.assign(options, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+    const response = await fetch(mount + path, options);
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.msg || "暂时无法获取工单结果。");
+    return data;
+  }
+
+  function syncActions() {
+    if (!monitor) return;
+    const due = archive?.dispatch_state === "DEFERRED";
+    find("trialPlanReview").disabled = ended || busy || !due || !archive?.confirmation_token;
+    find("trialPlanAcknowledge").hidden = !risk;
+    find("trialPlanAcknowledge").disabled = ended || busy;
+    find("trialPlanDispatch").disabled = ended || busy || !due || !reviewed || Boolean(risk);
+    find("trialPlanRefresh").disabled = ended || busy;
+  }
+
+  function displayArchive() {
+    const state = archive.dispatch_state;
+    find("trialPlanStatus").textContent =
+      `${orderStates[state] || state}${archive.scheduled_for ? ` · 北京时间 ${beijingTime(archive.scheduled_for)}` : ""}`;
+  }
+
+  async function selectOrder(id) {
+    if (!/^TI[0-9]+$/.test(id) || ended || busy) return;
+    selectedId = id;
+    archive = null;
+    reviewed = false;
+    risk = null;
+    busy = true;
+    find("trialPlanSelected").hidden = false;
+    find("trialPlanTitle").textContent = `工单 ${id}`;
+    find("trialPlanStatus").textContent = "正在读取工单…";
+    find("trialPlanFindings").replaceChildren();
+    syncActions();
+    try {
+      archive = await request(`/api/mcp/dispatch?${new URLSearchParams({ intent_id: id })}`);
+      displayArchive();
+    } catch (error) {
+      find("trialPlanStatus").textContent = error.message;
+    } finally {
+      busy = false;
+      syncActions();
+    }
+  }
+
+  async function submit(operation) {
+    if (ended || busy || !archive?.confirmation_token) return;
+    const id = selectedId;
+    const payload = { intent_id: id, expected_confirmation_token: archive.confirmation_token };
+    if (operation === "acknowledge") payload.acknowledge_risk_token = risk;
+    busy = true;
+    reviewed = false;
+    syncActions();
+    try {
+      if (operation === "dispatch") {
+        await request("/api/mcp/dispatch", payload);
+        archive = await request(`/api/mcp/dispatch?${new URLSearchParams({ intent_id: id })}`);
+        displayArchive();
+        return;
+      }
+      const result = await request("/api/mcp/execution-review", payload);
+      risk = result.acknowledged ? null : result.risk_token || null;
+      reviewed = !risk;
+      find("trialPlanFindings").replaceChildren(...(result.review?.violations || []).map(item => {
+        const li = document.createElement("li");
+        li.textContent = item.message || item.constraint_id || "";
+        return li;
+      }));
+      find("trialPlanStatus").textContent = risk ? "复检发现软告警，请查看并确认。" : "复检通过，可确认模拟下发。";
+    } catch (error) {
+      if (operation === "dispatch") {
+        archive = null;
+        find("trialPlanStatus").textContent = `${error.message} 请刷新工单结果，再判断是否需要重试。`;
+      } else {
+        risk = null;
+        find("trialPlanStatus").textContent = error.message;
+      }
+    } finally {
+      busy = false;
+      syncActions();
+    }
+  }
+
+  async function poll() {
+    if (ended) return;
+    try {
+      const data = await request("/api/mcp/execution-review-events");
+      const events = data.events || [];
+      badge.hidden = events.length === 0;
+      badge.textContent = `待复检工单 ${events.length}`;
+      if (monitor) {
+        find("trialPlanFeedStatus").textContent = events.length ? "以下工单已到计划时间" : "暂无待复检工单。";
+        find("trialPlanFeed").replaceChildren(...events.map(event => {
+          const li = document.createElement("li");
+          const link = document.createElement("a");
+          link.href = `${mount}/dashboard?${new URLSearchParams({ intent_id: event.intent_id })}#trialPlans`;
+          link.textContent = `${event.intent_id} · 北京时间 ${beijingTime(event.scheduled_for)}`;
+          link.addEventListener("click", click => {
+            click.preventDefault();
+            if (busy) return;
+            history.replaceState(null, "", link.href);
+            selectOrder(event.intent_id);
+          });
+          li.append(link);
+          return li;
+        }));
+        if (!busy && archive?.dispatch_state === "SENT") {
+          const id = selectedId;
+          const update = await request(`/api/mcp/dispatch?${new URLSearchParams({ intent_id: id })}`);
+          if (selectedId === id && !busy) {
+            archive = update;
+            displayArchive();
+            syncActions();
+          }
+        }
+      }
+    } catch {
+      if (monitor) find("trialPlanFeedStatus").textContent = "暂时无法读取待复检工单，正在重试。";
+    }
+    setTimeout(poll, 5000);
+  }
+
+  document.addEventListener("seagent:trial-ended", () => {
+    ended = true;
+    syncActions();
+  });
+  if (monitor) {
+    find("trialPlanReview").addEventListener("click", () => submit("review"));
+    find("trialPlanAcknowledge").addEventListener("click", () => submit("acknowledge"));
+    find("trialPlanDispatch").addEventListener("click", () => submit("dispatch"));
+    find("trialPlanRefresh").addEventListener("click", () => selectOrder(selectedId));
+    const linked = new URLSearchParams(location.search).get("intent_id");
+    if (linked) selectOrder(linked);
+  }
+  poll();
+}

@@ -66,6 +66,7 @@ export function installFeedback(mount) {
   const reference = dialog.querySelector("#feedbackReference");
   const progress = dialog.querySelector("#feedbackProgress");
   let nonce = null;
+  let submitToken = null;
   let pendingCapture = Promise.resolve();
 
   function showError(message) {
@@ -84,11 +85,14 @@ export function installFeedback(mount) {
 
   function captureContext() {
     nonce = makeNonce();
+    submitToken = null;
     pendingCapture = fetch(`${endpoint}/context`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ nonce, view }),
       signal: AbortSignal.timeout(2500),
+    }).then(async response => {
+      if (response.ok) submitToken = (await response.json()).submit_token;
     }).catch(() => {
       // A diagnostic failure must not prevent feedback submission.
     });
@@ -133,6 +137,7 @@ export function installFeedback(mount) {
     submit.textContent = copy().sending;
     try {
       await pendingCapture;
+      if (submitToken) payload.set("submit_token", submitToken);
       const response = await fetch(endpoint, { method: "POST", body: payload });
       const result = await response.json();
       if (!response.ok) {

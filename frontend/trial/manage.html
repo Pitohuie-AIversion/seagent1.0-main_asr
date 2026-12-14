@@ -28,7 +28,8 @@
     <nav>
       <a href="{{ url_for('feedback_list') }}">查看试用反馈</a> ·
       <a href="{{ url_for('evidence_rounds') }}">查看原始记录</a> ·
-      <a href="{{ url_for('usage_rounds') }}">查看试用统计</a>
+      <a href="{{ url_for('usage_rounds') }}">查看试用统计</a> ·
+      <a href="{{ url_for('device_check') }}">终端预检</a>
     </nav>
     <section>
       <h2>开启场次</h2>
@@ -46,8 +47,10 @@
         <div class="actions">
           <button id="copy" type="button">复制链接</button>
           <button id="reissue" type="button">按上方领取时限重发</button>
+          <button id="recover" type="button">生成本场恢复链接</button>
         </div>
       </div>
+      <button id="recoverOpen" type="button" hidden>生成本场恢复链接</button>
       <form id="extend" hidden>
         <label>延长（分钟）<input name="minutes" type="number" min="1" max="1440" value="30" required></label>
         <button type="submit">延长试用</button>
@@ -68,19 +71,29 @@
     let current = null;
     let busy = false;
     let viewVersion = 0;
+    let recoveryLink = null;
 
     function render(data) {
       current = data.trial;
       const waiting = current?.status === "waiting";
       const active = current?.status === "active";
-      invite.hidden = !waiting;
+      if (!active || recoveryLink?.id !== current.id) recoveryLink = null;
+      if (active && data.link) recoveryLink = { id: current.id, link: data.link };
+      invite.hidden = !waiting && !recoveryLink;
+      document.getElementById("reissue").hidden = !waiting;
+      document.getElementById("recover").hidden = !active;
+      document.getElementById("recoverOpen").hidden = !active || Boolean(recoveryLink);
       extendForm.hidden = !active;
       endButton.hidden = !(waiting || active);
       createForm.querySelector("button").disabled = Boolean(waiting || active);
-      link.value = data.link ? new URL(data.link, location.origin).href : "";
+      const share = recoveryLink?.link || data.link;
+      link.value = share ? new URL(share, location.origin).href : "";
       const lines = current ? [`场次 ${current.id} · ${states[current.status]}`] : ["暂无试用场次"];
       if (waiting) lines.push(`领取截止 ${new Date(current.claim_expires_at).toLocaleString()}`);
       if (active) lines.push(`试用截止 ${new Date(current.ends_at).toLocaleString()}`);
+      if (data.capture_alerts) {
+        lines.push(`原始记录写入故障 · 输入 ${data.capture_alerts.input} 次，结果 ${data.capture_alerts.outcome} 次。请查看本场统计。`);
+      }
       document.getElementById("status").textContent = lines.join("\n");
     }
 
@@ -143,6 +156,11 @@
         update(action("reissue"), { claim_minutes: createForm.elements.claim_minutes.valueAsNumber }, "已生成新链接，旧链接已失效。");
       }
     });
+    function recoverTrial() {
+      update(action("recover"), {}, "已生成恢复链接，10 分钟内或本场结束前可用。新浏览器领取后，旧浏览器退出。");
+    }
+    document.getElementById("recover").addEventListener("click", recoverTrial);
+    document.getElementById("recoverOpen").addEventListener("click", recoverTrial);
     extendForm.addEventListener("submit", event => {
       event.preventDefault();
       update(action("extend"), { minutes: extendForm.elements.minutes.valueAsNumber }, "已延长试用时长。");

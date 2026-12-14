@@ -16,35 +16,48 @@
   <main>
     <h1>SEAgent 1.0 内测试用</h1>
     <p id="trialMessage" role="status">{% if join %}正在领取试用场次…{% else %}本场试用已结束，请联系内测负责人获取新链接。{% endif %}</p>
-    {% if join %}<p>内测期间，已提交的对话和录音会按场次留存，供内测负责人排查问题。</p>{% endif %}
+    {% if join %}
+    <p>内测期间，已提交的对话和录音会按场次留存，供内测负责人排查问题。</p>
+    <button id="retryClaim" type="button" hidden>重新进入</button>
+    {% endif %}
+    <p><a href="{{ url_for('device_check') }}">检查试用终端</a></p>
   </main>
   {% if join %}
   <script>
+    const retry = document.getElementById("retryClaim");
+    let attempting = false;
     async function claimTrial() {
-      const token = location.hash.slice(1);
-      history.replaceState(null, "", location.pathname);
+      if (attempting) return;
+      attempting = true;
+      retry.hidden = true;
+      const token = location.hash.slice(1) || null;
       const message = document.getElementById("trialMessage");
-      if (!token) {
-        message.textContent = "请打开内测负责人提供的完整试用链接。";
-        return;
-      }
-      message.textContent = "正在领取试用场次…";
+      message.textContent = "正在进入试用场次…";
       try {
         const response = await fetch(location.pathname, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ token }),
+          signal: AbortSignal.timeout(8000),
         });
         const data = await response.json();
         if (!response.ok) {
-          message.textContent = data.msg;
+          message.textContent = token ? data.msg : "请打开内测负责人提供的完整试用链接。";
           return;
+        }
+        if (data.session_id) {
+          try { localStorage.setItem(`seagent_session_id:${data.entry.slice(0, -1)}`, data.session_id); } catch {}
         }
         location.replace(data.entry);
       } catch {
-        message.textContent = "暂时无法领取试用，请重新打开原链接或联系内测负责人。";
+        message.textContent = "暂时无法进入。请在当前浏览器重试。";
+        retry.hidden = false;
+      } finally {
+        attempting = false;
+        if (location.hash.slice(1) !== (token || "")) claimTrial();
       }
     }
+    retry.addEventListener("click", claimTrial);
     // A reissued link can arrive as a same-page fragment change.
     window.addEventListener("hashchange", claimTrial);
     claimTrial();

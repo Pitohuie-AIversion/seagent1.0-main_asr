@@ -14,6 +14,9 @@
     const managedTrial = /^\/trial\/[0-9a-f]{16}\/proxy\/\d+$/.test(API_BASE);
     const sessionStorageKey = managedTrial ? `seagent_session_id:${API_BASE}` : 'seagent_session_id';
     const trialSession = managedTrial ? import('./trial-session.js') : null;
+    if (managedTrial) {
+      document.querySelector(".clock-settings").style.display = "none";
+    }
     function reportTrialUsage(event) {
       trialSession?.then(({ reportUsage }) => reportUsage(event)).catch(() => {});
     }
@@ -1769,7 +1772,8 @@ Please describe your operational requirements directly, or ask the question you 
         const data = await res.json();
         if (data.code === 200) {
           const dt = new Date(data.current_time);
-          const formatted = dt.toLocaleString(currentLang === 'zh' ? 'zh-CN' : 'en-US', { hour12: false });
+          const formatter = { hour12: false, ...(managedTrial ? { timeZone: "Asia/Shanghai" } : {}) };
+          const formatted = dt.toLocaleString(currentLang === 'zh' ? 'zh-CN' : 'en-US', formatter);
           document.getElementById('simulatedTimeDisplay').innerText = formatted;
 
           const picker = document.getElementById('timePicker');
@@ -2287,6 +2291,14 @@ Please describe your operational requirements directly, or ask the question you 
           if (data.final_json) {
             addMessage('bot', I18N[currentLang].taskSuccessMsg);
             addMessage('bot', '```json\n' + JSON.stringify(data.final_json, null, 2) + '\n```');
+            if (managedTrial && data.ros2_dispatch?.state === "SCHEDULED" && data.final_json.intent_id) {
+              const jump = document.createElement("a");
+              const query = new URLSearchParams({ intent_id: data.final_json.intent_id });
+              jump.className = "trial-plan-link";
+              jump.href = `${API_BASE}/dashboard?${query}#trialPlans`;
+              jump.textContent = currentLang === "zh" ? "查看计划工单及到点复检" : "Open the scheduled work order";
+              messageContainer.append(jump);
+            }
           }
         } else if (data.rejected || phase === 'rejected') {
           addMessage('bot', I18N[currentLang].taskRejectedMsg);
@@ -2312,6 +2324,12 @@ Please describe your operational requirements directly, or ask the question you 
     async function restoreSessionFromStorage() {
       let savedSid = null;
       try { savedSid = localStorage.getItem(sessionStorageKey); } catch(e){}
+      if (managedTrial) {
+        try {
+          const response = await fetch(API_BASE + '/_trial/status', { signal: AbortSignal.timeout(5000) });
+          if (response.ok) savedSid = (await response.json()).session_id || savedSid;
+        } catch {}
+      }
       if (!savedSid) return false;
       try {
         const res = await fetch(API_BASE + '/api/session/state?session_id=' + encodeURIComponent(savedSid));

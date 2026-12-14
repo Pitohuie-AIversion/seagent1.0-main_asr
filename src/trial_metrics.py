@@ -319,6 +319,14 @@ class TrialMetrics:
                          for (stage, reason), count in failures.most_common()],
         }
 
+    def evidence_requests(self):
+        return {
+            item["request_id"]: item["outcome"] for item in self._read("""
+                SELECT request_id, outcome FROM metrics WHERE stage IN ('conversation', 'voice')
+                AND (reason IS NULL OR reason != 'HTTP_413')
+            """) if item["request_id"]
+        }
+
     def recent(self, limit=80):
         return self._read("""
             SELECT id, request_id, stage, outcome, reason, elapsed_ms, phase, intent_id, feedback_id, {draft_column}, recorded_at

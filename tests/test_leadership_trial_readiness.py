@@ -1,0 +1,205 @@
+from datetime import datetime, timezone
+import io
+import json
+import sqlite3
+
+from flask import jsonify
+
+import single_trial
+from src.dialogue_manager import DialogueManager
+from src.trial_evidence import TrialEvidence
+from src.trial_schedule import plan_beyond_trial, trial_schedule_window
+from src.trial_sessions import TrialRounds
+from tests.test_single_trial import TestWorker, admin_headers, claim, open_round, trial_setup, url
+
+
+def test_claim_response_can_be_lost_and_admin_recovery_rotates_one_browser(trial_setup, monkeypatch):
+    rounds, app, clock = trial_setup
+    admin, first, retry, stranger = [app.test_client() for _ in range(4)]
+    headers = admin_headers(admin)
+    opened = open_round(admin, headers)
+    trial_id = opened["trial"]["id"]
+    assert url(first, "/trial/join").status_code == 200
+    proof = first.get_cookie(single_trial.JOIN_COOKIE, path="/trial/join")
+    claimed = claim(first, opened["link"])
+    entry = claimed.json["entry"]
+    retry.set_cookie(single_trial.JOIN_COOKIE, proof.value, path="/trial/join")
+    replayed = claim(retry, opened["link"])
+    assert replayed.status_code == 200
+    assert replayed.json["entry"] == entry
+    assert first.get_cookie(single_trial.COOKIE, path=entry).value == retry.get_cookie(single_trial.COOKIE, path=entry).value
+    assert url(retry, "/trial/join", method="POST", json={"token": None}).status_code == 200
+    assert claim(stranger, opened["link"]).status_code == 410
+
+    monkeypatch.setattr(single_trial, "proxy_to_runtime", lambda *a, **kw: jsonify({
+        "reply": "草稿仍在本场", "session_id": "synthetic-current-session",
+    }))
+    assert url(first, entry + "api/chat", method="POST", json={"message": "测试草稿"}).status_code == 200
+    ends_at = rounds.status()["ends_at"]
+    clock["tick"] = 60
+    recovered = url(admin, f"/manage/trial/{trial_id}/recover", headers=headers, method="POST", json={})
+    assert url(first, entry + "_trial/status").status_code == 200
+    assert recovered.json["link"] != opened["link"]
+    resumed = claim(stranger, recovered.json["link"])
+    assert resumed.json == {"entry": entry, "session_id": "synthetic-current-session"}
+    assert rounds.status()["ends_at"] == ends_at
+    assert url(first, entry + "_trial/status").status_code == 403
+    assert claim(first, recovered.json["link"]).status_code == 410
+    assert claim(stranger, recovered.json["link"]).status_code == 200
+
+
+def test_expired_trial_accepts_only_feedback_prepared_before_expiry(trial_setup):
+    rounds, app, clock = trial_setup
+    admin, tester, other = [app.test_client() for _ in range(3)]
+    headers = admin_headers(admin)
+    opened = open_round(admin, headers)
+    entry = claim(tester, opened["link"]).json["entry"]
+    feedback = {"nonce": "e" * 32, "view": "workspace", "description": "接近结束时打开的反馈"}
+    prepared = url(tester, entry + "_trial/feedback/context", method="POST",
+                   json={"nonce": feedback["nonce"], "view": feedback["view"]})
+    feedback["submit_token"] = prepared.json["submit_token"]
+    clock["tick"] = 240
+    status = url(tester, entry + "_trial/status")
+    assert status.status_code == 410 and status.json["feedback_until"]
+    assert url(tester, entry + "api/chat", method="POST", json={"message": "不会继续处理"}).status_code == 410
+    assert url(tester, entry + "_trial/feedback/context", method="POST",
+               json={"nonce": "a" * 32, "view": "workspace"}).status_code == 410
+    assert url(tester, entry + "_trial/feedback", method="POST", data={**feedback, "nonce": "a" * 32}).status_code == 410
+    assert url(other, entry + "_trial/feedback", method="POST", data=feedback).status_code == 410
+    open_round(admin, headers)
+    assert url(tester, entry + "_trial/feedback", method="POST", data=feedback).status_code == 201
+    clock["tick"] = 540
+    assert url(tester, entry + "_trial/feedback", method="POST", data=feedback).status_code == 410
+
+
+def test_damaged_history_isolated_and_device_probe_does_not_claim(trial_setup):
+    rounds, app, _ = trial_setup
+    broken = rounds.root / ("e" * 16)
+    broken.mkdir()
+    (broken / "trial.json").write_text("{", encoding="utf-8")
+    recovered = TrialRounds(rounds.root, runtime_factory=TestWorker)
+    assert recovered.status() is None
+    assert (broken / "trial.json").read_text(encoding="utf-8") == "{"
+
+    admin, tester = [app.test_client() for _ in range(2)]
+    headers = admin_headers(admin)
+    opened = open_round(admin, headers)
+    assert url(tester, "/trial/device-check/status").json == {"cookie": False}
+    assert url(tester, "/trial/device-check").status_code == 200
+    assert url(tester, "/trial/device-check/status").json == {"cookie": True}
+    assert url(tester, "/trial/device-check/status").json == {"cookie": False}
+    assert url(admin, "/manage/trial", headers=headers).json == opened
+
+
+def test_contended_sqlite_preserves_input_audio_result_and_draft_then_recovers(trial_setup, monkeypatch):
+    rounds, app, _ = trial_setup
+    admin, tester = app.test_client(), app.test_client()
+    headers = admin_headers(admin)
+    opened = open_round(admin, headers)
+    trial_id = opened["trial"]["id"]
+    entry = claim(tester, opened["link"]).json["entry"]
+    evidence = TrialEvidence(rounds.root / trial_id)
+    monkeypatch.setattr(single_trial, "proxy_to_runtime", lambda *a, **kw: jsonify({
+        "reply": "已接收", "corrected_text": "合成音频转写",
+    }))
+    assert url(tester, entry + "api/chat", method="POST", json={"message": "首个请求"}).status_code == 200
+    with sqlite3.connect(evidence.path) as writer:
+        writer.execute("BEGIN IMMEDIATE")
+        audio = b"synthetic wav payload"
+        response = url(tester, entry + "api/asr", method="POST",
+                       data={"audio": (io.BytesIO(audio), "audit.wav"), "language": "zh"})
+        request_id = response.headers["X-Request-ID"]
+        assert response.status_code == 200
+        assert request_id in evidence.pending_inputs()
+        assert evidence.audio(request_id) == audio
+        assert evidence.get(request_id)["result"]["corrected_text"] == "合成音频转写"
+        report = url(admin, f"/manage/usage/{trial_id}/report.json", headers=headers).json
+        assert report["evidence"]["staged"] == 1 and report["evidence"]["missing"] == 0
+    evidence.recover()
+    assert not evidence.pending_inputs()
+    assert evidence.audio(request_id) == audio
+    assert evidence.get(request_id)["submission"]["filename"] == "audit.wav"
+
+    with sqlite3.connect(evidence.path) as writer:
+        writer.execute("BEGIN IMMEDIATE")
+        class Manager:
+            phase, mode = "collecting", "normal"
+            task_state, _last_built_json = {"water_depth": 50}, {}
+        request_id = "req_0123456789abcdef"
+        evidence.begin(request_id, "chat", {"message": "修改"})
+        evidence.capture_draft(request_id, "before", Manager(), "trial-session")
+        Manager.task_state = {"water_depth": 60}
+        evidence.capture_draft(request_id, "after", Manager(), "trial-session")
+        assert evidence.get(request_id)["draft_before"]["state"] == {"water_depth": 50}
+    evidence.recover()
+    assert evidence.get(request_id)["draft_after"]["state"] == {"water_depth": 60}
+
+
+def test_total_input_storage_failure_is_visible_even_with_older_good_evidence(trial_setup, monkeypatch):
+    rounds, app, _ = trial_setup
+    tester, admin = app.test_client(), app.test_client()
+    headers = admin_headers(admin)
+    opened = open_round(admin, headers)
+    trial_id = opened["trial"]["id"]
+    entry = claim(tester, opened["link"]).json["entry"]
+    monkeypatch.setattr(single_trial, "proxy_to_runtime", lambda *a, **kw: jsonify({"reply": "已接收"}))
+    assert url(tester, entry + "api/chat", method="POST", json={"message": "正常落盘"}).status_code == 200
+
+    def fail(*_args, **_kwargs):
+        raise OSError("synthetic: unavailable storage")
+
+    monkeypatch.setattr(TrialEvidence, "begin", fail)
+    accepted = url(tester, entry + "api/chat", method="POST", json={"message": "故障时保持主流程"})
+    assert accepted.status_code == 200
+    report = url(admin, f"/manage/usage/{trial_id}/report.json", headers=headers).json
+    assert (report["evidence"]["accepted"], report["evidence"]["saved"], report["evidence"]["missing"]) == (2, 1, 1)
+    assert not next(item for item in report["checks"] if item["label"] == "原始记录完整入库")["observed"]
+    assert any(event["request_id"] == accepted.headers["X-Request-ID"] and not event["has_original"]
+               for event in report["recent"])
+
+
+def test_usage_report_links_older_originals_beyond_the_evidence_list_page(trial_setup):
+    rounds, app, _ = trial_setup
+    admin = app.test_client()
+    headers = admin_headers(admin)
+    trial_id = open_round(admin, headers)["trial"]["id"]
+    directory = rounds.root / trial_id
+    evidence = TrialEvidence(directory)
+    metrics = single_trial.TrialMetrics(directory)
+    for number in range(51):
+        request_id = f"req_{number:016x}"
+        event = metrics.start(request_id, "conversation")
+        evidence.begin(request_id, "chat", {"message": "合成原始记录"})
+        evidence.finish(request_id, 200, {"reply": "测试回复"})
+        metrics.finish(event, "conversation", 200, {}, 1)
+    rows, _ = evidence.page(None)
+    assert not any(row["request_id"] == "req_0000000000000000" for row in rows)
+    report = url(admin, f"/manage/usage/{trial_id}/report.json", headers=headers).json
+    assert any(event["request_id"] == "req_0000000000000000" and event["has_original"]
+               for event in report["recent"])
+
+
+def test_plan_window_rejects_out_of_round_confirmation_and_feed_link_keeps_lease(trial_setup, monkeypatch):
+    manager = DialogueManager.__new__(DialogueManager)
+    manager.phase = "confirming"
+    manager._last_built_json = {"start_time": "2026-12-14T11:00:00"}
+    manager._reply_in_english = False
+    manager.conversation_history = []
+    with trial_schedule_window("2026-12-14T03:00:00+00:00"):
+        assert plan_beyond_trial("2026-12-14T10:59:59") is None
+        assert plan_beyond_trial("2026-12-14T03:00:00Z") == datetime(2026, 12, 14, 3, tzinfo=timezone.utc)
+        assert "请把开工时间改到试用结束前" in manager._handle_final_publish_confirmation("确认", "test-confirmation")
+        assert manager.phase == "confirming"
+    assert plan_beyond_trial("2026-12-14T11:00:00") is None
+
+    _, app, _ = trial_setup
+    tester, admin = app.test_client(), app.test_client()
+    headers = admin_headers(admin)
+    entry = claim(tester, open_round(admin, headers)["link"]).json["entry"]
+    intent = "TI202612140001"
+    monkeypatch.setattr(single_trial, "proxy_to_runtime", lambda *a, **kw: jsonify({
+        "code": 200, "events": [{"event_id": 1, "intent_id": intent, "scheduled_for": "2026-12-14T02:00:00Z",
+                                 "review_url": "/dashboard?intent_id=" + intent}],
+    }))
+    feed = url(tester, entry + "api/mcp/execution-review-events").json
+    assert feed["events"][0]["review_url"] == entry + "dashboard?intent_id=" + intent

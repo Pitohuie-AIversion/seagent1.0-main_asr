@@ -88,11 +88,21 @@ Git 工作树自动读取提交号。用 Git 归档部署时请设置 `SEAGENT_R
 复测失败会退回待修复流程，原记录保留。通过后发布回告并结案。重复问题、暂未复现和使用答疑可记录原因后结案。收到新证据可重新打开。
 回告保存在私有进度页，由负责人选择何时发布和分享链接。
 
+## 高层文字试用放行检查
+
+在拟使用的公司网络与代表性终端打开实际发布地址的 `/trial/device-check`。证书须由该设备默认信任链验证，页面须显示可保存试用会话。绕过证书警告、固定测试证书或为测试临时信任 CA 的浏览器结果，只用于功能回归。文字试用可在关闭麦克风权限时进行。
+
+已领取的邀请可以在同一浏览器重新打开。领取响应未返回时，在原浏览器重试。更换浏览器时由负责人补发本场恢复链接，链接在 10 分钟内且场次未结束时有效。领取恢复链接会撤销旧浏览器资格，保留原工作进程和已记录的会话。管理进程重启仍会结束旧场并保留数据。自然到期后已打开的反馈可以在五分钟内提交，业务操作在截止时停止。
+
+统计页显示已接收、已保存、待补入和缺失。原始记录主库写入受阻时，原句、录音和相关处理结果会先写入场次私有暂存，再自动补入。若主库和暂存同时无法写入，业务可以继续，管理页提示写入故障，统计显示缺失。证据完整性以请求编号逐条核对。
+
+工作台显示北京时间和试用截止时间。开工时间必须早于本场试用截止时间。计划工单归档后，可直接跳到监控页。在计划时间到达后，待复检工单出现于监控和工作台入口。试用者仍需核对当前环境、确认软告警并确认模拟下发，发送后按模拟 ROS 回执判定结果。
+
 ## 验证
 
 ```bash
 python scripts/smoke_internal_beta.py --data-root /tmp/new-seagent-beta-smoke --verify-usage
-python -m pytest -q tests/test_internal_beta_runtime.py tests/test_single_trial.py tests/test_trial_feedback.py tests/test_trial_evidence.py tests/test_trial_usage.py tests/test_trial_followup.py
+python -m pytest -q tests/test_internal_beta_runtime.py tests/test_single_trial.py tests/test_trial_feedback.py tests/test_trial_evidence.py tests/test_trial_usage.py tests/test_trial_followup.py tests/test_leadership_trial_readiness.py
 python scripts/test_pipeline.py --suite gate --timeout 1800
 ```
 

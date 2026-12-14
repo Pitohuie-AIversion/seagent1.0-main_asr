@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SEAgent 试用终端检查</title>
+  <style>
+    body { margin: 0; padding: 24px; background: #edf2ff; color: #122752; font: 16px system-ui, sans-serif; }
+    main { width: min(100%, 520px); box-sizing: border-box; margin: 8vh auto; padding: 24px;
+           border-radius: 12px; border: 1px solid #c9d7f6; background: white; }
+    h1 { font-size: 24px; } p { line-height: 1.6; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>试用终端检查</h1>
+    <p id="terminalStatus" role="status">正在检查 HTTPS 和浏览器会话…</p>
+    <p>检查完成后，打开内测负责人发来的试用邀请。此页面不领取场次。</p>
+  </main>
+  <script>
+    const status = document.getElementById("terminalStatus");
+    async function verify() {
+      if (location.protocol !== "https:" || !window.isSecureContext || !window.crypto?.randomUUID) {
+        status.textContent = "当前页面无法建立所需的安全环境，请联系内测负责人检查访问地址和证书。";
+        return;
+      }
+      try {
+        const response = await fetch({{ url_for('device_check_status') | tojson }}, { signal: AbortSignal.timeout(7000) });
+        if (!response.ok) throw new Error();
+        const result = await response.json();
+        status.textContent = result.cookie
+          ? "该浏览器可以打开安全页面并保存试用会话，可进入文字试用。"
+          : "该浏览器没有保存试用会话。请使用公司批准的浏览器，并允许此地址的 Cookie。";
+      } catch {
+        status.textContent = "无法连通试用服务，请检查公司网络或联系内测负责人。";
+      }
+    }
+    verify();
+  </script>
+</body>
+</html>
