@@ -43,6 +43,7 @@
     let recordedChunks = [];
     let recordingSampleRate = 16000;
     let isRecording = false;
+    let voiceTimer = null;
 
     const RESET_ACTIONS = Object.freeze({
       can_send: true,
@@ -54,7 +55,9 @@
     });
 
     // --- i18n configurations ---
-    let currentLang = 'zh';
+    const workspace = window.SEAgentWorkspace;
+    const languagePreference = window.SEAgentLanguage;
+    let currentLang = languagePreference?.get() || 'zh';
     let lastResponseData = null;
 
     const I18N = {
@@ -382,12 +385,17 @@ Please describe your operational requirements directly, or ask the question you 
       "春晓26-1油田": { zh: "春晓26-1油田", en: "Chunxiao 26-1 Oilfield" }
     };
 
-    document.getElementById('langSelect').addEventListener('change', (e) => {
-      currentLang = e.target.value;
+    const languageSelect = document.getElementById('langSelect');
+    languageSelect.value = currentLang;
+    languageSelect.addEventListener('change', (event) => languagePreference.set(event.target.value));
+    languagePreference.subscribe(lang => {
+      currentLang = lang;
+      languageSelect.value = lang;
       updateLanguage();
     });
 
     function updateLanguage() {
+      workspace.setLanguage(currentLang);
       document.getElementById('ui-title').innerText = I18N[currentLang].title;
       document.getElementById('ui-subtitle').innerText = I18N[currentLang].subtitle;
       document.getElementById('title-simtime').innerText = I18N[currentLang].simtime;
@@ -408,18 +416,15 @@ Please describe your operational requirements directly, or ask the question you 
       document.getElementById('resetBtn').setAttribute('aria-label', I18N[currentLang].resetBtn);
 
       document.getElementById('messageInput').placeholder = I18N[currentLang].inputPlaceholder;
-      if (!isRecording) {
-        document.getElementById('voiceBtn').innerText = I18N[currentLang].voiceBtn;
-      } else {
-        document.getElementById('voiceBtn').innerText = I18N[currentLang].voiceStop;
-      }
+      voiceBtn.textContent = I18N[currentLang][isRecording ? 'voiceStop' : 'voiceBtn'];
+      voiceBtn.setAttribute('aria-label', voiceBtn.textContent);
       document.getElementById('sendBtn').innerText = I18N[currentLang].sendBtn;
       document.getElementById('sendBtn').setAttribute('aria-label', I18N[currentLang].sendBtn);
 
 
 
       if (lastResponseData) {
-        updateSidebar(lastResponseData);
+        updateSidebar(lastResponseData, 'render');
       } else {
         document.getElementById('collectedFields').innerHTML = I18N[currentLang].none;
       }
@@ -429,10 +434,7 @@ Please describe your operational requirements directly, or ask the question you 
       if (welcomeMsgDiv) {
         const welcomeContent = I18N[currentLang].welcomeMsg;
         welcomeMsgDiv.setAttribute('data-original', welcomeContent);
-        const bubble = welcomeMsgDiv.querySelector('.bubble');
-        if (bubble) {
-          bubble.innerHTML = renderMessageContent(welcomeContent, 'bot');
-        }
+        workspace.renderWelcome(currentLang, renderMessageContent(welcomeContent, 'bot'));
       }
 
       // 2. 普通对话消息翻译循环（跳过 welcome 类型的消息）
@@ -638,6 +640,8 @@ Please describe your operational requirements directly, or ask the question you 
   </svg>`;
 
     function addMessage(role, content, options = {}) {
+      const follow = role === 'user' || workspace.isNearBottom();
+      if (role === 'user') workspace.onUserMessage();
       const div = document.createElement('div');
       const displayRole = role === 'assistant' ? 'bot' : role;
       div.className = `message ${displayRole}`;
@@ -659,7 +663,7 @@ Please describe your operational requirements directly, or ask the question you 
 
       div.innerHTML = avatarHtml + `<div class="bubble-wrapper" style="display:flex; flex-direction:column; align-items: ${role === 'user' ? 'flex-end' : 'flex-start'};"><div class="bubble">${renderedContent}</div>${translateBtn}</div>`;
       messageContainer.appendChild(div);
-      messageContainer.scrollTop = messageContainer.scrollHeight;
+      workspace.followLatest(follow);
 
       if (options.kind !== 'welcome' && options.kind !== 'system' && currentLang === 'en' && hasChinese(content)) {
         autoTranslateMessage(div);
@@ -670,6 +674,7 @@ Please describe your operational requirements directly, or ask the question you 
 
     function addWelcomeMessage() {
       addMessage('bot', I18N[currentLang].welcomeMsg, { kind: 'welcome' });
+      workspace.renderWelcome(currentLang);
     }
 
     function isReloadNotificationText(text) {
@@ -766,6 +771,7 @@ Please describe your operational requirements directly, or ask the question you 
       sendBtn.disabled = !canSend;
       voiceBtn.disabled = !canSend;
       isDone = !currentActions.can_send;
+      workspace.setInteractionState({ isSending, canSend, actions: currentActions, readOnly: currentReadOnly });
     }
 
     function cancelActiveRequest() {
@@ -823,7 +829,7 @@ Please describe your operational requirements directly, or ask the question you 
      * updateSidebar - 渲染任务字段面板。
      * Issue #31: 优先使用 data.ui_state（新路径），降级到旧 collected/missing 字段（compat 路径）。
      */
-    function updateSidebar(data) {
+    function updateSidebar(data, origin = 'snapshot') {
       window.updateSidebar = updateSidebar;
       lastResponseData = data;
 
@@ -960,6 +966,7 @@ Please describe your operational requirements directly, or ask the question you 
 
         const row = document.createElement('div');
         row.className = `field-row ${statusClass}`;
+        row.dataset.slotKey = slot.key;
 
         const labelSpan = document.createElement('span');
         labelSpan.className = 'field-label';
@@ -1000,6 +1007,7 @@ Please describe your operational requirements directly, or ask the question you 
         const label = getSlotLabel(slot);
         const row = document.createElement('div');
         row.className = 'field-row conflict';
+        row.dataset.slotKey = slot.key;
 
         const labelSpan = document.createElement('span');
         labelSpan.className = 'field-label';
@@ -1036,6 +1044,7 @@ Please describe your operational requirements directly, or ask the question you 
         const label = getSlotLabel(slot);
         const row = document.createElement('div');
         row.className = 'field-row unresolved';
+        row.dataset.slotKey = slot.key;
 
         const labelSpan = document.createElement('span');
         labelSpan.className = 'field-label';
@@ -1190,6 +1199,7 @@ Please describe your operational requirements directly, or ask the question you 
               : ((typeof labelObj === 'string') ? labelObj : (labelObj[currentLang] || labelObj.zh || slot.key));
             const row = document.createElement('div');
             row.className = 'field-row missing';
+            row.dataset.slotKey = slot.key;
             row.innerHTML = svgWarning;
             const labelEl = document.createElement('span');
             labelEl.textContent = label;
@@ -1254,6 +1264,7 @@ Please describe your operational requirements directly, or ask the question you 
       }
 
       renderOptionChips(uiState);
+      workspace.updateState(data, currentLang, { origin, formatSlotValue: formatUiStateValue, slotLabel: getSlotLabel });
     }
 
     function getSlotUiLabel(slot) {
@@ -1921,6 +1932,25 @@ Please describe your operational requirements directly, or ask the question you 
       }
     }
 
+    function showRecording(active) {
+      clearInterval(voiceTimer);
+      const indicator = document.getElementById('audioWaveformWrapper');
+      const elapsed = document.getElementById('voiceElapsed');
+      indicator.style.display = active ? 'flex' : 'none';
+      voiceBtn.classList.toggle('recording', active);
+      voiceBtn.setAttribute('aria-pressed', String(active));
+      voiceBtn.textContent = I18N[currentLang][active ? 'voiceStop' : 'voiceBtn'];
+      voiceBtn.setAttribute('aria-label', voiceBtn.textContent);
+      elapsed.textContent = '00:00';
+      if (!active) return;
+      const start = performance.now();
+      voiceTimer = setInterval(() => {
+        const seconds = Math.floor((performance.now() - start) / 1000);
+        elapsed.textContent = [Math.floor(seconds / 60), seconds % 60]
+          .map(value => String(value).padStart(2, '0')).join(':');
+      }, 1000);
+    }
+
     async function cancelVoiceActivity() {
       if (asrAbortController) {
         try { asrAbortController.abort(); } catch (e) {}
@@ -1930,10 +1960,7 @@ Please describe your operational requirements directly, or ask the question you 
       await releaseVoiceRecordingResources();
       recordedChunks = [];
 
-      const audioWaveformWrapper = document.getElementById('audioWaveformWrapper');
-      if (audioWaveformWrapper) audioWaveformWrapper.style.display = 'none';
-      voiceBtn.classList.remove('recording');
-      voiceBtn.textContent = I18N[currentLang].voiceBtn;
+      showRecording(false);
       setAsrStatus('', false);
     }
 
@@ -1971,22 +1998,14 @@ Please describe your operational requirements directly, or ask the question you 
       recorderProcessor.connect(audioContext.destination);
 
       isRecording = true;
-      voiceBtn.classList.add('recording');
-      voiceBtn.textContent = I18N[currentLang].voiceStop;
+      showRecording(true);
       setAsrStatus(I18N[currentLang].voiceRecording);
-
-      // Show center pulsing visual
-      document.getElementById("audioWaveformWrapper").style.display = "flex";
     }
 
     async function stopVoiceRecording() {
       const asrGeneration = sessionGeneration;
       isRecording = false;
-      voiceBtn.classList.remove('recording');
-      voiceBtn.textContent = I18N[currentLang].voiceBtn;
-
-      // Hide center pulsing visual
-      document.getElementById("audioWaveformWrapper").style.display = "none";
+      showRecording(false);
 
       const chunks = recordedChunks;
       recordedChunks = [];
@@ -2184,6 +2203,7 @@ Please describe your operational requirements directly, or ask the question you 
       currentAbortController = new AbortController();
       addMessage('user', msg);
       messageInput.value = '';
+      workspace.resizeComposer();
 
       let data = {};
       try {
@@ -2240,7 +2260,7 @@ Please describe your operational requirements directly, or ask the question you 
           addMessage('bot', I18N[currentLang].taskRejectedMsg);
         }
 
-        updateSidebar(data);
+        updateSidebar(data, 'reply');
       } catch (err) {
         if (err.name === 'AbortError') return;
         addMessage('bot', I18N[currentLang].networkError);
@@ -2323,6 +2343,7 @@ Please describe your operational requirements directly, or ask the question you 
       try { localStorage.removeItem('seagent_session_id'); } catch(e){}
       sessionId = null;
       lastResponseData = null;
+      workspace.reset(currentLang);
       messageContainer.innerHTML = '';
       addWelcomeMessage();
       document.getElementById('taskInfo').innerHTML = '-';
@@ -2379,6 +2400,7 @@ Please describe your operational requirements directly, or ask the question you 
     window.updateSidebar = updateSidebar;
     window.applyInteractionState = applyInteractionState;
 
+    updateLanguage();
     restoreSessionFromStorage().then(restored => {
       if (!restored) reset();
       removeReloadNotificationBubbles();

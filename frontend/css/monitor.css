@@ -1,0 +1,85 @@
+/* Match the conversation workspace while retaining the bridge monitor layout. */
+:root {
+  color-scheme: light;
+  --page: #edf2ff;
+  --surface: #fff;
+  --surface-muted: #f5f8ff;
+  --ink: #001760;
+  --muted: #435580;
+  --line: #c7d5fa;
+  --cyan: #0033cc;
+  --green: #0e7c5b;
+  --amber: #b45309;
+  --red: #c81e3a;
+  --focus: #0033cc;
+}
+
+body { background: linear-gradient(155deg, #fff 0%, var(--page) 70%); }
+.topbar {
+  width: min(1480px, calc(100% - 48px));
+  min-height: 76px;
+  height: auto;
+  margin: 16px auto 0;
+  padding: 13px 20px;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 6px 24px #0033cc0c;
+}
+.brand { display: flex; align-items: center; gap: 16px; }
+.brand-logo-wrap { flex-shrink: 0; padding-right: 16px; border-right: 1px solid var(--line); }
+.brand-logo-img { display: block; width: 112px; height: auto; }
+.brand p { color: var(--muted); }
+.btn, .top-actions .btn {
+  color: var(--cyan);
+  border-color: var(--line);
+  background: var(--surface);
+  border-radius: 8px;
+}
+.top-actions a.btn { display: inline-flex; align-items: center; text-decoration: none; white-space: nowrap; }
+.top-actions a[hidden] { display: none; }
+.btn:hover, .dialog-actions .btn:hover { background: var(--surface-muted); }
+.btn.primary:hover { background: #002699; }
+.top-actions .primary { color: #fff; background: var(--cyan); border-color: var(--cyan); }
+.connection-strip, .metrics, .panel { border-radius: 12px; overflow: hidden; }
+.detail-row, .table-wrap td { border-color: var(--line); }
+.progress { background: var(--surface-muted); }
+dialog { color: var(--ink); background: var(--surface); border-radius: 12px; }
+.field input, .field select { color: var(--ink); background: var(--surface); border-color: var(--line); }
+.close-btn { color: var(--ink); }
+.dialog-actions .btn:not(.primary) { color: var(--ink); background: var(--surface); border-color: var(--line); }
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --page: #0c1529;
+  --surface: #16233d;
+  --surface-muted: #1d2c49;
+  --ink: #eaf0ff;
+  --muted: #b3c3e5;
+  --line: #33476e;
+  --cyan: #a5baff;
+  --focus: #a5baff;
+  --green: #65d4a3;
+  --amber: #f7c278;
+  --red: #ff97a8;
+}
+:root[data-theme='dark'] body { background: linear-gradient(155deg, #101a31, var(--page)); }
+:root[data-theme='dark'] th { color: var(--muted); background: var(--surface-muted); }
+:root[data-theme='dark'] .btn.primary { color: #0d1932; background: var(--cyan); }
+:root[data-theme='dark'] .btn.primary:hover { background: #c0cfff; }
+:root[data-theme='dark'] .brand-logo-img { content: url('../icons/sealien-logo-white.png'); }
+
+@media (max-width: 760px) {
+  .topbar {
+    width: calc(100% - 24px);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 12px;
+    padding: 12px;
+  }
+  .top-actions { width: auto; flex-direction: row; gap: 6px; flex-wrap: wrap; }
+  .top-actions .btn { width: auto; padding: 6px 10px; }
+  .brand-logo-img { width: 80px; }
+}

@@ -23,3 +23,18 @@ def test_dashboard_frontend_has_no_chat_controls():
     assert "Intent ID" in html
     assert "SEAgent task ID" not in html
     assert "th:nth-child(5), td:nth-child(5) { display: none; }" in html
+
+
+def test_standalone_dashboard_serves_monitor_assets():
+    with dashboard_server.app.test_client() as client:
+        page = client.get("/")
+        assert page.status_code == 200
+        for asset, content_type in (
+            ("css/monitor.css", "text/css"),
+            ("js/theme-toggle.js", "javascript"),
+            ("icons/sealien-logo-blue.png", "image/png"),
+        ):
+            assert f'static/{asset}'.encode() in page.data
+            response = client.get(f"/static/{asset}")
+            assert response.status_code == 200
+            assert content_type in response.content_type

@@ -19,7 +19,7 @@ SEAGENT_BACKEND_URL = os.environ.get(
     "SEAGENT_BACKEND_URL", "http://127.0.0.1:8890"
 ).rstrip("/")
 
-app = Flask(__name__)
+app = Flask(__name__, static_folder=str(FRONTEND_FILE.parent), static_url_path="/static")
 logging.getLogger("werkzeug").setLevel(logging.ERROR)
 
 

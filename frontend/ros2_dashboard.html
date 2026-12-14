@@ -3,7 +3,10 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>SEAgent ROS 2 Bridge Monitor</title>
+  <meta name="color-scheme" content="light">
+  <title>SEAgent 运行监控</title>
+  <link rel="icon" href="static/icons/sealien-mark.png">
+  <script src="static/js/theme-toggle.js"></script>
   <style>
     :root {
       --page: #eef2f3;
@@ -198,14 +201,17 @@
       th:nth-child(5), td:nth-child(5) { display: none; }
     }
   </style>
+  <link rel="stylesheet" href="static/css/monitor.css">
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <h1>SEAgent ROS 2 Bridge Monitor</h1>
-      <p>Task transport and robot execution telemetry</p>
+      <div class="brand-logo-wrap"><img src="static/icons/sealien-logo-blue.png" alt="SEALIEN 深海智人" class="brand-logo-img"></div>
+      <div><h1>SEAgent 运行监控</h1><p>任务调度与设备状态</p></div>
     </div>
     <div class="top-actions">
+      <a id="conversationLink" class="btn" href="./" hidden>对话工作台</a>
+      <button type="button" class="btn" data-theme-toggle aria-pressed="false" aria-label="切换到黑夜模式">黑夜</button>
       <button class="btn" id="refreshButton" type="button">刷新</button>
       <button class="btn primary" id="gatewayButton" type="button">网关设置</button>
     </div>
@@ -248,7 +254,7 @@
           <div class="detail-row"><dt>Y</dt><dd id="poseY">--</dd></div>
           <div class="detail-row"><dt>Z</dt><dd id="poseZ">--</dd></div>
           <div class="detail-row"><dt>System health</dt><dd id="systemHealth">--</dd></div>
-          <div class="detail-row"><dt>Data owner</dt><dd>SEAgent :6006</dd></div>
+          <div class="detail-row"><dt>数据来源</dt><dd id="bridgeSource">SEAgent</dd></div>
         </dl>
         <div class="error-box" id="errorBox"></div>
       </aside>
@@ -341,7 +347,10 @@
       });
     }
 
-    const directBackend = window.location.pathname.startsWith('/dashboard');
+    const proxyBase = location.pathname.match(/^(.*\/proxy\/\d+)\//)?.[1] || '';
+    const directBackend = location.pathname.slice(proxyBase.length) === '/dashboard';
+    document.getElementById('conversationLink').hidden = !directBackend;
+    document.getElementById('bridgeSource').textContent = directBackend ? window.location.host : 'SEAgent 网关代理';
     const credentials = () => ({
       'Content-Type': 'application/json',
       'X-ROS-Operator-Token': document.getElementById('rosOperatorToken').value,
@@ -377,7 +386,7 @@
           if (command === 'lookup') {
             selectedArchive = null;
             riskToken = null;
-            const response = await fetch('/api/mcp/dispatch?' + new URLSearchParams({intent_id: intentId}), {headers: credentials()});
+            const response = await fetch(proxyBase + '/api/mcp/dispatch?' + new URLSearchParams({intent_id: intentId}), {headers: credentials()});
             const result = await response.json();
             if (response.ok) selectedArchive = result;
             output.textContent = JSON.stringify(result, null, 2);
@@ -410,7 +419,7 @@
             payload.verdict = document.getElementById('controlVerdict').value;
             payload.evidence = document.getElementById('controlEvidence').value.trim();
           }
-          const response = await fetch('/api/mcp/' + operation, {
+          const response = await fetch(proxyBase + '/api/mcp/' + operation, {
             method: 'POST', headers: credentials(), body: JSON.stringify(payload)
           });
           const result = await response.json();
@@ -450,7 +459,7 @@
 
     async function refreshStatus() {
       try {
-        const response = await fetch(directBackend ? '/api/mcp/status' : '/api/bridge/status', {cache: 'no-store'});
+        const response = await fetch(proxyBase + (directBackend ? '/api/mcp/status' : '/api/bridge/status'), {cache: 'no-store'});
         const data = await response.json();
         renderStatus(data);
       } catch (error) {
@@ -459,7 +468,7 @@
     }
 
     async function loadGateway() {
-      const response = await fetch(directBackend ? '/api/mcp/gateway' : '/api/config/gateway', {cache: 'no-store'});
+      const response = await fetch(proxyBase + (directBackend ? '/api/mcp/gateway' : '/api/config/gateway'), {cache: 'no-store'});
       const data = await response.json();
       if (!response.ok) throw new Error(data.msg || '读取网关失败');
       const gateway = data.gateway || {};
@@ -496,7 +505,7 @@
         port: Number(document.getElementById('gatewayPort').value),
         mode: document.getElementById('gatewayMode').value
       };
-      const response = await fetch(directBackend ? '/api/mcp/gateway' : '/api/config/gateway', {method: 'POST', headers: credentials(), body: JSON.stringify(payload)});
+      const response = await fetch(proxyBase + (directBackend ? '/api/mcp/gateway' : '/api/config/gateway'), {method: 'POST', headers: credentials(), body: JSON.stringify(payload)});
       const data = await response.json();
       if (!response.ok) { window.alert(data.msg || '网关切换失败'); return; }
       document.getElementById('gatewayDialog').close();
