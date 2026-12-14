@@ -15,6 +15,9 @@ from urllib.parse import quote
 
 from flask import Flask, Response, jsonify, render_template, request, url_for
 
+from src.trial_diagnostics import TrialDiagnostics
+from src.trial_feedback import TrialFeedback
+from src.trial_feedback_routes import handle_trial_feedback, register_feedback_admin
 from src.trial_runtime import lock_trial_root
 from src.trial_sessions import TrialError, TrialRounds
 
@@ -34,11 +37,13 @@ def request_body():
     return body
 
 
-def proxy_to_runtime(runtime, path):
+def proxy_to_runtime(runtime, path, request_id=None):
     forwarded = {}
     for name in ("Content-Type", "X-Request-ID"):
         if name in request.headers:
             forwarded[name] = request.headers[name]
+    if request_id:
+        forwarded["X-Request-ID"] = request_id
     if path in RECOVERY_ROUTES:
         forwarded["X-Dispatch-Recovery-Token"] = runtime.recovery_token
     # The target address always belongs to the worker started by this supervisor.
@@ -62,6 +67,15 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
     app = Flask(__name__, template_folder=str(TEMPLATES), static_folder=None)
     app.config["MAX_CONTENT_LENGTH"] = 26 * 1024 * 1024
     csrf = secrets.token_urlsafe()
+    diagnostics = TrialDiagnostics()
+    feedback = TrialFeedback(rounds.root)
+    register_feedback_admin(app, feedback, csrf)
+
+    def record_outcome(trace, status, response=None):
+        try:
+            diagnostics.finish(trace, status, response)
+        except Exception:
+            LOGGER.warning("Failed to record trial service outcome")
 
     @app.before_request
     def protect_routes():
@@ -149,7 +163,20 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
             raise
         if path == "_trial/status":
             return jsonify({"ends_at": trial.ends_at.isoformat()})
-        return proxy_to_runtime(trial.runtime, path)
+        if path.startswith("_trial/feedback"):
+            return handle_trial_feedback(path, trial, feedback, diagnostics)
+        trace = None
+        try:
+            trace = diagnostics.begin(trial.id, path, request.method)
+        except Exception:
+            LOGGER.warning("Failed to record trial service request")
+        try:
+            response = proxy_to_runtime(trial.runtime, path, trace[1] if trace else None)
+        except TrialError as error:
+            record_outcome(trace, error.status)
+            raise
+        record_outcome(trace, response.status_code, response)
+        return response
 
     return app
 

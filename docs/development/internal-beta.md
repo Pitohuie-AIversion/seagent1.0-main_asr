@@ -38,11 +38,28 @@ python single_trial.py --data-root /path/to/private-single-trial \
 计划工单复检通过专用试用入口使用本场模拟器，管理凭据和网关凭据由服务端保管。
 阶段 0 的独立启动命令仍可用于内部基线验证。
 
+## 试用反馈与自动诊断
+
+启用截图上传前，请在单人试用运行环境安装图片解码依赖：
+
+```bash
+python -m pip install -r requirements/trial-feedback.txt
+```
+
+试用者从对话标题栏或运行监控顶栏的「反馈」打开表单，可填写文字并附最多 3 张 PNG、JPEG 或 WebP 截图，每张最多 5 MB。
+打开时关联当前页面最近 15 分钟内的至多 8 条相关请求，保存请求编号、结果、必要的脱敏运行日志以及代码、模型和配置版本。
+Git 工作树自动读取提交号。用 Git 归档部署时请设置 `SEAGENT_RELEASE_COMMIT`，用于标记归档版本。
+诊断缺失时仍可提交。截图仅接收试用者选择的文件，服务端解码后重新保存以清除原文件元数据。
+
+反馈保存在当前场次的 `feedback` 目录。成功后页面返回编号，网络失败时原表单仍可重试。
+在 `/manage` 选择「查看试用反馈」即可按编号检索、查看诊断、下载截图和修改处理状态。
+场次结束后试用入口不再读取或写入该场的反馈，负责人仍可从管理入口核查。
+
 ## 验证
 
 ```bash
 python scripts/smoke_internal_beta.py --data-root /tmp/new-seagent-beta-smoke
-python -m pytest -q tests/test_internal_beta_runtime.py tests/test_single_trial.py
+python -m pytest -q tests/test_internal_beta_runtime.py tests/test_single_trial.py tests/test_trial_feedback.py
 python scripts/test_pipeline.py --suite gate --timeout 1800
 ```
 

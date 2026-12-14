@@ -14,4 +14,7 @@ async function checkTrial() {
   setTimeout(checkTrial, 5000);
 }
 
-if (mount) checkTrial();
+if (mount) {
+  checkTrial();
+  import("./trial-feedback.js").then(({ installFeedback }) => installFeedback(mount));
+}

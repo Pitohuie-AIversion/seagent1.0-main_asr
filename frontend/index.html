@@ -45,7 +45,10 @@
       <section class="chat-area" aria-labelledby="conversationTitle">
         <div class="workspace-heading">
           <div><span class="section-marker" aria-hidden="true"></span><h2 id="conversationTitle" data-ui="conversation">智能交互</h2></div>
-          <span class="interaction-status" id="interactionStatus" role="status">等待输入</span>
+          <div class="workspace-heading-actions">
+            <span class="interaction-status" id="interactionStatus" role="status">等待输入</span>
+            <button type="button" id="trialFeedback" data-view="workspace" aria-haspopup="dialog" hidden>反馈</button>
+          </div>
         </div>
         <details id="turnReceipt" class="turn-receipt" hidden>
           <summary id="turnReceiptSummary"></summary>

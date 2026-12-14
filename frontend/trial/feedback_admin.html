@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SEAgent 试用反馈</title>
+  <style>
+    body { margin: 0; padding: 24px; color: #122752; background: #edf2ff; font: 15px system-ui, sans-serif; }
+    main { width: min(100%, 760px); margin: 4vh auto; }
+    section { margin-top: 16px; padding: 18px; border-radius: 12px; border: 1px solid #c9d7f6; background: white; }
+    h1 { font-size: 24px; } h2 { font-size: 17px; margin: 0 0 12px; }
+    a { color: #234cbb; } ol { padding-left: 24px; } li { padding: 5px 0; }
+    input, select, button { font: inherit; padding: 7px 9px; border: 1px solid #9ab1ed; border-radius: 6px; min-height: 36px; }
+    button { color: #123888; background: #eef3ff; cursor: pointer; }
+    form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .description { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .meta { color: #455777; }
+    summary { cursor: pointer; }
+  </style>
+</head>
+<body>
+<main>
+  {% if report is defined %}
+  <a href="{{ url_for('feedback_list') }}">返回反馈列表</a>
+  <h1>{{ report.id }}</h1>
+  <p class="meta">场次 {{ report.trial_id }} · <time datetime="{{ report.submitted_at }}">{{ report.submitted_at }}</time></p>
+  <section>
+    <h2>问题描述</h2>
+    <p class="description">{{ report.description }}</p>
+    {% if report.attachments %}
+    <ol>
+      {% for item in report.attachments %}
+      <li><a href="{{ url_for('feedback_attachment', trial_id=report.trial_id, feedback_id=report.id, index=item.index) }}">下载截图 {{ item.index }}</a></li>
+      {% endfor %}
+    </ol>
+    {% endif %}
+    <form id="feedbackStatus" data-url="{{ url_for('feedback_status', trial_id=report.trial_id, feedback_id=report.id) }}">
+      <label for="status">处理状态</label>
+      <select id="status">
+        {% for key, label in statuses.items() %}<option value="{{ key }}"{% if key == report.status %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+      <button type="submit">保存状态</button>
+      <span id="statusMessage" role="status"></span>
+    </form>
+  </section>
+  <section>
+    <h2>自动诊断</h2>
+    <p class="meta">{{ "对话工作台" if report.diagnostic.view == "workspace" else "运行监控" }}
+       {% if report.diagnostic.captured_at %} · <time datetime="{{ report.diagnostic.captured_at }}">{{ report.diagnostic.captured_at }}</time>{% endif %}</p>
+    {% if not report.diagnostic.complete %}<p>当前页面暂无可关联的近期请求，反馈描述和附件已保留。</p>{% endif %}
+    {% if report.diagnostic.version %}
+    <details><summary>运行版本</summary><pre>{{ report.diagnostic.version | tojson(indent=2) }}</pre></details>
+    {% endif %}
+    {% if report.diagnostic.requests %}
+    <details open><summary>相关请求</summary><pre>{{ report.diagnostic.requests | tojson(indent=2) }}</pre></details>
+    {% endif %}
+    {% if report.diagnostic.backend_logs %}
+    <details open><summary>脱敏运行日志</summary><pre>{{ report.diagnostic.backend_logs | tojson(indent=2) }}</pre></details>
+    {% endif %}
+  </section>
+  <script>
+    const form = document.getElementById("feedbackStatus");
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      const submit = form.querySelector("button");
+      const message = document.getElementById("statusMessage");
+      submit.disabled = true;
+      message.textContent = "";
+      try {
+        const response = await fetch(form.dataset.url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Trial-CSRF": {{ csrf | tojson }} },
+          body: JSON.stringify({ status: document.getElementById("status").value }),
+        });
+        const data = await response.json();
+        message.textContent = response.ok ? "状态已保存" : data.msg;
+      } catch {
+        message.textContent = "暂时无法保存，请重试。";
+      } finally {
+        submit.disabled = false;
+      }
+    });
+  </script>
+  {% else %}
+  <a href="{{ url_for('manage') }}">返回内测管理</a>
+  <h1>试用反馈</h1>
+  <section>
+    <form method="get">
+      <label for="feedbackSearch">反馈编号</label>
+      <input id="feedbackSearch" name="q" value="{{ search }}" maxlength="30">
+      <button type="submit">查找</button>
+      {% if search %}<a href="{{ url_for('feedback_list') }}">查看最近反馈</a>{% endif %}
+    </form>
+    {% if reports %}
+    <ol>
+      {% for item in reports %}
+      <li><a href="{{ url_for('feedback_detail', trial_id=item.trial_id, feedback_id=item.id) }}">{{ item.id }}</a>
+          <span class="meta">{{ statuses[item.status] }} · <time datetime="{{ item.submitted_at }}">{{ item.submitted_at }}</time></span></li>
+      {% endfor %}
+    </ol>
+    {% else %}
+    <p>{{ "未找到该编号的反馈。" if search else "暂无试用反馈。" }}</p>
+    {% endif %}
+  </section>
+  {% endif %}
+</main>
+<script>
+  document.querySelectorAll("time[datetime]").forEach(element => {
+    element.textContent = new Date(element.dateTime).toLocaleString();
+  });
+</script>
+</body>
+</html>

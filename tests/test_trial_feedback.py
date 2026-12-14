@@ -1,0 +1,128 @@
+import io
+import json
+
+from flask import Response
+from PIL import Image, PngImagePlugin
+
+from src.trial_diagnostics import TrialDiagnostics
+from tests.test_single_trial import admin_headers, claim, open_round, trial_setup, url
+
+
+def png():
+    stream = io.BytesIO()
+    metadata = PngImagePlugin.PngInfo()
+    metadata.add_text("PrivateNote", "should be removed")
+    Image.new("RGB", (7, 5), "blue").save(stream, "PNG", pnginfo=metadata)
+    stream.seek(0)
+    return stream
+
+
+def test_frozen_context_only_reads_matching_structured_logs(tmp_path):
+    diagnostics = TrialDiagnostics()
+    trial_id = "a" * 16
+    nonce = "1" * 32
+    first = diagnostics.begin(trial_id, "api/chat", "POST")
+    diagnostics.begin(trial_id, "api/mcp/dispatch", "GET")
+    diagnostics.begin(trial_id, "api/mcp/status", "GET")
+    latest_status = diagnostics.begin(trial_id, "api/mcp/status", "GET")
+    diagnostics.finish(latest_status, 200, Response(
+        '{"mcp_connected":true,"telemetry_fresh":false}', mimetype="application/json"
+    ))
+    diagnostics.capture(trial_id, "f" * 32, "monitor")
+    monitor = diagnostics.snapshot(trial_id, tmp_path, "f" * 32, "monitor")
+    assert len(monitor["requests"]) == 2
+    assert monitor["requests"][-1]["request_id"] == latest_status[1]
+    assert monitor["requests"][-1]["telemetry_fresh"] is False
+    diagnostics.capture(trial_id, nonce, "workspace")
+    later = diagnostics.begin(trial_id, "api/chat", "POST")
+    diagnostics.finish(first, 200, Response('{"ui_state":{"phase":"collecting"}}', mimetype="application/json"))
+    diagnostics.capture(trial_id, nonce, "workspace")
+    logs = tmp_path / "runtime" / "log"
+    logs.mkdir(parents=True)
+    entries = [
+        {"request_id": first[1], "phase_to": "collecting", "status": 200, "elapsed_ms": 10,
+         "prompt": "not retained", "authorization": "not retained", "constraint_ids": ["C032", "not a code"]},
+        {"request_id": later[1], "phase_to": "done", "status": 200},
+    ]
+    (logs / "worker.log").write_text(
+        "\n".join(f"INFO backend: api_request {json.dumps(event)}" for event in entries), encoding="utf-8"
+    )
+    snapshot = diagnostics.snapshot(trial_id, tmp_path, nonce, "workspace")
+    assert [item["request_id"] for item in snapshot["requests"]] == [first[1]]
+    assert snapshot["requests"][0]["outcome"] == "pending"
+    assert snapshot["backend_logs"] == [{
+        "request_id": first[1], "phase_to": "collecting", "status": 200, "elapsed_ms": 10,
+        "constraint_ids": ["C032"],
+    }]
+    assert "not retained" not in json.dumps(snapshot)
+    assert snapshot["version"]["ros_mode"] == "mock"
+
+
+def test_feedback_text_image_dedup_status_and_cross_round_access(trial_setup):
+    rounds, app, _ = trial_setup
+    admin, tester, stranger = [app.test_client() for _ in range(3)]
+    headers = admin_headers(admin)
+    opened = open_round(admin, headers)
+    trial_id = opened["trial"]["id"]
+    entry = claim(tester, opened["link"]).json["entry"]
+    nonce = "b" * 32
+    assert url(tester, entry + "api/chat", method="POST", json={"message": "test only"}).status_code == 200
+    assert url(tester, entry + "_trial/feedback/context", method="POST",
+               json={"nonce": nonce, "view": "workspace"}).status_code == 200
+    body = {"nonce": nonce, "view": "workspace", "description": "显示了一条测试提示"}
+    bad = url(tester, entry + "_trial/feedback", method="POST",
+              data={**body, "screenshots": (io.BytesIO(b"<svg></svg>"), "screen.png")})
+    assert bad.status_code == 400
+    assert not list((rounds.root / trial_id / "feedback").glob("FB-*"))
+    saved = url(tester, entry + "_trial/feedback", method="POST",
+                data={**body, "screenshots": (png(), "my-private-file-name.png")})
+    assert saved.status_code == 201
+    duplicate = url(tester, entry + "_trial/feedback", method="POST", data=body)
+    assert duplicate.status_code == 200 and duplicate.json == saved.json
+    feedback_id = saved.json["id"]
+    detail = f"/manage/feedback/{trial_id}/{feedback_id}"
+    download = detail + "/attachments/1"
+    assert url(stranger, download).status_code == url(tester, download).status_code == 401
+    assert url(stranger, entry + "_trial/feedback", method="POST", data=body).status_code == 403
+    assert url(admin, detail, headers=headers).status_code == 200
+    assert feedback_id in url(admin, f"/manage/feedback?q={feedback_id}", headers=headers).get_data(as_text=True)
+    attachment = url(admin, download, headers=headers)
+    assert attachment.status_code == 200
+    assert attachment.headers["Content-Disposition"].startswith("attachment")
+    assert "my-private-file-name" not in attachment.headers["Content-Disposition"]
+    with Image.open(io.BytesIO(attachment.data)) as image:
+        assert image.size == (7, 5) and "PrivateNote" not in image.info
+
+    assert url(tester, entry + "_trial/feedback", method="POST",
+               data={**body, "nonce": "c" * 32}).status_code == 201
+    assert url(admin, f"/manage/trial/{trial_id}/end", headers=headers, method="POST", json={}).status_code == 200
+    assert url(tester, entry + "_trial/feedback", method="POST", data=body).status_code == 410
+    next_trial = open_round(admin, headers)
+    next_entry = claim(tester, next_trial["link"]).json["entry"]
+    assert url(tester, next_entry + "_trial/feedback", method="POST", data=body).json["id"] != feedback_id
+    assert url(admin, download, headers=headers).status_code == 200
+    updated = url(admin, detail + "/status", headers=headers, method="POST", json={"status": "investigating"})
+    assert updated.status_code == 200 and updated.json["status"] == "investigating"
+    assert "处理中" in url(admin, detail, headers=headers).get_data(as_text=True)
+
+
+def test_feedback_still_works_when_diagnostics_fail(trial_setup, monkeypatch):
+    from src.trial_diagnostics import TrialDiagnostics
+
+    def fail(*_args):
+        raise OSError("test diagnostic failure")
+
+    for operation in ("begin", "capture", "snapshot"):
+        monkeypatch.setattr(TrialDiagnostics, operation, fail)
+    _, app, _ = trial_setup
+    admin, tester = app.test_client(), app.test_client()
+    headers = admin_headers(admin)
+    opened = open_round(admin, headers)
+    entry = claim(tester, opened["link"]).json["entry"]
+    assert url(tester, entry + "api/chat", method="POST", json={"message": "test only"}).status_code == 200
+    data = {"nonce": "d" * 32, "view": "monitor"}
+    assert url(tester, entry + "_trial/feedback/context", method="POST", json=data).status_code == 200
+    report = url(tester, entry + "_trial/feedback", method="POST", data={**data, "description": "文字反馈"})
+    assert report.status_code == 201
+    detail = f"/manage/feedback/{opened['trial']['id']}/{report.json['id']}"
+    assert "暂无可关联的近期请求" in url(admin, detail, headers=headers).get_data(as_text=True)

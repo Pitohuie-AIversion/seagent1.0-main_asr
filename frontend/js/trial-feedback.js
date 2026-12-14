@@ -1,0 +1,148 @@
+/* Feedback stays separate from the workbench's composer and draft. */
+const labels = {
+  zh: {
+    title: "反馈", close: "关闭", description: "描述问题", images: "截图（选填）",
+    limit: "最多 3 张，每张不超过 5 MB。", note: "系统会附上当前页面、相关请求及脱敏日志。",
+    send: "提交反馈", sending: "正在提交…", success: "反馈已提交。编号",
+    invalidImages: "请选最多 3 张截图，每张不超过 5 MB。",
+    empty: "请填写问题描述。", failed: "暂时无法提交，已保留表单内容，请重试。",
+  },
+  en: {
+    title: "Feedback", close: "Close", description: "Describe the issue", images: "Screenshots (optional)",
+    limit: "Up to 3 images, 5 MB each.", note: "The current page, related requests and redacted logs are attached.",
+    send: "Send feedback", sending: "Sending…", success: "Feedback received. Reference",
+    invalidImages: "Select up to 3 screenshots of 5 MB each.",
+    empty: "Describe the issue before sending.", failed: "Could not send feedback. Your form is still available to retry.",
+  },
+};
+
+const copy = () => document.documentElement.lang.startsWith("en") ? labels.en : labels.zh;
+const makeNonce = () => crypto.randomUUID().replaceAll("-", "");
+
+export function installFeedback(mount) {
+  const trigger = document.getElementById("trialFeedback");
+  if (!trigger) return;
+  const view = trigger.dataset.view;
+  const endpoint = `${mount}/_trial/feedback`;
+
+  const style = document.createElement("link");
+  style.rel = "stylesheet";
+  style.href = new URL("../css/trial-feedback.css", import.meta.url).href;
+  document.head.append(style);
+
+  const dialog = document.createElement("dialog");
+  dialog.id = "trialFeedbackDialog";
+  dialog.setAttribute("aria-labelledby", "feedbackTitle");
+  dialog.innerHTML = `
+    <div class="trial-feedback-shell">
+      <header>
+        <h2 id="feedbackTitle" data-copy="title"></h2>
+        <button id="feedbackClose" type="button" data-copy="close"></button>
+      </header>
+      <form id="feedbackForm">
+        <label for="feedbackDescription" data-copy="description"></label>
+        <textarea id="feedbackDescription" name="description" maxlength="4000" rows="4" required autofocus></textarea>
+        <label for="feedbackImages" data-copy="images"></label>
+        <input id="feedbackImages" name="screenshots" type="file" accept="image/png,image/jpeg,image/webp"
+               multiple aria-describedby="feedbackImageLimit">
+        <p id="feedbackImageLimit" data-copy="limit"></p>
+        <p data-copy="note"></p>
+        <p id="feedbackError" role="alert" hidden></p>
+        <button id="feedbackSubmit" type="submit" data-copy="send"></button>
+      </form>
+      <p id="feedbackReceipt" tabindex="-1" role="status" hidden></p>
+    </div>`;
+  document.body.append(dialog);
+
+  const form = dialog.querySelector("#feedbackForm");
+  const description = dialog.querySelector("#feedbackDescription");
+  const pictures = dialog.querySelector("#feedbackImages");
+  const error = dialog.querySelector("#feedbackError");
+  const submit = dialog.querySelector("#feedbackSubmit");
+  const receipt = dialog.querySelector("#feedbackReceipt");
+  let nonce = null;
+  let pendingCapture = Promise.resolve();
+
+  function showError(message) {
+    error.textContent = message;
+    error.hidden = !message;
+  }
+
+  function updateLabels() {
+    const language = copy();
+    trigger.textContent = language.title;
+    dialog.querySelectorAll("[data-copy]").forEach(element => {
+      element.textContent = language[element.dataset.copy];
+    });
+    if (submit.disabled) submit.textContent = language.sending;
+  }
+
+  function captureContext() {
+    nonce = makeNonce();
+    pendingCapture = fetch(`${endpoint}/context`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ nonce, view }),
+      signal: AbortSignal.timeout(2500),
+    }).catch(() => {
+      // A diagnostic failure must not prevent feedback submission.
+    });
+  }
+
+  trigger.addEventListener("click", () => {
+    updateLabels();
+    if (!description.value.trim() && !pictures.files.length && !submit.disabled) {
+      captureContext();
+      showError("");
+      receipt.hidden = true;
+      form.hidden = false;
+    }
+    dialog.showModal();
+  });
+  dialog.querySelector("#feedbackClose").addEventListener("click", () => dialog.close());
+  new MutationObserver(updateLabels).observe(document.documentElement, {
+    attributeFilter: ["lang"],
+  });
+  updateLabels();
+  trigger.hidden = false;
+
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    showError("");
+    if (!description.value.trim()) {
+      showError(copy().empty);
+      return;
+    }
+    const files = [...pictures.files];
+    if (files.length > 3 || files.some(file => file.size > 5 * 1024 * 1024)) {
+      showError(copy().invalidImages);
+      return;
+    }
+
+    const payload = new FormData(form);
+    payload.set("nonce", nonce);
+    payload.set("view", view);
+    submit.disabled = true;
+    submit.textContent = copy().sending;
+    try {
+      await pendingCapture;
+      const response = await fetch(endpoint, { method: "POST", body: payload });
+      const result = await response.json();
+      if (!response.ok) {
+        showError(result.msg || copy().failed);
+        return;
+      }
+      receipt.textContent = `${copy().success} ${result.id}`;
+      receipt.hidden = false;
+      form.hidden = true;
+      form.reset();
+      receipt.focus();
+    } catch {
+      showError(copy().failed);
+    } finally {
+      submit.disabled = false;
+      submit.textContent = copy().send;
+    }
+  });
+}
