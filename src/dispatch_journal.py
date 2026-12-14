@@ -374,6 +374,49 @@ class DispatchJournal:
                 ORDER BY e.event_id LIMIT ?
             """, (after_id, current, current, limit))]
 
+    def trial_outcomes(self, limit: int = 80) -> dict:
+        """Read durable trial milestones without consulting live ROS or changing queue state."""
+        empty = {"archives": 0, "reminders": 0, "reminded_orders": 0, "attempted_orders": 0,
+                 "states": {}, "orders": []}
+        if not self.path.is_file():
+            return empty
+        with closing(sqlite3.connect(self.path.absolute().as_uri() + "?mode=ro", uri=True, timeout=0.15)) as db:
+            db.row_factory = sqlite3.Row
+            tables = {row["name"] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+            required = {"dispatch", "dispatch_archives", "dispatch_send_attempts", "execution_review_events"}
+            if not required.issubset(tables):
+                return empty
+            states = {
+                row["state"]: row["count"] for row in db.execute("""
+                    SELECT d.state, COUNT(*) AS count FROM dispatch AS d
+                    JOIN dispatch_archives AS a USING (intent_id, digest) GROUP BY d.state
+                """)
+            }
+            reminders, reminded_orders = db.execute(
+                "SELECT COUNT(*), COUNT(DISTINCT intent_id) FROM execution_review_events"
+            ).fetchone()
+            attempted = db.execute("""
+                SELECT COUNT(*) FROM dispatch_send_attempts AS s
+                JOIN dispatch_archives AS a USING (intent_id)
+            """).fetchone()[0]
+            orders = [dict(row) for row in db.execute("""
+                SELECT d.intent_id, d.state, d.updated_at, s.started_at,
+                       (SELECT MAX(e.scheduled_for) FROM execution_review_events AS e
+                        WHERE e.intent_id = d.intent_id AND e.digest = d.digest) AS reminder_due_at
+                FROM dispatch AS d
+                JOIN dispatch_archives AS a USING (intent_id, digest)
+                LEFT JOIN dispatch_send_attempts AS s USING (intent_id)
+                ORDER BY d.updated_at DESC LIMIT ?
+            """, (limit,))]
+        for order in orders:
+            order["receipt_ms"] = None
+            if order["state"] == "CONFIRMED" and order["started_at"]:
+                elapsed = datetime.fromisoformat(order["updated_at"]) - datetime.fromisoformat(order["started_at"])
+                if elapsed.total_seconds() >= 0:
+                    order["receipt_ms"] = round(elapsed.total_seconds() * 1000, 2)
+        return {"archives": sum(states.values()), "reminders": reminders, "reminded_orders": reminded_orders,
+                "attempted_orders": attempted, "states": states, "orders": orders}
+
     def records(self, *, gateway: str | None = None, limit: int = 200) -> list[dict]:
         if not self.path.exists():
             return []

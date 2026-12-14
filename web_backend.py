@@ -6,7 +6,11 @@ web_backend.py - Web 后端主控
 
 from contextlib import ExitStack
 
-from src.trial_evidence import TRIAL_REQUEST_HEADER, capture_trial_draft
+from src.trial_diagnostics import timestamp as trial_timestamp
+from src.trial_evidence import REQUEST_ID, TRIAL_REQUEST_HEADER, capture_trial_draft
+from src.trial_metrics import (
+    TrialMetrics, begin_steps, classify_automatic_dispatch, collected_steps, end_steps, measure_stage,
+)
 import json
 from hmac import compare_digest
 import re
@@ -260,6 +264,16 @@ def _begin_api_observation():
     if request.endpoint in _OBSERVED_APIS:
         g.seagent_request_started = perf_counter()
         _api_request_id()
+        if (request.endpoint == "api_chat" and os.environ.get("SEAGENT_TRIAL_EVIDENCE_DIR")
+                and REQUEST_ID.fullmatch(request.headers.get(TRIAL_REQUEST_HEADER, ""))):
+            g.trial_steps_token = begin_steps()
+
+
+@app.teardown_request
+def _release_trial_steps(_error):
+    token = g.pop("trial_steps_token", None)
+    if token is not None:
+        end_steps(token)
 
 
 @app.after_request
@@ -285,6 +299,11 @@ def _log_api_outcome(response):
             if isinstance(body.get("dispatch_state"), str):
                 event["dispatch_state"] = body["dispatch_state"]
     logger.info("api_request %s", json.dumps(event, ensure_ascii=False))
+    if getattr(g, "trial_steps_token", None) is not None:
+        body = response.get_json(silent=True) if response.is_json else None
+        final = (body.get("final_json") or body.get("collected")) if isinstance(body, dict) else None
+        intent_id = final.get("intent_id") if isinstance(final, dict) else None
+        TrialMetrics(os.environ["SEAGENT_TRIAL_EVIDENCE_DIR"]).steps(request_id, collected_steps(), intent_id)
     return response
 
 
@@ -694,6 +713,7 @@ from src.slot_store import SlotVersionConflict
 from src.exceptions import TaskPersistenceError, TaskRollbackError, IntentIdConflict, IdReservationError
 
 
+@measure_stage("automatic_dispatch", classify_automatic_dispatch)
 def _dispatch_ros2_on_done_transition(mgr, phase_before):
     """Dispatch only the state-machine edge into done, never a later done request."""
     task_intent = getattr(mgr, "final_result", None)
@@ -1625,7 +1645,24 @@ def scan_due_review_events() -> int:
     """Scheduled service work. No request or ROS gateway connection is needed."""
     if _shared_kb is None:
         return 0
-    return scan_due_reviews(DispatchJournal(get_task_dir()), _shared_kb.task_schemas, _execution_now())
+    journal, schemas, now = DispatchJournal(get_task_dir()), _shared_kb.task_schemas, _execution_now()
+    directory = os.environ.get("SEAGENT_TRIAL_EVIDENCE_DIR")
+    if not directory:
+        return scan_due_reviews(journal, schemas, now)
+    metrics = TrialMetrics(directory)
+    started = perf_counter()
+
+    def reminder_created(intent_id):
+        metrics.steps(None, [("reminder", "ok", None, None, trial_timestamp())], intent_id)
+
+    try:
+        created = scan_due_reviews(journal, schemas, now, on_created=reminder_created)
+    except Exception:
+        metrics.steps(None, [("due_scan", "error", "exception", round((perf_counter() - started) * 1000, 2), trial_timestamp())])
+        raise
+    reason = "reminder_created" if created else "no_due_orders"
+    metrics.steps(None, [("due_scan", "ok", reason, round((perf_counter() - started) * 1000, 2), trial_timestamp())])
+    return created
 
 
 @app.get("/api/mcp/execution-review-events")

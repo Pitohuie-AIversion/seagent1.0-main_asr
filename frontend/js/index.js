@@ -13,7 +13,10 @@
 
     const managedTrial = /^\/trial\/[0-9a-f]{16}\/proxy\/\d+$/.test(API_BASE);
     const sessionStorageKey = managedTrial ? `seagent_session_id:${API_BASE}` : 'seagent_session_id';
-    if (managedTrial) import('./trial-session.js');
+    const trialSession = managedTrial ? import('./trial-session.js') : null;
+    function reportTrialUsage(event) {
+      trialSession?.then(({ reportUsage }) => reportUsage(event)).catch(() => {});
+    }
 
     let sessionId = null;
     let isDone = false;
@@ -1901,13 +1904,24 @@ Please describe your operational requirements directly, or ask the question you 
       if (managedTrial && sessionId) formData.append('session_id', sessionId);
       formData.append('language', currentLang === 'zh' ? 'Chinese' : 'English');
 
-      const res = await fetch(API_BASE + '/api/asr', {
-        method: 'POST',
-        body: formData,
-        signal: signal,
-      });
-
-      const data = await res.json();
+      let res;
+      try {
+        res = await fetch(API_BASE + '/api/asr', {
+          method: 'POST',
+          body: formData,
+          signal: signal,
+        });
+      } catch (err) {
+        if (err.name !== 'AbortError') reportTrialUsage('voice_network_error');
+        throw err;
+      }
+      let data;
+      try {
+        data = await res.json();
+      } catch (err) {
+        if (err.name !== 'AbortError') reportTrialUsage('voice_response_error');
+        throw err;
+      }
       if (!res.ok || data.code !== 200) {
         throw new Error(data.msg || 'ASR 转写失败');
       }
@@ -2071,13 +2085,15 @@ Please describe your operational requirements directly, or ask the question you 
     }
 
     async function toggleVoiceRecording() {
+      const wasRecording = isRecording;
       try {
-        if (isRecording) {
+        if (wasRecording) {
           await stopVoiceRecording();
         } else {
           await startVoiceRecording();
         }
       } catch (err) {
+        if (!wasRecording) reportTrialUsage("microphone_unavailable");
         isRecording = false;
         showRecording(false);
         voiceBtn.disabled = false;
@@ -2234,6 +2250,7 @@ Please describe your operational requirements directly, or ask the question you 
         try {
           rawText = await res.text();
         } catch (e) {
+          if (e.name !== "AbortError") reportTrialUsage("conversation_response_error");
           addMessage('bot', `响应读取失败 (HTTP ${res.status})`);
           return;
         }
@@ -2243,6 +2260,7 @@ Please describe your operational requirements directly, or ask the question you 
         try {
           data = JSON.parse(rawText);
         } catch (e) {
+          reportTrialUsage("conversation_response_error");
           addMessage('bot', `服务响应非标准格式 (HTTP ${res.status})`);
           return;
         }
@@ -2277,6 +2295,7 @@ Please describe your operational requirements directly, or ask the question you 
         updateSidebar(data, 'reply');
       } catch (err) {
         if (err.name === 'AbortError') return;
+        reportTrialUsage("conversation_network_error");
         addMessage('bot', I18N[currentLang].networkError);
       } finally {
         if (mySeq === currentRequestSeq && myGen === sessionGeneration) {

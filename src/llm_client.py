@@ -26,6 +26,8 @@ from .model_profile import (
     ModelProfileConfigError,
 )
 
+from .trial_metrics import measure_stage
+
 logger = logging.getLogger(__name__)
 
 
@@ -282,6 +284,7 @@ class LLMClient:
         )
         return options
 
+    @measure_stage("model_call")
     def generate_text(
         self,
         messages: list[dict],

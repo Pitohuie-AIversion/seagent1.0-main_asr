@@ -1,0 +1,310 @@
+"""Record allowlisted operational measurements for a single trial round."""
+
+from collections import Counter, defaultdict
+from contextlib import closing, contextmanager
+from contextvars import ContextVar
+from functools import wraps
+import logging
+import math
+import os
+from pathlib import Path
+import sqlite3
+from time import perf_counter
+
+from src.id_sequence import validate_intent_id
+from src.trial_diagnostics import identifier, timestamp
+
+
+LOGGER = logging.getLogger(__name__)
+REQUEST_STAGES = {
+    "api/chat": "conversation",
+    "api/asr": "voice",
+    "api/history/load": "history",
+    "api/reset": "reset",
+    "api/mcp/execution-review": "review",
+    "api/mcp/dispatch": "dispatch",
+    "api/mcp/execution-control": "control",
+    "api/mcp/execution-control/reconcile": "control_review",
+}
+BROWSER_EVENTS = {
+    "workspace_open", "monitor_open", "microphone_unavailable",
+    "conversation_network_error", "conversation_response_error", "voice_network_error", "voice_response_error",
+}
+STAGE_LABELS = {
+    "workspace_open": "打开对话工作台", "monitor_open": "打开运行监控",
+    "microphone_unavailable": "麦克风不可用",
+    "conversation_network_error": "浏览器对话请求失败",
+    "conversation_response_error": "浏览器无法读取对话结果",
+    "voice_network_error": "浏览器转写请求失败", "voice_response_error": "浏览器无法读取转写结果",
+    "conversation": "文本或语音提交", "voice": "录音转写", "history": "载入历史", "reset": "重新开始",
+    "intent": "意图判断", "model_call": "模型生成或提取", "collection": "字段提取",
+    "field_commit": "字段提交", "validation": "约束校验",
+    "confirmation": "确认发布", "archive": "写入工单归档", "review": "执行前复检",
+    "dispatch": "提交下发", "automatic_dispatch": "自动下发", "due_scan": "到期扫描",
+    "reminder": "写入到期提醒",
+    "control": "执行控制", "control_review": "核对控制结果", "feedback": "提交反馈",
+}
+ERROR_CODES = {
+    "EmptyMessage", "SessionReset", "SlotVersionConflict", "IntentIdConflict",
+    "TaskPersistenceError", "IdReservationError", "TaskRollbackError", "ValidationError",
+    "InternalServerError", "invalid_audio", "missing_file", "unsupported_format", "service_unavailable",
+    "internal_error", "asr_failed",
+}
+DISPATCH_STATES = {"SCHEDULED", "DEFERRED", "PENDING", "SENT", "CONFIRMED", "UNKNOWN", "BLOCKED",
+                   "UNTRACKED", "FAILED"}
+PHASES = {"collecting", "confirming", "blocked_soft", "blocked_hard", "rejected", "done"}
+ROUTE_OPERATIONS = {"READ", "WRITE", "CLARIFY", "CONTROL", "REJECT", "IGNORE", "OFF_TOPIC", "NONE"}
+VALIDATION_STATES = {"blocked_hard", "blocked_soft", "validation_error", "pending_runtime_validation",
+                     "passed", "ok", "valid", "missing", "ready", "no_constraints"}
+OUTCOME_LABELS = {
+    "ok": "完成", "attention": "待处理", "blocked": "业务阻断", "error": "失败",
+    "pending": "未取得结果", "duplicate": "重复提交",
+}
+_STEPS = ContextVar("trial_steps", default=None)
+
+
+def begin_steps():
+    return _STEPS.set([])
+
+
+def end_steps(token):
+    _STEPS.reset(token)
+
+
+def collected_steps():
+    return _STEPS.get() or []
+
+
+def dispatch_outcome(state):
+    if state in {"SENT", "CONFIRMED"}:
+        return "ok", state
+    if state in {"SCHEDULED", "DEFERRED", "PENDING"}:
+        return "attention", state
+    if state == "BLOCKED":
+        return "blocked", state
+    return "error", state
+
+
+def api_outcome(stage, status, body):
+    reason = body.get("error")
+    reason = reason if isinstance(reason, str) and reason in ERROR_CODES else f"HTTP_{status}"
+    state = body.get("dispatch_state")
+    state = state if isinstance(state, str) and state in DISPATCH_STATES else None
+    if status >= 400:
+        return ("error" if status >= 500 else "blocked"), state or reason
+    if stage == "dispatch" and state:
+        return dispatch_outcome(state)
+    if stage == "review" and body.get("risk_token") and body.get("acknowledged") is not True:
+        return "attention", "risk_ack_required"
+    if stage in {"review", "control", "control_review"}:
+        outcome = body.get("outcome")
+        if outcome in ("blocked", "not_sent", "unknown"):
+            return "attention", outcome
+    if stage == "feedback" and status == 200:
+        return "duplicate", None
+    return "ok", None
+
+
+def work_order_id(value):
+    return value if validate_intent_id(value) and identifier(value) else None
+
+
+def response_dimensions(body):
+    ui = body.get("ui_state")
+    ui = ui if isinstance(ui, dict) else {}
+    final = body.get("final_json")
+    final = final if isinstance(final, dict) else {}
+    phase = ui.get("workflow_phase") or ui.get("phase")
+    collected = body.get("collected")
+    collected = collected if isinstance(collected, dict) else {}
+    return (
+        phase if isinstance(phase, str) and phase in PHASES else None,
+        work_order_id(body.get("intent_id")) or work_order_id(final.get("intent_id"))
+        or work_order_id(collected.get("intent_id")) or work_order_id(ui.get("intent_id")),
+    )
+
+
+def measure_stage(stage, classify=None):
+    """Measure actual work only during a trusted trial request."""
+    def decorate(function):
+        @wraps(function)
+        def measured(*args, **kwargs):
+            steps = _STEPS.get()
+            if steps is None or len(steps) >= 50:
+                return function(*args, **kwargs)
+            started = perf_counter()
+            try:
+                result = function(*args, **kwargs)
+            except Exception:
+                steps.append((stage, "error", "exception", round((perf_counter() - started) * 1000, 2), timestamp()))
+                raise
+            elapsed = round((perf_counter() - started) * 1000, 2)
+            try:
+                classification = classify(result, *args) if classify else ("ok", None)
+                if classification is not None:
+                    steps.append((stage, *classification, elapsed, timestamp()))
+            except Exception:
+                LOGGER.warning("Could not classify measured trial step %s", stage)
+            return result
+        return measured
+    return decorate
+
+
+def classify_intent(result, *_args):
+    plan = result.interaction_plan
+    operation = plan.operation if plan else "NONE"
+    if operation not in ROUTE_OPERATIONS:
+        operation = "NONE"
+    return ("attention" if operation == "CLARIFY" else "ok", operation)
+
+
+def classify_validation(result, *_args):
+    state = result.overall_status
+    if state == "validation_error":
+        return "error", state
+    if state in {"blocked_hard", "blocked_soft"}:
+        return "blocked", state
+    if state == "pending_runtime_validation":
+        return "attention", state
+    return "ok", state if state in VALIDATION_STATES else None
+
+
+def classify_confirmation(_result, manager, *_args):
+    if manager.phase == "done":
+        return "ok", "done"
+    if manager.phase in PHASES:
+        return "blocked", manager.phase
+    return "attention", None
+
+
+def classify_automatic_dispatch(result, *_args):
+    if not result:
+        return None
+    state = result.get("state")
+    return dispatch_outcome(state) if state in DISPATCH_STATES else ("error", "unknown_outcome")
+
+
+class TrialMetrics:
+    def __init__(self, directory):
+        self.path = Path(directory) / "usage.sqlite3"
+
+    @contextmanager
+    def _write(self):
+        fd = os.open(self.path, os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+        os.close(fd)
+        with closing(sqlite3.connect(self.path, timeout=0.15)) as db, db:
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS metrics (
+                    id INTEGER PRIMARY KEY,
+                    request_id TEXT,
+                    stage TEXT NOT NULL,
+                    outcome TEXT NOT NULL,
+                    reason TEXT,
+                    elapsed_ms REAL,
+                    phase TEXT,
+                    intent_id TEXT,
+                    feedback_id TEXT,
+                    recorded_at TEXT NOT NULL
+                )
+            """)
+            yield db
+
+    def start(self, request_id, stage):
+        try:
+            with self._write() as db:
+                return db.execute("""
+                    INSERT INTO metrics (request_id, stage, outcome, recorded_at) VALUES (?, ?, 'pending', ?)
+                """, (request_id, stage, timestamp())).lastrowid
+        except (OSError, sqlite3.Error):
+            LOGGER.warning("Trial usage start unavailable for %s", stage)
+            return None
+
+    def finish(self, event_id, stage, status, body, elapsed_ms, reference=None):
+        if event_id is None:
+            return
+        body = body if isinstance(body, dict) else {}
+        outcome, reason = api_outcome(stage, status, body)
+        phase, intent_id = response_dimensions(body)
+        intent_id = intent_id or work_order_id(reference)
+        feedback_id = identifier(body.get("id")) if stage == "feedback" else None
+        try:
+            with self._write() as db:
+                db.execute("""
+                    UPDATE metrics SET outcome = ?, reason = ?, elapsed_ms = ?, phase = ?, intent_id = ?,
+                                       feedback_id = ? WHERE id = ?
+                """, (outcome, reason, elapsed_ms, phase, intent_id, feedback_id, event_id))
+        except (OSError, sqlite3.Error):
+            LOGGER.warning("Trial usage result unavailable for %s", stage)
+
+    def steps(self, request_id, steps, intent_id=None):
+        if not steps:
+            return
+        try:
+            with self._write() as db:
+                db.executemany("""
+                    INSERT INTO metrics (request_id, stage, outcome, reason, elapsed_ms, intent_id, recorded_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                """, ((request_id, stage, outcome, reason, elapsed, work_order_id(intent_id), at)
+                      for stage, outcome, reason, elapsed, at in steps))
+        except (OSError, sqlite3.Error):
+            LOGGER.warning("Trial step measurements unavailable")
+
+    def browser(self, stage):
+        outcome = "error" if stage not in {"workspace_open", "monitor_open"} else "ok"
+        try:
+            with self._write() as db:
+                db.execute("INSERT INTO metrics (stage, outcome, recorded_at) VALUES (?, ?, ?)",
+                           (stage, outcome, timestamp()))
+        except (OSError, sqlite3.Error):
+            LOGGER.warning("Trial browser measurement unavailable")
+
+    def _read(self, sql, args=()):
+        if not self.path.is_file():
+            return []
+        with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True, timeout=0.15)) as db:
+            db.row_factory = sqlite3.Row
+            return [dict(row) for row in db.execute(sql, args)]
+
+    def summary(self):
+        totals = defaultdict(Counter)
+        timings = defaultdict(list)
+        phases = Counter()
+        failures = Counter()
+        draft_orders, ready_orders, reviewed_orders = set(), set(), set()
+        counts = self._read("SELECT stage, outcome, reason, elapsed_ms, phase, intent_id FROM metrics")
+        for row in counts:
+            stage, outcome = row["stage"], row["outcome"]
+            totals[stage][outcome] += 1
+            if row["elapsed_ms"] is not None:
+                timings[stage].append(row["elapsed_ms"])
+            if row["phase"] is not None:
+                phases[row["phase"]] += 1
+            order = row["intent_id"]
+            if order and stage == "conversation" and outcome == "ok":
+                draft_orders.add(order)
+                if row["phase"] in {"confirming", "done"}:
+                    ready_orders.add(order)
+            if order and stage == "review" and outcome == "ok":
+                reviewed_orders.add(order)
+            if outcome in {"error", "blocked"}:
+                failures[(stage, row["reason"] or outcome)] += 1
+        stages = []
+        for stage in STAGE_LABELS:
+            values = sorted(timings[stage])
+            stages.append(dict(stage=stage, count=totals[stage].total(), outcomes=dict(totals[stage]),
+                               p50=values[math.ceil(len(values) * 0.50) - 1] if values else None,
+                               p95=values[math.ceil(len(values) * 0.95) - 1] if values else None))
+        return {
+            "stages": stages, "phases": dict(phases),
+            "draft_orders": len(draft_orders), "ready_orders": len(ready_orders),
+            "reviewed_orders": len(reviewed_orders),
+            "failures": [{"stage": stage, "reason": reason, "count": count}
+                         for (stage, reason), count in failures.most_common()],
+        }
+
+    def recent(self, limit=80):
+        return self._read("""
+            SELECT id, request_id, stage, outcome, reason, elapsed_ms, phase, intent_id, feedback_id, recorded_at
+            FROM metrics WHERE stage != 'due_scan' OR outcome = 'error' OR reason = 'reminder_created'
+            ORDER BY id DESC LIMIT ?
+        """, (limit,))

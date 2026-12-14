@@ -12,6 +12,8 @@ from src.knowledge_retriever import (
     robot_selection_result_contract_error,
 )
 
+from .trial_metrics import measure_stage
+
 logger = logging.getLogger("backend.slot_store")
 
 _OPTIONAL_SUFFIXES = ("（可选）", "(可选)")
@@ -1684,6 +1686,7 @@ class SlotStore:
         with self._lock:
             return self.clone_slots(), copy.deepcopy(self.unresolved), self.version
 
+    @measure_stage("field_commit")
     def commit_transaction(
         self,
         new_slots: Dict[str, Slot],

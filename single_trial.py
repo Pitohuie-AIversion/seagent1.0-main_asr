@@ -12,14 +12,18 @@ import signal
 import ssl
 import sqlite3
 from threading import Event, Thread
+from time import perf_counter
 from urllib.parse import quote
 
-from flask import Flask, Response, jsonify, render_template, request, url_for
+from flask import Flask, Response, jsonify, make_response, render_template, request, url_for
+from werkzeug.exceptions import HTTPException
 
 from src.trial_diagnostics import TrialDiagnostics
 from src.trial_evidence import ROUTES as EVIDENCE_ROUTES, TRIAL_REQUEST_HEADER, TrialEvidence
 from src.trial_feedback import TrialFeedback
 from src.trial_feedback_routes import handle_trial_feedback, register_feedback_admin, register_evidence_admin
+from src.trial_metrics import BROWSER_EVENTS, REQUEST_STAGES, TrialMetrics
+from src.trial_metrics_routes import register_usage_admin
 from src.trial_runtime import lock_trial_root
 from src.trial_sessions import TrialError, TrialRounds
 
@@ -100,6 +104,7 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
     feedback = TrialFeedback(rounds.root)
     register_feedback_admin(app, feedback, csrf)
     register_evidence_admin(app, rounds.root)
+    register_usage_admin(app, rounds.root)
 
     def record_outcome(trace, status, response=None):
         try:
@@ -193,10 +198,41 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
             raise
         if path == "_trial/status":
             return jsonify({"ends_at": trial.ends_at.isoformat()})
-        if path.startswith("_trial/feedback"):
-            return handle_trial_feedback(path, trial, feedback, diagnostics)
+        if path == "_trial/usage":
+            if request.method != "POST":
+                raise TrialError("请使用试用页面上报使用情况。", 405)
+            event = request_body().get("event")
+            if not isinstance(event, str) or event not in BROWSER_EVENTS:
+                raise TrialError("不支持的使用事件。", 400)
+            TrialMetrics(trial.directory).browser(event)
+            return Response(status=204)
+        stage = None
+        if request.method == "POST":
+            stage = "feedback" if path == "_trial/feedback" else REQUEST_STAGES.get(path)
+        request_id = "req_" + secrets.token_hex(8) if stage else None
+        metrics = TrialMetrics(trial.directory) if stage else None
+        started = perf_counter()
+        event_id = metrics.start(request_id, stage) if metrics else None
+        try:
+            if path.startswith("_trial/feedback"):
+                response = make_response(handle_trial_feedback(path, trial, feedback, diagnostics))
+            else:
+                response = forward_trial(trial, path, request_id)
+        except (TrialError, HTTPException) as exc:
+            status = exc.status if isinstance(exc, TrialError) else exc.code
+            if metrics:
+                metrics.finish(event_id, stage, status, {}, round((perf_counter() - started) * 1000, 2))
+            raise
+        if metrics:
+            result = response.get_json(silent=True) if response.is_json else {}
+            submitted = request.get_json(silent=True) if stage in {"review", "dispatch", "control", "control_review"} else {}
+            reference = submitted.get("intent_id") if isinstance(submitted, dict) else None
+            metrics.finish(event_id, stage, response.status_code, result, round((perf_counter() - started) * 1000, 2),
+                           reference=reference)
+        return response
+
+    def forward_trial(trial, path, request_id):
         kind = EVIDENCE_ROUTES.get(path) if request.method == "POST" else None
-        request_id = "req_" + secrets.token_hex(8) if kind else None
         evidence = None
         if kind:
             evidence = TrialEvidence(trial.directory)
@@ -212,7 +248,7 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
             LOGGER.warning("Failed to record trial service request")
         try:
             response = proxy_to_runtime(trial.runtime, path, request_id or (trace[1] if trace else None),
-                                        capture=evidence is not None)
+                                        capture=request_id is not None)
         except TrialError as error:
             record_outcome(trace, error.status)
             if evidence:

@@ -204,6 +204,7 @@ from .slot_store import (
 
 from .exceptions import TaskPersistenceError, IntentIdConflict, IdReservationError, TaskRollbackError
 from .intent_router import IntentRouter, IntentRouteResult
+from .trial_metrics import classify_confirmation, classify_validation, measure_stage
 from .draft_turn import (
     evidence_text, explicit_current_draft_edits, has_business_question, requires_existing_draft, scope_draft_turn,
     select_current_draft_condition, select_turn_segments, stated_in_draft_text, turn_segments,
@@ -1591,6 +1592,7 @@ class DialogueManager:
             self.conversation_history.append({"role": "assistant", "content": reply})
             return reply
 
+    @measure_stage("validation", classify_validation)
     def _refresh_validation(
         self,
         purpose: str = "interactive",
@@ -1854,6 +1856,7 @@ class DialogueManager:
         self.conversation_history.append({"role": "assistant", "content": reply})
         return reply
 
+    @measure_stage("confirmation", classify_confirmation)
     def _handle_final_publish_confirmation(self, user_message: str, request_id: str) -> str:
         """confirming 阶段的唯一正式确认发布处理。
 

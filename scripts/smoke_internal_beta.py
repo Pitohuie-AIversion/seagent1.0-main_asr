@@ -13,6 +13,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from internal_beta import create_runtime, isolated_runtime, simulator_observer
+from src.trial_evidence import TRIAL_REQUEST_HEADER
+from src.trial_metrics import TrialMetrics
 
 
 def wait_until(check, timeout=15):
@@ -25,7 +27,7 @@ def wait_until(check, timeout=15):
     raise RuntimeError(f"Timed out waiting for {check.__name__}")
 
 
-def run_smoke(run):
+def run_smoke(run, verify_usage=False):
     web = run.web_backend
     bridge = web.get_mcp_bridge()
     sample = simulator_observer(bridge, web._shared_kb.state_info)
@@ -42,7 +44,9 @@ def run_smoke(run):
 
     def chat(message, sid=None, language="zh"):
         start = time.perf_counter()
-        response = client.post("/api/chat", json={"message": message, "session_id": sid, "language": language})
+        headers = {TRIAL_REQUEST_HEADER: "req_" + secrets.token_hex(8)} if verify_usage else {}
+        response = client.post("/api/chat", headers=headers,
+                               json={"message": message, "session_id": sid, "language": language})
         data = expect(response)
         evidence.setdefault("chat_ms", []).append(round((time.perf_counter() - start) * 1000, 2))
         return data
@@ -116,19 +120,43 @@ def run_smoke(run):
     sent = [frame for frame in run._mock_rosbridge_srv.get_received_publishes() if frame.get("topic") == "/task_cmd"]
     assert len(sent) == 2, sent
     evidence["mock_task_frames"] = len(sent)
+    if verify_usage:
+        evidence["usage"] = verify_trial_usage(bridge.journal, os.environ["SEAGENT_TRIAL_EVIDENCE_DIR"])
     return evidence
+
+
+def verify_trial_usage(journal, directory):
+    metrics = TrialMetrics(directory)
+    summary = {item["stage"]: item for item in metrics.summary()["stages"]}
+    for stage in ("model_call", "intent", "collection", "field_commit", "validation",
+                  "confirmation", "archive", "automatic_dispatch", "due_scan", "reminder"):
+        assert summary[stage]["count"] > 0, stage
+    assert summary["archive"]["outcomes"] == {"ok": 2}, summary["archive"]
+    assert summary["reminder"]["outcomes"] == {"ok": 1}, summary["reminder"]
+    durable = journal.trial_outcomes()
+    assert durable["archives"] == durable["attempted_orders"] == 2, durable
+    assert durable["reminders"] == 1 and durable["states"] == {"CONFIRMED": 2}, durable
+    assert all(order["receipt_ms"] is not None for order in durable["orders"]), durable
+    return {
+        "stages": {name: row["count"] for name, row in summary.items() if row["count"]},
+        "archives": durable["archives"], "reminders": durable["reminders"],
+        "confirmed": durable["states"]["CONFIRMED"],
+    }
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-root", type=Path, required=True)
+    parser.add_argument("--verify-usage", action="store_true", help="check stage 3 measures and durable milestones")
     args = parser.parse_args()
     for key in ("SEAGENT_DISPATCH_RECOVERY_TOKEN", "SEAGENT_ROS_OPERATOR_TOKEN"):
         os.environ[key] = secrets.token_urlsafe()
     with isolated_runtime(args.data_root):
+        if args.verify_usage:
+            os.environ["SEAGENT_TRIAL_EVIDENCE_DIR"] = str(args.data_root.resolve())
         run = create_runtime()
         try:
-            evidence = run_smoke(run)
+            evidence = run_smoke(run, verify_usage=args.verify_usage)
             print("BETA_SMOKE " + json.dumps(evidence, ensure_ascii=False), flush=True)
         finally:
             run.web_backend.get_mcp_bridge().stop()

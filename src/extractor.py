@@ -15,6 +15,7 @@ from .duration_parser import (
 )
 from .english_operation_window import extract_english_window
 from .llm_client import LLMClient
+from .trial_metrics import measure_stage
 from .model_profile import ModelRole, _is_unsupported_role_keyword_error
 from .normalizer import FieldNormalizer
 from .operation_time_evidence import OPERATION_TIME_EVIDENCE, scope_operation_times
@@ -204,6 +205,7 @@ class ParameterExtractor:
     def __init__(self, llm: LLMClient):
         self.llm = llm
 
+    @measure_stage("collection")
     def extract_updates(
         self,
         user_message: str,

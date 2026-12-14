@@ -15,7 +15,8 @@ logger = logging.getLogger(__name__)
 REVIEW_SCAN_INTERVAL_SECONDS = 10
 
 
-def scan_due_reviews(journal: DispatchJournal, task_schemas: dict, now: datetime) -> int:
+def scan_due_reviews(journal: DispatchJournal, task_schemas: dict, now: datetime,
+                     on_created: Callable[[str], None] | None = None) -> int:
     created = 0
     for intent_id in journal.review_candidates():
         try:
@@ -24,7 +25,10 @@ def scan_due_reviews(journal: DispatchJournal, task_schemas: dict, now: datetime
             if start is None or not needs_runtime_validation(intent):
                 continue
             check_schedule(intent, now)
-            created += journal.record_review_due(intent, start, task_time(intent, "end"))
+            if journal.record_review_due(intent, start, task_time(intent, "end")):
+                created += 1
+                if on_created is not None:
+                    on_created(intent_id)
         except ExecutionReviewRequired:
             continue
         except (OSError, ValueError, DispatchStateError):

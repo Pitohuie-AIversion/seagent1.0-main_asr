@@ -1,0 +1,146 @@
+from datetime import datetime, timedelta, timezone
+
+from flask import jsonify, request
+
+import single_trial
+from src.dispatch_journal import DispatchJournal
+from src.trial_metrics import TrialMetrics, begin_steps, collected_steps, end_steps, measure_stage
+from tests.test_single_trial import admin_headers, claim, open_round, trial_setup, url
+
+
+def stage(report, name):
+    return next(row for row in report["summary"]["stages"] if row["stage"] == name)
+
+
+def test_trial_usage_scopes_requests_and_keeps_originals_out_of_export(trial_setup, monkeypatch):
+    rounds, app, _ = trial_setup
+    admin, tester = app.test_client(), app.test_client()
+    headers = admin_headers(admin)
+    trial = open_round(admin, headers)
+    trial_id = trial["trial"]["id"]
+    entry = claim(tester, trial["link"]).json["entry"]
+    report_path = f"/manage/usage/{trial_id}/report.json"
+
+    def fake_backend(_runtime, path, request_id, **_kwargs):
+        if path == "api/asr":
+            return jsonify({"error": "invalid_audio"}), 400
+        if path == "api/chat":
+            return jsonify({
+                "reply": "secret reply", "ui_state": {"workflow_phase": "confirming"},
+                "collected": {"intent_id": "TI202612140001"},
+            })
+        if path == "api/mcp/execution-review":
+            return jsonify({"state": "DEFERRED", "risk_token": "secret acknowledgement token"})
+        return jsonify({"dispatch_state": "SENT"})
+
+    def proxy(*args, **kwargs):
+        return app.make_response(fake_backend(*args, **kwargs))
+
+    monkeypatch.setattr(single_trial, "proxy_to_runtime", proxy)
+    assert url(tester, report_path).status_code == 401
+    assert url(tester, entry + "_trial/usage", method="POST",
+               json={"event": "workspace_open", "message": "extra private content"}).status_code == 204
+    assert url(tester, entry + "_trial/usage", method="POST", json={"event": "arbitrary event"}).status_code == 400
+    assert url(tester, entry + "api/mcp/status").status_code == 200
+    assert url(tester, entry + "api/mcp/dispatch").status_code == 200
+    chat = url(tester, entry + "api/chat", method="POST", json={"message": "secret input"})
+    assert chat.status_code == 200
+    chat_id = chat.headers["X-Request-ID"]
+    assert url(tester, entry + "api/asr", method="POST", data={}).status_code == 400
+    assert url(tester, entry + "api/mcp/execution-review", method="POST",
+               json={"intent_id": "TI202612140001", "expected_confirmation_token": "secret token"}).status_code == 200
+    body = {"nonce": "1" * 32, "view": "workspace", "description": "secret feedback note"}
+    assert url(tester, entry + "_trial/feedback", method="POST", data=body).status_code == 201
+    assert url(tester, entry + "_trial/feedback", method="POST", data=body).status_code == 200
+    exported = url(admin, report_path, headers=headers)
+    assert exported.status_code == 200 and b"secret" not in exported.data
+    report = exported.json
+    assert report["summary"]["draft_orders"] == report["summary"]["ready_orders"] == 1
+    assert report["summary"]["phases"] == {"confirming": 1}
+    assert stage(report, "workspace_open")["outcomes"] == {"ok": 1}
+    assert stage(report, "dispatch")["count"] == 0
+    assert stage(report, "conversation")["outcomes"] == {"ok": 1}
+    assert stage(report, "voice")["outcomes"] == {"blocked": 1}
+    assert stage(report, "review")["outcomes"] == {"attention": 1}
+    assert stage(report, "feedback")["outcomes"] == {"ok": 1, "duplicate": 1}
+    assert {"stage": "voice", "reason": "invalid_audio", "count": 1} in report["summary"]["failures"]
+    assert any(item["request_id"] == chat_id and item["has_original"] for item in report["recent"])
+    page = url(admin, f"/manage/usage/{trial_id}", headers=headers)
+    assert "上线核查证据" in page.get_data(as_text=True)
+    assert f"/manage/turns/{trial_id}/{chat_id}" in page.get_data(as_text=True)
+    assert url(admin, f"/manage/trial/{trial_id}/end", method="POST", headers=headers, json={}).status_code == 200
+    assert url(admin, report_path, headers=headers).status_code == 200
+    other = open_round(admin, headers)["trial"]["id"]
+    another = url(admin, f"/manage/usage/{other}/report.json", headers=headers).json
+    assert stage(another, "conversation")["count"] == 0
+    assert not another["usage_available"]
+    assert url(tester, entry + "_trial/usage", method="POST", json={"event": "workspace_open"}).status_code == 410
+
+
+def test_storage_failure_still_allows_chat_original_evidence_and_feedback(trial_setup, monkeypatch):
+    rounds, app, _ = trial_setup
+    admin, tester = app.test_client(), app.test_client()
+    headers = admin_headers(admin)
+    trial = open_round(admin, headers)
+    trial_id = trial["trial"]["id"]
+    entry = claim(tester, trial["link"]).json["entry"]
+    (rounds.root / trial_id / "usage.sqlite3").mkdir()
+
+    def fake_backend(*_args, **_kwargs):
+        assert request.get_json()["message"] == "continue"
+        return jsonify({"reply": "continue reply"})
+
+    monkeypatch.setattr(single_trial, "proxy_to_runtime", fake_backend)
+    chat = url(tester, entry + "api/chat", method="POST", json={"message": "continue"})
+    assert chat.json["reply"] == "continue reply"
+    assert (rounds.root / trial_id / "turns.sqlite3").is_file()
+    assert url(tester, entry + "_trial/feedback", method="POST",
+               data={"nonce": "b" * 32, "view": "workspace", "description": "continue feedback"}).status_code == 201
+
+
+def test_steps_and_percentiles_are_explicit_and_request_scoped(tmp_path):
+    metrics = TrialMetrics(tmp_path)
+
+    @measure_stage("intent")
+    def route():
+        return "model input stays outside metrics"
+
+    assert route() and not collected_steps()
+    token = begin_steps()
+    try:
+        assert route()
+        metrics.steps("req_1111111111111111", collected_steps(), "TI202612140001")
+    finally:
+        end_steps(token)
+    assert not collected_steps()
+    for elapsed in [1, 2, 20, 25]:
+        event_id = metrics.start("req_1111111111111111", "conversation")
+        metrics.finish(event_id, "conversation", 200, {}, elapsed)
+    row = stage({"summary": metrics.summary()}, "conversation")
+    assert (row["count"], row["p50"], row["p95"]) == (4, 2, 25)
+    assert stage({"summary": metrics.summary()}, "intent")["count"] == 1
+    assert all(item["request_id"] == "req_1111111111111111" for item in metrics.recent())
+
+
+def test_durable_reminder_and_transport_receipt_are_counted_separately(tmp_path):
+    journal = DispatchJournal(tmp_path)
+    intent = {"intent_id": "TI202612140001"}
+    now = datetime.now(timezone.utc)
+    assert journal.trial_outcomes()["states"] == {}
+    journal.register_archived(intent)
+    assert journal.record_review_due(intent, now, now + timedelta(hours=1))
+    assert not journal.record_review_due(intent, now, now + timedelta(hours=1))
+    initial = journal.trial_outcomes()
+    assert initial["archives"] == initial["reminders"] == initial["reminded_orders"] == 1
+    assert initial["states"] == {"PENDING": 1}
+    assert initial["attempted_orders"] == 0
+    journal.reserve(intent, 3, lambda: 42)
+    journal.begin(intent["intent_id"], "mock")
+    journal.finish(intent["intent_id"], sent=True)
+    assert journal.trial_outcomes()["states"] == {"SENT": 1}
+    assert journal.trial_outcomes()["orders"][0]["receipt_ms"] is None
+    journal.reconcile("mock", [(42, 3)], received_at=(now + timedelta(seconds=5)).isoformat())
+    confirmed = journal.trial_outcomes()
+    assert confirmed["attempted_orders"] == 1
+    assert confirmed["states"] == {"CONFIRMED": 1}
+    assert confirmed["orders"][0]["receipt_ms"] >= 0

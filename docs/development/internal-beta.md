@@ -61,11 +61,27 @@ Git 工作树自动读取提交号。用 Git 归档部署时请设置 `SEAGENT_R
 反馈详情可直接进入关联的原始记录。场次结束后记录保留，只允许通过内测管理入口查看和下载。
 既有历史快照继续用于工作台，旧场次只显示此前实际保存的数据。向试用者提供链接时请告知对话和录音留存的范围。
 
+## 使用数据与上线核查
+
+在内测管理页打开「查看试用统计」，按场次查看工单流转、各环节的操作次数、P50 和 P95、失败或阻断原因及近期事件。
+统计跟随场次保留在 `usage.sqlite3`，可以导出 JSON。请求编号连接自动诊断和原始记录，正式工单编号连接归档、提醒、复检和模拟 ROS 回执。
+统计只保存环节、结果、耗时、业务编号和固定原因代码。管理员可从相关事件打开阶段 2 留存的原句或录音。
+请求重试分别计数，工单按编号去重。定时状态轮询不计为用户操作，重复提交同一条反馈单独记为重复。
+计划提醒统计的是系统生成的持久事件。回执以模拟 ROS 确认为准，已尝试发送的工单单独计数。
+缺失的测量在看板显示为待验证或暂无数据。采集写入异常记入运行日志，试用主流程继续运行。
+
+开放前在独立 TLS 入口创建一场验收场次，并留存以下结果：
+
+1. 通过下面的 CPU 门禁与开启 `--verify-usage` 的真实模型冒烟。验证即时和计划工单各产生一次模拟回执，计划工单只生成一次提醒。
+2. 用浏览器领取链接，打开工作台和监控页，验证语音转写、对话、反馈提交、原始记录及管理端 JSON 导出。在看板按请求编号抽查各环节的数据。
+3. 试用者浏览器访问管理统计、历史场次原始记录和录音应被拒绝。结束并切换场次后，管理员应能核对前一场的记录。
+4. 检查模拟 ROS 锁定和采集异常降级的回归结果，核对本次运行的代码版本。记录未通过及未覆盖项目，供内测负责人判断是否开放。
+
 ## 验证
 
 ```bash
-python scripts/smoke_internal_beta.py --data-root /tmp/new-seagent-beta-smoke
-python -m pytest -q tests/test_internal_beta_runtime.py tests/test_single_trial.py tests/test_trial_feedback.py tests/test_trial_evidence.py
+python scripts/smoke_internal_beta.py --data-root /tmp/new-seagent-beta-smoke --verify-usage
+python -m pytest -q tests/test_internal_beta_runtime.py tests/test_single_trial.py tests/test_trial_feedback.py tests/test_trial_evidence.py tests/test_trial_usage.py
 python scripts/test_pipeline.py --suite gate --timeout 1800
 ```
 

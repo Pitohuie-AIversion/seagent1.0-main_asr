@@ -25,6 +25,8 @@ MAINTAINED = (
     "tests/test_internal_beta_runtime.py",
     "tests/test_single_trial.py",
     "tests/test_trial_feedback.py",
+    "tests/test_trial_evidence.py",
+    "tests/test_trial_usage.py",
     "tests/test_backend_request_logging.py",
     "tests/test_dispatch_recovery.py",
     "tests/test_failure_recovery_benchmark.py",

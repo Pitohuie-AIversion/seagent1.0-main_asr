@@ -17,6 +17,7 @@ from .interaction_plan import (
     validate_interaction_plan,
 )
 from .llm_client import LLMClient
+from .trial_metrics import classify_intent, measure_stage
 from .model_profile import ModelRole, _is_unsupported_role_keyword_error
 from .types import (  # noqa: F401  (re-export backwards compat)
     InteractionType,
@@ -230,6 +231,7 @@ class IntentRouter:
             ]
         )
 
+    @measure_stage("intent", classify_intent)
     def route(
         self,
         user_message: str,

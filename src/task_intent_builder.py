@@ -21,6 +21,7 @@ from .id_sequence import next_daily_id, validate_intent_id, validate_task_id, va
 from .knowledge_retriever import KnowledgeBase
 from .result_paths import get_task_dir
 from .simulated_time import get_current_datetime
+from .trial_metrics import measure_stage
 from .utils import (
     validate_uuid4,  # noqa: F401  (re-exported for backwards compat)
     is_finite_number,
@@ -547,6 +548,7 @@ class TaskIntentBuilder:
             except Exception as e:
                 raise TaskPersistenceError(f"Failed to create staging file for {intent_id}: {e}") from e
 
+    @measure_stage("archive")
     def publish_staging(self, staging_file: Path | str, intent: Dict[str, Any]) -> str:
         """使用跨进程排他锁、认领隔离与内存可信原子提交发布 staging 为正式 JSON"""
         self._validate_intent(intent)

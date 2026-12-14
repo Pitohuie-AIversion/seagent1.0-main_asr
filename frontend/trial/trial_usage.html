@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SEAgent 试用统计</title>
+  <style>
+    body { margin: 0; padding: 24px; color: #122752; background: #edf2ff; font: 15px system-ui, sans-serif; }
+    main { width: min(100%, 1000px); margin: 4vh auto; }
+    section { margin-top: 16px; padding: 18px; border-radius: 12px; border: 1px solid #c9d7f6; background: white; }
+    h1 { font-size: 24px; } h2 { font-size: 17px; margin: 0 0 12px; }
+    a { color: #234cbb; } li { padding: 4px 0; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: left; padding: 7px; border-bottom: 1px solid #dce4f5; font-variant-numeric: tabular-nums; }
+    .scroll { overflow-x: auto; } .note { color: #455777; }
+  </style>
+</head>
+<body>
+<main>
+{% if report is defined %}
+  <a href="{{ url_for('usage_rounds') }}">返回场次列表</a>
+  <h1>试用统计 · {{ report.trial.id }}</h1>
+  <nav>
+    <a href="{{ url_for('usage_export', trial_id=report.trial.id) }}">导出 JSON</a> ·
+    <a href="{{ url_for('evidence_list', trial_id=report.trial.id) }}">查看原始记录</a>
+  </nav>
+  {% if not report.usage_available %}<p class="note">本场暂无阶段 3 使用数据。</p>{% endif %}
+  <section>
+    <h2>工单流转</h2>
+    <p>关联草稿 {{ report.summary.draft_orders }} · 到达确认 {{ report.summary.ready_orders }} ·
+      正式归档 {{ report.dispatch.archives }} · 提交下发 {{ report.dispatch.attempted_orders }} ·
+      收到模拟回执 {{ report.dispatch.states.get('CONFIRMED', 0) }}</p>
+    <p>生成提醒 {{ report.dispatch.reminders }} 条，涉及 {{ report.dispatch.reminded_orders }} 个计划工单 ·
+      完成复检 {{ report.summary.reviewed_orders }} 个工单</p>
+    <p class="note">工单按编号去重。提醒数来自持久事件，回执来自模拟 ROS 的确认记录。</p>
+    {% if report.dispatch.orders %}
+    <div class="scroll"><table>
+      <thead><tr><th scope="col">工单</th><th scope="col">持久下发状态</th><th scope="col">下发尝试时间</th><th scope="col">计划到点</th><th scope="col">回执耗时 (ms)</th></tr></thead>
+      <tbody>
+      {% for order in report.dispatch.orders %}
+      <tr><td>{{ order.intent_id }}</td><td>{{ order.state }}</td><td>{{ order.started_at or '—' }}</td><td>{{ order.reminder_due_at or '—' }}</td><td>{{ order.receipt_ms if order.receipt_ms is not none else '—' }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+    {% endif %}
+  </section>
+  <section>
+    <h2>操作次数与耗时</h2>
+    <p class="note">每次调用分别计数，重试会再次计入。耗时为实测毫秒，P50 表示中位数，P95 用于观察慢请求。</p>
+    <div class="scroll"><table>
+      <thead><tr><th scope="col">环节</th><th scope="col">次数</th><th scope="col">结果</th><th scope="col">P50 (ms)</th><th scope="col">P95 (ms)</th></tr></thead>
+      <tbody>
+      {% for row in report.summary.stages %}
+      {% if row.count %}
+      <tr><td>{{ labels[row.stage] }}</td><td>{{ row.count }}</td>
+        <td>{% for state, count in row.outcomes.items() %}{{ outcomes[state] }} {{ count }}{% if not loop.last %} · {% endif %}{% else %}—{% endfor %}</td>
+        <td>{{ row.p50 if row.p50 is not none else '—' }}</td><td>{{ row.p95 if row.p95 is not none else '—' }}</td></tr>
+      {% endif %}
+      {% endfor %}
+      </tbody>
+    </table></div>
+    {% if report.summary.failures %}
+    <h3>失败与阻断原因</h3>
+    <ul>{% for item in report.summary.failures %}<li>{{ labels[item.stage] }} · {{ item.reason }} · {{ item.count }} 次</li>{% endfor %}</ul>
+    {% endif %}
+  </section>
+  <section>
+    <h2>上线核查证据</h2>
+    <p class="note">这里显示本场实际覆盖的成功步骤。开放试用前还需完成隔离环境冒烟、访问权限与采集故障回归。</p>
+    <ul>{% for check in report.checks %}<li>{{ check.label }} · {{ '已观测' if check.observed else '待验证' }}</li>{% endfor %}</ul>
+  </section>
+  {% if report.recent %}
+  <section>
+    <h2>近期事件</h2>
+    <div class="scroll"><table>
+      <thead><tr><th scope="col">时间</th><th scope="col">环节</th><th scope="col">结果</th><th scope="col">请求编号</th></tr></thead>
+      <tbody>
+      {% for item in report.recent %}
+      <tr><td><time datetime="{{ item.recorded_at }}">{{ item.recorded_at }}</time></td>
+        <td>{{ labels[item.stage] }}</td><td>{{ outcomes[item.outcome] }}{% if item.reason %} · {{ item.reason }}{% endif %}</td>
+        <td>{% if item.has_original %}<a href="{{ url_for('evidence_detail', trial_id=report.trial.id, request_id=item.request_id) }}">{{ item.request_id }}</a>
+        {% elif item.feedback_id %}<a href="{{ url_for('feedback_detail', trial_id=report.trial.id, feedback_id=item.feedback_id) }}">{{ item.feedback_id }}</a>
+        {% else %}{{ item.request_id or '—' }}{% endif %}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+  </section>
+  {% endif %}
+{% else %}
+  <a href="{{ url_for('manage') }}">返回内测管理</a>
+  <h1>试用统计</h1>
+  <section>
+    <h2>试用场次</h2>
+    {% if trials %}
+    <ul>{% for trial in trials %}<li><a href="{{ url_for('usage_report', trial_id=trial.id) }}">{{ trial.id }}</a>
+      · <time datetime="{{ trial.created_at }}">{{ trial.created_at }}</time></li>{% endfor %}</ul>
+    {% else %}<p>暂无场次。</p>{% endif %}
+  </section>
+{% endif %}
+</main>
+<script>
+  document.querySelectorAll("time[datetime]").forEach(element => {
+    element.textContent = new Date(element.dateTime).toLocaleString();
+  });
+</script>
+</body>
+</html>
