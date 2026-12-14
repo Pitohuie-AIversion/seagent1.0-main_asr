@@ -5,6 +5,8 @@ web_backend.py - Web 后端主控
 """
 
 from contextlib import ExitStack
+
+from src.trial_evidence import TRIAL_REQUEST_HEADER, capture_trial_draft
 import json
 from hmac import compare_digest
 import re
@@ -244,7 +246,8 @@ _OBSERVED_APIS = {
 
 
 def _api_request_id(supplied=None) -> str:
-    for candidate in (supplied, getattr(g, "seagent_request_id", None), request.headers.get("X-Request-ID")):
+    trial_id = request.headers.get(TRIAL_REQUEST_HEADER) if os.environ.get("SEAGENT_TRIAL_EVIDENCE_DIR") else None
+    for candidate in (trial_id, supplied, getattr(g, "seagent_request_id", None), request.headers.get("X-Request-ID")):
         if isinstance(candidate, str) and re.fullmatch(r"[A-Za-z0-9_.:-]{1,64}", candidate):
             g.seagent_request_id = candidate
             return candidate
@@ -768,6 +771,9 @@ def api_chat():
             with _sess_lock:
                 if sid not in _sessions:
                     _sessions[sid] = Session(sid)
+            session_locks.enter_context(capture_trial_draft(
+                os.environ.get("SEAGENT_TRIAL_EVIDENCE_DIR"), request.headers.get(TRIAL_REQUEST_HEADER), mgr, sid,
+            ))
             phase_before = mgr.phase
             g.seagent_task_event = {"phase_from": phase_before}
             language = data.get("language")

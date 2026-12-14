@@ -22,6 +22,7 @@
     let currentRequestSeq = 0;
     let currentAbortController = null;
     let asrAbortController = null;
+    let composerAsrRequest = null;
     let sessionGeneration = 0;
     window.sessionGeneration = sessionGeneration;
     let currentActions = { can_send: true };
@@ -1897,6 +1898,7 @@ Please describe your operational requirements directly, or ask the question you 
     async function uploadAudioForAsr(audioBlob, signal) {
       const formData = new FormData();
       formData.append('audio', audioBlob, 'voice_input.wav');
+      if (managedTrial && sessionId) formData.append('session_id', sessionId);
       formData.append('language', currentLang === 'zh' ? 'Chinese' : 'English');
 
       const res = await fetch(API_BASE + '/api/asr', {
@@ -1909,7 +1911,7 @@ Please describe your operational requirements directly, or ask the question you 
       if (!res.ok || data.code !== 200) {
         throw new Error(data.msg || 'ASR 转写失败');
       }
-      return data;
+      return { data, requestId: managedTrial ? res.headers.get('X-Request-ID') : null };
     }
 
     async function releaseVoiceRecordingResources() {
@@ -2035,7 +2037,7 @@ Please describe your operational requirements directly, or ask the question you 
       const controller = new AbortController();
       asrAbortController = controller;
       try {
-        const data = await uploadAudioForAsr(audioBlob, controller.signal);
+        const { data, requestId } = await uploadAudioForAsr(audioBlob, controller.signal);
         if (asrGeneration !== sessionGeneration) return;
         const transcript = (data.corrected_text || data.text || data.transcript || '').trim();
         const directToLlm = data.direct_to_llm !== false;
@@ -2052,8 +2054,9 @@ Please describe your operational requirements directly, or ask the question you 
 
         if (shouldAutoSend) {
           setAsrStatus(renderAsrNormalization(data, true), true);
-          await sendMessage(transcript, { source: 'voice' });
+          await sendMessage(transcript, { source: 'voice', asrRequestId: requestId });
         } else {
+          composerAsrRequest = requestId;
           messageInput.value = transcript;
           setAsrStatus(renderAsrNormalization(data, false), true);
           messageInput.focus();
@@ -2203,6 +2206,9 @@ Please describe your operational requirements directly, or ask the question you 
       // Issue #31: isSending 防重发送
       if (isSending || !msg.trim() || isDone) return;
       const source = options.source || 'text';
+      const payload = { session_id: sessionId, message: msg, source, language: currentLang };
+      if (managedTrial && options.asrRequestId) payload.asr_request_id = options.asrRequestId;
+      composerAsrRequest = null;
 
       isSending = true;
       applyInteractionState(currentActions, currentReadOnly);
@@ -2218,7 +2224,7 @@ Please describe your operational requirements directly, or ask the question you 
         const res = await fetch(API_BASE + '/api/chat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ session_id: sessionId, message: msg, source, language: currentLang }),
+          body: JSON.stringify(payload),
           signal: currentAbortController.signal,
         });
 
@@ -2322,6 +2328,7 @@ Please describe your operational requirements directly, or ask the question you 
       window.reset = reset;
       cancelActiveRequest();
       sessionGeneration++;
+      composerAsrRequest = null;
       window.sessionGeneration = sessionGeneration;
       isSending = true;
       applyInteractionState(currentActions, currentReadOnly);
@@ -2371,12 +2378,20 @@ Please describe your operational requirements directly, or ask the question you 
       return true;
     }
 
-    sendBtn.addEventListener('click', () => sendMessage(messageInput.value));
+    function sendComposerMessage() {
+      const asrRequestId = composerAsrRequest;
+      return sendMessage(messageInput.value, asrRequestId ? { source: 'voice', asrRequestId } : {});
+    }
+
+    messageInput.addEventListener('input', () => {
+      if (!messageInput.value) composerAsrRequest = null;
+    });
+    sendBtn.addEventListener('click', sendComposerMessage);
     // Issue #31: 改用 keydown，检查 isComposing 防止中文输入法误提交；Shift+Enter 换行
     messageInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
         e.preventDefault();
-        sendMessage(messageInput.value);
+        sendComposerMessage();
       }
     });
     voiceBtn.addEventListener('click', toggleVoiceRecording);

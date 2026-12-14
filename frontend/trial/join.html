@@ -16,6 +16,7 @@
   <main>
     <h1>SEAgent 1.0 内测试用</h1>
     <p id="trialMessage" role="status">{% if join %}正在领取试用场次…{% else %}本场试用已结束，请联系内测负责人获取新链接。{% endif %}</p>
+    {% if join %}<p>内测期间，已提交的对话和录音会按场次留存，供内测负责人排查问题。</p>{% endif %}
   </main>
   {% if join %}
   <script>

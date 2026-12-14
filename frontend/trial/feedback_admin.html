@@ -46,6 +46,16 @@
   </section>
   <section>
     <h2>自动诊断</h2>
+    {% if evidence_available %}
+    <p><a href="{{ url_for('evidence_list', trial_id=report.trial_id) }}">查看本场次全部原始记录</a></p>
+    {% if linked %}
+    <ul>
+      {% for request_id in linked %}
+      <li><a href="{{ url_for('evidence_detail', trial_id=report.trial_id, request_id=request_id) }}">原始记录 {{ request_id }}</a></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    {% endif %}
     <p class="meta">{{ "对话工作台" if report.diagnostic.view == "workspace" else "运行监控" }}
        {% if report.diagnostic.captured_at %} · <time datetime="{{ report.diagnostic.captured_at }}">{{ report.diagnostic.captured_at }}</time>{% endif %}</p>
     {% if not report.diagnostic.complete %}<p>当前页面暂无可关联的近期请求，反馈描述和附件已保留。</p>{% endif %}

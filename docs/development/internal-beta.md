@@ -55,11 +55,17 @@ Git 工作树自动读取提交号。用 Git 归档部署时请设置 `SEAGENT_R
 在 `/manage` 选择「查看试用反馈」即可按编号检索、查看诊断、下载截图和修改处理状态。
 场次结束后试用入口不再读取或写入该场的反馈，负责人仍可从管理入口核查。
 
+受控试用入口会在对话或转写请求交给后台之前，将已提交的原句或录音保存到场次私有目录的 `turns.sqlite3`。
+每轮关联请求编号、会话编号、处理结果，以及对话处理前后的草稿。转写记录保存原始录音、原始转写和术语纠正后的结果，发送转写内容时关联实际提交的文本。
+请求失败或试用者未提交反馈时，已收到的输入仍可在管理端「查看原始记录」中按场次核查。
+反馈详情可直接进入关联的原始记录。场次结束后记录保留，只允许通过内测管理入口查看和下载。
+既有历史快照继续用于工作台，旧场次只显示此前实际保存的数据。向试用者提供链接时请告知对话和录音留存的范围。
+
 ## 验证
 
 ```bash
 python scripts/smoke_internal_beta.py --data-root /tmp/new-seagent-beta-smoke
-python -m pytest -q tests/test_internal_beta_runtime.py tests/test_single_trial.py tests/test_trial_feedback.py
+python -m pytest -q tests/test_internal_beta_runtime.py tests/test_single_trial.py tests/test_trial_feedback.py tests/test_trial_evidence.py
 python scripts/test_pipeline.py --suite gate --timeout 1800
 ```
 

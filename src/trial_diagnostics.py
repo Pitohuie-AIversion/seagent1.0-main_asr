@@ -142,11 +142,11 @@ class TrialDiagnostics:
         except OSError:
             self._version = {}
 
-    def begin(self, trial_id, path, method):
+    def begin(self, trial_id, path, method, request_id=None):
         view = SCOPES.get(path)
         if not view:
             return None
-        key = (trial_id, "req_" + secrets.token_hex(8))
+        key = (trial_id, request_id or "req_" + secrets.token_hex(8))
         with self._lock:
             if path == "api/mcp/status":
                 prior = next((key for key, (_, event) in reversed(self._recent.items())

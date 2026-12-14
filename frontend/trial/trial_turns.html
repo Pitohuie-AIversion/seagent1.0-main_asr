@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SEAgent 内测原始记录</title>
+  <style>
+    body { margin: 0; padding: 24px; color: #122752; background: #edf2ff; font: 15px system-ui, sans-serif; }
+    main { width: min(100%, 760px); margin: 4vh auto; }
+    section { margin-top: 16px; padding: 18px; border-radius: 12px; border: 1px solid #c9d7f6; background: white; }
+    h1 { font-size: 24px; } h2 { font-size: 17px; margin: 0 0 12px; }
+    a { color: #234cbb; } li { padding: 5px 0; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+    time { color: #455777; }
+    summary { cursor: pointer; }
+  </style>
+</head>
+<body>
+<main>
+  {% if record is defined %}
+  <a href="{{ url_for('evidence_list', trial_id=trial_id) }}">返回本场次记录</a>
+  <h1>{{ record.request_id }}</h1>
+  <p>{{ "语音转写" if record.kind == "asr" else "对话" }} · <time>{{ record.received_at }}</time> ·
+    {{ "HTTP " ~ record.status if record.status is not none else "暂无处理结果" }}</p>
+  <section>
+    <h2>原始输入</h2>
+    {% if record.has_audio %}
+    <a href="{{ url_for('evidence_audio', trial_id=trial_id, request_id=record.request_id) }}">下载原始录音</a>
+    {% endif %}
+    {% if voice %}
+    <a href="{{ url_for('evidence_detail', trial_id=trial_id, request_id=voice.request_id) }}">查看关联的录音和转写</a>
+    {% endif %}
+    {% if record.submission.message is string %}<pre>{{ record.submission.message }}</pre>{% endif %}
+    <details><summary>提交详情</summary><pre>{{ record.submission | tojson(indent=2) }}</pre></details>
+  </section>
+  <section>
+    <h2>处理结果</h2>
+    {% if record.result is not none %}<pre>{{ record.result | tojson(indent=2) }}</pre>{% else %}<p>暂无处理结果。</p>{% endif %}
+    {% if record.draft_before is not none and record.draft_after is not none %}
+    <p>草稿字段变化 · {{ changed_fields | join('、') if changed_fields else "无" }}</p>
+    {% endif %}
+    {% if record.draft_before is not none %}
+    <details><summary>处理前的草稿</summary><pre>{{ record.draft_before | tojson(indent=2) }}</pre></details>
+    {% endif %}
+    {% if record.draft_after is not none %}
+    <details><summary>处理后的草稿</summary><pre>{{ record.draft_after | tojson(indent=2) }}</pre></details>
+    {% endif %}
+  </section>
+  {% elif records is defined %}
+  <a href="{{ url_for('evidence_rounds') }}">返回场次列表</a>
+  <h1>场次 {{ trial_id }}</h1>
+  <section>
+    <h2>原始记录</h2>
+    {% if records %}
+    <ol>
+      {% for item in records %}
+      <li><a href="{{ url_for('evidence_detail', trial_id=trial_id, request_id=item.request_id) }}">{{ "语音转写" if item.kind == "asr" else "对话" }} {{ item.request_id }}</a>
+        · <time>{{ item.received_at }}</time> · {{ "HTTP " ~ item.status if item.status is not none else "暂无处理结果" }}</li>
+      {% endfor %}
+    </ol>
+    {% else %}<p>暂无原始记录。</p>{% endif %}
+    {% if next_page %}<a href="{{ url_for('evidence_list', trial_id=trial_id, before=next_page) }}">更早的记录</a>{% endif %}
+  </section>
+  {% else %}
+  <a href="{{ url_for('manage') }}">返回内测管理</a>
+  <h1>试用场次原始记录</h1>
+  <section>
+    {% if trials %}
+    <ul>{% for trial_id in trials %}<li><a href="{{ url_for('evidence_list', trial_id=trial_id) }}">场次 {{ trial_id }}</a></li>{% endfor %}</ul>
+    {% else %}<p>暂无原始记录。</p>{% endif %}
+  </section>
+  {% endif %}
+</main>
+<script>
+  document.querySelectorAll("time").forEach(element => {
+    element.textContent = new Date(element.textContent.trim()).toLocaleString();
+  });
+</script>
+</body>
+</html>

@@ -10,14 +10,16 @@ from pathlib import Path
 import secrets
 import signal
 import ssl
+import sqlite3
 from threading import Event, Thread
 from urllib.parse import quote
 
 from flask import Flask, Response, jsonify, render_template, request, url_for
 
 from src.trial_diagnostics import TrialDiagnostics
+from src.trial_evidence import ROUTES as EVIDENCE_ROUTES, TRIAL_REQUEST_HEADER, TrialEvidence
 from src.trial_feedback import TrialFeedback
-from src.trial_feedback_routes import handle_trial_feedback, register_feedback_admin
+from src.trial_feedback_routes import handle_trial_feedback, register_feedback_admin, register_evidence_admin
 from src.trial_runtime import lock_trial_root
 from src.trial_sessions import TrialError, TrialRounds
 
@@ -37,13 +39,15 @@ def request_body():
     return body
 
 
-def proxy_to_runtime(runtime, path, request_id=None):
+def proxy_to_runtime(runtime, path, request_id=None, *, capture=False):
     forwarded = {}
     for name in ("Content-Type", "X-Request-ID"):
         if name in request.headers:
             forwarded[name] = request.headers[name]
     if request_id:
         forwarded["X-Request-ID"] = request_id
+        if capture:
+            forwarded[TRIAL_REQUEST_HEADER] = request_id
     if path in RECOVERY_ROUTES:
         forwarded["X-Dispatch-Recovery-Token"] = runtime.recovery_token
     # The target address always belongs to the worker started by this supervisor.
@@ -63,6 +67,31 @@ def proxy_to_runtime(runtime, path, request_id=None):
         connection.close()
 
 
+def record_submission(evidence, request_id, kind):
+    # Keep the original bytes available for the existing proxy after parsing.
+    body = request.get_data()
+    if kind == "asr":
+        upload = request.files.get("audio")
+        submission = {key: request.form[key] for key in ("language", "session_id") if key in request.form}
+        if upload is not None:
+            submission["filename"] = upload.filename
+        evidence.begin(request_id, kind, submission, upload.read() if upload is not None else None)
+        return
+    payload = request.get_json(silent=True)
+    fields = ("message", "session_id", "source", "language", "asr_request_id")
+    submission = {key: payload[key] for key in fields if key in payload} if isinstance(payload, dict) else {}
+    if payload is None and body:
+        submission["unparsed_body"] = body.decode("utf-8", errors="replace")
+    evidence.begin(request_id, kind, submission)
+
+
+def finish_submission(evidence, request_id, status, result):
+    try:
+        evidence.finish(request_id, status, result)
+    except (OSError, sqlite3.Error, TypeError, ValueError):
+        LOGGER.warning("Could not preserve trial outcome for %s", request_id)
+
+
 def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
     app = Flask(__name__, template_folder=str(TEMPLATES), static_folder=None)
     app.config["MAX_CONTENT_LENGTH"] = 26 * 1024 * 1024
@@ -70,6 +99,7 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
     diagnostics = TrialDiagnostics()
     feedback = TrialFeedback(rounds.root)
     register_feedback_admin(app, feedback, csrf)
+    register_evidence_admin(app, rounds.root)
 
     def record_outcome(trace, status, response=None):
         try:
@@ -165,17 +195,35 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
             return jsonify({"ends_at": trial.ends_at.isoformat()})
         if path.startswith("_trial/feedback"):
             return handle_trial_feedback(path, trial, feedback, diagnostics)
+        kind = EVIDENCE_ROUTES.get(path) if request.method == "POST" else None
+        request_id = "req_" + secrets.token_hex(8) if kind else None
+        evidence = None
+        if kind:
+            evidence = TrialEvidence(trial.directory)
+            try:
+                record_submission(evidence, request_id, kind)
+            except (OSError, sqlite3.Error, TypeError, ValueError):
+                LOGGER.warning("Could not preserve trial input for %s", request_id)
+                evidence = None
         trace = None
         try:
-            trace = diagnostics.begin(trial.id, path, request.method)
+            trace = diagnostics.begin(trial.id, path, request.method, request_id)
         except Exception:
             LOGGER.warning("Failed to record trial service request")
         try:
-            response = proxy_to_runtime(trial.runtime, path, trace[1] if trace else None)
+            response = proxy_to_runtime(trial.runtime, path, request_id or (trace[1] if trace else None),
+                                        capture=evidence is not None)
         except TrialError as error:
             record_outcome(trace, error.status)
+            if evidence:
+                finish_submission(evidence, request_id, error.status, {"code": error.status, "msg": str(error)})
             raise
         record_outcome(trace, response.status_code, response)
+        if evidence:
+            result = response.get_json(silent=True) if response.is_json else response.get_data(as_text=True)
+            finish_submission(evidence, request_id, response.status_code, result)
+        if request_id:
+            response.headers["X-Request-ID"] = request_id
         return response
 
     return app

@@ -43,6 +43,7 @@ class TrialRuntime:
         env.pop("SEAGENT_TRIAL_ADMIN_TOKEN", None)
         env.pop("SEAGENT_ROS_OPERATOR_TOKEN", None)
         env["SEAGENT_DISPATCH_RECOVERY_TOKEN"] = self.recovery_token
+        env["SEAGENT_TRIAL_EVIDENCE_DIR"] = str(self.directory)
 
         child_fd, self._owner_fd = os.pipe()
         try:
