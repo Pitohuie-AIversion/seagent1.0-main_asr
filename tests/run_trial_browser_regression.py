@@ -1,0 +1,206 @@
+"""Run isolated browser behavior regressions against the managed-trial UI."""
+
+import asyncio
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import tempfile
+from threading import Event, Thread
+
+from flask import Flask, jsonify, request, send_from_directory
+from werkzeug.serving import WSGIRequestHandler, make_server
+
+import run_chrome_e2e as chrome
+
+
+ROOT = Path(__file__).resolve().parents[1]
+MOUNT = "/trial/aaaaaaaaaaaaaaaa/proxy/18890"
+INTENT = "TI202612140001"
+ROBOT = "合成设备 X37"
+FAILURE = "当前遥测水深超过允许阈值"
+
+
+class QuietHandler(WSGIRequestHandler):
+    def log(self, *args, **kwargs):
+        pass
+
+
+def fixture():
+    app = Flask(__name__, static_folder=None)
+    mode = {"value": "initial"}
+    status_ready, chat_received, chat_done, audio_received, audio_done = (Event() for _ in range(5))
+    now = datetime.now(timezone.utc)
+    end = now + timedelta(hours=1)
+
+    def archived():
+        return {"code": 200, "session_id": "trial-session", "task_type": "pipeline_inspection",
+                "final_json": {"intent_id": INTENT}, "reply": "工单已归档",
+                "ui_state": {"phase": "done", "slots": [], "actions": {"can_send": True}},
+                "ros2_dispatch": {"state": "PENDING", "error": "模拟桥接中断", "intent_id": INTENT}}
+
+    @app.route(MOUNT + "/", defaults={"path": ""})
+    @app.route(MOUNT + "/<path:path>", methods=["GET", "POST"])
+    def route(path):
+        frontend = ROOT / "frontend"
+        if path in {"", "dashboard"}:
+            return send_from_directory(frontend, "index.html" if not path else "ros2_dashboard.html")
+        if path.startswith("static/"):
+            return send_from_directory(frontend, path.removeprefix("static/"))
+        if path == "_trial/status":
+            if mode["value"] == "initial":
+                status_ready.wait(10)
+            return jsonify(ends_at=end.isoformat(), server_now=now.isoformat(),
+                           session_id="trial-session" if mode["value"] == "archived" else None,
+                           asr_available=mode["value"] != "text_only")
+        if path == "api/time/current":
+            return jsonify(code=200, current_time=now.isoformat())
+        if path == "api/session/state" and mode["value"] == "archived":
+            return jsonify(**archived(), ok=True, exists=True, history=[{"role": "assistant", "content": "工单已归档"}])
+        if path == "api/chat":
+            if mode["value"] == "busy":
+                return jsonify(code=429, msg="内测模型正在处理请求，请稍后重试"), 429
+            if mode["value"] == "archived":
+                return jsonify(archived())
+            chat_received.set()
+            chat_done.wait(10)
+            return jsonify(code=200, reply="已取消的迟到回复")
+        if path == "api/asr":
+            assert request.files.get("audio")
+            audio_received.set()
+            audio_done.wait(10)
+            return jsonify(code=200, corrected_text="已取消的迟到转写", direct_to_llm=False)
+        if path == "api/mcp/execution-review-events":
+            return jsonify(events=[{"intent_id": INTENT, "scheduled_for": now.isoformat()}])
+        if path == "api/mcp/dispatch":
+            return jsonify(intent_id=INTENT, dispatch_state="DEFERRED", confirmation_token="fixture",
+                           scheduled_for=now.isoformat(), summary={
+                               "task": {"type": "合成巡检"}, "location": {"oilfield": "合成油田"},
+                               "equipment": {"unit_id": ROBOT},
+                           })
+        if path == "api/mcp/execution-review":
+            return jsonify(code=409, msg="执行前校验未通过", ros2_dispatch={
+                "review": {"violations": [{"severity": "hard", "message": FAILURE}]},
+            }), 409
+        return jsonify(code=200, ok=True, exists=False, events=[])
+
+    return app, mode, status_ready, chat_received, chat_done, audio_received, audio_done
+
+
+async def verify(base, state):
+    _, mode, status_ready, chat_received, chat_done, audio_received, audio_done = state
+    client = chrome.CDPClient(await chrome.get_page_ws_url())
+    await client.connect()
+    try:
+        await client.send("Page.addScriptToEvaluateOnNewDocument", {"source": """
+          const getUserMedia = navigator.mediaDevices?.getUserMedia?.bind(navigator.mediaDevices);
+          if (getUserMedia) navigator.mediaDevices.getUserMedia = async options => {
+            const stream = await getUserMedia(options);
+            window.testTracks = stream.getTracks();
+            return stream;
+          };
+        """})
+        await client.send("Page.navigate", {"url": base + "/"})
+        box = "document.getElementById('messageInput')"
+        send = "document.getElementById('sendBtn')"
+        welcome = "document.querySelectorAll('[data-message-kind=welcome]').length === 1"
+        await client.wait_for_condition("typeof window.sendMessage === 'function'")
+        await client.eval_js(f"{box}.value = '启动期间保留的文字'")
+        assert await client.eval_js(send + ".disabled")
+        mode["value"] = "busy"
+        status_ready.set()
+        await client.wait_for_condition(welcome + f" && !{send}.disabled")
+        assert await client.eval_js(box + ".value") == "启动期间保留的文字"
+        await client.eval_js(send + ".click()")
+        await client.wait_for_condition("document.getElementById('messages').textContent.includes('请稍后重试')")
+        assert await client.eval_js(box + ".value") == "启动期间保留的文字"
+        print("PASS initial input and 429 recovery")
+
+        mode["value"] = "pending"
+        await client.eval_js(send + ".click()")
+        assert await asyncio.to_thread(chat_received.wait, 5)
+        await client.eval_js("document.getElementById('resetBtn').click()")
+        await client.wait_for_condition(welcome + f" && !{send}.disabled")
+        chat_done.set()
+        assert await client.eval_js(box + ".value") == ""
+        await client.wait_for_condition("document.querySelectorAll('#messages .user').length === 0")
+
+        voice = "document.getElementById('voiceBtn')"
+        await client.eval_js(voice + ".click()")
+        await client.wait_for_condition(voice + ".getAttribute('aria-pressed') === 'true'", timeout=10)
+        await asyncio.sleep(0.35)
+        await client.eval_js("document.getElementById('resetBtn').click()")
+        await client.wait_for_condition("window.testTracks.every(track => track.readyState === 'ended')")
+        assert await client.eval_js("getComputedStyle(document.getElementById('audioWaveformWrapper')).display") == "none"
+        await client.eval_js(voice + ".click()")
+        await client.wait_for_condition(voice + ".getAttribute('aria-pressed') === 'true'", timeout=10)
+        await asyncio.sleep(0.35)
+        await client.eval_js(voice + ".click()")
+        assert await asyncio.to_thread(audio_received.wait, 5)
+        await client.eval_js("document.getElementById('resetBtn').click()")
+        await client.wait_for_condition(welcome + f" && !{send}.disabled")
+        audio_done.set()
+        await asyncio.sleep(0.3)
+        assert not await client.eval_js("document.body.textContent.includes('已取消的迟到回复')")
+        assert await client.eval_js(box + ".value") == ""
+        print("PASS reset cancels chat, releases live microphone tracks, and cancels pending audio upload")
+
+        mode["value"] = "text_only"
+        await client.navigate(base + "/")
+        await client.wait_for_condition(welcome + f" && !{send}.disabled")
+        assert await client.eval_js(voice + ".disabled")
+        assert await client.eval_js("document.body.textContent.includes('可以继续文字试用')")
+        print("PASS text-only workspace with ASR unavailable")
+
+        mode["value"] = "archived"
+        await client.navigate(base + "/")
+        await client.wait_for_condition("document.getElementById('dispatchDetail').textContent.includes('模拟桥接中断')")
+        assert await client.eval_js("!document.getElementById('dispatchCard').hidden")
+        order_url = await client.eval_js("document.getElementById('dispatchOrderLink').href")
+        assert order_url.endswith(f"/dashboard?intent_id={INTENT}#trialPlans")
+        print("PASS archived dispatch state restored after navigation")
+
+        await client.navigate(base + f"/dashboard?intent_id={INTENT}")
+        await client.wait_for_condition(f"document.getElementById('trialPlanSummary')?.textContent.includes('{ROBOT}')")
+        assert await client.eval_js("document.getElementById('trialPlanSummary').textContent.includes('合成油田')")
+        await client.eval_js("document.getElementById('trialPlanReview').click()")
+        await client.wait_for_condition(f"document.getElementById('trialPlanFindings').textContent.includes('{FAILURE}')")
+        assert await client.eval_js("document.getElementById('trialPlanDispatch').disabled")
+        print("PASS planned archive summary and actionable hard-block findings")
+    finally:
+        await client.ws.close()
+
+
+def main():
+    state = fixture()
+    server = make_server("127.0.0.1", 0, state[0], threaded=True, request_handler=QuietHandler)
+    worker = Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    with socket.socket() as port:
+        port.bind(("127.0.0.1", 0))
+        chrome.CDP_PORT = port.getsockname()[1]
+    with tempfile.TemporaryDirectory(prefix="seagent-trial-chrome-") as profile:
+        executable = shutil.which("google-chrome") or shutil.which("chromium")
+        if not executable:
+            raise RuntimeError("Chrome or Chromium is required")
+        process = subprocess.Popen([
+            executable, "--headless=new", "--no-sandbox", "--disable-dev-shm-usage",
+            "--disable-background-networking", "--use-fake-device-for-media-stream",
+            "--use-fake-ui-for-media-stream", f"--user-data-dir={profile}",
+            f"--remote-debugging-port={chrome.CDP_PORT}", "about:blank",
+        ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            asyncio.run(verify(f"http://127.0.0.1:{server.server_port}{MOUNT}", state))
+        finally:
+            for event in state[2:]:
+                event.set()
+            process.terminate()
+            process.wait(timeout=10)
+            server.shutdown()
+            server.server_close()
+            worker.join()
+
+
+if __name__ == "__main__":
+    main()

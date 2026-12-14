@@ -132,7 +132,10 @@ def serve_runtime(run, root: Path, port: int, supervisor_fd: int | None):
         Thread(target=stop_when_supervisor_exits, name="trial-supervisor", daemon=True).start()
         ready = root / ".web-ready.json"
         temporary = ready.with_suffix(".tmp")
-        temporary.write_text(json.dumps({"port": server.server_port}), encoding="utf-8")
+        temporary.write_text(json.dumps({
+            "port": server.server_port,
+            "asr_available": run.web_backend.asr_available(),
+        }), encoding="utf-8")
         temporary.replace(ready)
     try:
         server.serve_forever()

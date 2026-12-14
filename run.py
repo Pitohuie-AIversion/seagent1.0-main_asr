@@ -188,8 +188,6 @@ def start_shared_models(*, reuse_only=False):
         )
         logger.info("ASR service %s at %s", status, asr_url)
     except (OSError, RuntimeError, ValueError) as exc:
-        if reuse_only:
-            raise
         logger.error("ASR unavailable: %s", exc)
         web_backend.init_asr_service(None)
     return kb

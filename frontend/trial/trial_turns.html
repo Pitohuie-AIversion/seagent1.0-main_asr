@@ -49,6 +49,18 @@
   {% elif records is defined %}
   <a href="{{ url_for('evidence_rounds') }}">返回场次列表</a>
   <h1>场次 {{ trial_id }}</h1>
+  {% if primary_unavailable %}<p role="alert">原始记录主库暂不可读，可查看以下暂存记录。</p>{% endif %}
+  {% if staged %}
+  <section>
+    <h2>待补入</h2>
+    <ul>
+      {% for item in staged %}
+      <li><a href="{{ url_for('evidence_detail', trial_id=trial_id, request_id=item.request_id) }}">{{ "语音转写" if item.kind == "asr" else "对话" }} {{ item.request_id }}</a>
+        · <time>{{ item.received_at }}</time></li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
   <section>
     <h2>原始记录</h2>
     {% if records %}

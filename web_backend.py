@@ -85,6 +85,10 @@ def init_asr_service(asr_service):
     global _shared_asr
     _shared_asr = asr_service
 
+
+def asr_available():
+    return _shared_asr is not None
+
 import importlib
 import os
 import sys
@@ -837,6 +841,13 @@ def api_chat():
                 ros2_dispatch = _dispatch_ros2_on_done_transition(mgr, phase_before)
                 if ros2_dispatch:
                     g.seagent_task_event["dispatch_state"] = ros2_dispatch["state"]
+                    error = ros2_dispatch.get("error")
+                    intent_id = (getattr(mgr, "final_result", None) or {}).get("intent_id")
+                    if ros2_dispatch["state"] == "PENDING" and error and intent_id:
+                        try:
+                            DispatchJournal(get_task_dir()).note_preflight_failure(intent_id, error)
+                        except (OSError, DispatchStateError):
+                            logger.warning("Could not retain pending dispatch reason for %s", intent_id, exc_info=True)
 
             ui_state = build_frontend_ui_state(mgr)
             constraints = ui_state.get("constraint_state") or {}
@@ -1002,7 +1013,8 @@ def get_session_state():
             "task_id_preview": mgr.task_id_preview,
             "emergency": mgr.mode == "emergency",
             "history": mgr.conversation_history,
-            "final_json": mgr._last_built_json if mgr.phase == "done" else None
+            "final_json": mgr._last_built_json if mgr.phase == "done" else None,
+            "ros2_dispatch": _restored_dispatch(mgr),
         })
 
 
@@ -1344,6 +1356,7 @@ def api_history_load():
             "ui_state": ui_state,
             # compat fields: 旧字段保留兼容，前端新逻辑应使用 ui_state
             "built_json": mgr._last_built_json,
+            "ros2_dispatch": _restored_dispatch(mgr),
             "missing": [miss["key"] for miss in mgr._last_missing],
             "task_type": mgr.task_state.get("task_type_key"),
             "mode": mgr.mode,
@@ -1594,6 +1607,26 @@ def _dispatch_state(record: dict | None, intent: dict) -> str:
     return state
 
 
+def _restored_dispatch(manager):
+    intent_id = (manager._last_built_json or {}).get("intent_id")
+    if manager.phase != "done" or not intent_id:
+        return None
+    try:
+        intent, record = _archived_dispatch_record(intent_id)
+        state = _dispatch_state(record, intent)
+    except FileNotFoundError:
+        return {"state": "UNTRACKED", "intent_id": intent_id}
+    except (OSError, ValueError, DispatchStateError):
+        logger.warning("Could not restore dispatch status for %s", intent_id, exc_info=True)
+        return {"state": "UNKNOWN", "intent_id": intent_id}
+    dispatch = {"state": state, "intent_id": intent_id}
+    if record and record.get("error") and state in {"PENDING", "UNKNOWN", "BLOCKED"}:
+        dispatch["error"] = record["error"]
+    if record and type(record.get("task_id")) is int:
+        dispatch["task_id_hex"] = f'0x{record["task_id"]:X}'
+    return dispatch
+
+
 def _send_finalized_intent(bridge, intent: dict) -> int:
     if isinstance(getattr(bridge, "journal", None), DispatchJournal):
         return bridge.dispatch_intent(intent, validate_before_send=_check_dispatch_window)
@@ -1629,10 +1662,15 @@ def get_mcp_dispatch_state():
     dispatch_state = _dispatch_state(record, intent)
     response = {"code": 200, "intent_id": intent_id, "dispatch_state": dispatch_state,
                 "task_id": record["task_id"], "updated_at": record["updated_at"]}
-    if (_recovery_operator_allowed() and _ros_operator_allowed(get_mcp_bridge())
-            and dispatch_state in {"PENDING", "SCHEDULED", "DEFERRED", "SENT", "CONFIRMED"}):
-        response["summary"] = {key: intent.get(key) for key in ("task_id", "task", "time", "location", "equipment")}
-        response["confirmation_token"] = intent_digest(intent)
+    if _recovery_operator_allowed() and _ros_operator_allowed(get_mcp_bridge()):
+        summary = {key: intent.get(key) for key in ("task_id", "task", "time", "location", "equipment")}
+        runtime = (intent.get("conditions") or {}).get("runtime_validation") or {}
+        single_unit = (runtime.get("task_state") or {}).get("equipment_unit_id")
+        if single_unit:
+            summary["equipment"] = {**(summary.get("equipment") or {}), "unit_id": single_unit}
+        response["summary"] = summary
+        if dispatch_state in {"PENDING", "SCHEDULED", "DEFERRED", "SENT", "CONFIRMED"}:
+            response["confirmation_token"] = intent_digest(intent)
         response["scheduled_for"] = (intent.get("time") or {}).get("start")
         response["execution_control"] = DispatchJournal(get_task_dir()).execution_record(intent).get("control")
         control = DispatchJournal(get_task_dir()).control_record(intent)

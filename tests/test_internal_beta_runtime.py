@@ -62,3 +62,18 @@ def test_beta_ignores_real_gateway_environment_and_refuses_global_controls(tmp_p
         finally:
             bridge.stop()
             run._mock_rosbridge_srv.stop()
+
+
+def test_beta_text_runtime_starts_when_only_asr_is_unavailable(monkeypatch):
+    import run
+
+    probe = Mock(side_effect=[True, False])
+    monkeypatch.setattr(run, "model_ready", probe)
+    monkeypatch.setattr(run, "ensure_service", Mock())
+    monkeypatch.setattr(run.web_backend, "_shared_asr", object())
+    monkeypatch.setattr(run.web_backend, "init_manager", Mock())
+    kb = run.start_shared_models(reuse_only=True)
+    assert kb is not None
+    assert len(probe.call_args_list) == 2
+    run.ensure_service.assert_not_called()
+    assert run.app.test_client().post("/api/asr").status_code == 503

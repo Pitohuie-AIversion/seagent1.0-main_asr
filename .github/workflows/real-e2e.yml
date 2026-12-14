@@ -120,6 +120,9 @@ jobs:
       - name: Run Chrome Against Real Backend
         run: '"$SEAGENT_GPU_PYTHON" tests/run_chrome_e2e.py'
 
+      - name: Run Managed Trial Browser Regressions
+        run: '"$SEAGENT_GPU_PYTHON" tests/run_trial_browser_regression.py'
+
       - name: Stop Backend
         if: always()
         run: |

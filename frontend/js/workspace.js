@@ -21,7 +21,10 @@
       blocked_soft: '待处理警告', blocked_hard: '条件未满足', steps: ['参数收集', '任务准入', '确认归档'],
       modifyPrompt: '修改任务参数：', waiting: '正在提交…', log: '对话记录', sidebar: '任务与会话', progress: '任务流程',
       changesTitle: '本轮参数变更', unavailable: '状态暂不可用', errorTitle: '任务状态暂不可用', errorBody: '当前返回的任务状态不完整，请恢复会话状态后再核对和发布。',
-      dispatchTitle: '任务发送状态', shortcutTask: '任务', shortcutView: '查看任务工作单', shortcutReadOnly: '只读', shortcutCollecting: '参数收集',
+      dispatchTitle: '任务发送状态', dispatchOrderLink: '查看工单与回执',
+      dispatchStates: { PENDING: '已归档，等待下发', SENT: '已发送，等待回执', CONFIRMED: '已收到回执',
+        SCHEDULED: '计划已归档，等待到点', DEFERRED: '到点待复检', BLOCKED: '执行受阻',
+        FAILED: '下发失败', UNKNOWN: '下发结果待核对', UNTRACKED: '缺少下发记录' }, shortcutTask: '任务', shortcutView: '查看任务工作单', shortcutReadOnly: '只读', shortcutCollecting: '参数收集',
       shortcutMissing: count => `待补充 ${count} 项`, shortcutReview: count => `待核对 ${count} 项`,
     },
     en: {
@@ -43,7 +46,10 @@
       blocked_soft: 'Warning to review', blocked_hard: 'Conditions not met', steps: ['Parameters', 'Admission', 'Confirmation'],
       modifyPrompt: 'Modify task parameters: ', waiting: 'Submitting…', log: 'Conversation history', sidebar: 'Task and session', progress: 'Task workflow',
       changesTitle: 'Changes this turn', unavailable: 'State unavailable', errorTitle: 'Task state unavailable', errorBody: 'The returned task state is incomplete. Recover the session state before reviewing or publishing.',
-      dispatchTitle: 'Dispatch status', shortcutTask: 'Task', shortcutView: 'View task worksheet', shortcutReadOnly: 'Read-only', shortcutCollecting: 'Collecting',
+      dispatchTitle: 'Dispatch status', dispatchOrderLink: 'Open work order and receipt',
+      dispatchStates: { PENDING: 'Archived, awaiting dispatch', SENT: 'Sent, awaiting receipt', CONFIRMED: 'Receipt confirmed',
+        SCHEDULED: 'Archived, awaiting scheduled start', DEFERRED: 'Ready for execution review', BLOCKED: 'Execution blocked',
+        FAILED: 'Dispatch failed', UNKNOWN: 'Dispatch outcome needs review', UNTRACKED: 'No dispatch record' }, shortcutTask: 'Task', shortcutView: 'View task worksheet', shortcutReadOnly: 'Read-only', shortcutCollecting: 'Collecting',
       shortcutMissing: count => `${count} missing`, shortcutReview: count => `${count} to review`,
     },
   };
@@ -227,9 +233,16 @@
     renderProgress(ui);
     show('confirmationCard', active && ui.phase === 'confirming' && !ui.read_only);
     const dispatch = data.ros2_dispatch;
-    show('dispatchCard', active && ui.phase === 'done' && Boolean(dispatch?.state));
-    setText('dispatchStatus', dispatch?.state || '');
+    show('dispatchCard', ui.phase === 'done' && Boolean(dispatch?.state));
+    setText('dispatchStatus', t().dispatchStates[dispatch?.state] || dispatch?.state || '');
     setText('dispatchDetail', dispatch?.reason || dispatch?.error || dispatch?.task_id_hex || '');
+    const orderLink = byId('dispatchOrderLink');
+    const intentId = dispatch?.intent_id || data.final_json?.intent_id || data.built_json?.intent_id;
+    const managed = /^\/trial\/[0-9a-f]{16}\/proxy\/\d+\/$/.test(location.pathname);
+    if (orderLink) {
+      orderLink.hidden = !managed || !intentId || !dispatch?.state;
+      if (!orderLink.hidden) orderLink.href = `dashboard?${new URLSearchParams({ intent_id: intentId })}#trialPlans`;
+    }
     window.SEAgentTaskInsights?.updateState(data, language, options);
     updateTaskShortcut();
     updateControls();

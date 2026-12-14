@@ -28,6 +28,7 @@
 </head>
 <body>
 <main>
+  {% if unavailable %}<p role="alert">有 {{ unavailable }} 条反馈暂时无法读取。</p>{% endif %}
   {% if report is defined %}
   <a href="{{ url_for('feedback_list') }}">返回反馈列表</a>
   <h1>{{ report.id }}</h1>

@@ -34,6 +34,7 @@ class TrialRuntime:
         self.directory = directory
         self.recovery_token = secrets.token_urlsafe()
         self.port = None
+        self.asr_available = False
         self._owner_fd = None
         self._process = None
 
@@ -64,10 +65,12 @@ class TrialRuntime:
             if not self.is_running():
                 raise RuntimeError("试用进程启动失败，请查阅该场次的 worker.log。")
             if ready_file.is_file():
-                port = json.loads(ready_file.read_text(encoding="utf-8"))["port"]
+                ready = json.loads(ready_file.read_text(encoding="utf-8"))
+                port = ready["port"]
                 if type(port) is not int or not 1 <= port <= 65535:
                     raise RuntimeError("试用进程返回了无效端口。")
                 self.port = port
+                self.asr_available = ready.get("asr_available") is True
                 return
             time.sleep(0.1)
         raise RuntimeError("试用进程在等待时间内未就绪，请查看 worker.log。")

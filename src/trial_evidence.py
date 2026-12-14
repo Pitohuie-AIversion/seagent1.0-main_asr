@@ -191,6 +191,25 @@ class TrialEvidence:
     def pending_inputs(self):
         return {path.parent.name for path in self.pending.glob("req_*/input.json") if REQUEST_ID.fullmatch(path.parent.name)}
 
+    def pending_requests(self):
+        return {path.parent.name for path in self.pending.glob("req_*/*.json")
+                if REQUEST_ID.fullmatch(path.parent.name)}
+
+    def staged_originals(self):
+        records = []
+        for request_id in self.pending_inputs():
+            try:
+                original, chunks = self._parts(request_id)
+                if original:
+                    records.append({
+                        "request_id": request_id, "kind": original["kind"],
+                        "received_at": original["received_at"],
+                        "status": chunks.get("result.json", {}).get("status"),
+                    })
+            except (*STORAGE_ERRORS, KeyError):
+                LOGGER.warning("Unable to read staged original for %s", request_id)
+        return sorted(records, key=lambda record: record["received_at"], reverse=True)
+
     def coverage_ids(self):
         original = self.pending_inputs()
         outcomes = {path.parent.name for path in self.pending.glob("req_*/result.json")

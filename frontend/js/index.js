@@ -25,6 +25,8 @@
     let isDone = false;
     // Issue #31: 并发请求防重控制
     let isSending = false;
+    let restoringSession = true;
+    let trialAsrAvailable = true;
     let currentRequestSeq = 0;
     let currentAbortController = null;
     let asrAbortController = null;
@@ -89,6 +91,7 @@
         resetBtn: "重新开始",
         inputPlaceholder: "描述您的水下任务...",
         voiceBtn: "语音",
+        trialVoiceUnavailable: "语音服务暂不可用，可以继续文字试用。",
         voiceStop: "停止",
         sendBtn: "发送",
         none: "暂无",
@@ -191,6 +194,7 @@
         resetBtn: "Restart",
         inputPlaceholder: "Describe your underwater task...",
         voiceBtn: "Voice",
+        trialVoiceUnavailable: "Voice is unavailable. You can continue by typing.",
         voiceStop: "Stop",
         sendBtn: "Send",
         none: "None",
@@ -779,10 +783,11 @@ Please describe your operational requirements directly, or ask the question you 
       window.applyInteractionState = applyInteractionState;
       currentReadOnly = !!readOnly;
       // read_only 约束任务编辑，不等于关闭整个对话。终态仍可继续查询和讨论。
-      const canSend = !!currentActions.can_send && !isSending;
-      messageInput.disabled = !canSend;
+      const canSend = !!currentActions.can_send && !isSending && !restoringSession;
+      messageInput.disabled = !canSend && !restoringSession;
       sendBtn.disabled = !canSend;
-      voiceBtn.disabled = !canSend;
+      voiceBtn.disabled = !canSend || !trialAsrAvailable;
+      voiceBtn.title = trialAsrAvailable ? '' : I18N[currentLang].trialVoiceUnavailable;
       isDone = !currentActions.can_send;
       workspace.setInteractionState({ isSending, canSend, actions: currentActions, readOnly: currentReadOnly });
     }
@@ -2089,6 +2094,7 @@ Please describe your operational requirements directly, or ask the question you 
     }
 
     async function toggleVoiceRecording() {
+      if (restoringSession || !trialAsrAvailable) return;
       const wasRecording = isRecording;
       try {
         if (wasRecording) {
@@ -2224,20 +2230,17 @@ Please describe your operational requirements directly, or ask the question you 
 
     async function sendMessage(msg, options = {}) {
       // Issue #31: isSending 防重发送
-      if (isSending || !msg.trim() || isDone) return;
+      if (restoringSession || isSending || !msg.trim() || isDone) return;
       const source = options.source || 'text';
       const payload = { session_id: sessionId, message: msg, source, language: currentLang };
       if (managedTrial && options.asrRequestId) payload.asr_request_id = options.asrRequestId;
-      composerAsrRequest = null;
-
+      const submittedComposer = messageInput.value === msg;
       isSending = true;
       applyInteractionState(currentActions, currentReadOnly);
       const mySeq = ++currentRequestSeq;
       const myGen = sessionGeneration;
       currentAbortController = new AbortController();
-      addMessage('user', msg);
-      messageInput.value = '';
-      workspace.resizeComposer();
+      const submittedBubble = addMessage('user', msg);
 
       let data = {};
       try {
@@ -2270,6 +2273,14 @@ Please describe your operational requirements directly, or ask the question you 
         }
 
         if (!res.ok || data.ok === false || (data.code && data.code !== 200)) {
+          if (res.status === 429) {
+            submittedBubble?.remove();
+            if (!messageInput.value) {
+              messageInput.value = msg;
+              composerAsrRequest = options.asrRequestId || null;
+              workspace.resizeComposer();
+            }
+          }
           const errMsg = data.msg || data.message || '请求处理异常';
           const reqId = data.request_id ? ` [request_id: ${data.request_id}]` : '';
           const retryHint = data.retryable ? ' (可尝试重试)' : '';
@@ -2277,6 +2288,11 @@ Please describe your operational requirements directly, or ask the question you 
           return;
         }
 
+        if (submittedComposer && messageInput.value === msg) {
+          messageInput.value = '';
+          composerAsrRequest = null;
+          workspace.resizeComposer();
+        }
         if (data.session_id) {
           sessionId = data.session_id;
           try { localStorage.setItem(sessionStorageKey, sessionId); } catch(e){}
@@ -2327,15 +2343,25 @@ Please describe your operational requirements directly, or ask the question you 
       if (managedTrial) {
         try {
           const response = await fetch(API_BASE + '/_trial/status', { signal: AbortSignal.timeout(5000) });
-          if (response.ok) savedSid = (await response.json()).session_id || savedSid;
+          if (response.ok) {
+            const trial = await response.json();
+            savedSid = trial.session_id || savedSid;
+            if (typeof trial.asr_available === 'boolean') trialAsrAvailable = trial.asr_available;
+          }
         } catch {}
       }
       if (!savedSid) return false;
+      sessionId = savedSid;
       try {
-        const res = await fetch(API_BASE + '/api/session/state?session_id=' + encodeURIComponent(savedSid));
+        const res = await fetch(API_BASE + '/api/session/state?session_id=' + encodeURIComponent(savedSid), {
+          signal: AbortSignal.timeout(5000),
+        });
         const data = await res.json();
+        if (data.ok && data.exists === false) {
+          sessionId = null;
+          try { localStorage.removeItem(sessionStorageKey); } catch {}
+        }
         if (data.ok && data.exists) {
-          sessionId = savedSid;
           messageContainer.innerHTML = '';
           if (data.history && data.history.length > 0) {
             for (const m of data.history) {
@@ -2411,6 +2437,7 @@ Please describe your operational requirements directly, or ask the question you 
 
       isSending = false;
       applyInteractionState(RESET_ACTIONS, false);
+      if (!trialAsrAvailable) setAsrStatus(I18N[currentLang].trialVoiceUnavailable);
       messageInput.focus();
       return true;
     }
@@ -2461,9 +2488,16 @@ Please describe your operational requirements directly, or ask the question you 
     window.applyInteractionState = applyInteractionState;
 
     updateLanguage();
+    resetBtn.disabled = true;
+    applyInteractionState(RESET_ACTIONS, false);
     restoreSessionFromStorage().then(restored => {
-      if (!restored) reset();
+      if (!restored) addWelcomeMessage();
       removeReloadNotificationBubbles();
+    }).finally(() => {
+      restoringSession = false;
+      resetBtn.disabled = false;
+      applyInteractionState(currentActions, currentReadOnly);
+      if (!trialAsrAvailable) setAsrStatus(I18N[currentLang].trialVoiceUnavailable);
     });
 
     updateSimulatedTime(true);

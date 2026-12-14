@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import io
 import json
+import logging
 from pathlib import Path
 import re
 import secrets
@@ -24,6 +25,7 @@ STATUSES = {"open": "待处理", "investigating": "处理中", "resolved": "已�
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 MAX_IMAGES = 3
 MAX_DESCRIPTION = 4000
+LOGGER = logging.getLogger(__name__)
 
 
 def feedback_context(data):
@@ -79,7 +81,11 @@ class TrialFeedback:
     @staticmethod
     def _read(directory):
         try:
-            return json.loads((directory / "feedback.json").read_text(encoding="utf-8"))
+            report = json.loads((directory / "feedback.json").read_text(encoding="utf-8"))
+            if not isinstance(report, dict) or not all(isinstance(report.get(key), str)
+                    for key in ("id", "trial_id", "status", "submitted_at")):
+                raise ValueError("Invalid feedback record")
+            return report
         except FileNotFoundError:
             raise TrialError("未找到该反馈。", 404) from None
 
@@ -126,17 +132,22 @@ class TrialFeedback:
 
     def list(self, search, stage=None):
         reports = []
+        unavailable = 0
         for path in self.root.glob("*/feedback/FB-*/feedback.json"):
             if search and path.parent.name != search:
                 continue
-            report = self._read(path.parent)
-            current = workflow(report)
-            if stage and current["stage"] != stage:
-                continue
-            item = {key: report[key] for key in ("id", "trial_id", "status", "submitted_at")}
-            item.update(stage=current["stage"], priority=current.get("triage", {}).get("priority"))
-            reports.append(item)
-        return sorted(reports, key=lambda item: item["submitted_at"], reverse=True)[:50]
+            try:
+                report = self._read(path.parent)
+                current = workflow(report)
+                if stage and current["stage"] != stage:
+                    continue
+                item = {key: report[key] for key in ("id", "trial_id", "status", "submitted_at")}
+                item.update(stage=current["stage"], priority=current.get("triage", {}).get("priority"))
+                reports.append(item)
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                unavailable += 1
+                LOGGER.warning("Unable to list feedback %s", path.parent.name)
+        return sorted(reports, key=lambda item: item["submitted_at"], reverse=True)[:50], unavailable
 
     def set_status(self, trial_id, feedback_id, status):
         if not isinstance(status, str) or status not in STATUSES:

@@ -17,6 +17,7 @@ function makePanel() {
     <div id="trialPlanSelected" hidden>
       <h3 id="trialPlanTitle"></h3>
       <p id="trialPlanStatus" role="status"></p>
+      <dl id="trialPlanSummary"></dl>
       <ul id="trialPlanFindings"></ul>
       <div class="trial-plan-actions">
         <button type="button" class="btn" id="trialPlanReview">执行复检</button>
@@ -56,7 +57,11 @@ export function installTrialPlans(mount, monitor, bar) {
     });
     const response = await fetch(mount + path, options);
     const data = await response.json();
-    if (!response.ok) throw new Error(data.msg || "暂时无法获取工单结果。");
+    if (!response.ok) {
+      const error = new Error(data.msg || "暂时无法获取工单结果。");
+      error.review = data.ros2_dispatch?.review;
+      throw error;
+    }
     return data;
   }
 
@@ -74,6 +79,40 @@ export function installTrialPlans(mount, monitor, bar) {
     const state = archive.dispatch_state;
     find("trialPlanStatus").textContent =
       `${orderStates[state] || state}${archive.scheduled_for ? ` · 北京时间 ${beijingTime(archive.scheduled_for)}` : ""}`;
+    const summary = archive.summary || {};
+    const details = summary.task?.details || {};
+    const coordinate = point => Number.isFinite(point?.latitude) && Number.isFinite(point?.longitude)
+      ? `${point.latitude}, ${point.longitude}` : null;
+    const rows = [
+      ["任务编号", summary.task_id],
+      ["任务类型", summary.task?.type],
+      ["设备", summary.equipment?.unit_id || summary.equipment?.robot_type],
+      ["载荷", Array.isArray(summary.equipment?.payload) ? summary.equipment.payload.join("、") : null],
+      ["油田", summary.location?.oilfield],
+      ["井口", details.wellhead_id],
+      ["目标坐标", coordinate(details.target)],
+      ["起点坐标", coordinate(details.start_point)],
+      ["终点坐标", coordinate(details.end_point)],
+      ["水深", summary.location?.water_depth_m == null ? null : `${summary.location.water_depth_m} 米`],
+      ["计划开始（北京时间）", summary.time?.start && beijingTime(summary.time.start)],
+      ["计划结束（北京时间）", summary.time?.end && beijingTime(summary.time.end)],
+    ];
+    find("trialPlanSummary").replaceChildren(...rows.flatMap(([label, value]) => {
+      if (value == null || value === "") return [];
+      const key = document.createElement("dt");
+      const description = document.createElement("dd");
+      key.textContent = label;
+      description.textContent = value;
+      return [key, description];
+    }));
+  }
+
+  function showFindings(review) {
+    find("trialPlanFindings").replaceChildren(...(review?.violations || []).map(item => {
+      const li = document.createElement("li");
+      li.textContent = item.message || item.constraint_id || "";
+      return li;
+    }));
   }
 
   async function selectOrder(id) {
@@ -86,7 +125,8 @@ export function installTrialPlans(mount, monitor, bar) {
     find("trialPlanSelected").hidden = false;
     find("trialPlanTitle").textContent = `工单 ${id}`;
     find("trialPlanStatus").textContent = "正在读取工单…";
-    find("trialPlanFindings").replaceChildren();
+    find("trialPlanSummary").replaceChildren();
+    showFindings();
     syncActions();
     try {
       archive = await request(`/api/mcp/dispatch?${new URLSearchParams({ intent_id: id })}`);
@@ -117,13 +157,10 @@ export function installTrialPlans(mount, monitor, bar) {
       const result = await request("/api/mcp/execution-review", payload);
       risk = result.acknowledged ? null : result.risk_token || null;
       reviewed = !risk;
-      find("trialPlanFindings").replaceChildren(...(result.review?.violations || []).map(item => {
-        const li = document.createElement("li");
-        li.textContent = item.message || item.constraint_id || "";
-        return li;
-      }));
+      showFindings(result.review);
       find("trialPlanStatus").textContent = risk ? "复检发现软告警，请查看并确认。" : "复检通过，可确认模拟下发。";
     } catch (error) {
+      showFindings(error.review);
       if (operation === "dispatch") {
         archive = null;
         find("trialPlanStatus").textContent = `${error.message} 请刷新工单结果，再判断是否需要重试。`;

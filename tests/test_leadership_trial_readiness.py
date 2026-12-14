@@ -116,6 +116,9 @@ def test_contended_sqlite_preserves_input_audio_result_and_draft_then_recovers(t
         assert evidence.get(request_id)["result"]["corrected_text"] == "合成音频转写"
         report = url(admin, f"/manage/usage/{trial_id}/report.json", headers=headers).json
         assert report["evidence"]["staged"] == 1 and report["evidence"]["missing"] == 0
+        assert not next(check["observed"] for check in report["checks"] if check["label"] == "原始记录完整入库")
+        listing = url(admin, f"/manage/turns/{trial_id}", headers=headers).get_data(as_text=True)
+        assert "待补入" in listing and request_id in listing
     evidence.recover()
     assert not evidence.pending_inputs()
     assert evidence.audio(request_id) == audio
@@ -208,3 +211,28 @@ def test_plan_window_rejects_out_of_round_confirmation_and_feed_link_keeps_lease
     }))
     feed = url(tester, entry + "api/mcp/execution-review-events").json
     assert feed["events"][0]["review_url"] == entry + "dashboard?intent_id=" + intent
+
+
+def test_partial_worker_response_returns_json_and_saves_outcome(trial_setup, monkeypatch):
+    from http.client import IncompleteRead
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    rounds, app, _ = trial_setup
+    admin, tester = app.test_client(), app.test_client()
+    headers = admin_headers(admin)
+    opened = open_round(admin, headers)
+    entry = claim(tester, opened["link"]).json["entry"]
+    worker = Mock()
+    worker.getresponse.return_value = SimpleNamespace(
+        headers={"Content-Type": "application/json"}, status=200,
+        read=Mock(side_effect=IncompleteRead(b'{"reply":', 9)),
+    )
+    monkeypatch.setattr(single_trial, "HTTPConnection", Mock(return_value=worker))
+    response = url(tester, entry + "api/chat", method="POST", json={"message": "合成对话"})
+    assert response.status_code == 502
+    request_id = response.json["request_id"]
+    assert response.headers["X-Request-ID"] == request_id
+    evidence = TrialEvidence(rounds.root / opened["trial"]["id"]).get(request_id)
+    assert evidence["status"] == 502 and evidence["result"]["request_id"] == request_id
+    worker.close.assert_called_once()

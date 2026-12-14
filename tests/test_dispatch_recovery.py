@@ -951,3 +951,29 @@ def test_resume_allows_first_review_reminder_after_start(archive, intent):
     assert journal.review_events(now) == []
     journal.control_pending(intent, "resume")
     assert scan_due_reviews(journal, builder.kb.task_schemas, now) == 0
+
+
+def test_restored_workbench_reports_latest_durable_dispatch(archive, intent, monkeypatch):
+    builder, task_dir = archive
+    builder.persist(intent)
+    bridge = _bridge(task_dir)
+    bridge.journal.note_preflight_failure(intent["intent_id"], "模拟桥接中断")
+    monkeypatch.setattr(web_backend, "_shared_mcp_bridge", bridge)
+    manager = SimpleNamespace(
+        phase="done", mode="normal", _last_built_json={"intent_id": intent["intent_id"]},
+        _last_missing=[], task_state={"task_type_key": "pipeline_inspection"},
+        task_id_preview=None, conversation_history=[], _session_lock=threading.RLock(),
+    )
+    monkeypatch.setattr(web_backend, "_sessions_manager", {"restored": manager})
+    monkeypatch.setattr(web_backend, "build_frontend_ui_state", lambda _manager: {"phase": "done"})
+    client = _operator_client()
+
+    pending = client.get("/api/session/state?session_id=restored").get_json()["ros2_dispatch"]
+    assert pending == {"state": "PENDING", "intent_id": intent["intent_id"], "error": "模拟桥接中断"}
+
+    response = client.post("/api/mcp/dispatch", json={"intent_id": intent["intent_id"]})
+    assert response.status_code == 200
+    refreshed = client.get("/api/session/state?session_id=restored").get_json()["ros2_dispatch"]
+    assert refreshed["state"] == "SENT"
+    assert refreshed["task_id_hex"] == response.get_json()["task_id_hex"]
+    assert "error" not in refreshed

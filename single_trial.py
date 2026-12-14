@@ -3,7 +3,7 @@
 import argparse
 from collections import Counter
 import hmac
-from http.client import HTTPConnection, HTTPException
+from http.client import HTTPConnection, HTTPException as UpstreamHTTPError
 from ipaddress import ip_address
 import logging
 import os
@@ -72,7 +72,7 @@ def proxy_to_runtime(runtime, path, request_id=None, *, capture=False):
         headers = {name: incoming.headers[name] for name in
                    ("Content-Type", "X-Request-ID", "Retry-After", "Allow") if name in incoming.headers}
         return Response(incoming.read(), status=incoming.status, headers=headers)
-    except (OSError, HTTPException, ValueError):
+    except (OSError, UpstreamHTTPError, ValueError):
         raise TrialError("试用服务暂不可用，请联系内测负责人。", 502)
     finally:
         connection.close()
@@ -158,7 +158,14 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
 
     @app.errorhandler(TrialError)
     def trial_error(error):
-        return jsonify({"code": error.status, "msg": str(error)}), error.status
+        result = {"code": error.status, "msg": str(error)}
+        request_id = getattr(g, "trial_request_id", None)
+        if request_id:
+            result["request_id"] = request_id
+        response = jsonify(result)
+        if request_id:
+            response.headers["X-Request-ID"] = request_id
+        return response, error.status
 
     def with_link(result):
         trial, token = result
@@ -259,7 +266,8 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
                 raise
         if path == "_trial/status":
             return jsonify({"ends_at": trial.ends_at.isoformat(), "server_now": rounds.wall_clock().isoformat(),
-                            "session_id": trial.session_id})
+                            "session_id": trial.session_id,
+                            "asr_available": getattr(trial.runtime, "asr_available", True)})
         if path == "_trial/usage":
             if request.method != "POST":
                 raise TrialError("请使用试用页面上报使用情况。", 405)
@@ -272,6 +280,7 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
         if request.method == "POST":
             stage = "feedback" if path == "_trial/feedback" else REQUEST_STAGES.get(path)
         request_id = "req_" + secrets.token_hex(8) if stage else None
+        g.trial_request_id = request_id
         metrics = TrialMetrics(trial.directory) if stage else None
         started = perf_counter()
         event_id = metrics.start(request_id, stage) if metrics else None
@@ -314,7 +323,9 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
         except TrialError as error:
             record_outcome(trace, error.status)
             if evidence:
-                finish_submission(evidence, trial.id, request_id, error.status, {"code": error.status, "msg": str(error)})
+                finish_submission(evidence, trial.id, request_id, error.status, {
+                    "code": error.status, "msg": str(error), "request_id": request_id,
+                })
             raise
         record_outcome(trace, response.status_code, response)
         if path == "api/mcp/execution-review-events" and response.status_code == 200 and response.is_json:

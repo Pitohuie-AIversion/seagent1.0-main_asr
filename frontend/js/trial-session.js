@@ -12,7 +12,8 @@ export function reportUsage(event) {
 }
 
 export function beijingTime(value) {
-  return new Date(value).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false });
+  const local = typeof value === "string" && /^\d{4}-\d{2}-\d{2}T[\d:.]+$/.test(value);
+  return new Date(local ? value + "+08:00" : value).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false });
 }
 
 const exitTrial = () => location.replace("/");

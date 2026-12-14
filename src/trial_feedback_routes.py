@@ -6,6 +6,7 @@ import json
 import logging
 from pathlib import Path
 import re
+import sqlite3
 
 from flask import jsonify, render_template, request, send_file, url_for
 
@@ -84,12 +85,19 @@ def register_feedback_admin(app, feedback, csrf):
         stage = request.args.get("stage", "")
         if stage and stage not in STAGES:
             raise TrialError("请选择有效的反馈阶段。", 400)
-        return render_template("feedback_admin.html", reports=feedback.list(search, stage), search=search,
+        reports, unavailable = feedback.list(search, stage)
+        return render_template("feedback_admin.html", reports=reports, unavailable=unavailable, search=search,
                                stages=STAGES, priorities=PRIORITIES, stage_filter=stage)
 
     @app.get("/manage/feedback/<trial_id>/<feedback_id>")
     def feedback_detail(trial_id, feedback_id):
-        report = feedback.get(trial_id, feedback_id)
+        try:
+            report = feedback.get(trial_id, feedback_id)
+        except (OSError, ValueError) as exc:
+            if isinstance(exc, TrialError):
+                raise
+            LOGGER.warning("Unable to read feedback %s", feedback_id)
+            raise TrialError("该反馈暂时无法读取。", 503) from exc
         evidence = TrialEvidence(feedback.root / trial_id)
         linked = []
         for item in report["diagnostic"]["requests"]:
@@ -152,9 +160,9 @@ def register_evidence_admin(app, root):
     @app.get("/manage/turns")
     def evidence_rounds():
         trials = sorted(
-            (path.parent.name for path in root.glob("*/turns.sqlite3")
-             if TRIAL_ID.fullmatch(path.parent.name)),
-            key=lambda trial_id: (root / trial_id / "turns.sqlite3").stat().st_mtime,
+            {path.parent.name for name in ("turns.sqlite3", "turns_pending")
+             for path in root.glob(f"*/{name}") if TRIAL_ID.fullmatch(path.parent.name)},
+            key=lambda trial_id: (root / trial_id).stat().st_mtime,
             reverse=True,
         )
         return render_template("trial_turns.html", trials=trials)
@@ -164,8 +172,16 @@ def register_evidence_admin(app, root):
         before = request.args.get("before", type=int)
         if before is not None and not 1 <= before < 2 ** 63:
             raise TrialError("列表位置无效。", 400)
-        records, next_page = archive(trial_id).page(before)
-        return render_template("trial_turns.html", trial_id=trial_id, records=records, next_page=next_page)
+        evidence = archive(trial_id)
+        primary_unavailable = False
+        try:
+            records, next_page = evidence.page(before)
+        except (OSError, sqlite3.Error):
+            LOGGER.warning("Unable to list primary originals for %s", trial_id)
+            records, next_page, primary_unavailable = [], None, True
+        staged = evidence.staged_originals()
+        return render_template("trial_turns.html", trial_id=trial_id, records=records,
+                               next_page=next_page, staged=staged, primary_unavailable=primary_unavailable)
 
     @app.get("/manage/turns/<trial_id>/<request_id>")
     def evidence_detail(trial_id, request_id):

@@ -63,7 +63,7 @@ def register_usage_admin(app, root, capture_health):
             recent = metrics.recent()
             original_ids, outcome_ids, readable = evidence.coverage_ids()
             submitted = metrics.evidence_requests()
-            staged = evidence.pending_inputs()
+            staged = evidence.pending_requests()
         except (OSError, sqlite3.Error, ValueError):
             LOGGER.warning("Could not read trial usage report for %s", trial_id)
             raise TrialError("暂时无法读取试用统计，请检查本场次目录及运行日志。", 503) from None
@@ -78,7 +78,8 @@ def register_usage_admin(app, root, capture_health):
             "primary_readable": readable,
         }
         coverage["accepted"] = max(coverage["accepted"], coverage["saved"] + coverage["missing"])
-        original_complete = readable and bool(original_ids) and not coverage["missing"] and not coverage["outcome_errors"]
+        original_complete = (readable and bool(original_ids) and not staged and original_ids <= outcome_ids
+                             and not coverage["missing"] and not coverage["outcome_errors"])
         return {
             "trial": trial, "usage_available": metrics.path.is_file(), "summary": summary,
             "dispatch": dispatch, "recent": recent, "evidence": coverage,

@@ -128,3 +128,26 @@ def test_feedback_still_works_when_diagnostics_fail(trial_setup, monkeypatch):
     assert report.status_code == 201
     detail = f"/manage/feedback/{opened['trial']['id']}/{report.json['id']}"
     assert "暂无可关联的近期请求" in url(admin, detail, headers=headers).get_data(as_text=True)
+
+
+def test_feedback_inbox_isolates_a_damaged_report(trial_setup):
+    rounds, app, _ = trial_setup
+    admin, tester = app.test_client(), app.test_client()
+    headers = admin_headers(admin)
+    opened = open_round(admin, headers)
+    entry = claim(tester, opened["link"]).json["entry"]
+    trial_id = opened["trial"]["id"]
+    ids = []
+    for nonce in ("a" * 32, "b" * 32):
+        submitted = url(tester, entry + "_trial/feedback", method="POST", data={
+            "nonce": nonce, "view": "workspace", "description": "合成试用反馈",
+        })
+        assert submitted.status_code == 201
+        ids.append(submitted.json["id"])
+    damaged = rounds.root / trial_id / "feedback" / ids[0] / "feedback.json"
+    damaged.write_text("{", encoding="utf-8")
+    inbox = url(admin, "/manage/feedback", headers=headers)
+    assert inbox.status_code == 200
+    assert "有 1 条反馈暂时无法读取" in inbox.get_data(as_text=True)
+    assert ids[1] in inbox.get_data(as_text=True)
+    assert url(admin, f"/manage/feedback/{trial_id}/{ids[0]}", headers=headers).status_code == 503
