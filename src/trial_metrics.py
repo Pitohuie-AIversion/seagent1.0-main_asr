@@ -7,6 +7,7 @@ from functools import wraps
 import logging
 import math
 import os
+import re
 from pathlib import Path
 import sqlite3
 from time import perf_counter
@@ -109,6 +110,15 @@ def work_order_id(value):
     return value if validate_intent_id(value) and identifier(value) else None
 
 
+def draft_identity(body, collected, final):
+    if not body.get("task_type") and not final.get("task_type"):
+        return None
+    value = final.get("internal_id") or collected.get("internal_id")
+    if isinstance(value, str) and re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", value):
+        return value
+    return None
+
+
 def response_dimensions(body):
     ui = body.get("ui_state")
     ui = ui if isinstance(ui, dict) else {}
@@ -121,6 +131,7 @@ def response_dimensions(body):
         phase if isinstance(phase, str) and phase in PHASES else None,
         work_order_id(body.get("intent_id")) or work_order_id(final.get("intent_id"))
         or work_order_id(collected.get("intent_id")) or work_order_id(ui.get("intent_id")),
+        draft_identity(body, collected, final),
     )
 
 
@@ -204,6 +215,7 @@ class TrialMetrics:
                     phase TEXT,
                     intent_id TEXT,
                     feedback_id TEXT,
+                    draft_id TEXT,
                     recorded_at TEXT NOT NULL
                 )
             """)
@@ -224,15 +236,15 @@ class TrialMetrics:
             return
         body = body if isinstance(body, dict) else {}
         outcome, reason = api_outcome(stage, status, body)
-        phase, intent_id = response_dimensions(body)
+        phase, intent_id, draft_id = response_dimensions(body)
         intent_id = intent_id or work_order_id(reference)
         feedback_id = identifier(body.get("id")) if stage == "feedback" else None
         try:
             with self._write() as db:
                 db.execute("""
                     UPDATE metrics SET outcome = ?, reason = ?, elapsed_ms = ?, phase = ?, intent_id = ?,
-                                       feedback_id = ? WHERE id = ?
-                """, (outcome, reason, elapsed_ms, phase, intent_id, feedback_id, event_id))
+                                       feedback_id = ?, draft_id = ? WHERE id = ?
+                """, (outcome, reason, elapsed_ms, phase, intent_id, feedback_id, draft_id, event_id))
         except (OSError, sqlite3.Error):
             LOGGER.warning("Trial usage result unavailable for %s", stage)
 
@@ -263,7 +275,9 @@ class TrialMetrics:
             return []
         with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True, timeout=0.15)) as db:
             db.row_factory = sqlite3.Row
-            return [dict(row) for row in db.execute(sql, args)]
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(metrics)")}
+            draft_column = "draft_id" if "draft_id" in columns else "NULL AS draft_id"
+            return [dict(row) for row in db.execute(sql.format(draft_column=draft_column), args)]
 
     def summary(self):
         totals = defaultdict(Counter)
@@ -271,7 +285,9 @@ class TrialMetrics:
         phases = Counter()
         failures = Counter()
         draft_orders, ready_orders, reviewed_orders = set(), set(), set()
-        counts = self._read("SELECT stage, outcome, reason, elapsed_ms, phase, intent_id FROM metrics")
+        counts = self._read(
+            "SELECT stage, outcome, reason, elapsed_ms, phase, intent_id, {draft_column} FROM metrics"
+        )
         for row in counts:
             stage, outcome = row["stage"], row["outcome"]
             totals[stage][outcome] += 1
@@ -280,10 +296,11 @@ class TrialMetrics:
             if row["phase"] is not None:
                 phases[row["phase"]] += 1
             order = row["intent_id"]
-            if order and stage == "conversation" and outcome == "ok":
-                draft_orders.add(order)
+            draft = row["draft_id"] or order
+            if draft and stage == "conversation" and outcome == "ok":
+                draft_orders.add(draft)
                 if row["phase"] in {"confirming", "done"}:
-                    ready_orders.add(order)
+                    ready_orders.add(draft)
             if order and stage == "review" and outcome == "ok":
                 reviewed_orders.add(order)
             if outcome in {"error", "blocked"}:
@@ -304,7 +321,7 @@ class TrialMetrics:
 
     def recent(self, limit=80):
         return self._read("""
-            SELECT id, request_id, stage, outcome, reason, elapsed_ms, phase, intent_id, feedback_id, recorded_at
+            SELECT id, request_id, stage, outcome, reason, elapsed_ms, phase, intent_id, feedback_id, {draft_column}, recorded_at
             FROM metrics WHERE stage != 'due_scan' OR outcome = 'error' OR reason = 'reminder_created'
             ORDER BY id DESC LIMIT ?
         """, (limit,))

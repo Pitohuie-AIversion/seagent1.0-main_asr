@@ -32,7 +32,7 @@
       收到模拟回执 {{ report.dispatch.states.get('CONFIRMED', 0) }}</p>
     <p>生成提醒 {{ report.dispatch.reminders }} 条，涉及 {{ report.dispatch.reminded_orders }} 个计划工单 ·
       完成复检 {{ report.summary.reviewed_orders }} 个工单</p>
-    <p class="note">工单按编号去重。提醒数来自持久事件，回执来自模拟 ROS 的确认记录。</p>
+    <p class="note">草稿按草稿编号去重，归档后按正式工单编号去重。提醒与回执以持久记录为准。</p>
     {% if report.dispatch.orders %}
     <div class="scroll"><table>
       <thead><tr><th scope="col">工单</th><th scope="col">持久下发状态</th><th scope="col">下发尝试时间</th><th scope="col">计划到点</th><th scope="col">回执耗时 (ms)</th></tr></thead>

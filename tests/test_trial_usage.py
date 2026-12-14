@@ -122,6 +122,20 @@ def test_steps_and_percentiles_are_explicit_and_request_scoped(tmp_path):
     assert all(item["request_id"] == "req_1111111111111111" for item in metrics.recent())
 
 
+def test_draft_counts_before_a_formal_number_and_across_turns(tmp_path):
+    metrics = TrialMetrics(tmp_path)
+    draft_id = "a1b77bee-3da8-4231-87c8-69d244239f8c"
+    for phase, intent_id in (("collecting", None), ("confirming", None), ("done", "TI202612140001")):
+        event_id = metrics.start("req_1111111111111111", "conversation")
+        metrics.finish(event_id, "conversation", 200, {
+            "task_type": "pipeline_inspection",
+            "ui_state": {"workflow_phase": phase},
+            "collected": {"internal_id": draft_id, "intent_id": intent_id},
+        }, 20)
+        assert metrics.summary()["draft_orders"] == 1
+    assert metrics.summary()["ready_orders"] == 1
+
+
 def test_durable_reminder_and_transport_receipt_are_counted_separately(tmp_path):
     journal = DispatchJournal(tmp_path)
     intent = {"intent_id": "TI202612140001"}
