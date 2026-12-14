@@ -13,9 +13,6 @@ import subprocess
 from threading import Lock
 import time
 
-from scripts.ensure_local_models import ASR_ID, QWEN_ID
-
-
 SCOPES = {
     "api/chat": "workspace",
     "api/asr": "workspace",
@@ -48,6 +45,8 @@ def safe_fields(source, keys):
 
 
 def runtime_version():
+    from scripts.ensure_local_models import ASR_ID, QWEN_ID
+
     revision = os.environ.get("SEAGENT_RELEASE_COMMIT")
     if not revision:
         try:
