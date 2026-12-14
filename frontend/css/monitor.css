@@ -12,11 +12,15 @@
   --amber: #b45309;
   --red: #c81e3a;
   --focus: #0033cc;
+  --page-gutter: 24px;
 }
 
 body { background: linear-gradient(155deg, #fff 0%, var(--page) 70%); }
+main { padding-inline: var(--page-gutter); padding-bottom: 16px; }
+.topbar, #rosIntegration {
+  width: min(calc(1480px - 2 * var(--page-gutter)), calc(100% - 2 * var(--page-gutter)));
+}
 .topbar {
-  width: min(1480px, calc(100% - 48px));
   min-height: 76px;
   height: auto;
   margin: 16px auto 0;
@@ -50,6 +54,44 @@ dialog { color: var(--ink); background: var(--surface); border-radius: 12px; }
 .close-btn { color: var(--ink); }
 .dialog-actions .btn:not(.primary) { color: var(--ink); background: var(--surface); border-color: var(--line); }
 
+#rosIntegration {
+  margin: 0 auto 24px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+#rosIntegration h2 { margin: 0 0 12px; font-size: 14px; }
+#sensorCards { display: grid; gap: 8px; margin-bottom: 8px; }
+#rosIntegration details {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-muted);
+}
+#rosIntegration summary { cursor: pointer; overflow-wrap: anywhere; }
+#rosIntegration details p { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+#rosIntegration label { display: grid; flex: 1 1 200px; min-width: 0; gap: 4px; }
+#rosIntegration :is(input, select, button) {
+  min-height: 36px;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+}
+#rosIntegration :is(input, select) { width: 100%; }
+#rosIntegration button { margin-block: 2px; }
+#rosIntegration button:hover { border-color: var(--focus); }
+#rosIntegration pre {
+  max-height: 320px;
+  overflow: auto;
+  padding: 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#rosIntegration pre:empty, #sensorCards:empty { display: none; }
+
 :root[data-theme='dark'] {
   color-scheme: dark;
   --page: #0c1529;
@@ -66,13 +108,14 @@ dialog { color: var(--ink); background: var(--surface); border-radius: 12px; }
 }
 :root[data-theme='dark'] body { background: linear-gradient(155deg, #101a31, var(--page)); }
 :root[data-theme='dark'] th { color: var(--muted); background: var(--surface-muted); }
+:root[data-theme='dark'] .error-box { color: var(--red); background: #392338; }
 :root[data-theme='dark'] .btn.primary { color: #0d1932; background: var(--cyan); }
 :root[data-theme='dark'] .btn.primary:hover { background: #c0cfff; }
 :root[data-theme='dark'] .brand-logo-img { content: url('../icons/sealien-logo-white.png'); }
 
 @media (max-width: 760px) {
+  :root { --page-gutter: 12px; }
   .topbar {
-    width: calc(100% - 24px);
     display: flex;
     flex-wrap: wrap;
     gap: 12px;

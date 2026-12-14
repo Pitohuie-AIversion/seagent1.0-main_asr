@@ -75,7 +75,7 @@
         finaljson: "最终任务JSON",
         history: "历史记录",
         historyBtn: "查看历史",
-        resetBtn: "⟳ 重新开始",
+        resetBtn: "重新开始",
         inputPlaceholder: "描述您的水下任务...",
         voiceBtn: "语音",
         voiceStop: "停止",
@@ -126,14 +126,15 @@
         timeSuccess: "模拟时间已更新",
         timeError: "设置模拟时间失败",
         timeNetError: "设置模拟时间网络错误，请检查服务是否启动",
-        voiceRecording: "**正在录音...**",
-        voiceStopping: "**正在停止录音...**",
-        voiceTranscribing: "**正在转写...**",
-        voiceNoAudio: "**没有录到音频，请重试。**",
-        voiceEmptyText: "**未识别到有效文本，请重新录音或手动输入。**",
-        voiceError: "**语音转写失败：**",
-        voiceNotSupport: "**当前浏览器不支持麦克风录音**",
-        voiceNotAvailable: "**录音不可用：**",
+        voiceRecording: "正在录音...",
+        voiceStopping: "正在停止录音...",
+        voiceTranscribing: "正在转写...",
+        voiceNoAudio: "没有录到音频，请重试。",
+        voiceEmptyText: "未识别到有效文本，请重新录音或手动输入。",
+        voiceError: "语音转写失败：",
+        voiceNotSupport: "当前浏览器不支持麦克风录音。",
+        voiceNeedsHttps: "请通过 HTTPS 打开试用界面后录音。",
+        voiceNotAvailable: "录音不可用：",
         rawTranscript: "原始转写：",
         correctedTranscript: "纠错后：",
         replacementList: "替换列表：",
@@ -176,7 +177,7 @@
         finaljson: "Final Task JSON",
         history: "History",
         historyBtn: "View History",
-        resetBtn: "⟳ Restart",
+        resetBtn: "Restart",
         inputPlaceholder: "Describe your underwater task...",
         voiceBtn: "Voice",
         voiceStop: "Stop",
@@ -227,14 +228,15 @@ Please describe your operational requirements directly, or ask the question you 
         timeSuccess: "Simulated time updated",
         timeError: "Failed to set simulated time",
         timeNetError: "Failed to set simulated time, please check if the server is running",
-        voiceRecording: "**Recording...**",
-        voiceStopping: "**Stopping recording...**",
-        voiceTranscribing: "**Transcribing...**",
-        voiceNoAudio: "**No audio captured, please try again.**",
-        voiceEmptyText: "**No valid text transcribed. Re-record or type manually.**",
-        voiceError: "**Speech transcription failed: **",
-        voiceNotSupport: "**Microphone recording not supported by current browser**",
-        voiceNotAvailable: "**Recording unavailable: **",
+        voiceRecording: "Recording...",
+        voiceStopping: "Stopping recording...",
+        voiceTranscribing: "Transcribing...",
+        voiceNoAudio: "No audio captured, please try again.",
+        voiceEmptyText: "No valid text transcribed. Re-record or type manually.",
+        voiceError: "Speech transcription failed: ",
+        voiceNotSupport: "This browser does not support microphone recording.",
+        voiceNeedsHttps: "Open the trial workspace over HTTPS to use the microphone.",
+        voiceNotAvailable: "Recording unavailable: ",
         rawTranscript: "Raw Transcript: ",
         correctedTranscript: "Corrected: ",
         replacementList: "Replacements: ",
@@ -749,7 +751,7 @@ Please describe your operational requirements directly, or ask the question you 
 
     // inline warning SVG for missing fields
     const svgWarning = `
-  <svg class="tech-icon warning" style="width:12px; height:12px; margin-right:4px;" viewBox="0 0 24 24">
+  <svg class="tech-icon warning" aria-hidden="true" viewBox="0 0 24 24">
     <path d="M12 2l8.66 5v10L12 22l-8.66-5V7z" />
     <path d="M12 8v5M12 16h.01" stroke-width="2" />
   </svg>`;
@@ -1965,6 +1967,9 @@ Please describe your operational requirements directly, or ask the question you 
     }
 
     async function startVoiceRecording() {
+      if (!window.isSecureContext) {
+        throw new Error(I18N[currentLang].voiceNeedsHttps);
+      }
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         throw new Error(I18N[currentLang].voiceNotSupport);
       }
@@ -2067,8 +2072,7 @@ Please describe your operational requirements directly, or ask the question you 
         }
       } catch (err) {
         isRecording = false;
-        voiceBtn.classList.remove('recording');
-        voiceBtn.textContent = I18N[currentLang].voiceBtn;
+        showRecording(false);
         voiceBtn.disabled = false;
         setAsrStatus(`${I18N[currentLang].voiceNotAvailable}${escapeHtml(err.message || err)}`);
       }
@@ -2088,15 +2092,15 @@ Please describe your operational requirements directly, or ask the question you 
           for (const rec of data.data) {
             const localizedType = translateValue('task_type_key', rec.task_type);
             html += `
-          <div class="history-item" data-id="${rec.id}" style="padding:6px; border-bottom:1px solid rgba(0, 240, 255, 0.08); cursor:pointer; font-size:0.75rem;">
-            <div><strong>${escapeHtml(rec.task_id)}</strong> (${escapeHtml(localizedType)})</div>
-            <div style="font-size:0.65rem; color:var(--text-secondary);">${new Date(rec.saved_at).toLocaleString()}</div>
-          </div>
+          <button type="button" class="history-item" data-id="${escapeHtml(rec.id)}">
+            <span><strong>${escapeHtml(rec.task_id)}</strong> (${escapeHtml(localizedType)})</span>
+            <span class="history-date">${new Date(rec.saved_at).toLocaleString()}</span>
+          </button>
         `;
           }
           listDiv.innerHTML = html;
-          document.querySelectorAll('.history-item').forEach(el => {
-            el.addEventListener('click', async (e) => {
+          listDiv.querySelectorAll('.history-item').forEach(el => {
+            el.addEventListener('click', async () => {
               const hid = el.getAttribute('data-id');
               await restoreHistory(hid);
               listDiv.style.display = 'none';
