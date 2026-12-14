@@ -3,14 +3,14 @@ const labels = {
   zh: {
     title: "反馈", close: "关闭", description: "描述问题", images: "截图（选填）",
     limit: "最多 3 张，每张不超过 5 MB。", note: "系统会附上当前页面、相关请求及脱敏日志。",
-    send: "提交反馈", sending: "正在提交…", success: "反馈已提交。编号",
+    send: "提交反馈", sending: "正在提交…", success: "反馈已提交。编号", progress: "查看处理进度",
     invalidImages: "请选最多 3 张截图，每张不超过 5 MB。",
     empty: "请填写问题描述。", failed: "暂时无法提交，已保留表单内容，请重试。",
   },
   en: {
     title: "Feedback", close: "Close", description: "Describe the issue", images: "Screenshots (optional)",
     limit: "Up to 3 images, 5 MB each.", note: "The current page, related requests and redacted logs are attached.",
-    send: "Send feedback", sending: "Sending…", success: "Feedback received. Reference",
+    send: "Send feedback", sending: "Sending…", success: "Feedback received. Reference", progress: "View progress",
     invalidImages: "Select up to 3 screenshots of 5 MB each.",
     empty: "Describe the issue before sending.", failed: "Could not send feedback. Your form is still available to retry.",
   },
@@ -50,7 +50,10 @@ export function installFeedback(mount) {
         <p id="feedbackError" role="alert" hidden></p>
         <button id="feedbackSubmit" type="submit" data-copy="send"></button>
       </form>
-      <p id="feedbackReceipt" tabindex="-1" role="status" hidden></p>
+      <div id="feedbackReceipt" tabindex="-1" hidden>
+        <p id="feedbackReference" role="status"></p>
+        <a id="feedbackProgress" target="_blank" rel="noopener" data-copy="progress" hidden></a>
+      </div>
     </div>`;
   document.body.append(dialog);
 
@@ -60,6 +63,8 @@ export function installFeedback(mount) {
   const error = dialog.querySelector("#feedbackError");
   const submit = dialog.querySelector("#feedbackSubmit");
   const receipt = dialog.querySelector("#feedbackReceipt");
+  const reference = dialog.querySelector("#feedbackReference");
+  const progress = dialog.querySelector("#feedbackProgress");
   let nonce = null;
   let pendingCapture = Promise.resolve();
 
@@ -134,7 +139,9 @@ export function installFeedback(mount) {
         showError(result.msg || copy().failed);
         return;
       }
-      receipt.textContent = `${copy().success} ${result.id}`;
+      reference.textContent = `${copy().success} ${result.id}`;
+      progress.hidden = !result.receipt_url;
+      if (result.receipt_url) progress.href = result.receipt_url;
       receipt.hidden = false;
       form.hidden = true;
       form.reset();

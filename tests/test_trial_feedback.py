@@ -101,9 +101,11 @@ def test_feedback_text_image_dedup_status_and_cross_round_access(trial_setup):
     next_entry = claim(tester, next_trial["link"]).json["entry"]
     assert url(tester, next_entry + "_trial/feedback", method="POST", data=body).json["id"] != feedback_id
     assert url(admin, download, headers=headers).status_code == 200
-    updated = url(admin, detail + "/status", headers=headers, method="POST", json={"status": "investigating"})
-    assert updated.status_code == 200 and updated.json["status"] == "investigating"
-    assert "处理中" in url(admin, detail, headers=headers).get_data(as_text=True)
+    updated = url(admin, detail + "/followup", headers=headers, method="POST",
+                  json={"action": "triage", "revision": 0, "category": "defect",
+                        "priority": "normal", "note": "测试分诊"})
+    assert updated.status_code == 200 and updated.json["stage"] == "triaged"
+    assert "已分诊" in url(admin, detail, headers=headers).get_data(as_text=True)
 
 
 def test_feedback_still_works_when_diagnostics_fail(trial_setup, monkeypatch):

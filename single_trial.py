@@ -21,7 +21,9 @@ from werkzeug.exceptions import HTTPException
 from src.trial_diagnostics import TrialDiagnostics
 from src.trial_evidence import ROUTES as EVIDENCE_ROUTES, TRIAL_REQUEST_HEADER, TrialEvidence
 from src.trial_feedback import TrialFeedback
-from src.trial_feedback_routes import handle_trial_feedback, register_feedback_admin, register_evidence_admin
+from src.trial_feedback_routes import (
+    handle_trial_feedback, register_evidence_admin, register_feedback_admin, register_feedback_receipt,
+)
 from src.trial_metrics import BROWSER_EVENTS, REQUEST_STAGES, TrialMetrics
 from src.trial_metrics_routes import register_usage_admin
 from src.trial_runtime import lock_trial_root
@@ -103,6 +105,7 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
     diagnostics = TrialDiagnostics()
     feedback = TrialFeedback(rounds.root)
     register_feedback_admin(app, feedback, csrf)
+    register_feedback_receipt(app, feedback)
     register_evidence_admin(app, rounds.root)
     register_usage_admin(app, rounds.root)
 

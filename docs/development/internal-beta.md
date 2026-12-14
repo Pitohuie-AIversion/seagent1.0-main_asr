@@ -77,11 +77,22 @@ Git 工作树自动读取提交号。用 Git 归档部署时请设置 `SEAGENT_R
 3. 试用者浏览器访问管理统计、历史场次原始记录和录音应被拒绝。结束并切换场次后，管理员应能核对前一场的记录。
 4. 检查模拟 ROS 锁定和采集异常降级的回归结果，核对本次运行的代码版本。记录未通过及未覆盖项目，供内测负责人判断是否开放。
 
+## 开放试用与持续回归
+
+在独立 HTTPS 入口通过上线核查后，由负责人从管理页创建并发送单场试用链接。试用者可以自由使用对话工作台和运行监控，任务通过本场模拟 ROS 验证。
+反馈回执包含一个仅用于该条反馈的进度链接。链接在本场结束后继续有效，试用者刷新即可看到阶段和负责人发布的回告。
+进度链接应私下发给反馈提交者。管理页可以找回该链接，旧反馈进入闭环后也会生成链接。原始对话、录音和内部记录仍需管理权限。
+
+负责人在「查看试用反馈」按阶段分诊。在同一条反馈中记录类别、优先级、复现步骤、期望与实际结果、修复提交和复测结果。
+稳定复现的条目可导出回归候选 JSON。导出使用负责人整理的合成步骤，带反馈编号供内部追踪。将候选改写成现有回归套件中的用例，提交后在复测时记录用例路径或编号。
+复测失败会退回待修复流程，原记录保留。通过后发布回告并结案。重复问题、暂未复现和使用答疑可记录原因后结案。收到新证据可重新打开。
+回告保存在私有进度页，由负责人选择何时发布和分享链接。
+
 ## 验证
 
 ```bash
 python scripts/smoke_internal_beta.py --data-root /tmp/new-seagent-beta-smoke --verify-usage
-python -m pytest -q tests/test_internal_beta_runtime.py tests/test_single_trial.py tests/test_trial_feedback.py tests/test_trial_evidence.py tests/test_trial_usage.py
+python -m pytest -q tests/test_internal_beta_runtime.py tests/test_single_trial.py tests/test_trial_feedback.py tests/test_trial_evidence.py tests/test_trial_usage.py tests/test_trial_followup.py
 python scripts/test_pipeline.py --suite gate --timeout 1800
 ```
 

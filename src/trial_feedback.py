@@ -1,20 +1,24 @@
 """Persist private feedback and normalized screenshots inside the trial directory."""
 
 import hashlib
+import hmac
 import io
 import json
 from pathlib import Path
 import re
+import secrets
 from tempfile import TemporaryDirectory
 from threading import RLock
 
 from src.trial_diagnostics import timestamp
+from src.trial_followup import STAGES, advance, workflow
 from src.trial_sessions import TrialError
 
 
 NONCE = re.compile(r"[0-9a-f]{32}\Z")
 TRIAL_ID = re.compile(r"[0-9a-f]{16}\Z")
 FEEDBACK_ID = re.compile(r"FB-[A-F0-9]{16}\Z")
+RECEIPT_SECRET = re.compile(r"[A-Za-z0-9_-]{43}\Z")
 VIEWS = {"workspace", "monitor"}
 STATUSES = {"open": "待处理", "investigating": "处理中", "resolved": "已处理"}
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
@@ -107,6 +111,8 @@ class TrialFeedback:
             report = {
                 "id": feedback_id, "trial_id": trial_id, "description": text, "attachments": attachments,
                 "status": "open", "submitted_at": now, "updated_at": now, "diagnostic": diagnostic,
+                "receipt_secret": secrets.token_urlsafe(32),
+                "workflow": {"stage": "open", "revision": 0, "events": []},
             }
             self._write(staging / "feedback.json", report)
             with self._lock:
@@ -118,14 +124,18 @@ class TrialFeedback:
     def get(self, trial_id, feedback_id):
         return self._read(self._directory(trial_id, feedback_id))
 
-    def list(self, search):
+    def list(self, search, stage=None):
         reports = []
         for path in self.root.glob("*/feedback/FB-*/feedback.json"):
             if search and path.parent.name != search:
                 continue
             report = self._read(path.parent)
-            reports.append({key: report[key] for key in
-                            ("id", "trial_id", "status", "submitted_at")})
+            current = workflow(report)
+            if stage and current["stage"] != stage:
+                continue
+            item = {key: report[key] for key in ("id", "trial_id", "status", "submitted_at")}
+            item.update(stage=current["stage"], priority=current.get("triage", {}).get("priority"))
+            reports.append(item)
         return sorted(reports, key=lambda item: item["submitted_at"], reverse=True)[:50]
 
     def set_status(self, trial_id, feedback_id, status):
@@ -134,11 +144,44 @@ class TrialFeedback:
         directory = self._directory(trial_id, feedback_id)
         with self._lock:
             report = self._read(directory)
+            if report.get("workflow"):
+                raise TrialError("该反馈已进入闭环流程，请记录当前处理步骤。", 409)
             report.update(status=status, updated_at=timestamp())
-            temporary = directory / ".feedback.tmp"
-            self._write(temporary, report)
-            temporary.replace(directory / "feedback.json")
+            self._replace(directory, report)
         return report
+
+    def _replace(self, directory, report):
+        temporary = directory / ".feedback.tmp"
+        self._write(temporary, report)
+        temporary.replace(directory / "feedback.json")
+
+    def update_followup(self, trial_id, feedback_id, data):
+        directory = self._directory(trial_id, feedback_id)
+        with self._lock:
+            report = advance(self._read(directory), data)
+            if not report.get("receipt_secret"):
+                report["receipt_secret"] = secrets.token_urlsafe(32)
+            self._replace(directory, report)
+            return report
+
+    def public_status(self, receipt):
+        message = "反馈回执无效，请使用提交反馈时提供的链接。"
+        if not isinstance(receipt, str) or len(receipt) != 80 or receipt.count(".") != 2:
+            raise TrialError(message, 404)
+        trial_id, feedback_id, secret = receipt.split(".", 2)
+        if not TRIAL_ID.fullmatch(trial_id) or not FEEDBACK_ID.fullmatch(feedback_id) or not RECEIPT_SECRET.fullmatch(secret):
+            raise TrialError(message, 404)
+        try:
+            report = self.get(trial_id, feedback_id)
+        except TrialError:
+            raise TrialError(message, 404) from None
+        if not hmac.compare_digest(report.get("receipt_secret", ""), secret):
+            raise TrialError(message, 404)
+        current = workflow(report)
+        return {
+            "id": feedback_id, "stage": STAGES[current["stage"]], "updated_at": report["updated_at"],
+            "reply": current.get("public_reply"), "replied_at": current.get("replied_at"),
+        }
 
     def attachment(self, trial_id, feedback_id, index):
         directory = self._directory(trial_id, feedback_id)

@@ -1,18 +1,28 @@
 """Expose per-trial feedback and the existing administrator's private inbox."""
 
 from io import BytesIO
+import json
 import logging
 from pathlib import Path
 import re
 
-from flask import jsonify, render_template, request, send_file
+from flask import jsonify, render_template, request, send_file, url_for
 
 from src.trial_evidence import TrialEvidence
-from src.trial_feedback import STATUSES, TRIAL_ID, feedback_context
+from src.trial_feedback import TRIAL_ID, feedback_context
+from src.trial_followup import ACTIONS, ACTION_FIELDS, AVAILABLE, FIELDS, PRIORITIES, STAGES, regression_candidate, workflow
 from src.trial_sessions import TrialError
 
 
 LOGGER = logging.getLogger(__name__)
+
+
+def receipt_url(report):
+    secret = report.get("receipt_secret")
+    if secret:
+        receipt = ".".join((report["trial_id"], report["id"], secret))
+        return url_for("feedback_receipt", _anchor=receipt)
+    return None
 
 
 def handle_trial_feedback(path, trial, feedback, diagnostics):
@@ -40,14 +50,33 @@ def handle_trial_feedback(path, trial, feedback, diagnostics):
         trial.id, nonce, request.form.get("description", ""),
         [upload for upload in request.files.getlist("screenshots") if upload.filename], diagnostic,
     )
-    return jsonify({"id": report["id"], "status": report["status"]}), 201 if created else 200
+    result = {"id": report["id"], "status": report["status"]}
+    if link := receipt_url(report):
+        result["receipt_url"] = link
+    return jsonify(result), 201 if created else 200
+
+
+def register_feedback_receipt(app, feedback):
+    @app.get("/feedback/receipt")
+    def feedback_receipt():
+        return render_template("feedback_receipt.html")
+
+    @app.post("/feedback/receipt/status")
+    def feedback_receipt_status():
+        request.max_content_length = 4 * 1024
+        data = request.get_json(silent=True)
+        return jsonify(feedback.public_status(data.get("receipt") if isinstance(data, dict) else None))
 
 
 def register_feedback_admin(app, feedback, csrf):
     @app.get("/manage/feedback")
     def feedback_list():
         search = request.args.get("q", "").strip().upper()[:30]
-        return render_template("feedback_admin.html", reports=feedback.list(search), search=search, statuses=STATUSES)
+        stage = request.args.get("stage", "")
+        if stage and stage not in STAGES:
+            raise TrialError("请选择有效的反馈阶段。", 400)
+        return render_template("feedback_admin.html", reports=feedback.list(search, stage), search=search,
+                               stages=STAGES, priorities=PRIORITIES, stage_filter=stage)
 
     @app.get("/manage/feedback/<trial_id>/<feedback_id>")
     def feedback_detail(trial_id, feedback_id):
@@ -58,13 +87,34 @@ def register_feedback_admin(app, feedback, csrf):
             request_id = item["request_id"]
             if item["path"] in {"/api/chat", "/api/asr"} and evidence.contains(request_id):
                 linked.append(request_id)
-        return render_template("feedback_admin.html", report=report, statuses=STATUSES, csrf=csrf,
+        current = workflow(report)
+        return render_template("feedback_admin.html", report=report, followup=current, stages=STAGES, actions=ACTIONS,
+                               action_fields=ACTION_FIELDS, available=AVAILABLE[current["stage"]], fields=FIELDS,
+                               csrf=csrf, progress_url=receipt_url(report),
                                evidence_available=evidence.path.is_file(), linked=linked)
 
     @app.get("/manage/feedback/<trial_id>/<feedback_id>/attachments/<int:index>")
     def feedback_attachment(trial_id, feedback_id, index):
         path = feedback.attachment(trial_id, feedback_id, index)
         response = send_file(path, as_attachment=True, mimetype="application/octet-stream")
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
+
+    @app.post("/manage/feedback/<trial_id>/<feedback_id>/followup")
+    def feedback_followup(trial_id, feedback_id):
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            raise TrialError("请提交有效的处理记录。", 400)
+        updated = feedback.update_followup(trial_id, feedback_id, data)
+        current = updated["workflow"]
+        return jsonify({"id": updated["id"], "stage": current["stage"], "revision": current["revision"]})
+
+    @app.get("/manage/feedback/<trial_id>/<feedback_id>/regression")
+    def feedback_regression(trial_id, feedback_id):
+        candidate = regression_candidate(feedback.get(trial_id, feedback_id))
+        content = (json.dumps(candidate, ensure_ascii=False, indent=2) + "\n").encode()
+        response = send_file(BytesIO(content), as_attachment=True, mimetype="application/json",
+                             download_name=f"{feedback_id}-regression.json")
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response
 

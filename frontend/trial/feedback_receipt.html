@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SEAgent 反馈处理进度</title>
+  <style>
+    body { margin: 0; padding: 24px; background: #edf2ff; color: #122752; font: 16px system-ui, sans-serif; }
+    main { box-sizing: border-box; width: min(100%, 560px); margin: min(12vh, 100px) auto; padding: 28px;
+           border: 1px solid #c9d7f6; border-radius: 14px; background: white; }
+    h1 { margin: 0 0 16px; font-size: 23px; }
+    h2 { font-size: 17px; }
+    #reply { white-space: pre-wrap; overflow-wrap: anywhere; }
+    time { color: #455777; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>反馈处理进度</h1>
+    <p id="receiptStatus" role="status">正在读取…</p>
+    <section id="receiptReply" hidden>
+      <h2>处理回告</h2>
+      <time id="repliedAt"></time>
+      <p id="reply"></p>
+    </section>
+  </main>
+  <script>
+    const status = document.getElementById("receiptStatus");
+    async function loadReceipt() {
+      const receipt = location.hash.slice(1);
+      if (!receipt) {
+        status.textContent = "请打开提交反馈后收到的进度链接。";
+        return;
+      }
+      try {
+        const response = await fetch({{ url_for('feedback_receipt_status') | tojson }}, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ receipt }),
+        });
+        const result = await response.json();
+        if (!response.ok) {
+          status.textContent = result.msg;
+          return;
+        }
+        status.textContent = `${result.id} · ${result.stage}`;
+        if (result.reply) {
+          const time = document.getElementById("repliedAt");
+          if (result.replied_at) {
+            time.dateTime = result.replied_at;
+            time.textContent = new Date(result.replied_at).toLocaleString();
+          }
+          document.getElementById("reply").textContent = result.reply;
+          document.getElementById("receiptReply").hidden = false;
+        }
+      } catch {
+        status.textContent = "暂时无法读取反馈进度，请稍后刷新。";
+      }
+    }
+    loadReceipt();
+  </script>
+</body>
+</html>

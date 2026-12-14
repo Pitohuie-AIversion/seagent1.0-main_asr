@@ -13,6 +13,13 @@
     input, select, button { font: inherit; padding: 7px 9px; border: 1px solid #9ab1ed; border-radius: 6px; min-height: 36px; }
     button { color: #123888; background: #eef3ff; cursor: pointer; }
     form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .followup-form { display: grid; max-width: 600px; gap: 10px; margin: 12px 0; }
+    .followup-form label { display: grid; gap: 4px; }
+    .followup-form button { justify-self: start; }
+    textarea { font: inherit; min-height: 68px; padding: 7px; border: 1px solid #9ab1ed; border-radius: 6px; }
+    .history dt { font-weight: 600; }
+    .history dd { margin: 0 0 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .status { min-height: 1.4em; }
     pre { white-space: pre-wrap; overflow-wrap: anywhere; }
     .description { white-space: pre-wrap; overflow-wrap: anywhere; }
     .meta { color: #455777; }
@@ -35,14 +42,65 @@
       {% endfor %}
     </ol>
     {% endif %}
-    <form id="feedbackStatus" data-url="{{ url_for('feedback_status', trial_id=report.trial_id, feedback_id=report.id) }}">
-      <label for="status">处理状态</label>
-      <select id="status">
-        {% for key, label in statuses.items() %}<option value="{{ key }}"{% if key == report.status %} selected{% endif %}>{{ label }}</option>{% endfor %}
-      </select>
-      <button type="submit">保存状态</button>
-      <span id="statusMessage" role="status"></span>
-    </form>
+  </section>
+  <section aria-labelledby="followupTitle">
+    <h2 id="followupTitle">处理进度 · {{ stages[followup.stage] }}</h2>
+    {% if progress_url %}
+    <p><a href="{{ progress_url }}" target="_blank" rel="noopener">试用者进度链接</a></p>
+    {% endif %}
+    {% if followup.reproduction and followup.reproduction.reproducibility == 'stable' %}
+    <p><a href="{{ url_for('feedback_regression', trial_id=report.trial_id, feedback_id=report.id) }}">下载回归候选用例</a></p>
+    {% endif %}
+    {% for action in available %}
+    <details{% if loop.first %} open{% endif %}>
+      <summary>{{ actions[action] }}</summary>
+      <form class="followup-form" data-action="{{ action }}"
+            action="{{ url_for('feedback_followup', trial_id=report.trial_id, feedback_id=report.id) }}">
+        {% if action == 'reproduce' %}
+        <p class="meta">用合成输入记录可复现步骤，原始输入和截图可从诊断区查阅。</p>
+        {% elif action == 'verify' and followup.reproduction.reproducibility == 'stable' %}
+        <p class="meta">稳定复现的问题通过复测时，请填写已加入回归的用例路径或编号。</p>
+        {% elif action in ('close', 'close_without_fix') %}
+        <p class="meta">这段回告会显示在试用者的反馈进度链接中。</p>
+        {% endif %}
+        {% for field in action_fields[action] %}
+        {% set label, choices = fields[field] %}
+        <label>{{ label }}
+          {% if choices %}
+          <select name="{{ field }}" required>
+            <option value="">请选择</option>
+            {% for key, value in choices.items() %}<option value="{{ key }}">{{ value }}</option>{% endfor %}
+          </select>
+          {% elif field in ('commit', 'regression') %}
+          <input name="{{ field }}" maxlength="{{ 40 if field == 'commit' else 240 }}"
+                 {% if field == 'commit' %}pattern="[0-9a-fA-F]{7,40}" required{% endif %}>
+          {% else %}
+          <textarea name="{{ field }}" maxlength="2000" required></textarea>
+          {% endif %}
+        </label>
+        {% endfor %}
+        <button type="submit">{{ actions[action] }}</button>
+      </form>
+    </details>
+    {% endfor %}
+    <p id="statusMessage" class="status" role="status"></p>
+    {% if followup.events %}
+    <details open>
+      <summary>处理记录</summary>
+      <ol class="history">
+        {% for item in followup.events | reverse %}
+        <li><strong>{{ actions[item.action] }}</strong> · <time datetime="{{ item.at }}">{{ item.at }}</time>
+          <dl>
+            {% for key, value in item.details.items() %}
+            {% set label, choices = fields[key] %}
+            <dt>{{ label }}</dt><dd>{{ choices[value] if choices else value }}</dd>
+            {% endfor %}
+          </dl>
+        </li>
+        {% endfor %}
+      </ol>
+    </details>
+    {% endif %}
   </section>
   <section>
     <h2>自动诊断</h2>
@@ -70,27 +128,33 @@
     {% endif %}
   </section>
   <script>
-    const form = document.getElementById("feedbackStatus");
-    form.addEventListener("submit", async event => {
+    document.querySelectorAll(".followup-form").forEach(form => form.addEventListener("submit", async event => {
       event.preventDefault();
       const submit = form.querySelector("button");
       const message = document.getElementById("statusMessage");
+      const payload = Object.fromEntries(new FormData(form));
+      payload.action = form.dataset.action;
+      payload.revision = {{ followup.revision | tojson }};
       submit.disabled = true;
       message.textContent = "";
       try {
-        const response = await fetch(form.dataset.url, {
+        const response = await fetch(form.action, {
           method: "POST",
           headers: { "Content-Type": "application/json", "X-Trial-CSRF": {{ csrf | tojson }} },
-          body: JSON.stringify({ status: document.getElementById("status").value }),
+          body: JSON.stringify(payload),
         });
-        const data = await response.json();
-        message.textContent = response.ok ? "状态已保存" : data.msg;
+        if (response.ok) {
+          location.reload();
+          return;
+        }
+        const result = await response.json();
+        message.textContent = result.msg;
       } catch {
         message.textContent = "暂时无法保存，请重试。";
       } finally {
         submit.disabled = false;
       }
-    });
+    }));
   </script>
   {% else %}
   <a href="{{ url_for('manage') }}">返回内测管理</a>
@@ -99,18 +163,25 @@
     <form method="get">
       <label for="feedbackSearch">反馈编号</label>
       <input id="feedbackSearch" name="q" value="{{ search }}" maxlength="30">
+      <label for="stageFilter">处理阶段</label>
+      <select id="stageFilter" name="stage">
+        <option value="">全部阶段</option>
+        {% for key, label in stages.items() %}
+        <option value="{{ key }}"{% if key == stage_filter %} selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
       <button type="submit">查找</button>
-      {% if search %}<a href="{{ url_for('feedback_list') }}">查看最近反馈</a>{% endif %}
+      {% if search or stage_filter %}<a href="{{ url_for('feedback_list') }}">查看最近反馈</a>{% endif %}
     </form>
     {% if reports %}
     <ol>
       {% for item in reports %}
       <li><a href="{{ url_for('feedback_detail', trial_id=item.trial_id, feedback_id=item.id) }}">{{ item.id }}</a>
-          <span class="meta">{{ statuses[item.status] }} · <time datetime="{{ item.submitted_at }}">{{ item.submitted_at }}</time></span></li>
+          <span class="meta">{{ stages[item.stage] }}{% if item.priority %} · {{ priorities[item.priority] }}优先级{% endif %} · <time datetime="{{ item.submitted_at }}">{{ item.submitted_at }}</time></span></li>
       {% endfor %}
     </ol>
     {% else %}
-    <p>{{ "未找到该编号的反馈。" if search else "暂无试用反馈。" }}</p>
+    <p>{{ "没有符合条件的反馈。" if search or stage_filter else "暂无试用反馈。" }}</p>
     {% endif %}
   </section>
   {% endif %}
