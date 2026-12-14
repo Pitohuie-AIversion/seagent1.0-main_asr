@@ -8,6 +8,7 @@ from flask import jsonify
 import single_trial
 from src.dialogue_manager import DialogueManager
 from src.trial_evidence import TrialEvidence
+from src.simulated_time import evaluate_at
 from src.trial_schedule import plan_beyond_trial, trial_schedule_window
 from src.trial_sessions import TrialRounds
 from tests.test_single_trial import TestWorker, admin_headers, claim, open_round, trial_setup, url
@@ -185,11 +186,15 @@ def test_plan_window_rejects_out_of_round_confirmation_and_feed_link_keeps_lease
     manager._last_built_json = {"start_time": "2026-12-14T11:00:00"}
     manager._reply_in_english = False
     manager.conversation_history = []
-    with trial_schedule_window("2026-12-14T03:00:00+00:00"):
-        assert plan_beyond_trial("2026-12-14T10:59:59") is None
-        assert plan_beyond_trial("2026-12-14T03:00:00Z") == datetime(2026, 12, 14, 3, tzinfo=timezone.utc)
-        assert "请把开工时间改到试用结束前" in manager._handle_final_publish_confirmation("确认", "test-confirmation")
+    now = datetime(2026, 12, 14, 2, tzinfo=timezone.utc)
+    with trial_schedule_window("2026-12-14T03:00:00+00:00"), evaluate_at(now):
+        assert plan_beyond_trial("2026-12-14T10:59:00") is None
+        assert plan_beyond_trial("2026-12-14T02:59:01Z") == datetime(2026, 12, 14, 2, 59, tzinfo=timezone.utc)
+        assert "为本场到点复检留出时间" in manager._handle_final_publish_confirmation("确认", "test-confirmation")
         assert manager.phase == "confirming"
+    late_now = datetime(2026, 12, 14, 2, 59, 30, tzinfo=timezone.utc)
+    with trial_schedule_window("2026-12-14T03:00:00+00:00"), evaluate_at(late_now):
+        assert plan_beyond_trial("2026-12-14T10:59:25") is None
     assert plan_beyond_trial("2026-12-14T11:00:00") is None
 
     _, app, _ = trial_setup

@@ -1874,9 +1874,9 @@ class DialogueManager:
         if deadline:
             limit = deadline.strftime("%Y-%m-%d %H:%M")
             reply = (
-                f"This trial ends at {limit} Beijing time. Please change the start time to within this trial."
+                f"Set the start no later than {limit} Beijing time so there is time for execution review."
                 if self._reply_in_english
-                else f"本场试用将在北京时间 {limit} 结束。请把开工时间改到试用结束前，再确认发布。"
+                else f"请把开工时间改到北京时间 {limit} 或之前，为本场到点复检留出时间，再确认发布。"
             )
             self.conversation_history.append({"role": "user", "content": user_message})
             self.conversation_history.append({"role": "assistant", "content": reply})

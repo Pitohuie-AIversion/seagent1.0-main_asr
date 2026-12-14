@@ -160,7 +160,9 @@ export function installTrialPlans(mount, monitor, bar) {
           li.append(link);
           return li;
         }));
-        if (!busy && archive?.dispatch_state === "SENT") {
+        const dueNow = archive?.dispatch_state === "SCHEDULED" &&
+          events.some(event => event.intent_id === selectedId);
+        if (!busy && (dueNow || archive?.dispatch_state === "SENT")) {
           const id = selectedId;
           const update = await request(`/api/mcp/dispatch?${new URLSearchParams({ intent_id: id })}`);
           if (selectedId === id && !busy) {

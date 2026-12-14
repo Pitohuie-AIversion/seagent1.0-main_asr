@@ -2,13 +2,17 @@
 
 from contextlib import contextmanager
 from contextvars import ContextVar
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
+
+
+from src.simulated_time import get_current_datetime
 
 
 TRIAL_END_HEADER = "X-SEAgent-Trial-Ends-At"
 _TRIAL_END = ContextVar("managed_trial_end", default=None)
 BUSINESS_TZ = ZoneInfo("Asia/Shanghai")
+REVIEW_WINDOW = timedelta(minutes=1)
 
 
 @contextmanager
@@ -34,4 +38,7 @@ def plan_beyond_trial(value):
         return None
     if start.tzinfo is None:
         start = start.replace(tzinfo=BUSINESS_TZ)
-    return deadline.astimezone(BUSINESS_TZ) if start >= deadline else None
+    latest = deadline - REVIEW_WINDOW
+    if start > get_current_datetime() and start > latest:
+        return latest.astimezone(BUSINESS_TZ)
+    return None
