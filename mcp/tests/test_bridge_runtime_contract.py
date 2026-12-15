@@ -22,7 +22,7 @@ def _intent(intent_id="PI-20260828-001"):
 
 
 def test_dispatch_is_idempotent_for_same_final_intent():
-    bridge = SEAgentMCPBridgeService()
+    bridge = SEAgentMCPBridgeService(port=9091)
     bridge._running = True
     bridge.client.is_connected = Mock(return_value=True)
     bridge.client.publish_task_cmd = Mock()
@@ -36,7 +36,7 @@ def test_dispatch_is_idempotent_for_same_final_intent():
 
 
 def test_dispatch_uses_stable_fingerprint_when_internal_intent_has_no_id():
-    bridge = SEAgentMCPBridgeService()
+    bridge = SEAgentMCPBridgeService(port=9091)
     bridge._running = True
     bridge.client.is_connected = Mock(return_value=True)
     bridge.client.publish_task_cmd = Mock()
@@ -47,7 +47,7 @@ def test_dispatch_uses_stable_fingerprint_when_internal_intent_has_no_id():
 
 
 def test_runtime_snapshot_marks_transport_send_separately_from_ros_status():
-    bridge = SEAgentMCPBridgeService()
+    bridge = SEAgentMCPBridgeService(port=9091)
     bridge._running = True
     bridge.client.is_connected = Mock(return_value=True)
     bridge.client.publish_task_cmd = Mock(return_value=0x80022)

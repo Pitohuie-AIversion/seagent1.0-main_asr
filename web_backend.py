@@ -460,7 +460,7 @@ def set_robot_state_info():
             params,
             expected_version=expected_version,
             **({"observation": observation} if observation is not None else {}),
-            **({"trusted_ros": True} if live else {}),
+            **({"trusted_ros": True, "strict_unit": True} if live else {}),
         )
         refreshed_sessions = []
         with _sessions_lock:
@@ -470,6 +470,9 @@ def set_robot_state_info():
                 "status_ref": result["status_ref"], "observation_group": observation["group"],
                 "observed_at": observation["observed_at"], "observation_applied": result["observation_applied"],
             }
+            if live:
+                g.seagent_task_event.update(unit_id=robot_name.strip(), observation_source=observation["source"],
+                                            observation_received_at=result["updated_at"])
         for sid, mgr in active_sessions:
             try:
                 with mgr._session_lock:
@@ -1438,12 +1441,16 @@ def _recovery_operator_allowed() -> bool:
     return bool(token and compare_digest(token.encode(), request.headers.get("X-Dispatch-Recovery-Token", "").encode()))
 
 
+def _dispatch_reconciliation_allowed(bridge) -> bool:
+    return bool(os.environ.get("SEAGENT_ROS_OPERATOR_TOKEN")) and _ros_operator_allowed(bridge) and _recovery_operator_allowed()
+
+
 def _execution_error(error: ExecutionReviewRequired):
     state = error.details["state"]
     return jsonify({"code": 409, "dispatch_state": state, "msg": str(error), "ros2_dispatch": error.details}), 409
 
 
-def _send_scheduled_intent(bridge, intent: dict, expected_token: str | None) -> int:
+def _send_scheduled_intent(bridge, intent: dict, expected_token: str | None, retry_token=None) -> int:
     check_review_token(intent, expected_token)
     journal = bridge.journal
 
@@ -1469,7 +1476,8 @@ def _send_scheduled_intent(bridge, intent: dict, expected_token: str | None) -> 
             )
         return review["risk_token"]
 
-    return bridge.dispatch_intent(intent, recheck_scheduled=recheck, expected_risk_token=risk)
+    return bridge.dispatch_intent(intent, recheck_scheduled=recheck, expected_risk_token=risk,
+                                  **({"retry_token": retry_token} if retry_token is not None else {}))
 
 
 @app.route("/api/mcp/dispatch", methods=["POST"])
@@ -1482,6 +1490,9 @@ def dispatch_mcp_task():
     sid = data.get("session_id")
     custom_intent = data.get("task_intent")
     archived_id = data.get("intent_id")
+    retry_token = data.get("expected_retry_token")
+    if retry_token is not None and (not archived_id or not isinstance(retry_token, str)):
+        return jsonify({"code": 400, "msg": "核销后的重试需要工单编号及独立重试确认"}), 400
     durable_bridge = isinstance(getattr(bridge, "journal", None), DispatchJournal)
     if archived_id and (sid or custom_intent):
         return jsonify({"code": 400, "msg": "只可指定一种正式工单来源"}), 400
@@ -1491,6 +1502,8 @@ def dispatch_mcp_task():
         return jsonify({"code": 403, "msg": "下发需要 ROS 运维凭据"}), 403
     if archived_id and not _recovery_operator_allowed():
         return jsonify({"code": 403, "msg": "按工单编号恢复下发需要运维凭据"}), 403
+    if retry_token is not None and not _dispatch_reconciliation_allowed(bridge):
+        return jsonify({"code": 403, "msg": "核销后的下发需要独立运维凭据"}), 403
 
     allow_custom = bool(app.config.get("ALLOW_MCP_CUSTOM_INTENT", False))
     if custom_intent and (not allow_custom or not durable_bridge or not sid or not isinstance(custom_intent, dict)):
@@ -1534,6 +1547,11 @@ def dispatch_mcp_task():
         if state == "UNKNOWN":
             return jsonify({"code": 409, "dispatch_state": state, "task_id": record["task_id"],
                             "msg": "下发结果待确认，请核对机器人遥测"}), 409
+        if retry_token is not None:
+            try:
+                check_review_token(intent_to_send, data.get("expected_confirmation_token"))
+            except ExecutionReviewRequired as exc:
+                return _execution_error(exc)
         if state in {"DEFERRED", "SCHEDULED"}:
             try:
                 check_schedule(intent_to_send, _execution_now())
@@ -1541,7 +1559,7 @@ def dispatch_mcp_task():
                     raise ExecutionReviewRequired("历史工单缺少可核验的执行上下文", state="DEFERRED", retry_allowed=False)
                 if not durable_bridge or not bridge.is_healthy():
                     return jsonify({"code": 503, "dispatch_state": "DEFERRED", "msg": "下发桥接暂不可用"}), 503
-                task_id = _send_scheduled_intent(bridge, intent_to_send, data.get("expected_confirmation_token"))
+                task_id = _send_scheduled_intent(bridge, intent_to_send, data.get("expected_confirmation_token"), retry_token)
                 return _dispatch_receipt(task_id, "SENT")
             except ExecutionReviewRequired as exc:
                 return _execution_error(exc)
@@ -1561,7 +1579,7 @@ def dispatch_mcp_task():
     if needs_runtime_validation(intent_to_send):
         return jsonify({"code": 409, "dispatch_state": "DEFERRED", "msg": "执行前准入待完成"}), 409
     try:
-        return _dispatch_receipt(_send_finalized_intent(bridge, intent_to_send), "SENT")
+        return _dispatch_receipt(_send_finalized_intent(bridge, intent_to_send, retry_token), "SENT")
     except DispatchOutcomeUnknown as exc:
         return jsonify({"code": 409, "dispatch_state": "UNKNOWN", "msg": str(exc)}), 409
     except DispatchArchiveUnconfirmed as exc:
@@ -1627,9 +1645,10 @@ def _restored_dispatch(manager):
     return dispatch
 
 
-def _send_finalized_intent(bridge, intent: dict) -> int:
+def _send_finalized_intent(bridge, intent: dict, retry_token=None) -> int:
     if isinstance(getattr(bridge, "journal", None), DispatchJournal):
-        return bridge.dispatch_intent(intent, validate_before_send=_check_dispatch_window)
+        return bridge.dispatch_intent(intent, validate_before_send=_check_dispatch_window,
+                                      **({"retry_token": retry_token} if retry_token is not None else {}))
     _check_dispatch_window(intent)
     return bridge.dispatch_intent(intent)
 
@@ -1669,11 +1688,16 @@ def get_mcp_dispatch_state():
         if single_unit:
             summary["equipment"] = {**(summary.get("equipment") or {}), "unit_id": single_unit}
         response["summary"] = summary
-        if dispatch_state in {"PENDING", "SCHEDULED", "DEFERRED", "SENT", "CONFIRMED"}:
+        if dispatch_state in {"PENDING", "SCHEDULED", "DEFERRED", "SENT", "CONFIRMED", "UNKNOWN"}:
             response["confirmation_token"] = intent_digest(intent)
         response["scheduled_for"] = (intent.get("time") or {}).get("start")
-        response["execution_control"] = DispatchJournal(get_task_dir()).execution_record(intent).get("control")
-        control = DispatchJournal(get_task_dir()).control_record(intent)
+        journal = DispatchJournal(get_task_dir())
+        response["execution_control"] = journal.execution_record(intent).get("control")
+        if _dispatch_reconciliation_allowed(get_mcp_bridge()):
+            review_status = journal.dispatch_review_status(intent)
+            if any(review_status.values()):
+                response["dispatch_review"] = review_status
+        control = journal.control_record(intent)
         if control:
             response["control_receipt"] = {
                 "action": control["action"],
@@ -1748,6 +1772,10 @@ def mcp_execution_review():
             raise ExecutionReviewRequired("该工单不需要未来任务执行复检", retry_allowed=False)
         check_review_token(intent, data.get("expected_confirmation_token"))
         result = review_scheduled(intent, _shared_kb, _execution_now())
+        if _live_ros_policy(bridge):
+            if bridge is None or not isinstance(bridge.journal, DispatchJournal):
+                raise DispatchPreflightBlocked("实机复检暂时无法访问现场网关配置")
+            result["review"]["site_evidence"] = bridge.review_live_site(intent)
         supplied = data.get("acknowledge_risk_token")
         if supplied is not None:
             if not result["risk_token"] or not isinstance(supplied, str) or supplied != result["risk_token"]:
@@ -1846,6 +1874,32 @@ def reconcile_mcp_execution_control():
     except FileNotFoundError:
         return jsonify({"code": 404, "msg": "未找到正式工单归档"}), 404
     except (OSError, ValueError, DispatchStateError) as exc:
+        return jsonify({"code": 409, "msg": str(exc)}), 409
+
+
+@app.post("/api/mcp/dispatch/reconcile")
+def reconcile_mcp_dispatch():
+    bridge = get_mcp_bridge()
+    if not _dispatch_reconciliation_allowed(bridge):
+        return jsonify({"code": 403, "msg": "下发核销需要运维凭据"}), 403
+    if bridge is None or not isinstance(bridge.journal, DispatchJournal):
+        return jsonify({"code": 503, "msg": "持久化下发桥接暂不可用"}), 503
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"code": 400, "msg": "请求必须是 JSON 对象"}), 400
+    try:
+        intent, _ = _archived_dispatch_record(data.get("intent_id", ""))
+        check_review_token(intent, data.get("expected_confirmation_token"))
+        result = bridge.reconcile_archived_dispatch(intent, data.get("verdict"), data.get("operator"),
+                                                    data.get("evidence"), data.get("expected_attempt_token"))
+        return jsonify({"code": 200, **result})
+    except ExecutionReviewRequired as exc:
+        return _execution_error(exc)
+    except FileNotFoundError:
+        return jsonify({"code": 404, "msg": "未找到正式工单归档"}), 404
+    except ValueError as exc:
+        return jsonify({"code": 400, "msg": str(exc)}), 400
+    except (OSError, DispatchStateError) as exc:
         return jsonify({"code": 409, "msg": str(exc)}), 409
 
 

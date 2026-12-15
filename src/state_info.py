@@ -91,15 +91,16 @@ class RobotStateInfo:
         *,
         trusted_ros: bool = False,
         observation: dict | None = None,
+        strict_unit: bool = False,
     ) -> dict:
         """Atomically merge one robot telemetry update and return its versions."""
         self._validate_update_request(equipment_name, params, expected_version)
         with self._snapshot_lock(exclusive=True):
             snapshot = self._load_state_unlocked()
-            status_ref = self._resolve_status_ref_from_snapshot(
-                equipment_name,
-                snapshot,
-            )
+            if strict_unit:
+                _, status_ref = self._registered_unit(equipment_name)
+            else:
+                status_ref = self._resolve_status_ref_from_snapshot(equipment_name, snapshot)
             if status_ref is None:
                 raise StateSelectorError(
                     "Robot selector does not resolve to a unique configured device"
@@ -164,15 +165,7 @@ class RobotStateInfo:
                     state[alias_pairs[key]] = value
         return state
 
-    def get_unit_state_snapshot(self, unit_id: str) -> dict:
-        """
-        获取指定具体单机的严格状态快照。
-        
-        必须指定 unit_id 并精确匹配 fleet_units[*].unit_id。
-        从匹配的 unit 获取 status_ref，读取 state。
-        不允许使用 status_ref、family、型号或展示名称模糊查询。
-        状态不存在、结构非法、版本非法、时间戳非法时抛出类型化异常。
-        """
+    def _registered_unit(self, unit_id: str) -> tuple[str, str]:
         if not isinstance(unit_id, str) or not unit_id.strip():
             raise StateSelectorError("unit_id 必须为非空字符串")
         
@@ -190,7 +183,11 @@ class RobotStateInfo:
             raise StateSelectorError(f"未找到匹配的单机 ID: {clean_unit_id}")
             
         canonical_unit_id = str(matched_unit["unit_id"])
-        status_ref = str(matched_unit.get("status_ref") or canonical_unit_id)
+        return canonical_unit_id, str(matched_unit.get("status_ref") or canonical_unit_id)
+
+    def get_unit_state_snapshot(self, unit_id: str) -> dict:
+        """Read the strict snapshot for an explicitly registered single unit."""
+        canonical_unit_id, status_ref = self._registered_unit(unit_id)
 
         with self._snapshot_lock(exclusive=False):
             snapshot = self._load_state_unlocked()

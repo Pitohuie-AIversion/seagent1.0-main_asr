@@ -301,6 +301,20 @@
         <label>端侧核对依据 <input id="controlEvidence" maxlength="400"></label>
         <button type="button" data-execution="reconcile">保存核对</button>
       </p>
+      <p>
+        <label>下发核销结果
+          <select id="dispatchVerdict">
+            <option value="">请选择</option>
+            <option value="received">端侧确认已接收</option>
+            <option value="not_received">端侧确认未接收</option>
+            <option value="indeterminate">仍无法判断</option>
+          </select>
+        </label>
+        <label>核对人 <input id="dispatchReviewOperator" maxlength="80"></label>
+        <label>端侧证据 <input id="dispatchReviewEvidence" maxlength="400"></label>
+        <button type="button" data-execution="dispatch/reconcile">保存下发核销</button>
+        <button type="button" data-execution="retry-dispatch">确认重新准入并下发</button>
+      </p>
       <pre id="executionResult" aria-live="polite"></pre>
     </details>
   </section>
@@ -422,11 +436,30 @@
             payload.expected_control_token = receipt.verification_token;
             payload.verdict = document.getElementById('controlVerdict').value;
             payload.evidence = document.getElementById('controlEvidence').value.trim();
+          } else if (command === 'dispatch/reconcile') {
+            const attempt = selectedArchive.dispatch_review?.verification;
+            if (!attempt?.token) {
+              output.textContent = '请先查看同一工单中待核销的下发记录';
+              return;
+            }
+            payload.expected_attempt_token = attempt.token;
+            payload.verdict = document.getElementById('dispatchVerdict').value;
+            payload.operator = document.getElementById('dispatchReviewOperator').value.trim();
+            payload.evidence = document.getElementById('dispatchReviewEvidence').value.trim();
+          } else if (command === 'retry-dispatch') {
+            const retry = selectedArchive.dispatch_review?.retry_token;
+            if (!retry) {
+              output.textContent = '请先重新查看已确认未接收的工单';
+              return;
+            }
+            operation = 'dispatch';
+            payload.expected_retry_token = retry;
           }
           const response = await fetch(proxyBase + '/api/mcp/' + operation, {
             method: 'POST', headers: credentials(), body: JSON.stringify(payload)
           });
           const result = await response.json();
+          if (response.ok && ['dispatch/reconcile', 'retry-dispatch'].includes(command)) selectedArchive = null;
           riskToken = result.risk_token || result.ros2_dispatch?.risk_token || null;
           output.textContent = JSON.stringify(result, null, 2);
         } catch (error) {

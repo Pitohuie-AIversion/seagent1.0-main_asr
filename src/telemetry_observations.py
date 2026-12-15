@@ -150,3 +150,31 @@ def observation_problems(state, now, limits):
 def observation_problem_message(problems):
     fields = "、".join(f"{field}（{reason}）" for field, reason in problems.items())
     return f"状态信息已过期或缺少有效观测：{fields}。请刷新状态后重新确认。"
+
+
+def live_observation_evidence(state, now, limits, targets, project_location):
+    """Evaluate the same sampled fields and spatial envelope for review and send."""
+    problems = observation_problems(state, now, {
+        "device": limits.device_max_age_seconds,
+        "environment": limits.environment_max_age_seconds,
+    })
+    samples = state.get(OBSERVATIONS)
+    samples = samples if isinstance(samples, dict) else {}
+    for field, expected, message in (("is_online", True, "设备未确认在线"), ("is_busy", False, "设备未确认空闲")):
+        if field not in samples or state.get(field) is not expected:
+            problems.setdefault(field, message)
+    for field in ENVIRONMENT_FIELDS.intersection(samples):
+        if field in problems:
+            continue
+        try:
+            position = project_location(_validate_location(samples[field].get("location")))
+        except ValueError:
+            problems[field] = "缺少有效的现场经纬度和深度"
+            continue
+        if any(math.hypot(x - position[0], y - position[1]) > limits.environment_radius_m
+               or abs(z - position[2]) > limits.environment_depth_tolerance_m for x, y, z in targets):
+            problems[field] = "观测范围未覆盖工单的作业区域或深度"
+    if problems:
+        return problems, {}
+    return {}, {field: {"value": state[field], **metadata}
+                for field, metadata in samples.items() if field in ENVIRONMENT_FIELDS | DEVICE_FIELDS}

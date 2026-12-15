@@ -2,11 +2,14 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import errno
 from hashlib import sha256
 import json
 import os
+from pathlib import Path
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -16,12 +19,13 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+import yaml
 
 import web_backend
 from mcp.core.bridge_service import SEAgentMCPBridgeService
 from mcp.core.task_status_tracker import ROVTelemetry
 from mcp.mock.mock_rosbridge_server import MockRosbridgeServer
-from src.dispatch_journal import DispatchJournal, DispatchOutcomeUnknown, DispatchStateError
+from src.dispatch_journal import DispatchJournal, DispatchOutcomeUnknown, DispatchPreflightBlocked, DispatchStateError
 from src.knowledge_retriever import KnowledgeBase
 from src.task_intent_builder import TaskIntentBuilder, TaskPersistenceError
 
@@ -69,6 +73,68 @@ def _operator_client():
     client = web_backend.app.test_client()
     client.environ_base["HTTP_X_DISPATCH_RECOVERY_TOKEN"] = "dispatch-test-token"
     return client
+
+
+def _configure_live(archive, ports=(19071, 19072), **overrides):
+    builder, task_dir = archive
+    root = task_dir.parent
+    prefix = Path(__file__).resolve().parents[1] / "config"
+    state_info = builder.kb.state_info
+    state_info.state_file = root / "state.yaml"
+    shutil.copy2(prefix / "state.yaml", state_info.state_file)
+    deployment = yaml.safe_load((prefix / "ros2_runtime.yaml").read_text())
+    deployment["gateway"] = {"host": "127.0.0.1", "port": ports[0], "mode": "real"}
+    deployment["live_dispatch"] = {
+        "routes": [{"unit_id": unit, "host": "127.0.0.1", "port": port, "namespace": namespace}
+                   for unit, port, namespace in zip(("OBSROV-75-001", "LROV-150-002"), ports, ("/alpha", "/beta"))],
+        "coordinates": {"input_type": "wgs84", "frame_id": "odom", "depth_direction": "negative_z",
+                        "origin": {"latitude": 20.0, "longitude": 115.0, "altitude": 0},
+                        "max_distance_m": 500, "max_depth_m": 150},
+        "telemetry": {"device_max_age_seconds": 60, "environment_max_age_seconds": 120,
+                      "environment_radius_m": 80, "environment_depth_tolerance_m": 10, **overrides},
+    }
+    runtime = root / "ros2_runtime.yaml"
+    runtime.write_text(yaml.safe_dump(deployment))
+    return runtime
+
+
+def _observe_live(builder, unit, *, observed_at=None, location=None, online=True, busy=False):
+    from src.simulated_time import system_clock_scope
+
+    sample = {"source": "fixture-collector", "observed_at": observed_at or datetime.now(timezone.utc).isoformat()}
+    location = location or {"latitude": 20.0, "longitude": 115.0, "depth_m": 80}
+    with system_clock_scope(True):
+        builder.kb.state_info.set_status(unit, {"overall_status": "available", "is_online": online, "is_busy": busy},
+                                        trusted_ros=True, observation={**sample, "group": "device"})
+        builder.kb.state_info.set_status(unit, {"water_current_velocity": 0.3, "water_turbidity": 4}, trusted_ros=True,
+                                        observation={**sample, "group": "environment", "location": location})
+        return builder.kb.get_unit_state_snapshot(unit)
+
+
+def _live_bridge(archive, runtime):
+    builder, task_dir = archive
+    return SEAgentMCPBridgeService(state_info=builder.kb.state_info, journal=DispatchJournal(task_dir),
+                                  runtime_config_path=runtime)
+
+
+def _fake_transport(bridge):
+    bridge._running = True
+    bridge.client.is_connected = Mock(return_value=True)
+    bridge.client._ws = Mock(connected=True)
+    bridge.client.advertise = Mock()
+    bridge.tracker._on_sys_status(_make_site_status())
+
+
+def _make_site_status(tasks=None):
+    from mcp.mock.mock_rosbridge_server import _make_sys_status
+
+    return _make_sys_status(tasks)
+
+
+def _small_live_intent(intent, snapshot):
+    intent["task"]["details"]["end_point"] = {"latitude": 20.0003, "longitude": 115.0003}
+    intent["conditions"]["validation"] = {"state_snapshot": snapshot}
+    return intent
 
 
 def test_archived_but_not_sent_is_recoverable_without_a_live_session(archive, intent, monkeypatch):
@@ -152,7 +218,7 @@ from unittest.mock import Mock
 from mcp.core.bridge_service import SEAgentMCPBridgeService
 from src.dispatch_journal import DispatchJournal
 p = Path(sys.argv[1])
-bridge = SEAgentMCPBridgeService(journal=DispatchJournal(p.parent))
+bridge = SEAgentMCPBridgeService(port=9091, journal=DispatchJournal(p.parent))
 bridge._running = True
 bridge.client.is_connected = Mock(return_value=True)
 bridge.client.advertise = Mock()
@@ -601,27 +667,12 @@ def test_control_receipt_is_reused_and_uncertain_control_is_not_reissued(archive
 
 
 def test_real_gateway_requires_independent_operator_credential(archive, intent, monkeypatch):
-    import shutil
-    from src.simulated_time import get_current_datetime, system_clock_scope
-
-    builder, task_dir = archive
-    kb = web_backend._shared_kb
-    kb.state_info.state_file = task_dir.parent / "state.yaml"
-    shutil.copy2("config/state.yaml", kb.state_info.state_file)
-    with system_clock_scope(True):
-        sample = {"source": "fixture-collector", "observed_at": get_current_datetime().isoformat()}
-        kb.state_info.set_status("OBSROV-75-001", {"overall_status": "available", "is_online": True},
-                                 trusted_ros=True, observation={**sample, "group": "device"})
-        kb.state_info.set_status("OBSROV-75-001", {"water_current_velocity": 0.3, "water_turbidity": 4},
-                                 trusted_ros=True, observation={**sample, "group": "environment"})
-        snapshot = kb.get_unit_state_snapshot("OBSROV-75-001")
-    intent["conditions"]["validation"] = {"state_snapshot": snapshot}
+    builder, _ = archive
+    runtime = _configure_live(archive)
+    _small_live_intent(intent, _observe_live(builder, "OBSROV-75-001"))
     builder.persist(intent)
-    bridge = SEAgentMCPBridgeService(port=9090, journal=DispatchJournal(task_dir))
-    bridge._running = True
-    bridge.client.is_connected = Mock(return_value=True)
-    bridge.client._ws = Mock(connected=True)
-    bridge.client.advertise = Mock()
+    bridge = _live_bridge(archive, runtime)
+    _fake_transport(bridge)
     monkeypatch.setattr(web_backend, "_shared_mcp_bridge", bridge)
     monkeypatch.delenv("SEAGENT_ROS_OPERATOR_TOKEN", raising=False)
     ref = {"intent_id": intent["intent_id"]}
@@ -637,7 +688,7 @@ def test_real_gateway_requires_independent_operator_credential(archive, intent, 
 @pytest.mark.parametrize(("legacy_action", "control_action"), [
     ("suspend", "pause"), ("resume", "resume"), ("delete", "cancel"),
 ])
-def test_live_legacy_task_control_requires_archived_work_order(archive, intent, monkeypatch, legacy_action, control_action):
+def test_live_legacy_task_control_requires_archived_route(archive, intent, monkeypatch, legacy_action, control_action):
     builder, task_dir = archive
     builder.persist(intent)
     bridge = _bridge(task_dir)
@@ -658,10 +709,10 @@ def test_live_legacy_task_control_requires_archived_work_order(archive, intent, 
     summary = client.get("/api/mcp/dispatch", query_string=ref, headers=headers).get_json()
     ref["expected_confirmation_token"] = summary["confirmation_token"]
     response = client.post("/api/mcp/execution-control", json={**ref, "action": control_action}, headers=headers)
-    assert response.status_code == 200, response.get_json()
-    assert bridge.journal.control_record(intent)["outcome"] == "transmitted"
-    bridge.client._ws.send.assert_called_once()
-    assert json.loads(bridge.client._ws.send.call_args.args[0])["msg"]["params"][1] == task_id
+    assert response.status_code == 409, response.get_json()
+    assert bridge.journal.get(intent)["state"] == "SENT"
+    assert bridge.journal.control_record(intent) is None
+    bridge.client._ws.send.assert_not_called()
 
 
 @pytest.mark.parametrize("changed", ["telemetry", "deadline"])
@@ -1000,3 +1051,267 @@ def test_review_feed_uses_the_same_instant_for_legacy_archives(archive, intent, 
     assert journal.review_events(exact_start)[0]["scheduled_for"] == "2026-08-31T01:00:00.000000+00:00"
     assert load_published_intent(intent["intent_id"], builder.kb.task_schemas) == intent
     assert filename.read_bytes() == stored
+
+
+def test_real_coordinates_use_explicit_origin_axes_and_bounds(archive, intent):
+    from mcp.core.rosbridge_client import intent_to_syscmd
+    from mcp.core.runtime_config import Ros2RuntimeConfigError
+    from mcp.core.sealien_protocol import ProtocolValidationError
+
+    runtime = _configure_live(archive)
+    site = _live_bridge(archive, runtime)._runtime_config.live_dispatch.coordinates
+    details = intent["task"]["details"]
+    details["end_point"] = {"latitude": 20.001, "longitude": 115.0}
+    first, second = intent_to_syscmd(intent, task_id=0x80001, site=site).pos_target
+    assert (first.x, first.y, first.z) == pytest.approx((0, 0, -80), abs=0.001)
+    assert (second.x, second.y, second.z) == pytest.approx((0, 110.7, -80), abs=0.3)
+    details["end_point"] = {"latitude": 20.0, "longitude": 115.001}
+    second = intent_to_syscmd(intent, task_id=0x80001, site=site).pos_target[1]
+    assert (second.x, second.y, second.z) == pytest.approx((104.6, 0, -80), abs=0.3)
+    for target, message in [({"latitude": -20.0, "longitude": -65.0}, "作业半径"),
+                            ({"latitude": 20, "longitude": 115, "depth": 160}, "超出现场范围"),
+                            ({"latitude": 91, "longitude": 115}, "超出现场范围")]:
+        details["end_point"] = target
+        with pytest.raises(ProtocolValidationError, match=message):
+            intent_to_syscmd(intent, task_id=0x80001, site=site)
+    details["frame_id"] = "map"
+    with pytest.raises(ProtocolValidationError, match="frame_id"):
+        intent_to_syscmd(intent, task_id=0x80001, site=site)
+    config = yaml.safe_load(runtime.read_text())
+    del config["live_dispatch"]["coordinates"]["origin"]
+    runtime.write_text(yaml.safe_dump(config))
+    with pytest.raises(Ros2RuntimeConfigError, match="origin"):
+        _live_bridge(archive, runtime)
+
+
+@pytest.fixture
+def isolated_gateways():
+    from websockets.sync.server import serve
+
+    gateways = []
+    for namespace in ("/alpha", "/beta"):
+        gateway = SimpleNamespace(namespace=namespace, sockets=[], messages=[], task_frames=[])
+
+        def handle(ws, gateway=gateway):
+            gateway.sockets.append(ws)
+            advertised = {}
+            for raw in ws:
+                frame = json.loads(raw)
+                gateway.messages.append(frame)
+                if frame["op"] == "advertise":
+                    advertised[frame["topic"]] = frame["type"]
+                elif frame["op"] == "subscribe" and frame["topic"] == f"{gateway.namespace}/task/system_status":
+                    ws.send(json.dumps({"op": "publish", "topic": frame["topic"], "msg": _make_site_status()}))
+                elif frame["op"] == "call_service":
+                    values = {"type": advertised.get(frame["args"]["topic"], "")}
+                    if frame["service"] == "/rosapi/publishers":
+                        values = {"publishers": ["/rosbridge_websocket"]}
+                    ws.send(json.dumps({"op": "service_response", "id": frame["id"], "result": True,
+                                        "values": values}))
+                elif frame["op"] == "publish" and frame["topic"] == f"{gateway.namespace}/task_cmd":
+                    gateway.task_frames.append(frame["msg"])
+
+        gateway.server = serve(handle, "127.0.0.1", 0)
+        gateway.port = gateway.server.socket.getsockname()[1]
+        gateway.thread = threading.Thread(target=gateway.server.serve_forever, daemon=True)
+        gateway.thread.start()
+        gateways.append(gateway)
+    try:
+        yield gateways
+    finally:
+        for gateway in gateways:
+            gateway.server.shutdown()
+            gateway.thread.join(timeout=5)
+
+
+def _wait_for(predicate):
+    deadline = monotonic() + 5
+    while not predicate() and monotonic() < deadline:
+        sleep(0.02)
+    assert predicate()
+
+
+def test_real_routing_uses_two_loopback_gateways_and_correct_receipt_namespace(archive, intent, isolated_gateways):
+    from mcp.core.rosbridge_client import TaskType
+
+    builder, _ = archive
+    alpha, beta = isolated_gateways
+    runtime = _configure_live(archive, (alpha.port, beta.port))
+    first = _small_live_intent(intent, _observe_live(builder, "OBSROV-75-001"))
+    second = deepcopy(first)
+    second.update(intent_id="TI2026072102", task_id="PI-20260721-002")
+    _small_live_intent(second, _observe_live(builder, "LROV-150-002"))
+    second["conditions"]["runtime_validation"].update(required=True, task_state={"equipment_unit_id": "LROV-150-002"})
+    for work in (first, second):
+        builder.persist(work)
+
+    with _live_bridge(archive, runtime) as bridge:
+        _wait_for(lambda: bridge.tracker.message_count)
+        with pytest.raises(DispatchPreflightBlocked, match="单机与当前网关"):
+            bridge.dispatch_intent(second, recheck_scheduled=lambda _: None)
+        first_id = bridge.dispatch_intent(first, validate_before_send=lambda _: None)
+        _wait_for(lambda: len(alpha.task_frames) == 1)
+        assert beta.task_frames == []
+        assert alpha.task_frames[0]["frame_id"] == "odom"
+        bridge.reconnect("127.0.0.1", beta.port)
+        _wait_for(lambda: bridge.tracker.message_count)
+        second_id = bridge.dispatch_intent(second, recheck_scheduled=lambda _: None)
+        _wait_for(lambda: len(beta.task_frames) == 1)
+        assert [frame["task_id"] for frame in alpha.task_frames] == [first_id]
+        assert [frame["task_id"] for frame in beta.task_frames] == [second_id]
+
+        def send_status(gateway, topic, *task_ids):
+            rows = [{"task": {"task_id": task_id, "task_type": int(TaskType.SEARCH_CABLE)}, "status": 3}
+                    for task_id in task_ids]
+            gateway.sockets[-1].send(json.dumps({"op": "publish", "topic": topic, "msg": _make_site_status(rows)}))
+
+        send_status(beta, "/alpha/task/system_status", second_id)
+        send_status(beta, "/beta/task/system_status", first_id)
+        _wait_for(lambda: bridge.tracker.get_task_status(first_id))
+        assert bridge.tracker.get_task_status(second_id) is None
+        bridge.refresh_dispatch_evidence()
+        assert bridge.journal.get(first)["state"] == bridge.journal.get(second)["state"] == "SENT"
+        send_status(beta, "/beta/task/system_status", second_id)
+        _wait_for(lambda: bridge.tracker.get_task_status(second_id))
+        bridge.refresh_dispatch_evidence()
+        assert bridge.journal.get(second)["state"] == "CONFIRMED"
+        old = bridge.tracker
+        bridge.reconnect("127.0.0.1", alpha.port)
+        assert bridge.tracker is not old and bridge.tracker.get_task_status(second_id) is None
+        send_status(alpha, "/alpha/task/system_status", first_id)
+        _wait_for(lambda: bridge.tracker.get_task_status(first_id))
+        bridge.refresh_dispatch_evidence()
+        assert bridge.journal.get(first)["state"] == "CONFIRMED"
+        with closing(sqlite3.connect(bridge.journal.path)) as db:
+            evidence = [json.loads(row[0]) for row in db.execute("SELECT evidence FROM dispatch_attempt_evidence ORDER BY task_id")]
+        assert {value["unit_id"] for value in evidence} == {"OBSROV-75-001", "LROV-150-002"}
+        assert all(value["observations"]["water_turbidity"]["source"] == "fixture-collector" for value in evidence)
+
+
+@pytest.mark.parametrize("problem", ["region", "depth", "expired", "busy", "offline", "missing"])
+def test_real_site_evidence_blocks_review_and_write_and_recovers_with_new_samples(archive, intent, problem):
+    builder, _ = archive
+    runtime = _configure_live(archive)
+    sample = {"latitude": 20.0, "longitude": 115.0, "depth_m": 80}
+    if problem == "region":
+        sample.update(longitude=115.003)
+    if problem == "depth":
+        sample.update(depth_m=100)
+    old = (datetime.now(timezone.utc) - timedelta(minutes=4)).isoformat() if problem == "expired" else None
+    unit = "OBSROV-75-001"
+    snapshot = _observe_live(builder, unit, observed_at=old, location=sample, online=problem != "offline", busy=problem == "busy")
+    if problem == "missing":
+        from src.simulated_time import system_clock_scope
+        with system_clock_scope(True):
+            builder.kb.state_info.set_status(unit, {"water_turbidity": None}, trusted_ros=True, observation={
+                "group": "environment", "source": "fixture-collector", "observed_at": datetime.now(timezone.utc).isoformat(),
+                "location": sample,
+            })
+    _small_live_intent(intent, snapshot)
+    builder.persist(intent)
+    bridge = _live_bridge(archive, runtime)
+    _fake_transport(bridge)
+    match = "缺少有效|深度|区域|过期|空闲|在线"
+    with pytest.raises(DispatchPreflightBlocked, match=match):
+        bridge.review_live_site(intent)
+    with pytest.raises(DispatchPreflightBlocked, match=match):
+        bridge.dispatch_intent(intent, validate_before_send=lambda _: None)
+    bridge.client._ws.send.assert_not_called()
+    assert bridge.journal.get(intent)["state"] == "PENDING"
+    _observe_live(builder, unit)
+    assert bridge.review_live_site(intent)["unit_id"] == unit
+    assert bridge.dispatch_intent(intent, validate_before_send=lambda _: None)
+    bridge.client._ws.send.assert_called_once()
+
+
+@pytest.mark.parametrize("verdict", ["received", "not_received", "indeterminate"])
+def test_dispatch_reconciliation_survives_restart_and_requires_separate_retry(archive, intent, monkeypatch, verdict):
+    builder, task_dir = archive
+    now = web_backend._execution_now()
+    intent["time"] = {"start": (now - timedelta(minutes=1)).isoformat(),
+                      "end": (now + timedelta(minutes=1)).isoformat()}
+    builder.persist(intent)
+    bridge = _bridge(task_dir)
+    bridge.client._ws.send.side_effect = TimeoutError("write outcome uncertain")
+    with pytest.raises(DispatchOutcomeUnknown):
+        bridge.dispatch_intent(intent)
+    previous = bridge.journal.get(intent)
+    restarted = _bridge(task_dir)
+    monkeypatch.setattr(web_backend, "_shared_mcp_bridge", restarted)
+    monkeypatch.setenv("SEAGENT_ROS_OPERATOR_TOKEN", "separate-ros-token")
+    http = _operator_client()
+    http.environ_base["HTTP_X_ROS_OPERATOR_TOKEN"] = "separate-ros-token"
+    ref = {"intent_id": intent["intent_id"]}
+    assert "dispatch_review" not in _operator_client().get("/api/mcp/dispatch", query_string=ref).json
+    summary = http.get("/api/mcp/dispatch", query_string=ref).json
+    ref["expected_confirmation_token"] = summary["confirmation_token"]
+    payload = {**ref, "expected_attempt_token": summary["dispatch_review"]["verification"]["token"],
+               "operator": "台架验收员", "verdict": verdict, "evidence": "台架原网关记录和单机流水已核对"}
+    path = "/api/mcp/dispatch/reconcile"
+    assert web_backend.app.test_client().post(path, json=payload).status_code == 403
+    wrong = _bridge(task_dir, host="localhost")
+    monkeypatch.setattr(web_backend, "_shared_mcp_bridge", wrong)
+    assert http.post(path, json=payload).status_code == 409
+    monkeypatch.setattr(web_backend, "_shared_mcp_bridge", restarted)
+    with restarted.journal.send_guard(intent):
+        assert http.post(path, json=payload).status_code == 409
+    accepted = http.post(path, json=payload)
+    assert accepted.status_code == 200, accepted.json
+    assert http.post(path, json=payload).json["duplicate"] is True
+    restarted.client._ws.send.assert_not_called()
+    summary = http.get("/api/mcp/dispatch", query_string={"intent_id": intent["intent_id"]}).json
+    assert len(summary["dispatch_review"]["reviews"]) == 1
+    assert summary["dispatch_review"]["reviews"][0]["task_id"] == previous["task_id"]
+    if verdict == "not_received":
+        assert http.post("/api/mcp/dispatch", json=ref).status_code == 409
+        retry = summary["dispatch_review"]["retry_token"]
+        with monkeypatch.context() as clock:
+            clock.setattr(web_backend, "_execution_now", lambda: now + timedelta(minutes=2))
+            expired = http.post("/api/mcp/dispatch", json={**ref, "expected_retry_token": retry})
+            assert expired.status_code == 409 and "时间窗口" in expired.json["msg"]
+            restarted.client._ws.send.assert_not_called()
+        response = http.post("/api/mcp/dispatch", json={**ref, "expected_retry_token": retry})
+        assert response.status_code == 200 and response.json["task_id"] != previous["task_id"]
+        restarted.client._ws.send.assert_called_once()
+    else:
+        assert summary["dispatch_state"] == ("CONFIRMED" if verdict == "received" else "UNKNOWN")
+        restarted.client._ws.send.assert_not_called()
+
+
+def test_late_original_receipt_revokes_retry_and_keeps_original_task_id(archive, intent):
+    builder, task_dir = archive
+    builder.persist(intent)
+    bridge = _bridge(task_dir)
+    bridge.client._ws.send.side_effect = TimeoutError("partial write")
+    with pytest.raises(DispatchOutcomeUnknown):
+        bridge.dispatch_intent(intent)
+    previous = bridge.journal.get(intent)
+    token = bridge.journal.dispatch_review_status(intent)["verification"]["token"]
+    bridge.reconcile_archived_dispatch(intent, "not_received", "台架验收员", "端侧确认当前还未看见原任务", token)
+    retry = bridge.journal.dispatch_review_status(intent)["retry_token"]
+    bridge.client._ws.send.reset_mock()
+    bridge.client._ws.send.side_effect = None
+    bridge.journal.reconcile(previous["gateway"], [(previous["task_id"], previous["task_type"])],
+                             received_at=datetime.now(timezone.utc).isoformat())
+    assert bridge.dispatch_intent(intent, retry_token=retry) == previous["task_id"]
+    assert bridge.journal.get(intent)["state"] == "CONFIRMED"
+    bridge.client._ws.send.assert_not_called()
+
+
+def test_observation_report_excludes_duplicate_samples_and_keeps_groups_separate():
+    from scripts.report_ros_observations import summarize
+
+    rows = []
+    for group, times in {"device": [(0, 1), (5, 7), (5, 9)], "environment": [(0, 3), (20, 24)]}.items():
+        now = datetime(2026, 12, 15, tzinfo=timezone.utc)
+        for index, (sampled, received) in enumerate(times):
+            row = {"unit_id": "unit-a", "observation_source": "bench", "observation_group": group,
+                   "observation_applied": index != 2, "observed_at": (now + timedelta(seconds=sampled)).isoformat(),
+                   "observation_received_at": (now + timedelta(seconds=received)).isoformat()}
+            rows.append("api_request " + json.dumps(row))
+    rows.append('ros_link_recovered {"unit_id": "unit-a", "recovery_seconds": 4.5}')
+    summary = summarize(rows)
+    device, environment = summary["observations"]
+    assert device["sample_count"] == 2 and device["longest_receipt_gap_seconds"] == 6
+    assert environment["sample_interval_seconds"]["max"] == 20
+    assert summary["link_recovery_seconds"]["unit-a"]["max"] == 4.5

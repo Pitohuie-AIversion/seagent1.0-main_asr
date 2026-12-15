@@ -12,6 +12,7 @@ import json
 import logging
 import threading
 from collections.abc import Callable
+from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
 from time import monotonic
@@ -23,6 +24,8 @@ from src.dispatch_journal import (
 )
 from src.ros_policy import live_ros_policy
 from src.task_intent_builder import needs_runtime_validation
+from src.exceptions import StateSelectorError, StateSnapshotValidationError, StateVersionConflict
+from src.telemetry_observations import live_observation_evidence, observation_problem_message
 
 from .rosbridge_client import (
     PilotMode,
@@ -31,7 +34,9 @@ from .rosbridge_client import (
     TaskManageAction,
     build_task_manage_cmd,
     generate_task_id,
+    intent_to_syscmd,
 )
+from .sealien_protocol import AI_TASK_ID_MIN, geodetic_to_odom_position
 from .runtime_config import (
     GatewayConfig, GatewayOverride, GatewayOverrideConflict, Ros2RuntimeConfig, Ros2RuntimeConfigError,
     SubscriptionConfig, load_ros2_runtime_config,
@@ -83,7 +88,7 @@ class SEAgentMCPBridgeService:
         self.state_info = state_info
         self.connect_timeout = connect_timeout
         self.journal = journal
-        self.client = RosbridgeClient(host=host, port=port, connect_timeout=connect_timeout)
+        self.client = self._new_client(host, port, self._runtime_config)
         self.tracker = self._new_tracker(self.client, self._runtime_config)
         self._running = False
         self._lock = threading.RLock()
@@ -96,6 +101,7 @@ class SEAgentMCPBridgeService:
         self._dynamic_messages: Dict[str, Dict[str, Any]] = {}
         self._runtime_config_error: Optional[str] = None
         self._runtime_generation = 1 if self._runtime_config is not None else 0
+        self._lost_link: tuple[str, int, float] | None = None
         self._runtime_loaded_at = self._now()
         self._runtime_config_mtime_ns = self._runtime_mtime()
         self._watcher_stop = threading.Event()
@@ -122,9 +128,19 @@ class SEAgentMCPBridgeService:
         status = config.system_status
         return TaskStatusTracker(
             client,
-            status_topic=status.topic,
+            status_topic=client.task_namespace + status.topic,
             status_message_type=status.message_type,
         )
+
+    def _new_client(self, host, port, config):
+        client = RosbridgeClient(host=host, port=port, connect_timeout=self.connect_timeout)
+        policy = config.live_dispatch if config is not None else None
+        route = policy.route_for(host, port) if policy else None
+        if route:
+            if config.gateway.mode != "real":
+                raise Ros2RuntimeConfigError("已绑定实机的网关必须使用 real 模式")
+            client.task_namespace = route.namespace
+        return client
 
     def _record_dynamic_message(
         self, subscription: SubscriptionConfig, message: dict, messages: dict
@@ -196,8 +212,11 @@ class SEAgentMCPBridgeService:
                         except Exception as exc:
                             logger.warning("ROS 2 运行配置未生效: %s", exc)
                 if self.is_healthy():
+                    self._lost_link = None
                     delay, next_retry = 0.5, 0.0
                 elif now >= next_retry:
+                    if self._lost_link is None:
+                        self._lost_link = (self.host, self.port, now)
                     try:
                         self._replace_connection(self.host, self.port, self._runtime_config)
                     except Exception as exc:
@@ -245,9 +264,7 @@ class SEAgentMCPBridgeService:
         before_activation: Callable[[], None] | None = None,
     ) -> None:
         """Prepare a fully subscribed replacement before dropping the old link."""
-        replacement_client = RosbridgeClient(
-            host=host, port=port, connect_timeout=self.connect_timeout
-        )
+        replacement_client = self._new_client(host, port, config)
         replacement_tracker = self._new_tracker(replacement_client, config)
         messages: dict = {}
         try:
@@ -279,6 +296,13 @@ class SEAgentMCPBridgeService:
             logger.warning("旧 ROS 连接取消订阅失败: %s", exc)
         finally:
             old_client.disconnect()
+        if self._lost_link and self._lost_link[:2] == (host, port):
+            policy = config.live_dispatch if config else None
+            route = policy.route_for(host, port) if policy else None
+            if route:
+                logger.info("ros_link_recovered %s", json.dumps({"unit_id": route.unit_id,
+                             "recovery_seconds": round(monotonic() - self._lost_link[2], 3)}))
+        self._lost_link = None
 
     def reconnect(
         self, host: str, port: int, mode: Optional[str] = None, *,
@@ -397,16 +421,17 @@ class SEAgentMCPBridgeService:
         validate_before_send: Callable[[dict], None] | None = None,
         recheck_scheduled: Callable[[dict], str | None] | None = None,
         expected_risk_token: str | None = None,
+        retry_token: str | None = None,
     ) -> int:
         """Send a finalized intent using the configured handoff journal.
 
         Adapter-only callers without a journal retain process-local dispatch records.
         """
         if self.journal is not None:
-            with self._runtime_lock:
+            with self._runtime_lock, self.journal.send_guard(task_intent):
                 return self._dispatch_registered_intent(
                     task_intent, task_id, use_geodetic, origin, validate_before_send, recheck_scheduled,
-                    expected_risk_token,
+                    expected_risk_token, retry_token,
                 )
         if validate_before_send is not None:
             validate_before_send(task_intent)
@@ -420,6 +445,8 @@ class SEAgentMCPBridgeService:
         origin: Optional[Any] = None,
     ) -> int:
         """Send an adapter/debug intent in the process-local namespace."""
+        if live_ros_policy(self):
+            raise DispatchPreflightBlocked("实机只允许下发已归档并登记的工单")
         if not self.is_healthy():
             raise RuntimeError(
                 f"MCPBridgeService 未连接到支持船网关 (ws://{self.host}:{self.port})"
@@ -475,16 +502,93 @@ class SEAgentMCPBridgeService:
             )
             return assigned_task_id
 
+    def _live_route(self):
+        policy = self._runtime_config.live_dispatch if self._runtime_config else None
+        route = policy.route_for(self.host, self.port) if policy else None
+        if (route is None or (self.client.host, self.client.port, self.client.task_namespace)
+                != (route.host, route.port, route.namespace)):
+            raise DispatchPreflightBlocked("当前实机网关缺少已确认的坐标、遥测或单机绑定")
+        return policy, route
+
+    def _live_work_order(self, intent, task_id):
+        from src.ros_execution import check_schedule
+
+        check_schedule(intent, datetime.now(timezone.utc))
+        policy, route = self._live_route()
+        conditions = intent.get("conditions") or {}
+        validated = (conditions.get("validation") or {}).get("state_snapshot") or {}
+        planned = (conditions.get("runtime_validation") or {}).get("task_state") or {}
+        unit_ids = [unit for unit in (validated.get("unit_id"), planned.get("equipment_unit_id"),
+                                    (intent.get("equipment") or {}).get("unit_id")) if unit is not None]
+        if not unit_ids or any(unit != route.unit_id for unit in unit_ids):
+            raise DispatchPreflightBlocked("工单单机与当前网关绑定不一致")
+        try:
+            command = intent_to_syscmd(intent, task_id=task_id, site=policy.coordinates)
+        except (TypeError, ValueError) as exc:
+            raise DispatchPreflightBlocked(str(exc)) from exc
+        if not command.pos_target or command.frame_id != policy.coordinates.frame_id:
+            raise DispatchPreflightBlocked("当前现场协议无法核验该指令的目标点与坐标系")
+        return policy, route, command
+
+    def _live_snapshot(self, route):
+        if self.state_info is None:
+            raise DispatchPreflightBlocked("缺少实机单机状态存储")
+        try:
+            return self.state_info.get_unit_state_snapshot(route.unit_id)
+        except (OSError, StateSelectorError, StateSnapshotValidationError) as exc:
+            raise DispatchPreflightBlocked("无法读取网关绑定单机的现场遥测") from exc
+
+    def _site_evidence(self, work_order, snapshot):
+        policy, route, command = work_order
+        telemetry = self.tracker.latest_telemetry()
+        if not self.is_healthy() or not self._live_status_matches(policy, telemetry):
+            raise DispatchPreflightBlocked("原网关缺少当前命名空间内的新鲜 odom 状态帧")
+        if snapshot["state"].get("_telemetry_source") != "registered_ros_ingress":
+            raise DispatchPreflightBlocked("单机缺少已认证的现场遥测来源")
+
+        def project(location):
+            latitude, longitude, depth = (location[key] for key in ("latitude", "longitude", "depth_m"))
+            policy.coordinates.check_target(latitude, longitude, depth, "观测位置")
+            return geodetic_to_odom_position(latitude, longitude, depth, policy.coordinates.origin)
+
+        problems, samples = live_observation_evidence(
+            snapshot["state"], datetime.now(timezone.utc), policy.telemetry,
+            [(pose.x, pose.y, pose.z) for pose in command.pos_target], project,
+        )
+        if problems:
+            raise DispatchPreflightBlocked(observation_problem_message(problems))
+        return {"policy_version": policy.version, "unit_id": route.unit_id,
+                "status_ref": snapshot["status_ref"], "status_received_at": telemetry.received_at,
+                "observations": samples}
+
+    def review_live_site(self, intent):
+        with self._runtime_lock:
+            if not live_ros_policy(self):
+                return None
+            work_order = self._live_work_order(intent, AI_TASK_ID_MIN)
+            return self._site_evidence(work_order, self._live_snapshot(work_order[1]))
+
     def _dispatch_registered_intent(
         self, intent, task_id, use_geodetic, origin, validate_before_send, recheck_scheduled,
-        expected_risk_token,
+        expected_risk_token, retry_token,
     ) -> int:
         journal = self.journal
         if needs_runtime_validation(intent) and recheck_scheduled is None:
             raise DispatchStateError("该工单仍需完成执行前准入，暂不能下发")
 
+        current = journal.get(intent)
+        if current and current["state"] in {"SENT", "CONFIRMED"}:
+            return int(current["task_id"])
+        if current and current["state"] in {"SENDING", "UNKNOWN"}:
+            raise DispatchOutcomeUnknown(f"下发结果待确认 (task_id=0x{current['task_id']:X})，请核对机器人遥测")
+
+        live = live_ros_policy(self)
+        if live and validate_before_send is None and recheck_scheduled is None:
+            raise DispatchPreflightBlocked("实机下发必须经过当前工单执行准入")
+        gateway = self._live_route()[1].identity if live else f"ws://{self.host}:{self.port}"
         record = journal.reserve(intent, self._task_type_code(intent),
-                                 generate_task_id if task_id is None else lambda: int(task_id))
+                                 generate_task_id if task_id is None else lambda: int(task_id),
+                                 gateway=gateway, retry_token=retry_token)
         assigned = int(record["task_id"])
         if record["state"] in {"SENT", "CONFIRMED"}:
             return assigned
@@ -493,23 +597,34 @@ class SEAgentMCPBridgeService:
 
         with self._lock:
             client = self.client
-            gateway = f"ws://{self.host}:{self.port}"
             connected = self._running and client.is_connected()
         if not connected:
             raise ConnectionError("MCP 桥接服务未连接，工单仍待下发")
 
         intent_id = record["intent_id"]
         attempted = False
+        work_order = None
+        guard = ExitStack()
 
         def before_send() -> None:
             nonlocal attempted
-            journal.begin(intent_id, gateway, risk_token=expected_risk_token)
+            journal.begin(intent_id, gateway, risk_token=expected_risk_token, retry_token=retry_token)
             try:
+                if work_order:
+                    route = work_order[1]
+                    snapshot = self._live_snapshot(route)
+                    try:
+                        guard.enter_context(self.state_info.guard_unit_state_version(route.unit_id, snapshot["state_version"]))
+                    except (OSError, StateSelectorError, StateSnapshotValidationError, StateVersionConflict) as exc:
+                        raise DispatchPreflightBlocked("单机状态在下发准备期间变化，请重新执行准入") from exc
                 if recheck_scheduled is not None:
                     if recheck_scheduled(intent) != expected_risk_token:
                         raise DispatchPreflightBlocked("复检证据已变化，请重新确认")
                 elif validate_before_send is not None:
                     validate_before_send(intent)
+                if work_order:
+                    evidence = self._site_evidence(work_order, snapshot)
+                    journal.record_attempt_evidence(intent_id, evidence)
             except Exception as exc:
                 try:
                     journal.release_unsent_claim(intent_id, str(exc))
@@ -519,8 +634,15 @@ class SEAgentMCPBridgeService:
             attempted = True
 
         try:
-            sent_id = client.publish_task_cmd(intent, task_id=assigned, use_geodetic=use_geodetic,
-                                              origin=origin, before_send=before_send)
+            if live:
+                work_order = self._live_work_order(intent, assigned)
+            with guard:
+                if work_order:
+                    client.publish_syscmd_raw(work_order[2], before_send=before_send)
+                    sent_id = work_order[2].task_id
+                else:
+                    sent_id = client.publish_task_cmd(intent, task_id=assigned, use_geodetic=use_geodetic,
+                                                      origin=origin, before_send=before_send)
             if not attempted or sent_id != assigned:
                 raise RuntimeError("ROS 2 适配器返回了不一致的下发结果")
             journal.finish(intent_id, sent=True)
@@ -578,10 +700,17 @@ class SEAgentMCPBridgeService:
 
     def _archived_control_target(self, intent: dict) -> tuple[str, dict]:
         record = self.journal.get(intent)
-        gateway = f"ws://{self.host}:{self.port}"
+        gateway = self._live_route()[1].identity if live_ros_policy(self) else f"ws://{self.host}:{self.port}"
         if record is None or not self.is_healthy() or record["gateway"] != gateway:
             raise DispatchStateError("工单原网关未连接，请先核对机器人状态")
         return gateway, record
+
+    def reconcile_archived_dispatch(self, intent, verdict, operator, evidence, expected_token):
+        with self._runtime_lock:
+            if not self.is_healthy():
+                raise DispatchPreflightBlocked("请连接工单原网关后再核销")
+            gateway = self._live_route()[1].identity if live_ros_policy(self) else f"ws://{self.host}:{self.port}"
+            return self.journal.review_dispatch_result(intent, gateway, verdict, operator, evidence, expected_token)
 
     def reconcile_archived_control(self, intent: dict, verdict: str, evidence: str, expected_token: str) -> dict:
         with self._runtime_lock, self.journal.control_guard(intent):
@@ -651,12 +780,26 @@ class SEAgentMCPBridgeService:
         except (TypeError, ValueError):
             return False
 
+    def _live_status_matches(self, policy, telemetry):
+        if not self._telemetry_is_fresh(telemetry):
+            return False
+        pose = telemetry.raw_msg.get("pose")
+        header = pose.get("header") if isinstance(pose, dict) else None
+        return isinstance(header, dict) and header.get("frame_id") == policy.coordinates.frame_id
+
     def refresh_dispatch_evidence(self) -> tuple[str, Optional[ROVTelemetry]]:
         """Reconcile recent telemetry from the same gateway as the send."""
         with self._lock:
             gateway = f"ws://{self.host}:{self.port}"
             telemetry = self.tracker.latest_telemetry()
             connected = self._running and self.client.is_connected()
+            if live_ros_policy(self):
+                try:
+                    policy, route = self._live_route()
+                    gateway = route.identity
+                    connected = connected and self._live_status_matches(policy, telemetry)
+                except DispatchPreflightBlocked:
+                    connected = False
         if self.journal is not None and connected and self._telemetry_is_fresh(telemetry):
             self.journal.reconcile(gateway, [(item.task_id, item.task_type) for item in telemetry.task_list],
                                    received_at=telemetry.received_at)

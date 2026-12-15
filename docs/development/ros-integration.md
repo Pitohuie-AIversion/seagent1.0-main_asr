@@ -46,6 +46,20 @@ python dashboard_server.py
 
 `SEAGENT_ROS_UNIT_ID` 将已配置桥接映射到指定机群视图。现场 YAML 中的字段路径属于联调样例，`SysStatus` 和原始传感器数据先用于监控。设备身份及准入遥测仍经现有注册单机状态入口核验。与名为 `ros-deployment` 的独立 HoloOcean/stdio 原型分支对接时，先核对端侧实际使用的传输。
 
+## 实机下发配置
+
+在部署用 `ros2_runtime.yaml` 增加 `live_dispatch`。现场确认前可以建立监控连接，写入任务帧需要完整配置及对应单机的有效观测。下表示例值仅适用于合成台架测试。
+
+| 字段 | 合同 |
+|---|---|
+| `routes` | 每项声明 `unit_id`、`host`、`port`、`namespace`。单机和网关地址各自唯一。共享地址上的多路复用需要端侧确认后另行支持。根命名空间显式填 `""`。 |
+| `coordinates` | 显式声明 `input_type: wgs84`、`frame_id: odom`、`depth_direction: negative_z`。填写 `origin` 的 `latitude`、`longitude` 和 `altitude`，以及 `max_distance_m`、`max_depth_m`。经纬度以度为单位，距离、海拔及深度以米为单位。 |
+| `telemetry` | 按现场证据填写 `device_max_age_seconds`、`environment_max_age_seconds`、`environment_radius_m`、`environment_depth_tolerance_m`。其中前两项单位为秒，后两项单位为米。 |
+
+桥接一次启用一条单机路由。当前网关的任务发布和系统状态订阅使用同一个配置命名空间，例如 `/bench_a/task_cmd` 和 `/bench_a/task/system_status`。归档单机、连接和状态帧一致后才可写帧。带旧网关地址的历史记录仍可查询，缺少原路由身份的记录需要端侧核查。收到新连接的状态帧前，旧连接的回执不能作为新网关证据。
+
+作业目标按 WGS84 转换为 `odom` 的东、北、负深度坐标。环境观测必须覆盖工单所有目标点的水平范围和深度。指定了其他坐标系、越界或现场协议无法携带并核对所需坐标系的工单会被拦截。采油树拔出继续等待端侧确认指令编号、参数和回执规则。
+
 ## 验证与回退
 
 ```bash
@@ -69,20 +83,22 @@ python -m pytest -q tests/test_dispatch_recovery.py tests/test_ros_interop.py te
   "observation": {
     "group": "environment",
     "source": "site-environment-collector",
-    "observed_at": "2026-12-10T10:00:00+08:00"
+    "observed_at": "2026-12-10T10:00:00+08:00",
+    "location": {"latitude": 20.0, "longitude": 115.0, "depth_m": 80.0}
   }
 }
 ```
 
-- `environment` 接收海流、浑浊度等现场观测，可以带 `location`（`latitude`、`longitude`、`depth_m`）。位置目前用于记录观测来源范围，SEAgent 按单机使用观测。
+- `environment` 接收海流、浑浊度等现场观测。实机准入使用 `location` 的 `latitude`、`longitude` 和 `depth_m` 核对作业覆盖范围。
 - `device` 接收 `overall_status`、在线、忙闲、设备健康等运行状态。`quality` 缺省为 `good`，可明确标为 `unknown` 或 `bad`。本轮只更新实际提交的字段。服务器另记接收时间，旧包和同一采样时刻的冲突值被拒绝，相同样本重试保留原版本和时间。
 - 实机准入要求受信且有采样时间的观测。未迁移的旧上报仍可读取和展示。已开始按组上报的单机应持续使用新合同。可通过 `SEAGENT_STATE_FILE` 指定部署数据目录中的状态文件，默认路径兼容现有配置。每次有效更新仍使用跨进程锁和原子落盘。
-- `C019` 的 `max_age_seconds` 和 `device_max_age_seconds` 分别控制环境和设备时效。目前两者默认均为 1800 秒。即时任务过期时留在待确认，等新观测后重新确认归档；远期工单先归档，到时间复检。发送前仍检查最新观测和实质变化。实机上报频率与过期时间按下面的 TODO 验证后调整。
+- 实机准入要求 `device` 包含明确的在线和忙闲状态。`C019` 提供业务层的观测时效检查，`live_dispatch.telemetry` 提供现场复检和写帧前的额外检查。远期工单可以先归档，到点后再使用当前观测复检。
+- 受信上报的 `api_request` 日志按单机记录数据组、采样与接收时间及是否应用。`python scripts/report_ros_observations.py <服务日志路径>` 汇总各组采样间隔、到达间隔及延迟、P95、最长断报和重连恢复时间。最长断报只基于日志内相邻的有效接收，观测窗口边缘仍由现场记录补足。
 
 ## TODO：端侧实机联调时验证遥测上报与有效期
 
 - [ ] 确认每个字段的端侧或现场来源、单机 ID 映射、采样时间和可用的作业区域与深度信息。
 - [ ] 先在只观测阶段按单机测量采样及到达间隔、P95、最长断报、超过 5 秒次数和重连恢复时间，覆盖正常及弱通信工况，区分实机与模拟。
-- [ ] 根据现场证据确认设备状态的上报周期和有效期。1 秒上报、5 秒过期是候选值。联调前沿用现有设备状态有效期默认值。
+- [ ] 根据现场证据确认设备和环境各自的上报周期、有效期及环境覆盖范围，再填写 `live_dispatch.telemetry`。
 - [ ] 首次实机下发前，用选定阈值验证断报会拦截发送、收到有效新观测后可以重新准入、旧包或重放不会刷新时效。记录实测证据和最终配置。
-- [ ] 实测高频上报的并发写入成本，再决定是否将实时视图与定期 YAML 落盘分开。跨作业区域或深度复用环境观测前，须定义并验证兼容范围。
+- [ ] 实测高频上报的并发写入成本，再决定是否将实时视图与定期 YAML 落盘分开。

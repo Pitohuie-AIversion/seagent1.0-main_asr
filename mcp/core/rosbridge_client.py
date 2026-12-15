@@ -311,7 +311,7 @@ def _water_depth(intent: Dict[str, Any]) -> float:
         raise ProtocolValidationError("TaskIntent 缺少有效 water_depth_m")
     try:
         depth = float(depth_value)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise ProtocolValidationError("TaskIntent 缺少有效 water_depth_m") from exc
     if depth < 0:
         raise ProtocolValidationError("water_depth_m 必须是非负数")
@@ -324,6 +324,7 @@ def _coordinate_pose(
     use_geodetic: bool,
     origin: Optional[LocalOrigin],
     field_name: str,
+    site=None,
 ) -> Pose:
     latitude = coordinate.get("latitude")
     longitude = coordinate.get("longitude")
@@ -333,10 +334,14 @@ def _coordinate_pose(
         depth = float(coordinate.get("depth", default_depth))
         latitude_value = float(latitude)
         longitude_value = float(longitude)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise ProtocolValidationError(f"{field_name} 坐标或水深不是有效数值") from exc
     if depth < 0:
         raise ProtocolValidationError(f"{field_name}.depth 必须是非负数")
+    if site is not None:
+        if any(isinstance(value, bool) for value in (latitude, longitude, coordinate.get("depth"))):
+            raise ProtocolValidationError(f"{field_name} 坐标或深度必须是数值")
+        site.check_target(latitude_value, longitude_value, depth, field_name)
     if use_geodetic:
         east, north, z = geodetic_to_odom_position(
             latitude=latitude_value,
@@ -433,6 +438,8 @@ def intent_to_syscmd(
     task_id: Optional[int] = None,
     use_geodetic: bool = False,
     origin: Optional[LocalOrigin] = None,
+    *,
+    site=None,
 ) -> SysTaskCmd:
     """
     将 SEAgent 落盘的 TaskIntent v2 字典转换为 SysTaskCmd 结构体。
@@ -465,6 +472,15 @@ def intent_to_syscmd(
     pos_targets: List[Pose] = []
     params: List[float] = []
     frame_id = str(details.get("frame_id") or intent.get("frame_id") or "odom")
+    if site is not None:
+        if not 0 <= depth <= site.max_depth_m or isinstance(intent["location"]["water_depth_m"], bool):
+            raise ProtocolValidationError("工单水深超出现场范围")
+        for source in (intent, details):
+            if source.get("frame_id", site.frame_id) != site.frame_id:
+                raise ProtocolValidationError("工单 frame_id 与现场坐标配置冲突")
+        if (intent.get("location") or {}).get("use_geodetic", True) is not True:
+            raise ProtocolValidationError("现场工单坐标必须使用 WGS84")
+        should_use_geo, origin, frame_id = True, site.origin, site.frame_id
 
     if ros2_type_enum == TaskType.SEARCH_CABLE:
         start_point = _intent_coordinate(intent, details, "start_point")
@@ -477,15 +493,15 @@ def intent_to_syscmd(
                 "SEARCH_CABLE 必须同时提供 start_point 和 end_point"
             )
         pos_targets = [
-            _coordinate_pose(start_point, depth, should_use_geo, origin, "start_point"),
-            _coordinate_pose(end_point, depth, should_use_geo, origin, "end_point"),
+            _coordinate_pose(start_point, depth, should_use_geo, origin, "start_point", site),
+            _coordinate_pose(end_point, depth, should_use_geo, origin, "end_point", site),
         ]
     elif ros2_type_enum == TaskType.AUV_TASK:
         waypoints = details.get("waypoints") or []
         if not isinstance(waypoints, list) or not waypoints:
             raise ProtocolValidationError("AUV_TASK 必须提供非空 waypoints")
         pos_targets = [
-            _coordinate_pose(wp, depth, should_use_geo, origin, f"waypoints[{index}]")
+            _coordinate_pose(wp, depth, should_use_geo, origin, f"waypoints[{index}]", site)
             for index, wp in enumerate(waypoints)
         ]
         auv_params = details.get("auv_params") or {}
@@ -513,6 +529,8 @@ def intent_to_syscmd(
             values[4],
             values[5],
         ]
+        if site is not None and not 0 <= params[4] <= site.max_depth_m:
+            raise ProtocolValidationError("AUV 返航深度超出现场范围")
     elif ros2_type_enum == TaskType.CTRL_TASK:
         control = details.get("control") or {}
         if "device_id" not in control or "value" not in control:
@@ -525,7 +543,7 @@ def intent_to_syscmd(
                 f"{ros2_type_enum.name} 必须提供 target 位姿坐标"
             )
         pos_targets = [
-            _coordinate_pose(target, depth, should_use_geo, origin, "target")
+            _coordinate_pose(target, depth, should_use_geo, origin, "target", site)
         ]
         if ros2_type_enum in _MANIPULATOR_TASK_TYPES:
             frame_id = ""
@@ -600,6 +618,7 @@ class RosbridgeClient:
         self.host = host
         self.port = port
         self.connect_timeout = connect_timeout
+        self.task_namespace = ""
         self._url = f"ws://{host}:{port}"
         self._ws: Optional[websocket.WebSocket] = None
         self._lock = threading.RLock()
@@ -782,7 +801,7 @@ class RosbridgeClient:
         """
         cmd = intent_to_syscmd(task_intent, task_id=task_id, use_geodetic=use_geodetic, origin=origin)
         options = {"before_send": before_send} if before_send is not None else {}
-        self.publish(TASK_TOPIC, TASK_MESSAGE_TYPE, cmd.to_dict(), **options)
+        self.publish(self.task_namespace + TASK_TOPIC, TASK_MESSAGE_TYPE, cmd.to_dict(), **options)
         logger.info(
             f"[RosbridgeClient] 下发任务: task_type={cmd.task_type} "
             f"task_id=0x{cmd.task_id:X} depth={-cmd.pos_target[0].z if cmd.pos_target else 'N/A'}m"
@@ -793,7 +812,7 @@ class RosbridgeClient:
         """直接发布预构建的 SysTaskCmd 结构体"""
         validate_sys_task_cmd(cmd)
         self.publish(
-            TASK_TOPIC,
+            self.task_namespace + TASK_TOPIC,
             TASK_MESSAGE_TYPE,
             cmd.to_dict(),
             before_send=before_send,

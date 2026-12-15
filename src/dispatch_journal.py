@@ -86,6 +86,27 @@ class DispatchJournal:
                     )
                 """)
                 db.execute("""
+                    CREATE TABLE IF NOT EXISTS dispatch_attempt_evidence (
+                        intent_id TEXT NOT NULL, started_at TEXT NOT NULL, task_id INTEGER NOT NULL,
+                        gateway TEXT NOT NULL, evidence TEXT NOT NULL, PRIMARY KEY (intent_id, started_at)
+                    )
+                """)
+                db.execute("""
+                    CREATE TABLE IF NOT EXISTS dispatch_reviews (
+                        review_id INTEGER PRIMARY KEY, intent_id TEXT NOT NULL, digest TEXT NOT NULL,
+                        task_id INTEGER NOT NULL, task_type INTEGER NOT NULL, gateway TEXT NOT NULL,
+                        attempt_token TEXT NOT NULL, attempt_started_at TEXT NOT NULL,
+                        attempt_state TEXT NOT NULL, attempt_error TEXT,
+                        operator TEXT NOT NULL, verdict TEXT NOT NULL, evidence TEXT NOT NULL,
+                        reviewed_at TEXT NOT NULL, UNIQUE(intent_id, attempt_token, operator, verdict, evidence)
+                    )
+                """)
+                db.execute("""
+                    CREATE TABLE IF NOT EXISTS dispatch_retry_review (
+                        intent_id TEXT PRIMARY KEY NOT NULL, review_id INTEGER NOT NULL UNIQUE
+                    )
+                """)
+                db.execute("""
                     CREATE TABLE IF NOT EXISTS dispatch_control_reviews (
                         review_id INTEGER PRIMARY KEY, intent_id TEXT NOT NULL, action TEXT NOT NULL,
                         command_id INTEGER, gateway TEXT NOT NULL, verdict TEXT NOT NULL,
@@ -156,22 +177,47 @@ class DispatchJournal:
                 return None
             return self._matching_record(db, intent)
 
-    def reserve(self, intent: dict, task_type: int, generate_id) -> dict:
+    @staticmethod
+    def _retry_review(db, intent_id):
+        return db.execute("""
+            SELECT r.* FROM dispatch_retry_review AS retry JOIN dispatch_reviews AS r USING (review_id)
+            WHERE retry.intent_id = ?
+        """, (intent_id,)).fetchone()
+
+    @staticmethod
+    def _retry_token(review):
+        return intent_digest({"retry_review": review["review_id"], "digest": review["digest"],
+                              "gateway": review["gateway"], "previous_task_id": review["task_id"]})
+
+    def _check_retry_review(self, db, intent_id, gateway, retry_token):
+        review = self._retry_review(db, intent_id)
+        if review and (gateway != review["gateway"] or retry_token != self._retry_token(review)):
+            raise DispatchPreflightBlocked("核销后的下发须在原网关独立确认并重新准入")
+        if review is None and retry_token is not None:
+            raise DispatchPreflightBlocked("下发重试确认已失效，请重新查看工单")
+        return review
+
+    def reserve(self, intent: dict, task_type: int, generate_id, *, gateway=None, retry_token=None) -> dict:
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
             record = self._matching_record(db, intent)
             if record["state"] == "PENDING" and not record["archive_confirmed"]:
                 raise DispatchArchiveUnconfirmed("工单缺少可信的归档确认，请先人工核查")
-            if record["task_id"] is None:
+            retry = (self._check_retry_review(db, record["intent_id"], gateway, retry_token)
+                     if record["state"] == "PENDING" else None)
+            if record["task_id"] is None or (retry and record["task_id"] == retry["task_id"]):
                 task_id = generate_id()
+                if db.execute("SELECT 1 FROM dispatch_reviews WHERE task_id = ?", (task_id,)).fetchone():
+                    raise DispatchPreflightBlocked("重新下发必须使用未核销过的新 ROS 编号")
                 db.execute("UPDATE dispatch SET task_id = ?, task_type = ?, updated_at = ? WHERE intent_id = ?",
                            (task_id, task_type, _now(), record["intent_id"]))
                 record.update(task_id=task_id, task_type=task_type)
             return record
 
-    def begin(self, intent_id: str, gateway: str, *, risk_token: str | None = None) -> None:
+    def begin(self, intent_id: str, gateway: str, *, risk_token: str | None = None, retry_token=None) -> None:
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
+            self._check_retry_review(db, intent_id, gateway, retry_token)
             execution = db.execute("SELECT control, risk_token FROM dispatch_execution WHERE intent_id = ?", (intent_id,)).fetchone()
             if execution is not None and execution["control"] in {"pause", "cancel", "stop", "abort"}:
                 raise DispatchPreflightBlocked("该工单存在暂停或撤销记录，已拦截下发")
@@ -192,6 +238,18 @@ class DispatchJournal:
                 INSERT INTO dispatch_send_attempts VALUES (?, ?)
                 ON CONFLICT(intent_id) DO UPDATE SET started_at = excluded.started_at
             """, (intent_id, started_at))
+
+    def record_attempt_evidence(self, intent_id, evidence):
+        payload = json.dumps(evidence, ensure_ascii=False, allow_nan=False, sort_keys=True)
+        with self._db() as db:
+            changed = db.execute("""
+                INSERT INTO dispatch_attempt_evidence (intent_id, started_at, task_id, gateway, evidence)
+                SELECT d.intent_id, a.started_at, d.task_id, d.gateway, ?
+                FROM dispatch d JOIN dispatch_send_attempts a USING (intent_id)
+                WHERE d.intent_id = ? AND d.state = 'SENDING'
+            """, (payload, intent_id)).rowcount
+            if changed != 1:
+                raise DispatchPreflightBlocked("无法保存此下发尝试的现场证据")
 
     def release_unsent_claim(self, intent_id: str, error: str) -> None:
         """Release only a claim whose callback failed before writing any bytes."""
@@ -250,6 +308,20 @@ class DispatchJournal:
             fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
             yield
 
+    @contextmanager
+    def send_guard(self, intent, *, review=False):
+        intent_id = intent.get("intent_id")
+        if not validate_intent_id(intent_id):
+            raise DispatchStateError("下发和核销要求正式工单编号")
+        locks = self.path.parent / ".dispatch-send-locks"
+        locks.mkdir(mode=0o700, exist_ok=True)
+        with (locks / intent_id).open("a") as handle:
+            try:
+                fcntl.flock(handle.fileno(), (fcntl.LOCK_EX if review else fcntl.LOCK_SH) | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise DispatchPreflightBlocked("工单的下发或核销正在进行，请稍后核对") from exc
+            yield
+
     def control_record(self, intent: dict) -> dict | None:
         with self._db() as db:
             self._matching_record(db, intent)
@@ -298,6 +370,72 @@ class DispatchJournal:
             return {"action": record["action"], "outcome": outcome,
                     "cmd_task_id": record["command_id"], "review_id": cursor.lastrowid}
 
+    @staticmethod
+    def _dispatch_attempt(db, record):
+        attempt = db.execute("SELECT started_at FROM dispatch_send_attempts WHERE intent_id = ?",
+                             (record["intent_id"],)).fetchone()
+        if not record["archive_confirmed"] or not record["gateway"] or record["task_id"] is None or not attempt:
+            return None
+        return {key: record[key] for key in ("intent_id", "digest", "task_id", "task_type", "gateway")} | dict(attempt)
+
+    def dispatch_review_status(self, intent):
+        with self._db() as db:
+            record = self._matching_record(db, intent)
+            info = {}
+            if record["state"] in {"SENDING", "UNKNOWN"} and (attempt := self._dispatch_attempt(db, record)):
+                info["verification"] = {"gateway": attempt["gateway"], "task_id": attempt["task_id"],
+                                        "started_at": attempt["started_at"], "token": intent_digest(attempt)}
+            retry = self._retry_review(db, record["intent_id"])
+            if record["state"] == "PENDING" and retry:
+                info["retry_token"] = self._retry_token(retry)
+            info["reviews"] = [dict(row) for row in db.execute("""
+                SELECT review_id, task_id, gateway, attempt_started_at, attempt_state, attempt_error,
+                       operator, verdict, evidence, reviewed_at
+                FROM dispatch_reviews WHERE intent_id = ? ORDER BY review_id DESC LIMIT 20
+            """, (record["intent_id"],))]
+            return info
+
+    def review_dispatch_result(self, intent, gateway, verdict, operator, evidence, expected_token):
+        if (verdict not in ("received", "not_received", "indeterminate")
+                or not isinstance(operator, str) or not 1 <= len(operator.strip()) <= 80
+                or not isinstance(evidence, str) or not 8 <= len(evidence.strip()) <= 400
+                or not isinstance(expected_token, str)):
+            raise ValueError("请填写核销结果、核对人及 8 到 400 字的端侧证据")
+        operator, evidence = operator.strip(), evidence.strip()
+        with self.send_guard(intent, review=True), self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            record = self._matching_record(db, intent)
+            intent_id = record["intent_id"]
+            existing = db.execute("""
+                SELECT review_id FROM dispatch_reviews WHERE intent_id = ? AND attempt_token = ?
+                AND operator = ? AND verdict = ? AND evidence = ? AND gateway = ?
+            """, (intent_id, expected_token, operator, verdict, evidence, gateway)).fetchone()
+            if existing is not None:
+                return {"review_id": existing["review_id"], "dispatch_state": record["state"], "duplicate": True}
+            attempt = self._dispatch_attempt(db, record)
+            if (record["state"] not in {"SENDING", "UNKNOWN"} or attempt is None
+                    or attempt["gateway"] != gateway or intent_digest(attempt) != expected_token):
+                raise DispatchPreflightBlocked("原网关的待核销下发记录不存在或已变化")
+            reviewed_at = _now()
+            cursor = db.execute("""
+                INSERT INTO dispatch_reviews (intent_id, digest, task_id, task_type, gateway, attempt_token,
+                                              attempt_started_at, attempt_state, attempt_error,
+                                              operator, verdict, evidence, reviewed_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (intent_id, attempt["digest"], attempt["task_id"], attempt["task_type"], gateway,
+                  expected_token, attempt["started_at"], record["state"], record["error"],
+                  operator, verdict, evidence, reviewed_at))
+            review_id = cursor.lastrowid
+            state = {"received": "CONFIRMED", "not_received": "PENDING", "indeterminate": "UNKNOWN"}[verdict]
+            db.execute("UPDATE dispatch SET state = ?, updated_at = ?, error = ? WHERE intent_id = ?",
+                       (state, reviewed_at, record["error"] if state == "UNKNOWN" else None, intent_id))
+            if verdict == "not_received":
+                db.execute("""
+                    INSERT INTO dispatch_retry_review VALUES (?, ?)
+                    ON CONFLICT(intent_id) DO UPDATE SET review_id = excluded.review_id
+                """, (intent_id, review_id))
+            return {"review_id": review_id, "dispatch_state": state, "duplicate": False}
+
     def _check_pending_archive(self, db, intent: dict) -> None:
         record = self._matching_record(db, intent)
         if not record["archive_confirmed"] or record["state"] != "PENDING":
@@ -320,6 +458,14 @@ class DispatchJournal:
             return
         observed_at = datetime.fromisoformat(received_at).astimezone(timezone.utc).isoformat(timespec="microseconds")
         with self._db() as db:
+            db.executemany("""
+                UPDATE dispatch SET state = 'CONFIRMED', task_id = ?, gateway = ?, updated_at = ?, error = NULL
+                WHERE state = 'PENDING' AND intent_id IN (
+                    SELECT r.intent_id FROM dispatch_retry_review AS retry JOIN dispatch_reviews AS r USING (review_id)
+                    WHERE r.gateway = ? AND r.task_id = ? AND r.task_type = ? AND ? >= r.attempt_started_at
+                )
+            """, [(task_id, gateway, _now(), gateway, task_id, task_type, observed_at)
+                  for task_id, task_type in observed_tasks])
             db.executemany("""
                 UPDATE dispatch SET state = 'CONFIRMED', updated_at = ?, error = NULL
                 WHERE gateway = ? AND task_id = ? AND task_type = ? AND state IN ('SENDING','SENT','UNKNOWN')

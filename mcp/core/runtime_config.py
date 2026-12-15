@@ -18,6 +18,8 @@ from typing import Any, Iterable, Mapping, Optional
 
 import yaml
 
+from .live_dispatch import LiveDispatchPolicy, parse_live_dispatch
+
 
 class Ros2RuntimeConfigError(ValueError):
     """Raised when a runtime configuration cannot be applied safely."""
@@ -202,6 +204,7 @@ class Ros2RuntimeConfig:
     reload: ReloadConfig
     dashboard: DashboardConfig
     subscriptions: tuple[SubscriptionConfig, ...]
+    live_dispatch: LiveDispatchPolicy | None = None
 
     @property
     def enabled_subscriptions(self) -> tuple[SubscriptionConfig, ...]:
@@ -411,6 +414,11 @@ def load_ros2_runtime_config(
             max_raw_message_bytes=raw_limit,
         ))
 
+    try:
+        live_dispatch = parse_live_dispatch(data["live_dispatch"]) if "live_dispatch" in data else None
+    except ValueError as exc:
+        raise Ros2RuntimeConfigError(str(exc)) from exc
+
     config = Ros2RuntimeConfig(
         version=str(data.get("version", "1.0")),
         gateway=GatewayConfig(host=host, port=port, mode=mode),
@@ -419,6 +427,7 @@ def load_ros2_runtime_config(
             refresh_interval_ms=refresh_ms, max_raw_message_bytes=raw_limit
         ),
         subscriptions=tuple(subscriptions),
+        live_dispatch=live_dispatch,
     )
     system_specs = [item for item in config.enabled_subscriptions if item.parser == "system_status"]
     if len(system_specs) != 1:
