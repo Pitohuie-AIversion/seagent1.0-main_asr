@@ -834,9 +834,11 @@ def _process_chat():
                     }), 409
             new_draft = getattr(mgr, "starts_separate_urgency_draft", None)
             if new_draft is not None and new_draft(msg) is True:
+                previous = sid
                 sid = str(uuid.uuid4())
                 mgr = get_or_create_manager(sid)
                 session_locks.enter_context(mgr._session_lock)
+                mgr._previous_session_id = previous
             with _sess_lock:
                 if sid not in _sessions:
                     _sessions[sid] = Session(sid)
@@ -907,6 +909,7 @@ def _process_chat():
             resp_data = {
                 "code": 200,
                 "session_id": sid,
+                "can_return": _can_return(mgr),
                 "request_id": request_id,
                 "reply": reply,
                 # ui_state: 统一前端状态契约（Issue #31）
@@ -987,7 +990,8 @@ def _process_chat():
 
 @app.route("/api/reset", methods=["POST"])
 def api_reset():
-    sid = (request.json or {}).get("session_id")
+    data = request.json or {}
+    sid = data.get("session_id")
     if not isinstance(sid, str) or not sid.strip():
         return jsonify({
             "ok": False,
@@ -1008,12 +1012,27 @@ def api_reset():
         with _sessions_lock:
             if _sessions_manager.get(sid) is not mgr:
                 return jsonify({"ok": True, "reset": True})
+            previous = getattr(mgr, "_previous_session_id", None)
+            replacement_id = None
+            if data.get("preserve_return") is True and previous in _sessions_manager:
+                # Rotate the id so cached replies for the discarded child cannot be replayed.
+                replacement_id = str(uuid.uuid4())
+                replacement = DialogueManager(_shared_llm, _shared_kb, session_id=replacement_id)
+                replacement._previous_session_id = previous
+                _sessions_manager[replacement_id] = replacement
             _sessions_manager.pop(sid, None)
         with _sess_lock:
             _sessions.pop(sid, None)
         mgr.reset()
 
+    if replacement_id:
+        return jsonify(ok=True, reset=True, session_id=replacement_id, can_return=True)
     return jsonify({"ok": True, "reset": True})
+
+
+def _can_return(mgr):
+    with _sessions_lock:
+        return getattr(mgr, "_previous_session_id", None) in _sessions_manager
 
 
 @app.route("/api/session/state", methods=["GET"])
@@ -1062,7 +1081,7 @@ def _session_snapshot(sid, refresh_constraints=False):
             "code": 200,
             "exists": True,
             "planned_start_at": _draft_start(mgr),
-            "can_return": bool(getattr(mgr, "_previous_session_id", None)),
+            "can_return": _can_return(mgr),
             "session_id": sid,
             # ui_state: 统一前端状态契约（Issue #31）
             "ui_state": ui_state,
@@ -1432,7 +1451,7 @@ def api_history_load():
         return jsonify({
             "code": 200,
             "session_id": sid,
-            "can_return": bool(getattr(mgr, "_previous_session_id", None)),
+            "can_return": _can_return(mgr),
             "planned_start_at": _draft_start(mgr),
             "conversation_history": mgr.conversation_history,
             # ui_state: 统一前端状态契约（Issue #31）

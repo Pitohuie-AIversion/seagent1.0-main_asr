@@ -49,6 +49,18 @@ def test_claim_response_can_be_lost_and_admin_recovery_rotates_one_browser(trial
     assert claim(stranger, recovered.json["link"]).status_code == 200
 
 
+def test_trial_remembers_replacement_session_after_history_reset(trial_setup, monkeypatch):
+    _, app, _ = trial_setup
+    admin, tester = app.test_client(), app.test_client()
+    entry = claim(tester, open_round(admin, admin_headers(admin))["link"]).json["entry"]
+    result = {"ok": True, "reset": True, "session_id": "replacement", "can_return": True}
+    monkeypatch.setattr(single_trial, "proxy_to_runtime", lambda *a, **kw: jsonify(result))
+    for expected in ("replacement", None):
+        assert url(tester, entry + "api/reset", method="POST", json={"session_id": "old"}).status_code == 200
+        assert url(tester, entry + "_trial/status").json["session_id"] == expected
+        result.pop("session_id", None)
+
+
 def test_expired_trial_accepts_only_feedback_prepared_before_expiry(trial_setup):
     rounds, app, clock = trial_setup
     admin, tester, other = [app.test_client() for _ in range(3)]

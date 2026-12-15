@@ -54,10 +54,39 @@ def fixture():
             deadline = end + timedelta(hours=1) if mode.get("extended") else end
             return jsonify(ends_at=deadline.isoformat(), server_now=now.isoformat(),
                            latest_start_at=(deadline - timedelta(minutes=1)).isoformat(),
-                           session_id="trial-session" if mode["value"] == "archived" else None,
+                           session_id=mode.get("active_session") or (
+                               "trial-session" if mode["value"] in {
+                                   "archived", "restore_error", "malformed", "absent", "timeout",
+                               } else None),
                            asr_available=mode["value"] != "text_only")
+        if mode["value"] == "switch":
+            if path == "api/chat":
+                mode["active_session"] = "new-child"
+                return jsonify(code=200, session_id="new-child", can_return=True, reply="新草稿",
+                               ui_state={"phase": "collecting", "task_type_key": "pipeline_inspection",
+                                         "slots": [], "actions": {"can_send": True}})
+            if path == "api/reset":
+                assert request.json["preserve_return"]
+                mode["active_session"] = "replacement"
+                return jsonify(ok=True, reset=True, can_return=True, session_id="replacement")
+            if path in {"api/session/state", "api/session/resume"}:
+                if path.endswith("resume"):
+                    assert request.json["session_id"] == mode["active_session"]
+                    mode["active_session"] = "original"
+                sid = mode["active_session"]
+                history = [] if sid == "replacement" else [{"role": "assistant", "content": "原始草稿"}]
+                return jsonify(ok=True, exists=True, session_id=sid, can_return=sid != "original",
+                               history=history, ui_state={"phase": "collecting", "slots": [],
+                                                         "actions": {"can_send": True}})
         if path == "api/time/current":
             return jsonify(code=200, current_time=now.isoformat())
+        if path == "api/session/state":
+            if mode["value"] == "restore_error":
+                return jsonify(ok=False, code=503), 503
+            if mode["value"] == "malformed":
+                return "invalid JSON"
+            if mode["value"] == "timeout":
+                mode["release_state"].wait(12)
         if path == "api/session/state" and mode["value"] == "archived":
             return jsonify(**archived(), ok=True, exists=True, history=[{"role": "assistant", "content": "工单已归档"}])
         if path == "api/history/list":
@@ -68,6 +97,7 @@ def fixture():
             result["conversation_history"] = [{"role": "assistant", "content": "另一份已归档工单"}]
             return jsonify(result)
         if path == "api/chat":
+            mode["last_chat"] = request.json
             mode.setdefault("turn_ids", []).append(request.json.get("client_turn_id"))
             if mode["value"] == "planning":
                 return jsonify(code=200, reply="请补充参数", planned_start_at=end.isoformat(),
@@ -262,7 +292,58 @@ async def verify(base, state):
                 f"document.getElementById('trialPlanStatus').textContent.includes('{expected}')", timeout=15)
             assert await client.eval_js("document.getElementById('trialPlanDispatch').disabled")
         print("PASS changed evidence and expired orders clear review approval")
+
+        mode["release_state"] = Event()
+        for failure in ("restore_error", "malformed", "timeout"):
+            mode["value"] = failure
+            await client.navigate(base + "/")
+            await client.wait_for_condition("!!document.getElementById('retryRestore')", timeout=14)
+            if failure == "timeout":
+                mode["release_state"].set()
+            assert await client.eval_js(f"{send}.disabled && !{box}.disabled && !({welcome})")
+            await client.eval_js(f"{box}.value = '保留输入'")
+            before = len(mode["turn_ids"])
+            await client.eval_js("window.sendMessage('禁止发送')")
+            assert len(mode["turn_ids"]) == before
+            mode["value"] = "archived"
+            await client.eval_js("document.getElementById('retryRestore').click()")
+            await client.wait_for_condition(f"!{send}.disabled && document.getElementById('messages').textContent.includes('工单已归档')")
+            assert await client.eval_js(box + ".value") == "保留输入"
+        for reason in ("restore_error", "absent"):
+            mode["value"] = reason
+            await client.navigate(base + "/")
+            if reason == "restore_error":
+                await client.wait_for_condition("!!document.getElementById('startEmptySession')")
+                await client.eval_js("document.getElementById('startEmptySession').click()")
+            await client.wait_for_condition(welcome + f" && !{send}.disabled")
+            mode["value"] = "planning"
+            await client.eval_js("window.sendMessage('独立提问')")
+            await client.wait_for_condition("document.getElementById('messages').textContent.includes('请补充参数')")
+            assert mode["last_chat"]["session_id"] is None
+        print("PASS failed restore blocks hidden-session sends, retry preserves input and new sessions detach")
+        mode.update(value="switch", active_session="original")
+        await client.navigate(base + "/")
+        await client.wait_for_condition("document.getElementById('messages').textContent.includes('原始草稿')")
+        await client.eval_js("window.sendMessage('另外安排一个紧急管缆巡检任务')")
+        back = "document.getElementById('historyReturn')"
+        await client.wait_for_condition(f"!{back}.hidden && !{send}.disabled")
+        assert not await client.eval_js("document.getElementById('messages').textContent.includes('原始草稿')")
+        await client.eval_js("window.confirm = () => { window.warned = true; return false; }")
+        await client.eval_js(back + ".click()")
+        assert await client.eval_js("window.warned") and mode["active_session"] == "new-child"
+        await client.eval_js("document.getElementById('resetBtn').click()")
+        await client.wait_for_condition(welcome + f" && !{back}.hidden && !{send}.disabled")
+        await client.navigate(base + "/")
+        await client.wait_for_condition(welcome + f" && !{back}.hidden && !{send}.disabled")
+        await client.eval_js(back + ".click()")
+        await client.wait_for_condition(f"{back}.hidden && document.getElementById('messages').textContent.includes('原始草稿')")
+        mode.pop("active_session")
+        print("PASS return from separate task and reset survives reload, draft exit warns")
     finally:
+        try:
+            await client.send("Browser.close", timeout=3)
+        except (ConnectionError, asyncio.TimeoutError):
+            pass
         await client.ws.close()
 
 
@@ -289,8 +370,11 @@ def main():
         finally:
             for event in state[2:]:
                 event.set()
-            process.terminate()
-            process.wait(timeout=10)
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.terminate()
+                process.wait(timeout=10)
             server.shutdown()
             server.server_close()
             worker.join()

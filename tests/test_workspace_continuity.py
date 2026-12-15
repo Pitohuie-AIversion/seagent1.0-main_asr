@@ -45,6 +45,43 @@ def test_view_restore_and_return_do_not_overwrite_draft(workspace):
     assert client.post("/api/session/resume", json={"session_id": "current"}).status_code == 409
 
 
+def test_new_urgent_task_preserves_parent_across_reload(workspace, monkeypatch):
+    client, manager = workspace
+    manager.task_state["task_type_key"] = "pipeline_inspection"
+    before = manager.export_snapshot()
+    monkeypatch.setattr(DialogueManager, "process", Mock(return_value="新草稿"))
+    result = client.post("/api/chat", json={
+        "session_id": "current", "message": "另外安排一个紧急管缆巡检任务",
+    }).json
+    child = {"session_id": result["session_id"]}
+    assert child["session_id"] != "current" and result["can_return"]
+    assert client.get("/api/session/state", query_string=child).json["can_return"]
+    assert client.post("/api/session/resume", json=child).json["session_id"] == "current"
+    assert manager.export_snapshot() == before
+
+
+def test_reset_from_history_keeps_return_path_but_invalidates_old_id(workspace):
+    client, manager = workspace
+    before = manager.export_snapshot()
+    hid = save_conversation("past", [{"role": "assistant", "content": "旧任务"}], {}, {},
+                            "normal", "collecting", slot_store=manager.slot_store)
+    child = client.post("/api/history/load", json={
+        "history_id": hid, "session_id": "current", "open_separately": True,
+    }).json["session_id"]
+    reset = client.post("/api/reset", json={"session_id": child, "preserve_return": True}).json
+    assert reset["reset"] and reset["can_return"] and reset["session_id"] not in {child, "current"}
+    assert not client.get("/api/session/state", query_string={"session_id": child}).json["exists"]
+    empty = {"session_id": reset["session_id"]}
+    state = client.get("/api/session/state", query_string=empty).json
+    assert state["can_return"] and not state["history"]
+    assert client.post("/api/session/resume", json=empty).json["history"] == before["conversation_history"]
+    assert manager.export_snapshot() == before
+    assert client.post("/api/reset", json={"session_id": "current", "preserve_return": True}).json == {
+        "ok": True, "reset": True,
+    }
+    assert not client.get("/api/session/state", query_string=empty).json["can_return"]
+
+
 def test_followup_reports_current_dispatch_without_republishing(workspace, monkeypatch):
     client, manager = workspace
     manager.phase = "done"

@@ -2236,8 +2236,16 @@ Please describe your operational requirements directly, or ask the question you 
 
     async function restoreHistory(historyId) {
       if (isSending || restoringSession || trialEnded) return;
-      if (messageInput.value && !confirm(currentLang === 'zh'
-        ? '切换会话将清空尚未发送的文字。继续切换？' : 'Switch sessions and discard unsent text?')) return;
+      const ui = lastResponseData?.ui_state;
+      const leavingDraft = !historyId && ui && !ui.read_only &&
+        (ui.task_type_key || ui.task_id || ui.slots?.some(slot => slot.status !== 'missing'));
+      if (leavingDraft || messageInput.value) {
+        const warning = leavingDraft
+          ? ['返回后将无法从历史记录找回当前未归档的草稿，未发送的文字也会清空。继续返回？',
+             'This unarchived draft cannot be reopened from history. Unsent text will also be cleared. Return?']
+          : ['切换会话将清空尚未发送的文字。继续切换？', 'Switch sessions and discard unsent text?'];
+        if (!confirm(warning[currentLang === 'zh' ? 0 : 1])) return;
+      }
       const generation = ++sessionGeneration;
       window.sessionGeneration = generation;
       isSending = true;
@@ -2257,14 +2265,14 @@ Please describe your operational requirements directly, or ask the question you 
           alert(I18N[currentLang].restoreFailed + (data.msg || res.status));
           return;
         }
-        sessionId = data.session_id;
-        try { localStorage.setItem(sessionStorageKey, sessionId); } catch {}
+        selectSession(data.session_id, data.can_return);
         composerAsrRequest = null;
         messageInput.value = '';
         workspace.reset(currentLang);
         messageContainer.replaceChildren();
-        for (const msg of data.conversation_history || data.history || []) addMessage(msg.role, msg.content);
-        historyReturn.hidden = !data.can_return;
+        const history = data.conversation_history || data.history || [];
+        for (const msg of history) addMessage(msg.role, msg.content);
+        if (!history.length) addWelcomeMessage();
         updateSidebar(data);
         if (historyId && data.ui_state.read_only) addMessage('bot', I18N[currentLang].historyLoadedReadOnly);
         document.getElementById('historyList').style.display = 'none';
@@ -2357,8 +2365,12 @@ Please describe your operational requirements directly, or ask the question you 
           workspace.resizeComposer();
         }
         if (data.session_id) {
-          sessionId = data.session_id;
-          try { localStorage.setItem(sessionStorageKey, sessionId); } catch(e){}
+          if (sessionId && sessionId !== data.session_id) {
+            workspace.reset(currentLang);
+            messageContainer.replaceChildren();
+            addMessage('user', msg);
+          }
+          selectSession(data.session_id, data.can_return);
         }
 
         if (data.reply) {
@@ -2399,58 +2411,94 @@ Please describe your operational requirements directly, or ask the question you 
       }
     }
 
-    async function restoreSessionFromStorage() {
-      let savedSid = null;
-      try { savedSid = localStorage.getItem(sessionStorageKey); } catch(e){}
-      if (managedTrial) {
-        try {
-          const response = await fetch(API_BASE + '/_trial/status', { signal: AbortSignal.timeout(5000) });
-          if (response.ok) {
-            const trial = await response.json();
-            savedSid = trial.session_id || savedSid;
-            if (typeof trial.asr_available === 'boolean') trialAsrAvailable = trial.asr_available;
-          }
-        } catch {}
-      }
-      if (!savedSid) return false;
-      sessionId = savedSid;
+    function selectSession(id, canReturn = false) {
+      sessionId = id;
+      historyReturn.hidden = !canReturn;
       try {
-        const res = await fetch(API_BASE + '/api/session/state?session_id=' + encodeURIComponent(savedSid), {
-          signal: AbortSignal.timeout(5000),
-        });
-        const data = await res.json();
-        if (data.ok && data.exists === false) {
-          sessionId = null;
-          try { localStorage.removeItem(sessionStorageKey); } catch {}
-        }
-        if (data.ok && data.exists) {
-          historyReturn.hidden = !data.can_return;
-          messageContainer.innerHTML = '';
-          if (data.history && data.history.length > 0) {
-            for (const m of data.history) {
-              addMessage(m.role, m.content);
-            }
-            removeReloadNotificationBubbles();
-          } else {
-            addWelcomeMessage();
-          }
-          // Issue #31: 优先使用 ui_state 恢复状态
-          if (data.ui_state) {
-            updateSidebar(data);
-            // applyInteractionState 已在 updateSidebar 内调用
-          } else {
-            isDone = !!data.done;
-            updateSidebar(data);
-          }
-          return true;
-        }
-      } catch (e) {
-        console.error('Session restore failed', e);
+        if (id) localStorage.setItem(sessionStorageKey, id);
+        else localStorage.removeItem(sessionStorageKey);
+      } catch {}
+    }
+
+    function finishStartup() {
+      restoringSession = false;
+      resetBtn.disabled = trialEnded;
+      document.getElementById('historyBtn').disabled = trialEnded;
+      applyInteractionState(currentActions, currentReadOnly);
+      if (!trialAsrAvailable) setAsrStatus(I18N[currentLang].trialVoiceUnavailable);
+    }
+
+    function startEmptySession() {
+      if (trialEnded) return;
+      selectSession(null);
+      messageContainer.replaceChildren();
+      addWelcomeMessage();
+      finishStartup();
+    }
+
+    function offerSessionRecovery() {
+      const zh = currentLang === 'zh';
+      const panel = document.createElement('section');
+      panel.setAttribute('role', 'alert');
+      const message = document.createElement('p');
+      message.textContent = zh
+        ? '暂时无法恢复上次会话。已保留输入内容，请重试或选择新会话后再发送。'
+        : 'Unable to restore your session. Your input is preserved. Retry or start a new session before sending.';
+      panel.append(message);
+      for (const [id, label, action] of [
+        ['retryRestore', zh ? '重新恢复' : 'Retry restore', restoreSessionFromStorage],
+        ['startEmptySession', zh ? '开始新会话' : 'Start new session', startEmptySession],
+      ]) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.id = id;
+        button.textContent = label;
+        button.onclick = action;
+        panel.append(button);
       }
-      return false;
+      messageContainer.replaceChildren(panel);
+    }
+
+    async function restoreSessionFromStorage() {
+      if (trialEnded) return;
+      messageContainer.replaceChildren();
+      try {
+        let savedSid = null;
+        if (managedTrial) {
+          const response = await fetch(API_BASE + '/_trial/status', { cache: 'no-store', signal: AbortSignal.timeout(5000) });
+          if (!response.ok) throw new Error('Trial status unavailable');
+          const trial = await response.json();
+          savedSid = trial.session_id;
+          if (savedSid !== null && (typeof savedSid !== 'string' || !savedSid.trim())) throw new Error('Invalid trial session');
+          if (typeof trial.asr_available === 'boolean') trialAsrAvailable = trial.asr_available;
+        } else {
+          try { savedSid = localStorage.getItem(sessionStorageKey); } catch {}
+        }
+        if (!savedSid) return startEmptySession();
+        const res = await fetch(API_BASE + '/api/session/state?session_id=' + encodeURIComponent(savedSid), {
+          cache: 'no-store', signal: AbortSignal.timeout(5000),
+        });
+        if (!res.ok) throw new Error('Session unavailable');
+        const data = await res.json();
+        if (trialEnded) return;
+        if (data.ok !== true) throw new Error('Invalid session response');
+        if (data.exists === false) return startEmptySession();
+        if (data.exists !== true || data.session_id !== savedSid || !data.ui_state || !Array.isArray(data.history)) {
+          throw new Error('Incomplete session snapshot');
+        }
+        for (const m of data.history) addMessage(m.role, m.content);
+        if (!data.history.length) addWelcomeMessage();
+        removeReloadNotificationBubbles();
+        updateSidebar(data);
+        selectSession(savedSid, data.can_return);
+        finishStartup();
+      } catch (error) {
+        if (!trialEnded) offerSessionRecovery();
+      }
     }
 
     async function reset() {
+      if (restoringSession || trialEnded) return false;
       window.reset = reset;
       cancelActiveRequest();
       sessionGeneration++;
@@ -2461,19 +2509,22 @@ Please describe your operational requirements directly, or ask the question you 
       await cancelVoiceActivity();
       const resetSessionId = sessionId;
 
+      let replacement = null;
       if (resetSessionId) {
         try {
           const res = await fetch(API_BASE + '/api/reset', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ session_id: resetSessionId })
+            body: JSON.stringify({ session_id: resetSessionId, preserve_return: true })
           });
           const data = await res.json();
           if (!res.ok || data.ok !== true || data.reset !== true) {
             throw new Error(data.msg || `HTTP ${res.status}`);
           }
+          if (data.can_return && data.session_id) replacement = data.session_id;
         } catch (err) {
           console.error('Reset failed', err);
+          // Keep the previous session selected until reset succeeds.
           isSending = false;
           applyInteractionState(currentActions, currentReadOnly);
           addMessage('bot', I18N[currentLang].resetFailed);
@@ -2481,9 +2532,7 @@ Please describe your operational requirements directly, or ask the question you 
         }
       }
 
-      try { localStorage.removeItem(sessionStorageKey); } catch(e){}
-      sessionId = null;
-      historyReturn.hidden = true;
+      selectSession(replacement, Boolean(replacement));
       lastResponseData = null;
       trialSession?.then(module => module.showPlannedStart(null, currentLang));
       workspace.reset(currentLang);
@@ -2569,15 +2618,8 @@ Please describe your operational requirements directly, or ask the question you 
     updateLanguage();
     resetBtn.disabled = true;
     applyInteractionState(RESET_ACTIONS, false);
-    restoreSessionFromStorage().then(restored => {
-      if (!restored) addWelcomeMessage();
-      removeReloadNotificationBubbles();
-    }).finally(() => {
-      restoringSession = false;
-      resetBtn.disabled = false;
-      applyInteractionState(currentActions, currentReadOnly);
-      if (!trialAsrAvailable) setAsrStatus(I18N[currentLang].trialVoiceUnavailable);
-    });
+    document.getElementById('historyBtn').disabled = true;
+    restoreSessionFromStorage();
 
     updateSimulatedTime(true);
     if (timeUpdateInterval) clearInterval(timeUpdateInterval);
