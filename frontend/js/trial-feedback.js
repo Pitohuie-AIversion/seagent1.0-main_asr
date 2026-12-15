@@ -5,7 +5,7 @@ const labels = {
     limit: "最多 3 张，每张不超过 5 MB。", note: "系统会附上当前页面、相关请求及脱敏日志。",
     send: "提交反馈", sending: "正在提交…", success: "反馈已提交。编号", progress: "查看处理进度",
     changed: "原反馈已保存，编号 {id}。修改后的内容尚未提交。",
-    sendNew: "作为新反馈提交", ended: "场次已结束，请复制保留修改内容。",
+    another: "提交另一条反馈", sendNew: "作为新反馈提交", ended: "场次已结束，请复制保留修改内容。",
     invalidImages: "请选最多 3 张截图，每张不超过 5 MB。",
     empty: "请填写问题描述。", failed: "暂时无法提交，已保留表单内容，请重试。",
   },
@@ -14,7 +14,7 @@ const labels = {
     limit: "Up to 3 images, 5 MB each.", note: "The current page, related requests and redacted logs are attached.",
     send: "Send feedback", sending: "Sending…", success: "Feedback received. Reference", progress: "View progress",
     changed: "Original feedback saved as {id}. Your edits have not been submitted.",
-    sendNew: "Submit as new feedback", ended: "Trial ended. Copy your edits to keep them.",
+    another: "Send another report", sendNew: "Submit as new feedback", ended: "Trial ended. Copy your edits to keep them.",
     invalidImages: "Select up to 3 screenshots of 5 MB each.",
     empty: "Describe the issue before sending.", failed: "Could not send feedback. Your form is still available to retry.",
   },
@@ -58,6 +58,7 @@ export function installFeedback(mount) {
       <div id="feedbackReceipt" tabindex="-1" hidden>
         <p id="feedbackReference" role="status"></p>
         <a id="feedbackProgress" target="_blank" rel="noopener" data-copy="progress" hidden></a>
+        <button id="feedbackAnother" type="button" data-copy="another"></button>
       </div>
     </div>`;
   document.body.append(dialog);
@@ -109,15 +110,29 @@ export function installFeedback(mount) {
     });
   }
 
+  const another = dialog.querySelector("#feedbackAnother");
+  document.addEventListener("seagent:trial-ended", () => { another.hidden = true; });
+
+  function newReport() {
+    captureContext();
+    showError("");
+    receipt.hidden = true;
+    form.hidden = false;
+    progress.removeAttribute("href");
+    reference.textContent = "";
+  }
+
+  another.addEventListener("click", () => {
+    if (another.hidden || receipt.hidden || submit.disabled) return;
+    newReport();
+    description.focus();
+  });
   trigger.addEventListener("click", () => {
     updateLabels();
-    if (!description.value.trim() && !pictures.files.length && !submit.disabled) {
-      captureContext();
-      showError("");
-      receipt.hidden = true;
-      form.hidden = false;
-    }
+    // A response can arrive after the dialog closes. Keep it until the user starts another report.
+    if (receipt.hidden && !description.value.trim() && !pictures.files.length && !submit.disabled) newReport();
     dialog.showModal();
+    if (!receipt.hidden) receipt.focus();
   });
   dialog.querySelector("#feedbackClose").addEventListener("click", () => dialog.close());
   pictures.addEventListener("change", () => showError(""));
@@ -174,7 +189,7 @@ export function installFeedback(mount) {
       receipt.hidden = false;
       form.hidden = true;
       form.reset();
-      receipt.focus();
+      if (dialog.open) receipt.focus();
     } catch {
       showError(copy().failed);
     } finally {

@@ -60,7 +60,9 @@ def fixture():
             if nonce == mode["original_feedback"]:
                 return jsonify(error="FeedbackChanged", id="FB-ONE", can_submit_new=True), 409
             mode["new_description"] = request.form["description"]
-            return jsonify(id="FB-TWO"), 201
+            mode["receipt_pending"].set()
+            assert mode["deliver_receipt"].wait(15)
+            return jsonify(id="FB-TWO", receipt_url="/feedback/receipt#fixture"), 201
         if path == "_trial/session/new":
             assert request.method == "POST" and request.json["client_reset_id"]
             mode["epoch"] = mode.get("epoch", 0) + 1
@@ -538,9 +540,23 @@ async def verify(base, state):
         await client.wait_for_condition("!document.getElementById('feedbackSubmitNew').hidden")
         assert await client.eval_js("document.getElementById('feedbackDescription').value") == "second"
         assert await client.eval_js("document.getElementById('feedbackError').textContent.includes('FB-ONE')")
+        mode.update(receipt_pending=Event(), deliver_receipt=Event())
         await client.eval_js("document.getElementById('feedbackSubmitNew').click()")
+        try:
+            assert await asyncio.to_thread(mode["receipt_pending"].wait, 5)
+            await client.eval_js("document.getElementById('feedbackClose').click()")
+        finally:
+            mode["deliver_receipt"].set()
         await client.wait_for_condition("document.getElementById('feedbackReference').textContent.includes('FB-TWO')")
         assert mode["new_description"] == "second"
+        for _ in range(2):
+            await client.eval_js("document.getElementById('trialFeedback').click()")
+            assert await client.eval_js("!!document.querySelector('#feedbackReceipt:not([hidden]) #feedbackProgress[href]')")
+            await client.eval_js("document.getElementById('trialFeedbackDialog').close()")
+        await client.eval_js("document.getElementById('trialFeedback').click()")
+        await client.eval_js("document.getElementById('feedbackAnother').click()")
+        assert await client.eval_js("!document.getElementById('feedbackForm').hidden && !document.getElementById('feedbackDescription').value")
+        print("PASS feedback receipt survives close and reopen until an explicit new report")
         print("PASS feedback locks during submit and keeps edits for explicit resubmission")
     finally:
         try:
