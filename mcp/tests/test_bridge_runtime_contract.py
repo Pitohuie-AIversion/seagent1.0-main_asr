@@ -2,6 +2,8 @@
 
 from unittest.mock import Mock
 
+import pytest
+
 from mcp.shim.bridge_service import SEAgentMCPBridgeService
 import mcp.shim.rosbridge_client as rosbridge_client
 from mcp.shim.rosbridge_client import RosbridgeClient, TaskStatus
@@ -44,6 +46,22 @@ def test_dispatch_uses_stable_fingerprint_when_internal_intent_has_no_id():
 
     assert bridge.dispatch_intent(intent) == bridge.dispatch_intent(dict(intent))
     bridge.client.publish_task_cmd.assert_called_once()
+
+
+def test_unmanaged_intent_does_not_publish_after_switch_to_live_gateway():
+    from src.dispatch_journal import DispatchPreflightBlocked
+
+    bridge = SEAgentMCPBridgeService(port=9091)
+    bridge.client.publish_task_cmd = Mock()
+
+    def switch_to_live():
+        bridge.host = "192.0.2.40"
+        return True
+
+    bridge.is_healthy = switch_to_live
+    with pytest.raises(DispatchPreflightBlocked, match="已归档"):
+        bridge.dispatch_intent(_intent())
+    bridge.client.publish_task_cmd.assert_not_called()
 
 
 def test_runtime_snapshot_marks_transport_send_separately_from_ros_status():

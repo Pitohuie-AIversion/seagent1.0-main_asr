@@ -445,15 +445,15 @@ class SEAgentMCPBridgeService:
         origin: Optional[Any] = None,
     ) -> int:
         """Send an adapter/debug intent in the process-local namespace."""
-        if live_ros_policy(self):
-            raise DispatchPreflightBlocked("实机只允许下发已归档并登记的工单")
         if not self.is_healthy():
             raise RuntimeError(
                 f"MCPBridgeService 未连接到支持船网关 (ws://{self.host}:{self.port})"
             )
         identity = self._intent_identity(task_intent)
 
-        with self._dispatch_lock:
+        with self._runtime_lock, self._dispatch_lock:
+            if live_ros_policy(self):
+                raise DispatchPreflightBlocked("实机只允许下发已归档并登记的工单")
             existing = self._dispatch_records.get(identity)
             if existing and existing["dispatch_state"] != "FAILED":
                 return int(existing["task_id"])
