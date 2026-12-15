@@ -575,3 +575,30 @@ def test_publication_lookup_binds_to_original_turn_even_after_reset(publishing, 
     assert client.post("/api/reset", json=dict(session_id="current")).status_code == 200
     assert lookup() == {"ok": True, "intent_id": order}
     assert not web._sessions_manager
+
+
+@pytest.mark.parametrize("persistent", [False, True])
+def test_return_flushes_pending_history_branch_without_overwriting_original(publishing, monkeypatch, persistent):
+    from src.history_manager import list_history, load_history
+
+    client, payload = publishing
+    assert client.post("/api/chat", json=payload).json["newly_archived"]
+    original, = list_history()
+    child = client.post("/api/history/load", json=dict(
+        session_id="current", history_id=original["id"], open_separately=True,
+    )).json["session_id"]
+    with monkeypatch.context() as fault:
+        fault.setattr(web, "save_conversation", Mock(side_effect=OSError("unavailable")))
+        response = client.post("/api/chat", json=dict(session_id=child, message="查询设备型号"))
+        assert response.json["history_pending"]
+        if persistent:
+            blocked = client.post("/api/session/resume", json=dict(session_id=child))
+            assert blocked.status_code == 503 and blocked.json["error"] == "HistorySavePending"
+            assert web._sessions_manager[child].history_pending
+    returned = client.post("/api/session/resume", json=dict(session_id=child))
+    assert returned.json["session_id"] == "current"
+    assert not web._sessions_manager[child].history_pending
+    records = {row["id"]: load_history(row["id"])["conversation_history"] for row in list_history()}
+    assert len(records) == 2
+    assert "查询设备型号" not in [m["content"] for m in records.pop(original["id"])]
+    assert "查询设备型号" in [m["content"] for m in next(iter(records.values()))]

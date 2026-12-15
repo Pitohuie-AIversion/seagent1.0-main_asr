@@ -1164,6 +1164,13 @@ def resume_previous_session():
         previous = getattr(current, "_previous_session_id", None)
         if previous not in _sessions_manager:
             return jsonify(code=409, msg="原会话已结束，请重新选择历史记录。"), 409
+    # Finish the child branch before leaving it. Never hold both session locks.
+    with current._session_lock:
+        with _sessions_lock:
+            if _sessions_manager.get(sid) is not current or current._previous_session_id != previous:
+                return _discarded_session()
+        if current.history_pending and not _save_session_history(current, sid):
+            return _history_unavailable()
     return _session_snapshot(previous)
 
 

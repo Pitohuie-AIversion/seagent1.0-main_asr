@@ -2290,6 +2290,10 @@ Please describe your operational requirements directly, or ask the question you 
         const data = await res.json();
         if (generation !== sessionGeneration) return;
         if (!res.ok || !data.session_id || !data.ui_state) {
+          if (data.error === 'HistorySavePending') {
+            showStorageNotice(data);
+            return;
+          }
           if (managedTrial && (data.error === 'SessionChanged' || res.status >= 500)) {
             await reconcileSelection();
             return;
