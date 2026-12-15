@@ -2618,7 +2618,9 @@ Please describe your operational requirements directly, or ask the question you 
       const generation = sessionGeneration;
       messageContainer.replaceChildren();
       let timeouts = 0;
-      for (let attempt = 0; attempt < 6; attempt++) {
+      // A real model turn can hold the lock for more than ten seconds.
+      const maxRestoreAttempts = 12;
+      for (let attempt = 0; attempt < maxRestoreAttempts; attempt++) {
         if (trialEnded || generation !== sessionGeneration) return;
         try {
           if (await restoreOnce()) return;

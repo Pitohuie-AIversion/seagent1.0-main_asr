@@ -991,9 +991,9 @@ def _process_chat():
             "ok": False,
             "code": 409,
             "error": "IntentIdConflict",
-            "msg": "工单编号已存在，未覆盖已有文件。请联系管理员核查，勿重复发布。",
+            "msg": "Intent ID 存在冲突，未覆盖已有任务文件。",
             "request_id": request_id if 'request_id' in locals() else "req_unknown",
-            "retryable": False
+            "retryable": True
         }), 409
     except (TaskPersistenceError, IdReservationError, TaskRollbackError) as tpe:
         logging.error(f"Task persistence error in /api/chat: {tpe}", exc_info=True)
