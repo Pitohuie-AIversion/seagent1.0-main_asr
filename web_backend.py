@@ -801,7 +801,7 @@ def api_chat():
                        retryable=exc.retryable), 409
     body = None
     try:
-        response = app.make_response(_process_chat())
+        response = app.make_response(_process_chat(ticket))
         if response.status_code == 200:
             result = response.get_json()
             body = {"session_id": result["session_id"], "reply": result["reply"]}
@@ -850,7 +850,7 @@ def _history_unavailable():
                    msg="工单已归档，对话历史尚未保存。已保留当前会话，请稍后重试。", retryable=True), 503
 
 
-def _process_chat():
+def _process_chat(ticket=None):
     request_id = _api_request_id()
     try:
         data = request.json or {}
@@ -883,6 +883,22 @@ def _process_chat():
                         "request_id": request_id,
                         "retryable": True,
                     }), 409
+            source_manager = mgr
+            if ticket and data.get("session_id"):
+                (_, turn), digest = ticket
+                applied = mgr._applied_chat_turns.get(turn)
+                if applied is not None:
+                    if applied != digest:
+                        return jsonify(code=409, error="TurnConflict", retryable=False,
+                                       msg="本轮消息内容已变化，请重新提交。"), 409
+                    # The original reply aged out. Never execute the edit a second time.
+                    snapshot = _session_snapshot(sid).get_json()
+                    return jsonify(**snapshot, request_id=request_id, replayed=True, reply="",
+                                   newly_archived=False, ros2_control=None)
+                version = data.get("retry_slot_version")
+                if version is not None and (type(version) is not int or version != mgr.slot_store.version):
+                    return jsonify(code=409, error="RetryDraftChanged", retryable=False,
+                                   msg="草稿已变化，请核对最新内容后再决定是否提交。"), 409
             review_id = getattr(mgr, "archive_review_id", None)
             if isinstance(review_id, str) and review_id:
                 raise ArchiveReviewRequired(review_id)
@@ -913,6 +929,8 @@ def _process_chat():
                 reply = mgr.process(msg, request_id=request_id, language=language)
             else:
                 reply = mgr.process(msg, request_id=request_id)
+            if ticket and data.get("session_id"):
+                source_manager._applied_chat_turns[turn] = digest
             g.seagent_task_event["phase_to"] = mgr.phase
             if os.environ.get("SEAGENT_LOG_TASK_FIELDS") == "1":
                 print_status(mgr)

@@ -336,6 +336,8 @@ class DialogueManager:
 
         # 会话锁（按 session 隔离并发控制）
         self._session_lock = threading.RLock()
+        # Outlive the short reply cache, but never persist message bodies or replay keys in history.
+        self._applied_chat_turns: dict[str, bytes] = {}
         self.archive_review_id = None
         self.history_pending = False
 

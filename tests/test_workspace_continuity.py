@@ -515,3 +515,45 @@ def test_early_write_failure_remains_retryable_and_does_not_require_review(publi
     state = client.get("/api/session/state?session_id=current").json
     assert not state["archive_review_id"] and state["ui_state"]["actions"]["can_publish"]
     assert client.post("/api/chat", json=dict(payload, publication_token=state["publication_token"])).json["newly_archived"]
+
+
+@pytest.mark.parametrize("eviction", ["time", "capacity"])
+def test_old_edit_never_overwrites_newer_draft_after_receipt_eviction(workspace, monkeypatch, eviction):
+    from tests.interaction_plan_support import extraction_result, slot_candidate
+    from tests.test_slot_consistency import seed_complete_valid_pipeline_task
+
+    client, manager = workspace
+    seed_complete_valid_pipeline_task(manager, manager.kb)
+    manager.slot_store.slots.pop("end_point")
+    manager._rebuild_cache()
+    manager.phase = "collecting"
+    now = 0
+    monkeypatch.setattr("src.chat_turns.monotonic", lambda: now)
+    monkeypatch.setattr(web, "_chat_turns", web.ChatTurns(limit=1 if eviction == "capacity" else 2))
+    for depth in (280, 260, 280):
+        manager.llm.queue_plan(make_plan("WRITE"))
+        manager.llm.queue_extraction(extraction_result(slot_candidate("water_depth", float(depth))))
+    old = dict(session_id="current", message="水深改为280米", client_turn_id="a" * 32)
+    newer = dict(old, message="水深改为260米", client_turn_id="b" * 32)
+    assert client.post("/api/chat", json=old).json["collected"]["water_depth"] == 280
+    assert client.post("/api/chat", json=newer).json["collected"]["water_depth"] == 260
+    now = 901 if eviction == "time" else 1
+    replay = client.post("/api/chat", json=old)
+    assert replay.status_code == 200 and replay.json.get("replayed")
+    assert replay.json["collected"]["water_depth"] == 260 and len(manager.llm.extract_calls) == 2
+    assert client.post("/api/chat", json=dict(old, message="另一项修改")).status_code == 409
+    fresh = client.post("/api/chat", json=dict(old, client_turn_id="c" * 32))
+    assert fresh.json["collected"]["water_depth"] == 280 and len(manager.llm.extract_calls) == 3
+
+
+def test_undelivered_edit_must_match_draft_version_on_retry(workspace, monkeypatch):
+    client, manager = workspace
+    process = Mock(return_value="已处理")
+    monkeypatch.setattr(manager, "process", process)
+    version = manager.slot_store.version
+    payload = dict(session_id="current", message="修改", client_turn_id="b" * 32)
+    stale = client.post("/api/chat", json=dict(payload, retry_slot_version=version + 1))
+    assert stale.status_code == 409 and stale.json["error"] == "RetryDraftChanged"
+    process.assert_not_called()
+    assert client.post("/api/chat", json=dict(payload, retry_slot_version=version)).status_code == 200
+    assert process.call_count == 1

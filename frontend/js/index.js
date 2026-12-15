@@ -2354,6 +2354,8 @@ Please describe your operational requirements directly, or ask the question you 
       }
       const retry = retryTurn?.signature === signature && retryTurn.generation === sessionGeneration;
       if (retry && retryTurn.token) payload.publication_token = retryTurn.token;
+      const sentVersion = retry ? retryTurn.version : lastResponseData?.ui_state?.slot_version;
+      if (retry && sessionId && Number.isSafeInteger(sentVersion)) payload.retry_slot_version = sentVersion;
       payload.client_turn_id = retry ? retryTurn.id : newOperationId();
       retryTurn = null;
       composerRevision++;
@@ -2375,7 +2377,7 @@ Please describe your operational requirements directly, or ask the question you 
           checkReceipt = true;
           return;
         }
-        retryTurn = { signature, generation: myGen, id: payload.client_turn_id, token: payload.publication_token };
+        retryTurn = { signature, version: sentVersion, generation: myGen, id: payload.client_turn_id, token: payload.publication_token };
         submittedBubble?.remove();
         if (!options.selection && !messageInput.value) {
           messageInput.value = msg;
@@ -2437,6 +2439,14 @@ Please describe your operational requirements directly, or ask the question you 
             if (myGen === sessionGeneration) addMessage('bot', currentLang === 'zh'
               ? '未忽略警告。请核对最新风险后重新确认，如未能更新请刷新页面。'
               : 'No warning was acknowledged. Review the latest risks and try again. Reload if needed.');
+            return;
+          }
+          if (data.error === 'RetryDraftChanged') {
+            submittedBubble?.remove();
+            await refreshSessionStateAfterReload();
+            if (myGen === sessionGeneration) addMessage('bot', currentLang === 'zh'
+              ? '草稿已变化，本次重试未执行。请核对最新参数后再决定是否发送。'
+              : 'The draft changed. This retry was skipped. Review the latest details before sending.');
             return;
           }
           if (data.error === 'DraftChanged') {
