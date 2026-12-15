@@ -4,6 +4,8 @@ const labels = {
     title: "反馈", close: "关闭", description: "描述问题", images: "截图（选填）",
     limit: "最多 3 张，每张不超过 5 MB。", note: "系统会附上当前页面、相关请求及脱敏日志。",
     send: "提交反馈", sending: "正在提交…", success: "反馈已提交。编号", progress: "查看处理进度",
+    changed: "原反馈已保存，编号 {id}。修改后的内容尚未提交。",
+    sendNew: "作为新反馈提交", ended: "场次已结束，请复制保留修改内容。",
     invalidImages: "请选最多 3 张截图，每张不超过 5 MB。",
     empty: "请填写问题描述。", failed: "暂时无法提交，已保留表单内容，请重试。",
   },
@@ -11,6 +13,8 @@ const labels = {
     title: "Feedback", close: "Close", description: "Describe the issue", images: "Screenshots (optional)",
     limit: "Up to 3 images, 5 MB each.", note: "The current page, related requests and redacted logs are attached.",
     send: "Send feedback", sending: "Sending…", success: "Feedback received. Reference", progress: "View progress",
+    changed: "Original feedback saved as {id}. Your edits have not been submitted.",
+    sendNew: "Submit as new feedback", ended: "Trial ended. Copy your edits to keep them.",
     invalidImages: "Select up to 3 screenshots of 5 MB each.",
     empty: "Describe the issue before sending.", failed: "Could not send feedback. Your form is still available to retry.",
   },
@@ -49,6 +53,7 @@ export function installFeedback(mount) {
         <p data-copy="note"></p>
         <p id="feedbackError" role="alert" hidden></p>
         <button id="feedbackSubmit" type="submit" data-copy="send"></button>
+        <button id="feedbackSubmitNew" type="button" data-copy="sendNew" hidden></button>
       </form>
       <div id="feedbackReceipt" tabindex="-1" hidden>
         <p id="feedbackReference" role="status"></p>
@@ -62,6 +67,7 @@ export function installFeedback(mount) {
   const pictures = dialog.querySelector("#feedbackImages");
   const error = dialog.querySelector("#feedbackError");
   const submit = dialog.querySelector("#feedbackSubmit");
+  const submitNew = dialog.querySelector("#feedbackSubmitNew");
   const receipt = dialog.querySelector("#feedbackReceipt");
   const reference = dialog.querySelector("#feedbackReference");
   const progress = dialog.querySelector("#feedbackProgress");
@@ -84,7 +90,9 @@ export function installFeedback(mount) {
   }
 
   function captureContext() {
-    nonce = makeNonce();
+    const captureNonce = makeNonce();
+    nonce = captureNonce;
+    submitNew.hidden = true;
     submitToken = null;
     pendingCapture = fetch(`${endpoint}/context`, {
       method: "POST",
@@ -92,7 +100,10 @@ export function installFeedback(mount) {
       body: JSON.stringify({ nonce, view }),
       signal: AbortSignal.timeout(2500),
     }).then(async response => {
-      if (response.ok) submitToken = (await response.json()).submit_token;
+      if (response.ok) {
+        const data = await response.json();
+        if (captureNonce === nonce) submitToken = data.submit_token;
+      }
     }).catch(() => {
       // A diagnostic failure must not prevent feedback submission.
     });
@@ -116,6 +127,12 @@ export function installFeedback(mount) {
   updateLabels();
   trigger.hidden = false;
 
+  submitNew.addEventListener("click", () => {
+    if (submit.disabled || submitNew.hidden || !form.reportValidity()) return;
+    captureContext();
+    form.requestSubmit();
+  });
+
   form.addEventListener("submit", async event => {
     event.preventDefault();
     if (submit.disabled) return;
@@ -133,13 +150,20 @@ export function installFeedback(mount) {
     const payload = new FormData(form);
     payload.set("nonce", nonce);
     payload.set("view", view);
-    submit.disabled = true;
+    submit.disabled = description.disabled = pictures.disabled = true;
+    submitNew.hidden = true;
     submit.textContent = copy().sending;
     try {
       await pendingCapture;
       if (submitToken) payload.set("submit_token", submitToken);
-      const response = await fetch(endpoint, { method: "POST", body: payload });
+      const response = await fetch(endpoint, { method: "POST", body: payload, signal: AbortSignal.timeout(60000) });
       const result = await response.json();
+      if (response.status === 409 && result.error === "FeedbackChanged") {
+        const message = copy().changed.replace("{id}", result.id);
+        submitNew.hidden = !result.can_submit_new;
+        showError(result.can_submit_new ? message : message + " " + copy().ended);
+        return;
+      }
       if (!response.ok) {
         showError(result.msg || copy().failed);
         return;
@@ -154,7 +178,7 @@ export function installFeedback(mount) {
     } catch {
       showError(copy().failed);
     } finally {
-      submit.disabled = false;
+      submit.disabled = description.disabled = pictures.disabled = false;
       submit.textContent = copy().send;
     }
   });

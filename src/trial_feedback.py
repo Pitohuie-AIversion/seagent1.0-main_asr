@@ -68,6 +68,12 @@ def normalize_image(upload):
     return ext, output.getvalue()
 
 
+class FeedbackChanged(TrialError):
+    def __init__(self, feedback_id):
+        super().__init__("原反馈已保存，新的内容尚未提交。", 409)
+        self.feedback_id = feedback_id
+
+
 class TrialFeedback:
     def __init__(self, root: Path):
         self.root = root
@@ -96,9 +102,6 @@ class TrialFeedback:
     def submit(self, trial_id, nonce, description, images, diagnostic):
         feedback_id = "FB-" + hashlib.sha256(f"{trial_id}:{nonce}".encode()).hexdigest()[:16].upper()
         destination = self._directory(trial_id, feedback_id)
-        with self._lock:
-            if destination.is_dir():
-                return self._read(destination), False
         text = description.strip()
         if not text or len(text) > MAX_DESCRIPTION:
             raise TrialError("请填写问题描述，最多 4000 字。", 400)
@@ -123,7 +126,13 @@ class TrialFeedback:
             self._write(staging / "feedback.json", report)
             with self._lock:
                 if destination.is_dir():
-                    return self._read(destination), False
+                    original = self._read(destination)
+                    # Compare normalized images in display order, independent of upload names/metadata.
+                    if (original.get("description") != text or original.get("attachments") != attachments
+                            or any((destination / item["name"]).read_bytes() != (staging / item["name"]).read_bytes()
+                                   for item in attachments)):
+                        raise FeedbackChanged(feedback_id)
+                    return original, False
                 staging.rename(destination)
         return report, True
 

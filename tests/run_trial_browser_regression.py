@@ -49,6 +49,18 @@ def fixture():
             return send_from_directory(frontend, "index.html" if not path else "ros2_dashboard.html")
         if path.startswith("static/"):
             return send_from_directory(frontend, path.removeprefix("static/"))
+        if path == "_trial/feedback/context":
+            return jsonify(submit_token="fixture")
+        if path == "_trial/feedback":
+            nonce = request.form["nonce"]
+            if not mode.get("original_feedback"):
+                mode["original_feedback"] = nonce
+                mode["after_submit"].wait(15)
+                return jsonify(code=502), 502
+            if nonce == mode["original_feedback"]:
+                return jsonify(error="FeedbackChanged", id="FB-ONE", can_submit_new=True), 409
+            mode["new_description"] = request.form["description"]
+            return jsonify(id="FB-TWO"), 201
         if path == "_trial/session/new":
             assert request.method == "POST" and request.json["client_reset_id"]
             mode["epoch"] = mode.get("epoch", 0) + 1
@@ -429,6 +441,23 @@ async def verify(base, state):
             await client.wait_for_condition(f"!{send}.disabled && !document.querySelector('{submit}')")
             assert failed == mode["last_chat"] and await client.eval_js(box + ".value") == "保留明早九点"
         print("PASS examples clear speech attribution and both selection retries preserve manual drafts")
+
+        mode["after_submit"] = Event()
+        await client.eval_js("document.getElementById('trialFeedback').click()")
+        await client.eval_js("document.getElementById('feedbackDescription').value = 'first'")
+        await client.eval_js("document.getElementById('feedbackSubmit').click()")
+        await client.wait_for_condition("document.querySelector('#feedbackDescription:disabled') && !!document.querySelector('#feedbackImages:disabled')")
+        mode["after_submit"].set()
+        await client.wait_for_condition("!document.getElementById('feedbackSubmit').disabled")
+        await client.eval_js("document.getElementById('feedbackDescription').value = 'second'")
+        await client.eval_js("document.getElementById('feedbackSubmit').click()")
+        await client.wait_for_condition("!document.getElementById('feedbackSubmitNew').hidden")
+        assert await client.eval_js("document.getElementById('feedbackDescription').value") == "second"
+        assert await client.eval_js("document.getElementById('feedbackError').textContent.includes('FB-ONE')")
+        await client.eval_js("document.getElementById('feedbackSubmitNew').click()")
+        await client.wait_for_condition("document.getElementById('feedbackReference').textContent.includes('FB-TWO')")
+        assert mode["new_description"] == "second"
+        print("PASS feedback locks during submit and keeps edits for explicit resubmission")
     finally:
         try:
             await client.send("Browser.close", timeout=3)

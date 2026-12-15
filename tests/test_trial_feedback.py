@@ -134,9 +134,19 @@ def test_feedback_text_image_dedup_status_and_cross_round_access(trial_setup):
     saved = url(tester, entry + "_trial/feedback", method="POST",
                 data={**body, "screenshots": (png(), "my-private-file-name.png")})
     assert saved.status_code == 201
-    duplicate = url(tester, entry + "_trial/feedback", method="POST", data=body)
+    duplicate = url(tester, entry + "_trial/feedback", method="POST",
+                    data={**body, "screenshots": (png(), "renamed.png")})
     assert duplicate.status_code == 200 and duplicate.json == saved.json
     feedback_id = saved.json["id"]
+    changed = io.BytesIO()
+    Image.new("RGB", (7, 5), "red").save(changed, "PNG")
+    changed.seek(0)
+    for edited in [body, {**body, "description": "补充说明", "screenshots": (png(), "screen.png")},
+                   {**body, "screenshots": (changed, "screen.png")}]:
+        conflict = url(tester, entry + "_trial/feedback", method="POST", data=edited)
+        assert conflict.status_code == 409 and conflict.json["id"] == feedback_id
+        assert conflict.json["error"] == "FeedbackChanged" and conflict.json["can_submit_new"]
+    assert len(list((rounds.root / trial_id / "feedback").glob("FB-*"))) == 1
     detail = f"/manage/feedback/{trial_id}/{feedback_id}"
     download = detail + "/attachments/1"
     assert url(stranger, download).status_code == url(tester, download).status_code == 401
@@ -163,6 +173,23 @@ def test_feedback_text_image_dedup_status_and_cross_round_access(trial_setup):
                         "priority": "normal", "note": "测试分诊"})
     assert updated.status_code == 200 and updated.json["stage"] == "triaged"
     assert "已分诊" in url(admin, detail, headers=headers).get_data(as_text=True)
+
+
+def test_feedback_changes_during_grace_do_not_create_new_submission(trial_setup):
+    _, app, clock = trial_setup
+    admin, tester = app.test_client(), app.test_client()
+    entry = claim(tester, open_round(admin, admin_headers(admin))["link"]).json["entry"]
+    payload = {"nonce": "e" * 32, "view": "workspace", "description": "original"}
+    prepared = url(tester, entry + "_trial/feedback/context", method="POST", json=payload)
+    payload["submit_token"] = prepared.json["submit_token"]
+    saved = url(tester, entry + "_trial/feedback", method="POST", data=payload)
+    assert saved.status_code == 201
+    clock["tick"] = 240
+    retry = url(tester, entry + "_trial/feedback", method="POST", data=payload)
+    assert retry.status_code == 200 and retry.json == saved.json
+    changed = url(tester, entry + "_trial/feedback", method="POST", data={**payload, "description": "edited"})
+    assert changed.status_code == 409 and not changed.json["can_submit_new"]
+    assert changed.json["id"] == saved.json["id"]
 
 
 def test_feedback_still_works_when_diagnostics_fail(trial_setup, monkeypatch):

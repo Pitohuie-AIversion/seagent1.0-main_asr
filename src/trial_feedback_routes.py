@@ -11,7 +11,7 @@ import sqlite3
 from flask import jsonify, render_template, request, send_file, url_for
 
 from src.trial_evidence import TrialEvidence
-from src.trial_feedback import TRIAL_ID, feedback_context
+from src.trial_feedback import FeedbackChanged, TRIAL_ID, feedback_context
 from src.trial_followup import ACTIONS, ACTION_FIELDS, AVAILABLE, FIELDS, PRIORITIES, STAGES, regression_candidate, workflow
 from src.trial_sessions import TrialError
 
@@ -56,10 +56,14 @@ def handle_trial_feedback(path, trial, feedback, diagnostics, *, grace=False):
     except Exception:
         LOGGER.warning("Failed to collect trial feedback diagnostics")
         diagnostic = {"view": view, "requests": [], "backend_logs": [], "version": {}, "complete": False}
-    report, created = feedback.submit(
-        trial.id, nonce, request.form.get("description", ""),
-        [upload for upload in request.files.getlist("screenshots") if upload.filename], diagnostic,
-    )
+    try:
+        report, created = feedback.submit(
+            trial.id, nonce, request.form.get("description", ""),
+            [upload for upload in request.files.getlist("screenshots") if upload.filename], diagnostic,
+        )
+    except FeedbackChanged as error:
+        return jsonify(code=409, error="FeedbackChanged", id=error.feedback_id,
+                       msg=str(error), can_submit_new=not grace), 409
     result = {"id": report["id"], "status": report["status"]}
     if link := receipt_url(report):
         result["receipt_url"] = link
