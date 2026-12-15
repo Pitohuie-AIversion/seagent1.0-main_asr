@@ -480,7 +480,7 @@ async def verify(base, state):
             if lost:
                 assert mode["lookup"] == mode["turn"]
             assert await client.eval_js("document.getElementById('publishTaskBtn').disabled")
-        mode.update(value="archive_review")
+        mode.update(value="archive_review", active_session="trial-session")
         await client.navigate(base + "/")
         for field in ("worksheetState", "phaseWarnings", "taskProgress", "interactionStatus", "taskNextStepBody"):
             await client.wait_for_condition(f"document.getElementById('{field}').textContent.includes('归档待核查')")
