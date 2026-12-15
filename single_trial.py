@@ -315,7 +315,8 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
                 evidence_fault(trial.id, "input", request_id)
         trace = None
         try:
-            trace = diagnostics.begin(trial.id, path, request.method, request_id)
+            trace = diagnostics.begin(trial.id, path, request.method, request_id,
+                                      workspace_order=request.args.get("view") == "workspace")
         except Exception:
             LOGGER.warning("Failed to record trial service request")
         try:

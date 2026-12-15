@@ -19,6 +19,9 @@ SCOPES = {
     "api/reset": "workspace",
     "api/history/list": "workspace",
     "api/history/load": "workspace",
+    "api/history/preview": "workspace",
+    "api/session/state": "workspace",
+    "api/session/resume": "workspace",
     "api/mcp/gateway": "monitor",
     "api/mcp/status": "monitor",
     "api/mcp/dispatch": "monitor",
@@ -87,7 +90,8 @@ def result_details(response):
         "error_code": data.get("error"),
         "dispatch_state": data.get("dispatch_state") or outcome.get("state"),
         "intent_id": data.get("intent_id") or final.get("intent_id"),
-    }, ("phase", "dialogue_mode", "error_code", "dispatch_state", "intent_id"))
+        "execution_control": data.get("execution_control"),
+    }, ("phase", "dialogue_mode", "error_code", "dispatch_state", "intent_id", "execution_control"))
     for field in ("mcp_connected", "telemetry_fresh"):
         if type(data.get(field)) is bool:
             details[field] = data[field]
@@ -131,6 +135,22 @@ def related_logs(directory, request_ids):
     return [found[id_] for id_ in request_ids if id_ in found]
 
 
+def _is_poll(event):
+    return event["method"] == "GET" and event["path"] in {"/api/mcp/status", "/api/mcp/dispatch"}
+
+
+def _feedback_requests(events):
+    """Reserve space for the last failure and poll, then prefer user actions in time order."""
+    if len(events) <= 8:
+        return events
+    newest = range(len(events) - 1, -1, -1)
+    failures = [i for i in newest if events[i].get("status", 0) >= 400]
+    polls = [i for i in newest if _is_poll(events[i])]
+    actions = [i for i in newest if not _is_poll(events[i])]
+    selected = list(dict.fromkeys(failures[:1] + polls[:1] + actions + failures + polls))[:8]
+    return [events[i] for i in sorted(selected)]
+
+
 class TrialDiagnostics:
     def __init__(self):
         self._lock = Lock()
@@ -141,15 +161,18 @@ class TrialDiagnostics:
         except OSError:
             self._version = {}
 
-    def begin(self, trial_id, path, method, request_id=None):
+    def begin(self, trial_id, path, method, request_id=None, *, workspace_order=False):
         view = SCOPES.get(path)
+        if workspace_order and path == "api/mcp/dispatch" and method == "GET":
+            view = "workspace"
         if not view:
             return None
         key = (trial_id, request_id or "req_" + secrets.token_hex(8))
         with self._lock:
             if path == "api/mcp/status":
                 prior = next((key for key, (_, event) in reversed(self._recent.items())
-                              if key[0] == trial_id and event["path"] == "/api/mcp/status"), None)
+                              if key[0] == trial_id and event["path"] == "/api/mcp/status"
+                              and event.get("status", 0) < 400), None)
                 if prior:
                     self._recent.pop(prior)
             self._recent[key] = (time.monotonic(), {
@@ -157,7 +180,10 @@ class TrialDiagnostics:
                 "view": view, "time": timestamp(), "outcome": "pending",
             })
             while len(self._recent) > 48:
-                self._recent.popitem(last=False)
+                # Workbench and monitor share a bounded buffer. Evict old successful polls first.
+                oldest = next((k for k, (_, item) in self._recent.items()
+                               if _is_poll(item) and 200 <= item.get("status", 0) < 400), None)
+                self._recent.pop(oldest or next(iter(self._recent)))
         return key
 
     def finish(self, key, status, response=None):
@@ -171,6 +197,18 @@ class TrialDiagnostics:
                 response_id = identifier(response.headers.get("X-Request-ID")) if response is not None else None
                 event.update(request_id=response_id or key[1], status=status, outcome="responded",
                              elapsed_ms=round((time.monotonic() - start) * 1000), **details)
+                if _is_poll(event):
+                    self._merge_samples(key, start, event)
+
+    def _merge_samples(self, key, start, event):
+        # Keep state changes and control transitions. A slow response must not displace a newer sample.
+        fields = ("view", "path", "intent_id", "dispatch_state", "execution_control", "status", "error_code")
+        for other, (when, sample) in reversed(self._recent.items()):
+            if other == key or other[0] != key[0] or not _is_poll(sample):
+                continue
+            if all(sample.get(field) == event.get(field) for field in fields):
+                self._recent.pop(other if when <= start else key)
+                break
 
     def capture(self, trial_id, nonce, view):
         with self._lock:
@@ -181,7 +219,7 @@ class TrialDiagnostics:
             recent = [event for (scope, _), (start, event) in self._recent.items()
                       if scope == trial_id and start >= since and event["view"] == view]
             self._captures[key] = {
-                "captured_at": timestamp(), "view": view, "requests": deepcopy(recent[-8:]),
+                "captured_at": timestamp(), "view": view, "requests": deepcopy(_feedback_requests(recent)),
             }
             while len(self._captures) > 32:
                 self._captures.popitem(last=False)

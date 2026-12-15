@@ -58,6 +58,63 @@ def test_frozen_context_only_reads_matching_structured_logs(tmp_path):
     assert snapshot["version"]["ros_mode"] == "mock"
 
 
+def test_monitor_feedback_keeps_failure_and_latest_order_samples(tmp_path):
+    diagnostics = TrialDiagnostics()
+    trial_id = "a" * 16
+
+    def record(path, method, status, **data):
+        key = diagnostics.begin(trial_id, "api/mcp/" + path, method)
+        diagnostics.finish(key, status, Response(json.dumps(data), mimetype="application/json"))
+        return key[1]
+
+    failed = record("execution-review", "POST", 409, error="ReviewFailed")
+    for _ in range(25):
+        record("status", "GET", 200, mcp_connected=True)
+        latest = record("dispatch", "GET", 200, intent_id="TI1", dispatch_state="DEFERRED")
+    other = record("dispatch", "GET", 200, intent_id="TI2", dispatch_state="DEFERRED")
+    paused = record("dispatch", "GET", 200, intent_id="TI1", dispatch_state="DEFERRED",
+                    execution_control="pause")
+    sent = record("dispatch", "GET", 200, intent_id="TI2", dispatch_state="SENT")
+    diagnostics.capture(trial_id, "1" * 32, "monitor")
+    snapshot = diagnostics.snapshot(trial_id, tmp_path, "1" * 32, "monitor")
+    requests = snapshot["requests"]
+    assert len(requests) == 6
+    assert [r["request_id"] for r in requests if r["path"] != "/api/mcp/status"] == [
+        failed, latest, other, paused, sent,
+    ]
+    assert requests[0]["error_code"] == "ReviewFailed"
+    for index in range(55):
+        last = record("dispatch", "GET", 200, intent_id=f"T{index}", dispatch_state="SENT")
+    diagnostics.capture(trial_id, "2" * 32, "monitor")
+    records = diagnostics.snapshot(trial_id, tmp_path, "2" * 32, "monitor")["requests"]
+    assert len(records) == 8 and records[0]["request_id"] == failed and records[-1]["request_id"] == last
+    assert diagnostics.snapshot(trial_id, tmp_path, "1" * 32, "monitor") == snapshot
+
+
+def test_workspace_feedback_includes_recovery_and_isolates_order_polling(tmp_path):
+    diagnostics = TrialDiagnostics()
+    trial_id = "a" * 16
+    for path, method, status in [
+        ("api/history/preview", "GET", 200), ("api/session/state", "GET", 503),
+        ("api/session/resume", "POST", 409),
+    ]:
+        diagnostics.finish(diagnostics.begin(trial_id, path, method), status)
+    for _ in range(20):
+        key = diagnostics.begin(trial_id, "api/mcp/dispatch", "GET", workspace_order=True)
+        diagnostics.finish(key, 200, Response(
+            '{"intent_id":"TI1","dispatch_state":"SCHEDULED","confirmation_token":"private"}',
+            mimetype="application/json",
+        ))
+    for view in ("monitor", "workspace"):
+        diagnostics.capture(trial_id, view, view)
+    assert not diagnostics.snapshot(trial_id, tmp_path, "monitor", "monitor")["requests"]
+    requests = diagnostics.snapshot(trial_id, tmp_path, "workspace", "workspace")["requests"]
+    assert [r["path"] for r in requests] == [
+        "/api/history/preview", "/api/session/state", "/api/session/resume", "/api/mcp/dispatch",
+    ]
+    assert "private" not in json.dumps(requests)
+
+
 def test_feedback_text_image_dedup_status_and_cross_round_access(trial_setup):
     rounds, app, _ = trial_setup
     admin, tester, stranger = [app.test_client() for _ in range(3)]
