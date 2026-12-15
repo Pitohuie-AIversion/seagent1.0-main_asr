@@ -34,6 +34,7 @@
     let composerRevision = 0;
     let recordingRevision = 0;
     let trialEnded = false;
+    let retryTurn = null;
     let sessionGeneration = 0;
     window.sessionGeneration = sessionGeneration;
     let currentActions = { can_send: true };
@@ -2283,6 +2284,11 @@ Please describe your operational requirements directly, or ask the question you 
       const source = options.source || 'text';
       const payload = { session_id: sessionId, message: msg, source, language: currentLang };
       if (managedTrial && options.asrRequestId) payload.asr_request_id = options.asrRequestId;
+      const signature = JSON.stringify(payload);
+      const retry = retryTurn?.signature === signature && retryTurn.generation === sessionGeneration;
+      payload.client_turn_id = retry ? retryTurn.id : Array.from(crypto.getRandomValues(new Uint8Array(16)),
+        byte => byte.toString(16).padStart(2, '0')).join('');
+      retryTurn = null;
       composerRevision++;
       const submittedComposer = messageInput.value === msg;
       isSending = true;
@@ -2291,6 +2297,16 @@ Please describe your operational requirements directly, or ask the question you 
       const myGen = sessionGeneration;
       currentAbortController = new AbortController();
       const submittedBubble = addMessage('user', msg);
+      function keepForRetry() {
+        if (mySeq !== currentRequestSeq || myGen !== sessionGeneration) return;
+        retryTurn = { signature, generation: myGen, id: payload.client_turn_id };
+        submittedBubble?.remove();
+        if (!messageInput.value) {
+          messageInput.value = msg;
+          composerAsrRequest = options.asrRequestId || null;
+          workspace.resizeComposer();
+        }
+      }
 
       let data = {};
       try {
@@ -2307,7 +2323,9 @@ Please describe your operational requirements directly, or ask the question you 
         try {
           rawText = await res.text();
         } catch (e) {
-          if (e.name !== "AbortError") reportTrialUsage("conversation_response_error");
+          if (e.name === "AbortError" || myGen !== sessionGeneration) return;
+          keepForRetry();
+          reportTrialUsage("conversation_response_error");
           addMessage('bot', `响应读取失败 (HTTP ${res.status})`);
           return;
         }
@@ -2317,20 +2335,14 @@ Please describe your operational requirements directly, or ask the question you 
         try {
           data = JSON.parse(rawText);
         } catch (e) {
+          keepForRetry();
           reportTrialUsage("conversation_response_error");
           addMessage('bot', `服务响应非标准格式 (HTTP ${res.status})`);
           return;
         }
 
         if (!res.ok || data.ok === false || (data.code && data.code !== 200)) {
-          if (res.status === 429) {
-            submittedBubble?.remove();
-            if (!messageInput.value) {
-              messageInput.value = msg;
-              composerAsrRequest = options.asrRequestId || null;
-              workspace.resizeComposer();
-            }
-          }
+          if (res.status === 429 || res.status >= 500 || data.retryable) keepForRetry();
           const errMsg = data.msg || data.message || '请求处理异常';
           const reqId = data.request_id ? ` [request_id: ${data.request_id}]` : '';
           const retryHint = data.retryable ? ' (可尝试重试)' : '';
@@ -2372,7 +2384,8 @@ Please describe your operational requirements directly, or ask the question you 
 
         updateSidebar(data, 'reply');
       } catch (err) {
-        if (err.name === 'AbortError') return;
+        if (err.name === 'AbortError' || myGen !== sessionGeneration) return;
+        keepForRetry();
         reportTrialUsage("conversation_network_error");
         addMessage('bot', I18N[currentLang].networkError);
       } finally {
@@ -2503,6 +2516,7 @@ Please describe your operational requirements directly, or ask the question you 
       }
     });
     messageInput.addEventListener('input', () => {
+      retryTurn = null;
       composerRevision++;
       if (!messageInput.value) composerAsrRequest = null;
     });

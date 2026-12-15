@@ -494,14 +494,27 @@
       errorBox.style.display = error ? 'block' : 'none';
     }
 
+    let statusSequence = 0;
+    let lastRendered = 0;
+    let pendingStatus = 0;
     async function refreshStatus() {
+      if (pendingStatus >= 2) return;
+      pendingStatus++;
+      const sequence = ++statusSequence;
+      let data;
       try {
-        const response = await fetch(proxyBase + (directBackend ? '/api/mcp/status' : '/api/bridge/status'), {cache: 'no-store'});
-        const data = await response.json();
-        renderStatus(data);
+        const url = proxyBase + (directBackend ? '/api/mcp/status' : '/api/bridge/status');
+        const response = await fetch(url, {cache: 'no-store', signal: AbortSignal.timeout(4500)});
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        data = await response.json();
       } catch (error) {
-        renderStatus({mcp_connected: false, telemetry_fresh: false, msg: String(error), snapshot: {}});
+        data = {mcp_connected: false, telemetry_fresh: false, msg: String(error), snapshot: {}};
+      } finally {
+        pendingStatus--;
       }
+      if (sequence <= lastRendered) return;
+      lastRendered = sequence;
+      renderStatus(data);
     }
 
     async function loadGateway() {

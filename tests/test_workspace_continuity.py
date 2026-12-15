@@ -18,6 +18,7 @@ def workspace(tmp_path, monkeypatch):
     manager.conversation_history = [{"role": "user", "content": "水深300米"}]
     monkeypatch.setattr(web, "_sessions_manager", {"current": manager})
     monkeypatch.setattr(web, "_sessions", {})
+    monkeypatch.setattr(web, "_chat_turns", web.ChatTurns())
     monkeypatch.setattr(web, "_shared_llm", llm)
     monkeypatch.setattr(web, "_shared_kb", manager.kb)
     return web.app.test_client(), manager
@@ -58,3 +59,58 @@ def test_followup_reports_current_dispatch_without_republishing(workspace, monke
     assert response.json["newly_archived"] is False
     assert response.json["ros2_dispatch"] == {"state": "CONFIRMED"}
     send.assert_not_called()
+
+
+def test_network_retry_replays_one_turn_but_new_turn_is_processed(workspace, monkeypatch):
+    client, manager = workspace
+    process = Mock(return_value="已收到")
+    monkeypatch.setattr(manager, "process", process)
+    payload = dict(session_id="current", message="继续", client_turn_id="a" * 32)
+    first = client.post("/api/chat", json=payload)
+    replay = client.post("/api/chat", json=payload)
+    assert first.status_code == replay.status_code == 200
+    assert process.call_count == 1
+    assert replay.json["replayed"] and replay.json["reply"] == first.json["reply"]
+    assert replay.json["request_id"] != first.json["request_id"]
+    assert client.post("/api/chat", json={**payload, "message": "另一条"}).status_code == 409
+    assert client.post("/api/chat", json={**payload, "client_turn_id": "b" * 32}).status_code == 200
+    assert process.call_count == 2
+    client.post("/api/reset", json={"session_id": "current"})
+    assert client.post("/api/chat", json=payload).status_code == 409
+
+
+def test_first_turn_retry_before_session_id_and_failure_recovery(workspace, monkeypatch):
+    client, _ = workspace
+    process = Mock(side_effect=[ValueError("invalid"), "received"])
+    monkeypatch.setattr(DialogueManager, "process", process)
+    payload = dict(message="第一句", client_turn_id="c" * 32)
+    assert client.post("/api/chat", json=payload).status_code == 400
+    result = client.post("/api/chat", json=payload)
+    assert result.status_code == 200
+    retry = client.post("/api/chat", json=payload)
+    assert retry.json["session_id"] == result.json["session_id"]
+    assert process.call_count == 2
+
+
+def test_duplicate_in_flight_does_not_enter_model_twice(workspace, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    client, manager = workspace
+    entered, release = Event(), Event()
+
+    def wait_for_reply(*args, **kwargs):
+        entered.set()
+        assert release.wait(5)
+        return "完成"
+
+    monkeypatch.setattr(manager, "process", wait_for_reply)
+    payload = dict(session_id="current", message="查询", client_turn_id="d" * 32)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(client.post, "/api/chat", json=payload)
+        try:
+            assert entered.wait(5)
+            second = web.app.test_client().post("/api/chat", json=payload)
+            assert second.status_code == 409 and second.json["retryable"]
+        finally:
+            release.set()
+        assert first.result().status_code == 200

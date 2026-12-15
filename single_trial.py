@@ -89,7 +89,7 @@ def record_submission(evidence, request_id, kind):
         evidence.begin(request_id, kind, submission, upload.read() if upload is not None else None)
         return
     payload = request.get_json(silent=True)
-    fields = ("message", "session_id", "source", "language", "asr_request_id")
+    fields = ("message", "session_id", "source", "language", "asr_request_id", "client_turn_id")
     submission = {key: payload[key] for key in fields if key in payload} if isinstance(payload, dict) else {}
     if payload is None and body:
         submission["unparsed_body"] = body.decode("utf-8", errors="replace")

@@ -66,6 +66,9 @@ def fixture():
             result["conversation_history"] = [{"role": "assistant", "content": "另一份已归档工单"}]
             return jsonify(result)
         if path == "api/chat":
+            mode.setdefault("turn_ids", []).append(request.json.get("client_turn_id"))
+            if mode["value"] == "lost":
+                return jsonify(code=502, msg="未收到结果"), 502
             if mode["value"] == "busy":
                 return jsonify(code=429, msg="内测模型正在处理请求，请稍后重试"), 429
             if mode["value"] == "archived":
@@ -78,15 +81,29 @@ def fixture():
             audio_received.set()
             audio_done.wait(10)
             return jsonify(code=200, corrected_text="已取消的迟到转写", direct_to_llm=False)
+        if path == "api/mcp/status":
+            mode["samples"] = mode.get("samples", 0) + 1
+            first = mode["samples"] == 1
+            if first:
+                mode["release_sample"].wait(4)
+            return jsonify(mcp_connected=first, telemetry_fresh=first,
+                           snapshot={"water_depth_m": 300 if first else 400})
         if path == "api/mcp/execution-review-events":
+            if mode["value"] == "expired":
+                return jsonify(events=[])
             return jsonify(events=[{"intent_id": INTENT, "scheduled_for": now.isoformat()}])
         if path == "api/mcp/dispatch":
+            if mode["value"] == "expired":
+                return jsonify(intent_id=INTENT, dispatch_state="BLOCKED", dispatch_reason="任务时间窗口已经结束")
             return jsonify(intent_id=INTENT, dispatch_state="DEFERRED", confirmation_token="fixture",
+                           review_fingerprint=mode.get("fingerprint", "one"),
                            scheduled_for=now.isoformat(), summary={
                                "task": {"type": "合成巡检"}, "location": {"oilfield": "合成油田"},
                                "equipment": {"unit_id": ROBOT},
                            })
         if path == "api/mcp/execution-review":
+            if mode["value"] == "passed":
+                return jsonify(code=200, review={}, review_fingerprint=mode.get("fingerprint", "one"))
             return jsonify(code=409, msg="执行前校验未通过", ros2_dispatch={
                 "review": {"violations": [{"severity": "hard", "message": FAILURE}]},
             }), 409
@@ -124,9 +141,14 @@ async def verify(base, state):
         assert await client.eval_js(box + ".value") == "启动期间保留的文字"
         print("PASS initial input and 429 recovery")
 
+        mode["value"] = "lost"
+        await client.eval_js(send + ".click()")
+        await client.wait_for_condition("document.getElementById('messages').textContent.includes('未收到结果')")
         mode["value"] = "pending"
         await client.eval_js(send + ".click()")
         assert await asyncio.to_thread(chat_received.wait, 5)
+        assert mode["turn_ids"][0] and len(set(mode["turn_ids"])) == 1
+        print("PASS same turn identifier after busy and lost responses")
         await client.eval_js("document.getElementById('resetBtn').click()")
         await client.wait_for_condition(welcome + f" && !{send}.disabled")
         chat_done.set()
@@ -201,13 +223,33 @@ async def verify(base, state):
         assert await client.eval_js("!document.getElementById('dispatchCard').hidden")
         print("PASS archived dispatch state survives navigation and follow-up")
 
+        mode["release_sample"] = Event()
         await client.navigate(base + f"/dashboard?intent_id={INTENT}")
+        await client.wait_for_condition("document.getElementById('depthValue')?.textContent.includes('400')", timeout=12)
+        mode["release_sample"].set()
+        await asyncio.sleep(0.4)
+        assert await client.eval_js("document.getElementById('bridgeState').textContent === 'DISCONNECTED'")
+        print("PASS late telemetry does not restore an obsolete live status")
         await client.wait_for_condition(f"document.getElementById('trialPlanSummary')?.textContent.includes('{ROBOT}')")
         assert await client.eval_js("document.getElementById('trialPlanSummary').textContent.includes('合成油田')")
         await client.eval_js("document.getElementById('trialPlanReview').click()")
         await client.wait_for_condition(f"document.getElementById('trialPlanFindings').textContent.includes('{FAILURE}')")
         assert await client.eval_js("document.getElementById('trialPlanDispatch').disabled")
         print("PASS planned archive summary and actionable hard-block findings")
+        mode["value"] = "passed"
+        for outcome in ("changed", "expired"):
+            await client.eval_js("document.getElementById('trialPlanReview').click()")
+            await client.wait_for_condition("!document.getElementById('trialPlanDispatch').disabled")
+            if outcome == "changed":
+                mode["fingerprint"] = "two"
+                expected = "依据已变化"
+            else:
+                mode["value"] = "expired"
+                expected = "窗口已经结束"
+            await client.wait_for_condition(
+                f"document.getElementById('trialPlanStatus').textContent.includes('{expected}')", timeout=15)
+            assert await client.eval_js("document.getElementById('trialPlanDispatch').disabled")
+        print("PASS changed evidence and expired orders clear review approval")
     finally:
         await client.ws.close()
 

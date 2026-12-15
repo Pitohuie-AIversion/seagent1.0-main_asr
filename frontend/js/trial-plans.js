@@ -37,6 +37,8 @@ export function installTrialPlans(mount, monitor, bar) {
   let archive = null;
   let reviewed = false;
   let risk = null;
+  let reviewFingerprint = null;
+  let revision = 0;
   let panel;
   const badge = document.createElement("a");
   badge.href = `${mount}/dashboard#trialPlans`;
@@ -67,7 +69,7 @@ export function installTrialPlans(mount, monitor, bar) {
 
   function syncActions() {
     if (!monitor) return;
-    const due = archive?.dispatch_state === "DEFERRED";
+    const due = archive?.dispatch_state === "DEFERRED" && !archive.execution_control && !archive.unavailable;
     find("trialPlanReview").disabled = ended || busy || !due || !archive?.confirmation_token;
     find("trialPlanAcknowledge").hidden = !risk;
     find("trialPlanAcknowledge").disabled = ended || busy;
@@ -78,6 +80,7 @@ export function installTrialPlans(mount, monitor, bar) {
   function displayArchive() {
     const state = archive.dispatch_state;
     find("trialPlanStatus").textContent =
+      archive.dispatch_reason || (archive.execution_control ? "执行已暂停或取消，请核对工单。" : null) ||
       `${orderStates[state] || state}${archive.scheduled_for ? ` · 北京时间 ${beijingTime(archive.scheduled_for)}` : ""}`;
     const summary = archive.summary || {};
     const details = summary.task?.details || {};
@@ -117,6 +120,8 @@ export function installTrialPlans(mount, monitor, bar) {
 
   async function selectOrder(id) {
     if (!/^TI[0-9]+$/.test(id) || ended || busy) return;
+    revision++;
+    reviewFingerprint = null;
     selectedId = id;
     archive = null;
     reviewed = false;
@@ -141,6 +146,8 @@ export function installTrialPlans(mount, monitor, bar) {
 
   async function submit(operation) {
     if (ended || busy || !archive?.confirmation_token) return;
+    revision++;
+    reviewFingerprint = null;
     const id = selectedId;
     const payload = { intent_id: id, expected_confirmation_token: archive.confirmation_token };
     if (operation === "acknowledge") payload.acknowledge_risk_token = risk;
@@ -155,6 +162,7 @@ export function installTrialPlans(mount, monitor, bar) {
         return;
       }
       const result = await request("/api/mcp/execution-review", payload);
+      reviewFingerprint = result.review_fingerprint;
       risk = result.acknowledged ? null : result.risk_token || null;
       reviewed = !risk;
       showFindings(result.review);
@@ -174,8 +182,45 @@ export function installTrialPlans(mount, monitor, bar) {
     }
   }
 
+  async function refreshSelected() {
+    if (busy || !["SCHEDULED", "DEFERRED", "SENT"].includes(archive?.dispatch_state)) return;
+    const version = revision;
+    const query = new URLSearchParams({ intent_id: selectedId });
+    if (reviewFingerprint) query.set("check_review", "1");
+    let update;
+    try {
+      update = await request(`/api/mcp/dispatch?${query}`);
+    } catch (error) {
+      if (version !== revision || ended) return;
+      reviewed = false;
+      risk = reviewFingerprint = null;
+      archive = { ...archive, unavailable: true };
+      showFindings();
+      find("trialPlanStatus").textContent = "工单状态暂时无法核对，正在重试。";
+      syncActions();
+      return;
+    }
+    if (version !== revision || ended || busy) return;
+    const evidenceChanged = reviewFingerprint && update.review_fingerprint !== reviewFingerprint;
+    const changed = archive.unavailable || update.dispatch_state !== archive.dispatch_state ||
+      update.execution_control !== archive.execution_control ||
+      update.confirmation_token !== archive.confirmation_token || evidenceChanged;
+    archive = update;
+    if (changed) {
+      reviewed = false;
+      risk = reviewFingerprint = null;
+      showFindings();
+      displayArchive();
+      if (evidenceChanged && update.dispatch_state === "DEFERRED" && !update.execution_control) {
+        find("trialPlanStatus").textContent = update.dispatch_reason || "复检依据已变化，请重新复检。";
+      }
+      syncActions();
+    }
+  }
+
   async function poll() {
     if (ended) return;
+    const selection = monitor ? refreshSelected() : null;
     try {
       const data = await request("/api/mcp/execution-review-events");
       const events = data.events || [];
@@ -197,22 +242,12 @@ export function installTrialPlans(mount, monitor, bar) {
           li.append(link);
           return li;
         }));
-        const dueNow = archive?.dispatch_state === "SCHEDULED" &&
-          events.some(event => event.intent_id === selectedId);
-        if (!busy && (dueNow || archive?.dispatch_state === "SENT")) {
-          const id = selectedId;
-          const update = await request(`/api/mcp/dispatch?${new URLSearchParams({ intent_id: id })}`);
-          if (selectedId === id && !busy) {
-            archive = update;
-            displayArchive();
-            syncActions();
-          }
-        }
       }
     } catch {
       if (monitor) find("trialPlanFeedStatus").textContent = "暂时无法读取待复检工单，正在重试。";
     }
-    setTimeout(poll, 5000);
+    await selection;
+    if (!ended) setTimeout(poll, 5000);
   }
 
   document.addEventListener("seagent:trial-ended", () => {

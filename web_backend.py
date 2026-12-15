@@ -42,6 +42,7 @@ from src.ros_execution import (
 from src.simulated_time import (
     get_current_datetime, get_simulated_time, reset_system_clock, system_clock_scope, use_system_clock,
 )
+from src.chat_turns import ChatTurns, TurnConflict
 from src.history_manager import save_conversation, list_history, load_history
 from src.review_events import scan_due_reviews
 from src.result_paths import get_result_dir, get_task_dir
@@ -759,8 +760,40 @@ def _dispatch_ros2_on_done_transition(mgr, phase_before):
         logging.error("自动下发至 ROS 2 失败: %s", bridge_err, exc_info=True)
         return {"state": "FAILED", "error": str(bridge_err)}
 
+_chat_turns = ChatTurns()
+
+
 @app.route("/api/chat", methods=["POST"])
 def api_chat():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or "client_turn_id" not in data:
+        return _process_chat()
+    turn = data["client_turn_id"]
+    if (not isinstance(turn, str) or not re.fullmatch(r"[A-Za-z0-9_-]{16,64}", turn)
+            or (data.get("session_id") is not None and not isinstance(data["session_id"], str))):
+        return jsonify(code=400, msg="无效的会话或消息标识。", retryable=False), 400
+    request_id = _api_request_id(data.get("request_id"))
+    try:
+        ticket, cached = _chat_turns.begin(data)
+        if cached is not None:
+            with _sessions_lock:
+                if cached["session_id"] not in _sessions_manager:
+                    raise TurnConflict("原会话已经结束，请重新开始。")
+            return jsonify({**cached, "request_id": request_id, "replayed": True})
+    except TurnConflict as exc:
+        return jsonify(code=409, error="TurnConflict", msg=str(exc), request_id=request_id,
+                       retryable=exc.retryable), 409
+    body = None
+    try:
+        response = app.make_response(_process_chat())
+        if response.status_code == 200:
+            body = response.get_json()
+        return response
+    finally:
+        _chat_turns.finish(ticket, body)
+
+
+def _process_chat():
     request_id = _api_request_id()
     try:
         data = request.json or {}
@@ -1729,6 +1762,20 @@ def get_mcp_dispatch_state():
         response["scheduled_for"] = (intent.get("time") or {}).get("start")
         journal = DispatchJournal(get_task_dir())
         response["execution_control"] = journal.execution_record(intent).get("control")
+        if dispatch_state == "BLOCKED":
+            try:
+                check_schedule(intent, _execution_now())
+            except ExecutionReviewRequired as exc:
+                response["dispatch_reason"] = str(exc)
+        if (dispatch_state == "DEFERRED" and request.args.get("check_review") == "1"
+                and not _live_ros_policy(get_mcp_bridge())):
+            # Only compare current evidence. Never grant approval or acknowledge risks on GET.
+            try:
+                current = review_scheduled(intent, _shared_kb, _execution_now())
+                response["review_fingerprint"] = _review_fingerprint(current)
+            except ExecutionReviewRequired as exc:
+                response["dispatch_reason"] = str(exc)
+                response["review_fingerprint"] = None
         if _dispatch_reconciliation_allowed(get_mcp_bridge()):
             review_status = journal.dispatch_review_status(intent)
             if any(review_status.values()):
@@ -1791,6 +1838,11 @@ def get_execution_review_events():
     return response
 
 
+def _review_fingerprint(result):
+    return intent_digest({"validation": result["review"].get("validation_fingerprint"),
+                          "risk": result.get("risk_token")})
+
+
 @app.post("/api/mcp/execution-review")
 def mcp_execution_review():
     """Review or acknowledge current soft risks without transmitting a frame."""
@@ -1817,7 +1869,8 @@ def mcp_execution_review():
             if not result["risk_token"] or not isinstance(supplied, str) or supplied != result["risk_token"]:
                 raise ExecutionReviewRequired("告警证据已变化，请核对最新复检结果", **result)
             DispatchJournal(get_task_dir()).acknowledge_risk(intent, supplied)
-        return jsonify({"code": 200, "acknowledged": supplied is not None, **result})
+        return jsonify({"code": 200, "acknowledged": supplied is not None,
+                        "review_fingerprint": _review_fingerprint(result), **result})
     except ExecutionReviewRequired as exc:
         return _execution_error(exc)
     except FileNotFoundError:

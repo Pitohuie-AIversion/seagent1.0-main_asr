@@ -1320,6 +1320,8 @@ def test_real_site_evidence_blocks_review_and_write_and_recovers_with_new_sample
     bridge.client._ws.send.assert_not_called()
     assert bridge.journal.get(intent)["state"] == "PENDING"
     _observe_live(builder, unit)
+    # The recovery scenario needs a fresh gateway frame as well as device observations.
+    bridge.tracker._on_sys_status(_make_site_status())
     assert bridge.review_live_site(intent)["unit_id"] == unit
     assert bridge.dispatch_intent(intent, validate_before_send=lambda _: None)
     bridge.client._ws.send.assert_called_once()
@@ -1416,3 +1418,24 @@ def test_observation_report_excludes_duplicate_samples_and_keeps_groups_separate
     assert device["sample_count"] == 2 and device["longest_receipt_gap_seconds"] == 6
     assert environment["sample_interval_seconds"]["max"] == 20
     assert summary["link_recovery_seconds"]["unit-a"]["max"] == 4.5
+
+
+def test_read_only_review_status_tracks_changed_evidence_and_expiry(archive, intent, monkeypatch):
+    bridge, clock, client, ref = _scheduled_archive(archive, intent, monkeypatch)
+    clock.get_current_time.return_value = datetime.fromisoformat("2026-08-31T10:30:00+08:00")
+    current = {"review": {"validation_fingerprint": "state-1"}, "risk_token": None}
+    monkeypatch.setattr(web_backend, "review_scheduled", Mock(return_value=current))
+    query = {**ref, "check_review": "1"}
+    original = client.get("/api/mcp/dispatch", query_string=query).json
+    reviewed = client.post("/api/mcp/execution-review", json={
+        **ref, "expected_confirmation_token": original["confirmation_token"],
+    }).json
+    assert original["review_fingerprint"] == reviewed["review_fingerprint"]
+    current["review"]["validation_fingerprint"] = "state-2"
+    changed = client.get("/api/mcp/dispatch", query_string=query).json
+    assert changed["review_fingerprint"] != original["review_fingerprint"]
+    clock.get_current_time.return_value += timedelta(hours=2)
+    expired = client.get("/api/mcp/dispatch", query_string=query).json
+    assert expired["dispatch_state"] == "BLOCKED" and "已经结束" in expired["dispatch_reason"]
+    assert "confirmation_token" not in expired
+    bridge.client._ws.send.assert_not_called()
