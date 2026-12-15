@@ -22,6 +22,36 @@ NUMERIC_FIELDS = {"water_current_velocity", "water_turbidity", "confidence"}
 BOOLEAN_FIELDS = {"is_online", "is_busy"}
 
 
+def equivalent_resample(previous, current):
+    """Only the sampling times and counters may change for the same registered unit."""
+    if not previous or not current or not all(
+        previous.get(key) and previous[key] == current.get(key) for key in ("unit_id", "status_ref")
+    ):
+        return False
+    for snapshot in (previous, current):
+        if not isinstance(snapshot.get("state"), dict) or type(snapshot.get("state_version")) is not int:
+            return False
+    if current["state_version"] <= previous["state_version"]:
+        return False
+
+    def readings(snapshot):
+        state = copy.deepcopy(snapshot["state"])
+        for key in ("version", "updated_at", "update_timestamp", "update_at"):
+            state.pop(key, None)
+        observations = state.get(OBSERVATIONS)
+        if not isinstance(observations, dict) or not observations:
+            return None
+        for metadata in observations.values():
+            if not isinstance(metadata, dict):
+                return None
+            metadata.pop("observed_at", None)
+            metadata.pop("received_at", None)
+        return state
+
+    before = readings(previous)
+    return before is not None and before == readings(current)
+
+
 def parse_timestamp(value):
     if not isinstance(value, str):
         raise ValueError("observation timestamp must be an ISO 8601 string with timezone")

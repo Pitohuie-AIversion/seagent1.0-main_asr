@@ -183,6 +183,7 @@ from .task_urgency import (
 )
 from .task_intent_builder import TaskIntentBuilder
 from .relative_time_parser import TemporalKind, parse_relative_datetime_detail
+from .telemetry_observations import equivalent_resample
 from .simulated_time import get_current_datetime
 from .time_context import get_time_context, is_standalone_time_query
 from .coord_parser import parse_coordinate_updates
@@ -1608,8 +1609,36 @@ class DialogueManager:
             previous_result=prev_res,
             purpose=purpose,
         )
+        if purpose != "runtime_execution" and self.slot_store.validation_acknowledgements:
+            self._refresh_future_notice_ack(prev_res, res)
         self.slot_store.validation_result = res
         return res
+
+    def _refresh_future_notice_ack(self, previous, current):
+        """Rebind only a confirmed scheduling notice after an equivalent telemetry sample."""
+        if not (
+            previous and current
+            and previous.overall_status == current.overall_status == "pending_runtime_validation"
+            and not previous.error and not current.error
+            and previous.task_version == current.task_version
+            and len(current.violations) == 1 and previous.violations == current.violations
+        ):
+            return
+        notice = current.violations[0]
+        if not (
+            notice.constraint_id == "C032" and notice.check_type == "future_task_runtime_notice"
+            and notice.severity == "soft"
+            and equivalent_resample(previous.state_snapshot, current.state_snapshot)
+        ):
+            return
+        valid = self._get_valid_acknowledgements(previous)
+        for index, ack in enumerate(self.slot_store.validation_acknowledgements):
+            if ack in valid:
+                self.slot_store.validation_acknowledgements[index] = replace(
+                    ack, validation_version=current.validation_version,
+                    validation_fingerprint=current.validation_fingerprint,
+                    state_version=current.state_snapshot["state_version"],
+                )
 
     def _task_uses_status_ref(self, status_ref: str | None) -> bool:
         """Return whether the current task is tied to a specific robot state ref."""
@@ -1749,6 +1778,14 @@ class DialogueManager:
             if ack.constraint_id not in violation_map:
                 continue
             v = violation_map[ack.constraint_id]
+            if ack.constraint_id == "C032" and not (
+                v.severity == "soft" and v.check_type == "future_task_runtime_notice"
+                and ack.task_version == validation_result.task_version
+                and ack.validation_version == validation_result.validation_version
+                and ack.validation_fingerprint == validation_result.validation_fingerprint
+                and ack.field in v.related_fields and ack.value == v.observed_value
+            ):
+                continue
             if ack.value != getattr(v, "observed_value", None) and ack.field not in getattr(v, "related_fields", []):
                 continue
             valid_acks.append(ack)
@@ -7531,6 +7568,10 @@ class DialogueManager:
 
         if not curr_fp:
             return False
+        if v.constraint_id == "C032":
+            return v in res.violations and any(
+                ack.constraint_id == v.constraint_id for ack in self._get_valid_acknowledgements(res)
+            )
 
         acks = getattr(self.slot_store, "validation_acknowledgements", [])
         has_structured_ack = False

@@ -203,3 +203,100 @@ def test_schedule_hint_uses_the_same_instant_after_dialogue_validation(workspace
     if expected:
         manager._last_built_json = {"start_time": slot.value}
         assert web._draft_start(manager) == expected
+
+
+@pytest.fixture
+def scheduled_notice(workspace, monkeypatch):
+    from copy import deepcopy
+    from datetime import timedelta
+
+    from src.simulated_time import get_current_datetime
+    from tests.test_slot_consistency import seed_complete_valid_pipeline_task
+
+    _, manager = workspace
+    seed_complete_valid_pipeline_task(manager, manager.kb)
+    now = get_current_datetime()
+    for key, hours in (("start_time", 3), ("end_time", 5)):
+        manager.slot_store.slots[key].value = (now + timedelta(hours=hours)).isoformat(timespec="seconds")
+    manager._rebuild_cache()
+    manager._soft_whitelist.clear()
+    sample = manager.kb.get_unit_state_snapshot(manager.task_state["equipment_unit_id"])
+    sample["state"]["_observations"] = {"overall_status": {
+        "observed_at": now.isoformat(), "received_at": now.isoformat(),
+        "source": "internal_beta_simulator", "quality": "good",
+    }}
+    monkeypatch.setattr(manager.kb, "get_unit_state_snapshot", lambda unit: deepcopy(sample))
+    before = manager._refresh_validation("preview")
+    assert [v.constraint_id for v in before.violations] == ["C032"]
+    manager._blocking_violations = before.violations.copy()
+    manager.phase = "blocked_soft"
+    manager._handle_soft_warning_confirmation("忽略警告", "notice-ack")
+    assert manager.phase == "confirming"
+    assert manager._is_whitelisted(before.violations[0])
+    return manager, sample
+
+
+def test_scheduled_notice_survives_repeated_equivalent_samples(scheduled_notice):
+    from datetime import timedelta
+
+    from src.simulated_time import get_current_datetime
+    from src.ui_state_builder import _build_constraint_state
+
+    manager, sample = scheduled_notice
+    original, = manager.slot_store.validation_acknowledgements
+    for minute in (1, 2):
+        timestamp = (get_current_datetime() + timedelta(minutes=minute)).isoformat()
+        sample["state_version"] += 1
+        sample["store_version"] += 1
+        sample["updated_at"] = timestamp
+        sample["state"].update(version=sample["state_version"], updated_at=timestamp, update_timestamp=timestamp)
+        sample["state"]["_observations"]["overall_status"].update(observed_at=timestamp, received_at=timestamp)
+        result = manager._refresh_validation("publish")
+        assert manager._is_whitelisted(result.violations[0])
+        ack, = manager._get_valid_acknowledgements(result)
+        assert ack.acknowledged_at == original.acknowledged_at
+        assert ack.state_version == sample["state_version"]
+        assert ack.validation_fingerprint == result.validation_fingerprint != original.validation_fingerprint
+        assert not _build_constraint_state(manager)["soft_warnings"]
+        assert len(manager.slot_store.validation_acknowledgements) == 1
+
+
+@pytest.mark.parametrize("change", ["reading", "source", "quality", "task"])
+def test_scheduled_notice_requires_new_ack_after_change(scheduled_notice, change):
+    manager, sample = scheduled_notice
+    if change == "task":
+        manager.slot_store.version += 1
+    else:
+        sample["state_version"] += 1
+        sample["state"]["version"] = sample["state_version"]
+        if change == "reading":
+            sample["state"]["water_turbidity"] = 1.25
+        else:
+            sample["state"]["_observations"]["overall_status"][change] = "changed"
+    result = manager._refresh_validation("publish")
+    assert [v.constraint_id for v in result.violations] == ["C032"]
+    assert not manager._is_whitelisted(result.violations[0])
+    assert not manager._get_valid_acknowledgements(result)
+
+
+def test_future_notice_does_not_carry_across_other_validation_changes(scheduled_notice):
+    from dataclasses import replace
+
+    manager, sample = scheduled_notice
+    previous = manager.slot_store.validation_result
+    original, = manager.slot_store.validation_acknowledgements
+    notice, = previous.violations
+    fresh = dict(sample, state_version=sample["state_version"] + 1)
+    current = replace(previous, state_snapshot=fresh, validation_fingerprint="new",
+                      validation_version=previous.validation_version + 1)
+    for changed in (
+        replace(current, state_snapshot=dict(fresh, unit_id="another")),
+        replace(current, state_snapshot=dict(fresh, status_ref="another")),
+        replace(current, violations=[replace(notice, message="changed")]),
+        replace(current, violations=[notice, replace(notice, severity="hard")]),
+        replace(current, overall_status="validation_error", error={"code": "FAILED"}),
+        replace(current, overall_status="valid", violations=[]),
+    ):
+        manager._refresh_future_notice_ack(previous, changed)
+        assert manager.slot_store.validation_acknowledgements == [original]
+        assert not manager._get_valid_acknowledgements(changed)

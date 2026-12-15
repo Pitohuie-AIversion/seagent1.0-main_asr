@@ -445,7 +445,7 @@ def _build_constraint_state(manager: "DialogueManager") -> dict:
                 is_valid = (
                     ack in valid_ack_objs or
                     (
-                        ack_cid in violation_ids and
+                        ack_cid != "C032" and ack_cid in violation_ids and
                         ack_tv is not None and
                         ack_tv <= task_version and
                         ack_sr == status_ref and
