@@ -36,7 +36,12 @@
     let trialEnded = false;
     let retryTurn = null;
     let publicationUncertain = false;
+    const receiptKey = sessionStorageKey + ':publication';
     let publicationLookup = null;
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(receiptKey));
+      if (typeof saved?.sid === 'string' && /^[a-f0-9]{32}$/.test(saved.turn)) publicationLookup = saved;
+    } catch {}
     let pendingReset = null;
     let recoverySessionId = null;
     let trialEpoch = null;
@@ -2368,7 +2373,12 @@ Please describe your operational requirements directly, or ask the question you 
       const submittedBubble = addMessage('user', msg);
       // Typed confirmations and the publish button use the same reviewed draft.
       const confirming = Boolean(payload.publication_token && lastResponseData?.ui_state?.phase === 'confirming');
-      if (confirming) resetBtn.disabled = true;
+      if (confirming) {
+        resetBtn.disabled = true;
+        try {
+          sessionStorage.setItem(receiptKey, JSON.stringify({ sid: payload.session_id, turn: payload.client_turn_id }));
+        } catch {}
+      }
       let checkReceipt = false;
       function keepForRetry() {
         if (mySeq !== currentRequestSeq || myGen !== sessionGeneration) return;
@@ -2536,7 +2546,10 @@ Please describe your operational requirements directly, or ask the question you 
             applyInteractionState(currentActions, currentReadOnly);
             await restoreSessionFromStorage();
           }
-          if (confirming) resetBtn.disabled = trialEnded || restoringSession;
+          if (confirming) {
+            if (!checkReceipt) clearPublicationLookup();
+            resetBtn.disabled = trialEnded || restoringSession;
+          }
           applyInteractionState(currentActions, currentReadOnly);
           messageInput.focus();
         }
@@ -2552,8 +2565,38 @@ Please describe your operational requirements directly, or ask the question you 
       } catch {}
     }
 
-    function finishStartup() {
+    function clearPublicationLookup() {
       publicationLookup = null;
+      try { sessionStorage.removeItem(receiptKey); } catch {}
+    }
+
+    async function checkPublication() {
+      const { sid, turn } = publicationLookup;
+      const query = new URLSearchParams({ session_id: sid, publication_turn_id: turn, receipt_only: '1' });
+      const res = await fetch(API_BASE + '/api/session/state?' + query, {
+        cache: 'no-store', priority: 'high', signal: AbortSignal.timeout(5000),
+      });
+      const data = await res.json();
+      if (res.status === 503 && data.error === 'SessionBusy') return false;
+      if (!res.ok || !data.ok) throw new Error('Publication lookup failed');
+      publicationLookup.order = data.intent_id;
+      return true;
+    }
+
+    function finishStartup() {
+      if (publicationLookup) {
+        const order = publicationLookup.order;
+        if (order) {
+          addMessage('bot', currentLang === 'zh'
+            ? `本次发布的工单 ${order} 已归档，请勿重复发布。`
+            : `Your submitted order ${order} was archived. Do not publish again.`);
+        } else if (publicationLookup.sid !== sessionId || !lastResponseData?.archive_review_id) {
+          addMessage('bot', currentLang === 'zh'
+            ? '未能核实本次发布结果，请核对历史工单或联系管理员，勿重复发布。'
+            : 'This publication could not be verified. Check the order history or contact an administrator before retrying.');
+        }
+        clearPublicationLookup();
+      }
       restoringSession = false;
       resetBtn.disabled = trialEnded;
       document.getElementById('historyBtn').disabled = trialEnded;
@@ -2688,13 +2731,13 @@ Please describe your operational requirements directly, or ask the question you 
       } else {
         try { savedSid = localStorage.getItem(sessionStorageKey); } catch {}
       }
+      if (publicationLookup && !await checkPublication()) return false;
+      if (trialEnded) return true;
       if (!savedSid) {
         startEmptySession();
         return true;
       }
-      const checking = publicationLookup?.sid === savedSid;
-      const lookup = checking ? '&publication_turn_id=' + encodeURIComponent(publicationLookup.turn) : '';
-      const res = await fetch(API_BASE + '/api/session/state?restore=1&session_id=' + encodeURIComponent(savedSid) + lookup, {
+      const res = await fetch(API_BASE + '/api/session/state?restore=1&session_id=' + encodeURIComponent(savedSid), {
         cache: 'no-store', priority: 'high', signal: AbortSignal.timeout(5000),
       });
       const data = await res.json();
@@ -2718,14 +2761,10 @@ Please describe your operational requirements directly, or ask the question you 
       for (const m of data.history) addMessage(m.role, m.content);
       if (!data.history.length) addWelcomeMessage();
       const order = data.final_json?.intent_id;
-      if (order && data.ui_state.phase === 'done') {
+      if (!publicationLookup && order && data.ui_state.phase === 'done') {
         addMessage('bot', currentLang === 'zh'
           ? `工单 ${order} 已归档，请勿重复发布。`
           : `Order ${order} was archived. Do not publish again.`);
-      } else if (publicationLookup && !data.archive_review_id) {
-        addMessage('bot', currentLang === 'zh'
-          ? '未收到发布回执，请核对会话和历史工单后再操作。'
-          : 'No publication receipt received. Check the conversation and order history before continuing.');
       }
       removeReloadNotificationBubbles();
       updateSidebar(data);

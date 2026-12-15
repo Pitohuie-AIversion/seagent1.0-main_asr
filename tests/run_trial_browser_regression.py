@@ -84,9 +84,15 @@ def fixture():
                                      "archive_review_id": INTENT, "actions": {"can_send": False}})
         if mode["value"] == "publication":
             if path == "api/session/state":
-                if mode.get("committed"):
+                if request.args.get("receipt_only") == "1":
+                    assert request.args["session_id"] == "trial-session"
                     mode["lookup"] = request.args.get("publication_turn_id")
-                    return jsonify(**archived(), ok=True, exists=True, history=[])
+                    return jsonify(ok=True, intent_id=INTENT if mode["lost"] != "unknown" else None)
+                if mode.get("committed"):
+                    restored = archived()
+                    restored["session_id"] = mode["active_session"]
+                    restored["final_json"] = {"intent_id": "TI2026010101"}
+                    return jsonify(**restored, ok=True, exists=True, history=[])
                 return jsonify(ok=True, exists=True, history=[], session_id="trial-session", publication_token="token",
                                ui_state={"phase": "confirming", "task_type_key": "pipeline_inspection", "slots": [],
                                          "actions": {"can_send": True, "can_confirm": True, "can_publish": True}})
@@ -96,6 +102,7 @@ def fixture():
                 assert mode["finish"].wait(15)
                 mode["committed"] = True
                 if mode["lost"]:
+                    mode["active_session"] = None if mode["lost"] == "reset" else "old-order"
                     return jsonify(code=502), 502
                 return jsonify(**archived(), newly_archived=True)
         if mode["value"] == "switch":
@@ -451,7 +458,7 @@ async def verify(base, state):
         mode.pop("active_session")
         print("PASS return from separate task and reset survives reload, draft exit warns")
 
-        for lost in (False, True):
+        for lost in (False, "switch", "reset", "unknown"):
             mode.update(value="publication", active_session="trial-session", committed=False,
                         started=Event(), finish=Event(), lost=lost)
             await client.navigate(base + "/")
@@ -464,8 +471,10 @@ async def verify(base, state):
                 await client.eval_js("document.getElementById('resetBtn').click()")
             finally:
                 mode["finish"].set()
-            await client.wait_for_condition(f"document.getElementById('messages').textContent.includes('{INTENT}')"
+            expected = "未能核实本次发布结果" if lost == "unknown" else INTENT
+            await client.wait_for_condition(f"document.getElementById('messages').textContent.includes('{expected}')"
                                             " && !document.getElementById('resetBtn').disabled")
+            assert not await client.eval_js("document.getElementById('messages').textContent.includes('TI2026010101 已归档')")
             if lost:
                 assert mode["lookup"] == mode["turn"]
             assert await client.eval_js("document.getElementById('publishTaskBtn').disabled")

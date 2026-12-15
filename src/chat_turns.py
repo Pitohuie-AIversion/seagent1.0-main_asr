@@ -20,6 +20,18 @@ class ChatTurns:
         self._lock = Lock()
         self._completed = OrderedDict()
         self._running = set()
+        self._publications = OrderedDict()
+
+    def published(self, session_id, turn_id, intent_id):
+        # A reset may remove the manager before the proxy has delivered the receipt.
+        with self._lock:
+            self._publications[(session_id, turn_id)] = intent_id
+            while len(self._publications) > 256:
+                self._publications.popitem(last=False)
+
+    def publication(self, session_id, turn_id):
+        with self._lock:
+            return self._publications.get((session_id, turn_id))
 
     def is_running(self, session_id, turn_id):
         with self._lock:

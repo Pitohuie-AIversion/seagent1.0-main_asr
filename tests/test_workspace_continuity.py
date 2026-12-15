@@ -557,3 +557,21 @@ def test_undelivered_edit_must_match_draft_version_on_retry(workspace, monkeypat
     process.assert_not_called()
     assert client.post("/api/chat", json=dict(payload, retry_slot_version=version)).status_code == 200
     assert process.call_count == 1
+
+
+def test_publication_lookup_binds_to_original_turn_even_after_reset(publishing, monkeypatch):
+    client, payload = publishing
+    monkeypatch.setattr(web, "_chat_turns", web.ChatTurns(limit=1, ttl=0))
+    query = dict(session_id="current", publication_turn_id=payload["client_turn_id"], receipt_only="1")
+
+    def lookup(**changes):
+        return client.get("/api/session/state", query_string=dict(query, **changes)).json
+
+    assert lookup() == {"ok": True, "intent_id": None}
+    order = client.post("/api/chat", json=payload).json["final_json"]["intent_id"]
+    assert lookup() == {"ok": True, "intent_id": order}
+    assert lookup(publication_turn_id="e" * 32)["intent_id"] is None
+    assert lookup(session_id="other")["intent_id"] is None
+    assert client.post("/api/reset", json=dict(session_id="current")).status_code == 200
+    assert lookup() == {"ok": True, "intent_id": order}
+    assert not web._sessions_manager

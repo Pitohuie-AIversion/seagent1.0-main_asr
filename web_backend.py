@@ -931,6 +931,10 @@ def _process_chat(ticket=None):
                 reply = mgr.process(msg, request_id=request_id)
             if ticket and data.get("session_id"):
                 source_manager._applied_chat_turns[turn] = digest
+                if phase_before != "done" and mgr.phase == "done":
+                    intent_id = (mgr.final_result or {}).get("intent_id")
+                    if intent_id:
+                        _chat_turns.published(data["session_id"], turn, intent_id)
             g.seagent_task_event["phase_to"] = mgr.phase
             if os.environ.get("SEAGENT_LOG_TASK_FIELDS") == "1":
                 print_status(mgr)
@@ -1146,6 +1150,8 @@ def get_session_state():
     turn_id = request.args.get("publication_turn_id")
     if turn_id and _chat_turns.is_running(sid, turn_id):
         return jsonify(ok=False, code=503, error="SessionBusy", retryable=True), 503
+    if request.args.get("receipt_only") == "1":
+        return jsonify(ok=True, intent_id=_chat_turns.publication(sid, turn_id))
     refresh_constraints = str(request.args.get("refresh_constraints", "")).strip().lower() in {"1", "true", "yes", "on"}
     return _session_snapshot(sid, refresh_constraints, restoring=request.args.get("restore") == "1")
 
