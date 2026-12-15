@@ -2172,6 +2172,7 @@ Please describe your operational requirements directly, or ask the question you 
             html += `
           <button type="button" class="history-item" data-id="${escapeHtml(rec.id)}">
             <span><strong>${escapeHtml(rec.task_id)}</strong> (${escapeHtml(localizedType)})</span>
+            ${rec.last_question ? `<span>${escapeHtml(rec.last_question)}</span>` : ''}
             <span class="history-date">${new Date(rec.saved_at).toLocaleString()}</span>
           </button>
         `;
@@ -2268,9 +2269,14 @@ Please describe your operational requirements directly, or ask the question you 
         const data = await res.json();
         if (generation !== sessionGeneration) return;
         if (!res.ok || !data.session_id || !data.ui_state) {
+          if (managedTrial && (data.error === 'SessionChanged' || res.status >= 500)) {
+            await reconcileSelection();
+            return;
+          }
           alert(I18N[currentLang].restoreFailed + (data.msg || res.status));
           return;
         }
+        if (Number.isSafeInteger(data.session_epoch)) trialEpoch = data.session_epoch;
         selectSession(data.session_id, data.can_return);
         composerAsrRequest = null;
         messageInput.value = '';
@@ -2283,7 +2289,10 @@ Please describe your operational requirements directly, or ask the question you 
         if (historyId && data.ui_state.read_only) addMessage('bot', I18N[currentLang].historyLoadedReadOnly);
         document.getElementById('historyList').style.display = 'none';
       } catch (error) {
-        if (error.name !== 'AbortError' && generation === sessionGeneration) alert(I18N[currentLang].restoreNetError);
+        if (error.name !== 'AbortError' && generation === sessionGeneration) {
+          if (managedTrial) await reconcileSelection();
+          else alert(I18N[currentLang].restoreNetError);
+        }
       } finally {
         if (generation === sessionGeneration) {
           isSending = false;
@@ -2372,6 +2381,11 @@ Please describe your operational requirements directly, or ask the question you 
         }
 
         if (!res.ok || data.ok === false || (data.code && data.code !== 200)) {
+          if (managedTrial && data.error === 'SessionChanged') {
+            submittedBubble?.remove();
+            await reconcileSelection();
+            return;
+          }
           if (data.error === 'DraftChanged') {
             publicationUncertain = true;
             submittedBubble?.remove();
@@ -2390,6 +2404,7 @@ Please describe your operational requirements directly, or ask the question you 
           return;
         }
 
+        if (Number.isSafeInteger(data.session_epoch)) trialEpoch = data.session_epoch;
         if (submittedComposer && messageInput.value === msg) {
           messageInput.value = '';
           composerAsrRequest = null;
@@ -2487,7 +2502,10 @@ Please describe your operational requirements directly, or ask the question you 
       if (trialEnded) return;
       messageContainer.replaceChildren();
       try {
-        if (managedTrial) await requestReset(null);
+        if (managedTrial) {
+          pendingReset = null;
+          await requestReset(null);
+        }
         startEmptySession();
       } catch {
         if (!trialEnded) offerSessionRecovery();
@@ -2517,6 +2535,23 @@ Please describe your operational requirements directly, or ask the question you 
       messageContainer.replaceChildren(panel);
     }
 
+    async function reconcileSelection() {
+      restoringSession = true;
+      resetBtn.disabled = true;
+      document.getElementById('historyBtn').disabled = true;
+      selectSession(null);
+      lastResponseData = null;
+      composerAsrRequest = null;
+      retryTurn = null;
+      workspace.reset(currentLang);
+      await restoreSessionFromStorage();
+      if (!trialEnded && !restoringSession) {
+        addMessage('bot', currentLang === 'zh'
+          ? '会话选择已重新核对，请确认当前内容后再继续。'
+          : 'Session selection refreshed. Check the current conversation before continuing.');
+      }
+    }
+
     async function restoreSessionFromStorage() {
       if (trialEnded) return;
       messageContainer.replaceChildren();
@@ -2527,10 +2562,11 @@ Please describe your operational requirements directly, or ask the question you 
           if (!response.ok) throw new Error('Trial status unavailable');
           const trial = await response.json();
           trialEpoch = Number.isSafeInteger(trial.session_epoch) ? trial.session_epoch : null;
-          pendingReset = null;
+          pendingReset = trial.pending_reset_id || null;
           savedSid = trial.session_id;
           if (savedSid !== null && (typeof savedSid !== 'string' || !savedSid.trim())) throw new Error('Invalid trial session');
           if (typeof trial.asr_available === 'boolean') trialAsrAvailable = trial.asr_available;
+          if (pendingReset && savedSid) savedSid = await requestReset(savedSid);
         } else {
           try { savedSid = localStorage.getItem(sessionStorageKey); } catch {}
         }
@@ -2542,7 +2578,10 @@ Please describe your operational requirements directly, or ask the question you 
         const data = await res.json();
         if (trialEnded) return;
         if (data.ok !== true) throw new Error('Invalid session response');
-        if (data.exists === false) return startEmptySession();
+        if (data.exists === false) {
+          if (managedTrial) return offerSessionRecovery();
+          return startEmptySession();
+        }
         if (data.exists !== true || data.session_id !== savedSid || !data.ui_state || !Array.isArray(data.history)) {
           throw new Error('Incomplete session snapshot');
         }

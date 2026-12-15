@@ -369,12 +369,12 @@ async def verify(base, state):
         for reason in ("restore_error", "absent"):
             mode["value"] = reason
             await client.navigate(base + "/")
-            if reason == "restore_error":
-                await client.wait_for_condition("!!document.getElementById('startEmptySession')")
-                previous_epoch = mode["epoch"]
-                await client.eval_js("document.getElementById('startEmptySession').click()")
-                await client.wait_for_condition(welcome + f" && !{send}.disabled")
-                assert mode["epoch"] == previous_epoch + 1
+            await client.wait_for_condition("!!document.getElementById('startEmptySession')")
+            assert await client.eval_js(send + ".disabled")
+            previous_epoch = mode["epoch"]
+            await client.eval_js("document.getElementById('startEmptySession').click()")
+            await client.wait_for_condition(welcome + f" && !{send}.disabled")
+            assert mode["epoch"] == previous_epoch + 1
             await client.wait_for_condition(welcome + f" && !{send}.disabled")
             mode["value"] = "planning"
             await client.eval_js("window.sendMessage('独立提问')")

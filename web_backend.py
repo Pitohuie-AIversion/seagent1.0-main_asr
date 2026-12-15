@@ -885,6 +885,7 @@ def _process_chat():
                         mode_transition_history=mgr.mode_transition_history,
                         control_state=mgr.control_state,
                         last_control_request=mgr.last_control_request,
+                        history_branch=getattr(mgr, "_history_branch", None),
                     )
                 except Exception as e:
                     logging.error("保存历史快照失败: %s", e, exc_info=True)
@@ -1476,6 +1477,8 @@ def api_history_load():
     with mgr._session_lock:
         try:
             mgr.load_snapshot(snapshot)
+            # A continuation owns a separate snapshot, even when its work order is shared.
+            mgr._history_branch = uuid.uuid4().hex if mgr.phase == "done" else None
         except (TypeError, ValueError) as exc:
             logging.warning("历史快照结构校验失败: history_id=%r, error=%s", history_id, exc)
             return jsonify({"code": 400, "msg": f"历史快照结构非法: {exc}"}), 400

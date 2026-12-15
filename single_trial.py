@@ -29,7 +29,7 @@ from src.trial_metrics import BROWSER_EVENTS, REQUEST_STAGES, TrialMetrics
 from src.trial_metrics_routes import register_usage_admin
 from src.trial_runtime import lock_trial_root
 from src.trial_schedule import REVIEW_WINDOW, TRIAL_END_HEADER
-from src.trial_sessions import TOKEN, TrialError, TrialRounds
+from src.trial_sessions import TOKEN, SessionChanged, TrialError, TrialRounds
 
 
 COOKIE = "seagent_trial"
@@ -160,6 +160,8 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
     @app.errorhandler(TrialError)
     def trial_error(error):
         result = {"code": error.status, "msg": str(error)}
+        if isinstance(error, SessionChanged):
+            result["error"] = "SessionChanged"
         request_id = getattr(g, "trial_request_id", None)
         if request_id:
             result["request_id"] = request_id
@@ -266,15 +268,15 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
             else:
                 raise
         if path == "_trial/status":
-            sid, epoch = rounds.session_snapshot(trial)
+            sid, epoch, pending = rounds.session_snapshot(trial)
             return jsonify({"ends_at": trial.ends_at.isoformat(), "server_now": rounds.wall_clock().isoformat(),
                             "latest_start_at": (trial.ends_at - REVIEW_WINDOW).isoformat(),
-                            "session_id": sid, "session_epoch": epoch,
+                            "session_id": sid, "session_epoch": epoch, "pending_reset_id": pending,
                             "asr_available": getattr(trial.runtime, "asr_available", True)})
         if request.method == "POST" and path in {
             "api/chat", "api/history/load", "api/session/resume", "api/reset", "_trial/session/new",
         }:
-            _, epoch = rounds.session_snapshot(trial)
+            g.session_before, epoch, pending = rounds.session_snapshot(trial)
             supplied = request.headers.get("X-Trial-Session-Epoch", str(epoch))
             if not re.fullmatch(r"[0-9]{1,16}", supplied):
                 raise TrialError("会话版本无效。", 400)
@@ -287,9 +289,17 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
                 return jsonify(ok=True, reset=True, session_epoch=epoch)
             if path == "api/reset":
                 payload = request_body()
-                rounds.check_reset(trial, payload.get("session_id"), payload.get("client_reset_id"), g.session_epoch)
-            elif g.session_epoch != epoch:
-                raise TrialError("会话已切换，请刷新后重试。", 409)
+                rounds.check_reset(trial, payload.get("session_id"), payload.get("client_reset_id"),
+                                   g.session_epoch, payload.get("preserve_return") is True)
+            elif g.session_epoch != epoch or pending:
+                raise SessionChanged()
+            elif "X-Trial-Session-Epoch" in request.headers:
+                payload = request_body()
+                source = payload.get("session_id")
+                first_retry = (path == "api/chat" and source is None and trial.first_turn_id
+                               and payload.get("client_turn_id") == trial.first_turn_id)
+                if source != g.session_before and not first_retry:
+                    raise SessionChanged()
         if path == "_trial/usage":
             if request.method != "POST":
                 raise TrialError("请使用试用页面上报使用情况。", 405)
@@ -374,7 +384,11 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
                     )
                     response.set_data(app.json.dumps(body))
                 elif isinstance(body.get("session_id"), str):
-                    rounds.remember_session(trial, body["session_id"], g.session_epoch)
+                    body["session_epoch"] = rounds.remember_session(
+                        trial, body["session_id"], g.session_epoch, g.session_before,
+                        request_body().get("client_turn_id") if path == "api/chat" else None,
+                    )
+                    response.set_data(app.json.dumps(body))
         return response
 
     return app

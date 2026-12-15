@@ -343,3 +343,28 @@ def test_turn_replay_preserves_live_draft_and_does_not_repeat_side_effects(works
     assert replay["replayed"] and replay["collected"]["water_depth"] == 260
     assert not replay["newly_archived"] and not replay.get("ros2_control")
     assert process.call_count == 2
+
+
+def test_history_followups_survive_return_and_later_writes(workspace, monkeypatch):
+    from src.history_manager import list_history, load_history
+    from tests.test_slot_consistency import seed_complete_valid_pipeline_task
+
+    client, manager = workspace
+    monkeypatch.setattr(web, "_shared_mcp_bridge", None)
+    seed_complete_valid_pipeline_task(manager, manager.kb)
+    token = client.get("/api/session/state?session_id=current").json["publication_token"]
+    assert client.post("/api/chat", json={"session_id": "current", "message": "确认发布",
+                                          "publication_token": token}).json["newly_archived"]
+    original, = list_history()
+    child = client.post("/api/history/load", json={
+        "history_id": original["id"], "open_separately": True, "session_id": "current",
+    }).json["session_id"]
+    for query in ("查询任务载荷", "查询设备型号"):
+        assert client.post("/api/chat", json={"session_id": child, "message": query}).status_code == 200
+    assert client.post("/api/session/resume", json={"session_id": child}).json["session_id"] == "current"
+    assert client.post("/api/chat", json={"session_id": "current", "message": "查询水深"}).status_code == 200
+    messages = {row["id"]: [m["content"] for m in load_history(row["id"])["conversation_history"]]
+                for row in list_history()}
+    assert len(messages) == 2 and "查询水深" in messages.pop(original["id"])
+    branch, = messages.values()
+    assert "查询任务载荷" in branch and "查询设备型号" in branch and "查询水深" not in branch

@@ -332,3 +332,80 @@ def test_trial_reports_latest_start_and_updates_after_extension(trial_setup):
                    method="POST", json={"minutes": 5}, headers=headers)
     assert response.status_code == 200
     assert (latest() - before).total_seconds() == 300
+
+
+def test_late_chat_cannot_reselect_parent_after_history_switch(trial_setup, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    _, app, _ = trial_setup
+    admin, tester, other = (app.test_client() for _ in range(3))
+    entry = claim(tester, open_round(admin, admin_headers(admin))["link"]).json["entry"]
+    other.set_cookie(single_trial.COOKIE, tester.get_cookie(single_trial.COOKIE, path=entry).value, path=entry)
+    entered, release = Event(), Event()
+
+    def proxy(runtime, path, *args, **kw):
+        if single_trial.request.json.get("message") == "slow":
+            entered.set()
+            assert release.wait(10)
+        return jsonify(session_id="B" if path == "api/history/load" else "A")
+
+    monkeypatch.setattr(single_trial, "proxy_to_runtime", proxy)
+    url(tester, entry + "api/chat", method="POST", json={"message": "first"})
+    epoch = url(tester, entry + "_trial/status").json["session_epoch"]
+    headers = {"X-Trial-Session-Epoch": str(epoch)}
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(url, other, entry + "api/chat", method="POST", headers=headers,
+                             json={"session_id": "A", "message": "slow"})
+        try:
+            assert entered.wait(5)
+            switched = url(tester, entry + "api/history/load", method="POST", headers=headers,
+                           json={"session_id": "A", "history_id": "old.json"})
+        finally:
+            release.set()
+        assert future.result().status_code == 409
+    assert switched.json["session_epoch"] == epoch + 1
+    assert url(tester, entry + "_trial/status").json["session_id"] == "B"
+    assert url(other, entry + "api/chat", method="POST", headers=headers,
+               json={"session_id": "A", "message": "stale"}).status_code == 409
+    resumed = url(tester, entry + "api/session/resume", method="POST",
+                  headers={"X-Trial-Session-Epoch": str(epoch + 1)}, json={"session_id": "B"})
+    assert resumed.json["session_id"] == "A" and resumed.json["session_epoch"] == epoch + 2
+
+
+def test_reset_lost_before_proxy_commit_recovers_on_reload(trial_setup, monkeypatch):
+    _, app, _ = trial_setup
+    admin, tester = app.test_client(), app.test_client()
+    entry = claim(tester, open_round(admin, admin_headers(admin))["link"]).json["entry"]
+    attempts = []
+
+    def proxy(runtime, path, *args, **kw):
+        if path == "api/reset":
+            attempts.append(single_trial.request.json)
+            if len(attempts) == 1:
+                raise single_trial.TrialError("lost after worker commit", 502)
+            return jsonify(reset=True, ok=True, session_id="replacement", can_return=True)
+        return jsonify(session_id="child")
+
+    monkeypatch.setattr(single_trial, "proxy_to_runtime", proxy)
+    url(tester, entry + "api/chat", method="POST", json={"message": "first"})
+    payload = {"session_id": "child", "preserve_return": True, "client_reset_id": "a" * 32}
+    assert url(tester, entry + "api/reset", method="POST", json=payload).status_code == 502
+    status = url(tester, entry + "_trial/status").json
+    assert status["pending_reset_id"] == payload["client_reset_id"]
+    assert url(tester, entry + "api/reset", method="POST", json=payload).json["can_return"]
+    assert attempts == [payload, payload]
+    status = url(tester, entry + "_trial/status").json
+    assert status["session_id"] == "replacement" and not status.get("pending_reset_id")
+
+
+def test_only_original_first_turn_can_retry_without_session_id(trial_setup, monkeypatch):
+    _, app, _ = trial_setup
+    admin, tester = app.test_client(), app.test_client()
+    entry = claim(tester, open_round(admin, admin_headers(admin))["link"]).json["entry"]
+    monkeypatch.setattr(single_trial, "proxy_to_runtime", lambda *a, **kw: jsonify(session_id="first"))
+    headers = {"X-Trial-Session-Epoch": "0"}
+    for turn, expected in (("a", 200), ("a", 200), ("b", 409)):
+        response = url(tester, entry + "api/chat", method="POST", headers=headers,
+                       json={"session_id": None, "message": "first", "client_turn_id": turn * 32})
+        assert response.status_code == expected

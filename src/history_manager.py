@@ -95,13 +95,15 @@ def save_conversation(
     mode_transition_history: Optional[List[Dict[str, Any]]] = None,
     control_state: Optional[str] = None,
     last_control_request: Optional[Dict[str, Any]] = None,
+    history_branch: Optional[str] = None,
 ) -> str:
     """保存 v2 对话快照，并返回不含路径的文件名。"""
     history_dir = _ensure_dir()
 
     if intent_id:
         safe_intent_id = _safe_filename_component(intent_id, "intent_id")
-        filename = f"history_{safe_intent_id}.json"
+        suffix = "_" + _safe_filename_component(history_branch, "history_branch") if history_branch else ""
+        filename = f"history_{safe_intent_id}{suffix}.json"
     else:
         safe_session_id = _safe_filename_component(session_id, "session_id")
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -170,7 +172,7 @@ def list_history() -> List[Dict[str, Any]]:
                 continue
             saved_at = data.get("saved_at", "")
             # 必须包含 conversation_history 或有效 saved_at 结构，排除非历史快照文件（如 session_head/rev 等）
-            if not saved_at or "conversation_history" not in data:
+            if not saved_at or not isinstance(data.get("conversation_history"), list):
                 continue
             records.append(
                 {
@@ -179,6 +181,9 @@ def list_history() -> List[Dict[str, Any]]:
                     "task_id": data.get("task_id", "unknown"),
                     "task_type": data.get("task_type", "unknown"),
                     "session_id": data.get("session_id", ""),
+                    "last_question": next((str(message.get("content", ""))[:48]
+                                           for message in reversed(data["conversation_history"])
+                                           if isinstance(message, dict) and message.get("role") == "user"), ""),
                 }
             )
         except (OSError, json.JSONDecodeError, TypeError, AttributeError) as exc:

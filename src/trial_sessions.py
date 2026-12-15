@@ -32,6 +32,11 @@ class TrialError(ValueError):
         self.status = status
 
 
+class SessionChanged(TrialError):
+    def __init__(self):
+        super().__init__("会话已切换，请核对最新会话后重试。", 409)
+
+
 def utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -59,6 +64,8 @@ class TrialRound:
     recovery_deadline: float | None = None
     session_id: str | None = None
     session_epoch: int = 0
+    pending_reset_id: str | None = None
+    first_turn_id: str | None = None
     last_reset: tuple[str, str | None, str | None] | None = None
     feedback_key: bytes = field(default_factory=lambda: secrets.token_bytes(32))
 
@@ -243,6 +250,7 @@ class TrialRounds:
                 if (token_matches(token, trial.recovery_token)
                         and self.clock() < trial.recovery_deadline):
                     trial.session_epoch += 1
+                    trial.first_turn_id = None
                     trial.last_reset = None
                     trial.browser = browser
                     trial.lease = secrets.token_urlsafe(32)
@@ -270,9 +278,9 @@ class TrialRounds:
     def session_snapshot(self, trial):
         with self._lock:
             current = self._require_current(trial.id)
-            return current.session_id, current.session_epoch
+            return current.session_id, current.session_epoch, current.pending_reset_id
 
-    def check_reset(self, trial, previous, operation, epoch):
+    def check_reset(self, trial, previous, operation, epoch, preserve_return):
         """Reject stale resets before forwarding a destructive request to the worker."""
         with self._lock:
             current = self._require_current(trial.id)
@@ -280,7 +288,12 @@ class TrialRounds:
             if operation and last and last[:2] == (operation, previous) and last[2] == current.session_id:
                 return
             if epoch != current.session_epoch or (operation and current.session_id != previous):
-                raise TrialError("会话已切换，请刷新后核对当前会话。", 409)
+                raise SessionChanged()
+            if current.pending_reset_id and current.pending_reset_id != operation:
+                raise SessionChanged()
+            if previous and preserve_return and isinstance(operation, str) and re.fullmatch(r"[a-f0-9]{32}", operation):
+                # Retain the operation across a lost worker response and browser reload.
+                current.pending_reset_id = operation
 
     def remember_reset(self, trial, previous, replacement, operation, epoch):
         with self._lock:
@@ -292,16 +305,26 @@ class TrialRounds:
             if epoch != current.session_epoch or (operation and previous and current.session_id != previous):
                 raise TrialError("会话已切换，请刷新后核对当前会话。", 409)
             current.session_id = replacement
+            current.pending_reset_id = None
+            current.first_turn_id = None
             current.session_epoch += 1
             current.last_reset = (operation, previous, replacement) if operation else None
             return current.session_epoch
 
-    def remember_session(self, trial, session_id, epoch):
+    def remember_session(self, trial, session_id, epoch, previous, first_turn_id=None):
         with self._lock:
             current = self._require_current(trial.id)
-            if current.session_epoch != epoch:
-                raise TrialError("本次请求所属会话已结束。", 409)
-            current.session_id = session_id
+            if (current.session_epoch != epoch or current.session_id != previous
+                    or current.pending_reset_id):
+                raise SessionChanged()
+            if previous != session_id:
+                # The first turn can be retried before the browser learns its session id.
+                if previous is not None:
+                    current.session_epoch += 1
+                current.first_turn_id = first_turn_id if previous is None else None
+                current.last_reset = None
+                current.session_id = session_id
+            return current.session_epoch
 
     def extend(self, trial_id, minutes):
         minutes = self._minutes(minutes)
