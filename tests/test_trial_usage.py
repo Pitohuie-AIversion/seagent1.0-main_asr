@@ -1,5 +1,8 @@
 from datetime import datetime, timedelta, timezone
 
+import sqlite3
+
+import pytest
 from flask import jsonify, request
 
 import single_trial
@@ -158,3 +161,46 @@ def test_durable_reminder_and_transport_receipt_are_counted_separately(tmp_path)
     assert confirmed["attempted_orders"] == 1
     assert confirmed["states"] == {"CONFIRMED": 1}
     assert confirmed["orders"][0]["receipt_ms"] >= 0
+
+
+@pytest.mark.parametrize("lock_at", ["start", "finish"])
+def test_usage_recovery_restores_completed_order_once_after_contention(trial_setup, monkeypatch, lock_at):
+    rounds, app, _ = trial_setup
+    admin, tester = app.test_client(), app.test_client()
+    headers = admin_headers(admin)
+    opened = open_round(admin, headers)
+    entry = claim(tester, opened["link"]).json["entry"]
+    directory = rounds._latest.directory
+    report = f"/manage/usage/{directory.name}/report.json"
+    metrics = TrialMetrics(directory)
+    metrics.start("req_1111111111111111", "conversation")  # No result should be inferred for this request.
+    calls = []
+
+    def publish(*args, **kwargs):
+        calls.append(True)
+        if lock_at == "finish":
+            writer.execute("BEGIN IMMEDIATE")
+        return jsonify(session_id="A", newly_archived=True, reply="private reply",
+                       final_json={"intent_id": "TI2026063001"}, ui_state={"phase": "done"})
+
+    monkeypatch.setattr(single_trial, "proxy_to_runtime", publish)
+    with sqlite3.connect(metrics.path) as writer:
+        if lock_at == "start":
+            writer.execute("BEGIN IMMEDIATE")
+        response = url(tester, entry + "api/chat", method="POST", json={"message": "private input"})
+        assert response.status_code == 200
+        rid = response.headers["X-Request-ID"]
+        assert url(admin, report, headers=headers).json["usage_pending"] == 1
+        pending, = (directory / "usage_pending").glob("*.json")
+        saved = pending.read_bytes()
+        assert b"private" not in saved
+    rounds.end(directory.name)
+    for _ in range(2):
+        # Repeat recovery even if the process had stopped just before removing the staged result.
+        pending.write_bytes(saved)
+        result = url(admin, report, headers=headers).json
+        assert not result["usage_pending"] and not pending.exists()
+        assert stage(result, "conversation")["outcomes"] == {"pending": 1, "ok": 1}
+        row, = [item for item in result["recent"] if item["request_id"] == rid]
+        assert row["intent_id"] == "TI2026063001" and row["outcome"] == "ok"
+        assert calls == [True]

@@ -59,6 +59,8 @@ def register_usage_admin(app, rounds, capture_health):
         metrics = TrialMetrics(directory)
         evidence = TrialEvidence(directory)
         try:
+            metrics.recover()
+            usage_pending = sum(1 for _ in metrics.pending.glob("*.json"))
             summary = metrics.summary()
             dispatch = DispatchJournal(directory / "runtime" / "result" / "task").trial_outcomes()
             recent = metrics.recent()
@@ -83,7 +85,7 @@ def register_usage_admin(app, rounds, capture_health):
                              and not coverage["missing"] and not coverage["outcome_errors"])
         return {
             "trial": trial, "usage_available": metrics.path.is_file(), "summary": summary,
-            "dispatch": dispatch, "recent": recent, "evidence": coverage,
+            "dispatch": dispatch, "recent": recent, "evidence": coverage, "usage_pending": usage_pending,
             "checks": readiness(summary, dispatch, original_complete),
         }
 

@@ -438,6 +438,14 @@ def watch_rounds(rounds, stop):
                 except STORAGE_ERRORS:
                     LOGGER.warning("Trial evidence recovery could not scan round %s", pending.parent.name)
 
+            for pending in rounds.root.glob("*/usage_pending"):
+                if stop.is_set():
+                    return
+                try:
+                    TrialMetrics(pending.parent).recover()
+                except STORAGE_ERRORS:
+                    LOGGER.warning("Trial usage recovery could not scan round %s", pending.parent.name)
+
 
 def shutdown_on_sigterm(_signal, _frame):
     raise SystemExit(0)

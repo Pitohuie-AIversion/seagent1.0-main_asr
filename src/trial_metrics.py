@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 from contextlib import closing, contextmanager
 from contextvars import ContextVar
 from functools import wraps
+import json
 import logging
 import math
 import os
@@ -11,8 +12,10 @@ import re
 from pathlib import Path
 import sqlite3
 from time import perf_counter
+from typing import NamedTuple
 
 from src.id_sequence import validate_intent_id
+from src.trial_evidence import REQUEST_ID, atomic_bytes
 from src.trial_diagnostics import identifier, timestamp
 
 
@@ -197,9 +200,16 @@ def classify_automatic_dispatch(result, *_args):
     return dispatch_outcome(state) if state in DISPATCH_STATES else ("error", "unknown_outcome")
 
 
+class UsageEvent(NamedTuple):
+    request_id: str
+    recorded_at: str
+    row_id: int | None
+
+
 class TrialMetrics:
     def __init__(self, directory):
         self.path = Path(directory) / "usage.sqlite3"
+        self.pending = self.path.parent / "usage_pending"
 
     @contextmanager
     def _write(self):
@@ -224,31 +234,72 @@ class TrialMetrics:
             yield db
 
     def start(self, request_id, stage):
+        recorded_at = timestamp()
         try:
             with self._write() as db:
-                return db.execute("""
+                row_id = db.execute("""
                     INSERT INTO metrics (request_id, stage, outcome, recorded_at) VALUES (?, ?, 'pending', ?)
-                """, (request_id, stage, timestamp())).lastrowid
+                """, (request_id, stage, recorded_at)).lastrowid
         except (OSError, sqlite3.Error):
             LOGGER.warning("Trial usage start unavailable for %s", stage)
-            return None
+            row_id = None
+        return UsageEvent(request_id, recorded_at, row_id)
 
-    def finish(self, event_id, stage, status, body, elapsed_ms, reference=None):
-        if event_id is None:
-            return
+    def finish(self, event, stage, status, body, elapsed_ms, reference=None):
         body = body if isinstance(body, dict) else {}
         outcome, reason = api_outcome(stage, status, body)
         phase, intent_id, draft_id = response_dimensions(body)
         intent_id = intent_id or work_order_id(reference)
         feedback_id = identifier(body.get("id")) if stage == "feedback" else None
+        result = dict(event._asdict(), stage=stage, outcome=outcome, reason=reason, elapsed_ms=elapsed_ms,
+                      phase=phase, intent_id=intent_id, feedback_id=feedback_id, draft_id=draft_id)
         try:
-            with self._write() as db:
-                db.execute("""
-                    UPDATE metrics SET outcome = ?, reason = ?, elapsed_ms = ?, phase = ?, intent_id = ?,
-                                       feedback_id = ?, draft_id = ? WHERE id = ?
-                """, (outcome, reason, elapsed_ms, phase, intent_id, feedback_id, draft_id, event_id))
+            self._complete(result)
         except (OSError, sqlite3.Error):
-            LOGGER.warning("Trial usage result unavailable for %s", stage)
+            # Keep only classified fields. Never stage the raw response or retry the business operation.
+            try:
+                if not REQUEST_ID.fullmatch(event.request_id):
+                    raise ValueError("invalid request id")
+                atomic_bytes(self.pending / f"{event.request_id}.json", json.dumps(result).encode())
+            except (OSError, ValueError, TypeError):
+                LOGGER.warning("Trial usage result unavailable for %s", stage)
+
+    def _complete(self, result):
+        with self._write() as db:
+            updated = db.execute("""
+                UPDATE metrics SET outcome=:outcome, reason=:reason, elapsed_ms=:elapsed_ms, phase=:phase,
+                    intent_id=:intent_id, feedback_id=:feedback_id, draft_id=:draft_id
+                WHERE id=:row_id AND request_id=:request_id AND stage=:stage AND outcome='pending'
+            """, result)
+            if not updated.rowcount:
+                # Start may have failed, or a previous recovery committed before removing its file.
+                db.execute("""
+                    INSERT INTO metrics (request_id, stage, outcome, reason, elapsed_ms, phase, intent_id,
+                                         feedback_id, draft_id, recorded_at)
+                    SELECT :request_id, :stage, :outcome, :reason, :elapsed_ms, :phase, :intent_id,
+                           :feedback_id, :draft_id, :recorded_at
+                    WHERE NOT EXISTS (SELECT 1 FROM metrics WHERE request_id=:request_id AND stage=:stage)
+                """, result)
+
+    def recover(self, limit=50):
+        for index, path in enumerate(self.pending.glob("*.json")):
+            if index >= limit:
+                break
+            try:
+                result = json.loads(path.read_bytes())
+                if (not REQUEST_ID.fullmatch(path.stem) or not isinstance(result, dict)
+                        or result.get("request_id") != path.stem or result.get("stage") not in STAGE_LABELS
+                        or result.get("outcome") not in OUTCOME_LABELS or result["outcome"] == "pending"):
+                    raise ValueError("invalid staged measurement")
+                self._complete(result)
+                path.unlink(missing_ok=True)
+            except FileNotFoundError:
+                continue
+            except (ValueError, TypeError, sqlite3.ProgrammingError):
+                LOGGER.warning("Invalid staged trial usage result in %s", path.name)
+            except (OSError, sqlite3.Error):
+                # Bound the delay of a report request when the database is still locked.
+                break
 
     def steps(self, request_id, steps, intent_id=None):
         if not steps:

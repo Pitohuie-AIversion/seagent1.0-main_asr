@@ -25,6 +25,7 @@
     <a href="{{ url_for('usage_export', trial_id=report.trial.id) }}">导出 JSON</a> ·
     <a href="{{ url_for('evidence_list', trial_id=report.trial.id) }}">查看原始记录</a>
   </nav>
+  {% if report.usage_pending %}<p role="alert">有 {{ report.usage_pending }} 条请求结果待补写，当前统计尚不完整。</p>{% endif %}
   {% if not report.usage_available %}<p class="note">本场暂无阶段 3 使用数据。</p>{% endif %}
   <section>
     <h2>工单流转</h2>
