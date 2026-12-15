@@ -218,9 +218,35 @@ export function installTrialPlans(mount, monitor, bar) {
     }
   }
 
+  let workspaceRefresh = null;
+  function refreshWorkspace() {
+    if (ended || monitor || !window.SEAgentWorkspace) return;
+    if (!workspaceRefresh) {
+      workspaceRefresh = window.SEAgentWorkspace.refreshDispatch(async id => {
+        const query = new URLSearchParams({ intent_id: id, view: "workspace" });
+        try {
+          const result = await request(`/api/mcp/dispatch?${query}`);
+          return ended ? null : result;
+        } catch (error) {
+          if (ended) return null;
+          throw error;
+        }
+      }).finally(() => { workspaceRefresh = null; });
+    }
+    return workspaceRefresh;
+  }
+
+  if (!monitor) {
+    window.addEventListener("focus", refreshWorkspace);
+    window.addEventListener("pageshow", refreshWorkspace);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) refreshWorkspace();
+    });
+  }
+
   async function poll() {
     if (ended) return;
-    const selection = monitor ? refreshSelected() : null;
+    const selection = monitor ? refreshSelected() : refreshWorkspace();
     try {
       const data = await request("/api/mcp/execution-review-events");
       const events = data.events || [];

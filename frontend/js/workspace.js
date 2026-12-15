@@ -21,6 +21,8 @@
       blocked_soft: '待处理警告', blocked_hard: '条件未满足', steps: ['参数收集', '任务准入', '确认归档'],
       modifyPrompt: '修改任务参数：', waiting: '正在提交…', log: '对话记录', sidebar: '任务与会话', progress: '任务流程',
       changesTitle: '本轮参数变更', unavailable: '状态暂不可用', errorTitle: '任务状态暂不可用', errorBody: '当前返回的任务状态不完整，请恢复会话状态后再核对和发布。',
+      dispatchUnavailable: '暂时无法核对工单，正在重试',
+      controls: { pause: '执行已暂停', cancel: '已取消', stop: '已停止', abort: '已终止' },
       dispatchTitle: '任务发送状态', dispatchOrderLink: '查看工单与回执',
       dispatchStates: { PENDING: '已归档，等待下发', SENT: '已发送，等待回执', CONFIRMED: '已收到回执',
         SCHEDULED: '计划已归档，等待到点', DEFERRED: '到点待复检', BLOCKED: '执行受阻',
@@ -46,6 +48,8 @@
       blocked_soft: 'Warning to review', blocked_hard: 'Conditions not met', steps: ['Parameters', 'Admission', 'Confirmation'],
       modifyPrompt: 'Modify task parameters: ', waiting: 'Submitting…', log: 'Conversation history', sidebar: 'Task and session', progress: 'Task workflow',
       changesTitle: 'Changes this turn', unavailable: 'State unavailable', errorTitle: 'Task state unavailable', errorBody: 'The returned task state is incomplete. Recover the session state before reviewing or publishing.',
+      dispatchUnavailable: 'Unable to verify order status. Retrying…',
+      controls: { pause: 'Paused', cancel: 'Cancelled', stop: 'Stopped', abort: 'Aborted' },
       dispatchTitle: 'Dispatch status', dispatchOrderLink: 'Open work order and receipt',
       dispatchStates: { PENDING: 'Archived, awaiting dispatch', SENT: 'Sent, awaiting receipt', CONFIRMED: 'Receipt confirmed',
         SCHEDULED: 'Archived, awaiting scheduled start', DEFERRED: 'Ready for execution review', BLOCKED: 'Execution blocked',
@@ -201,6 +205,52 @@
     });
   }
 
+  function dispatchIntent(data) {
+    return data.ros2_dispatch?.intent_id || data.final_json?.intent_id || data.built_json?.intent_id;
+  }
+
+  function renderDispatch(data) {
+    const dispatch = data.ros2_dispatch;
+    show('dispatchCard', data.ui_state?.phase === 'done' && Boolean(dispatch?.state));
+    const status = t().controls[dispatch?.control] || t().dispatchStates[dispatch?.state] || dispatch?.state || '';
+    const detail = dispatch?.reason || dispatch?.error || dispatch?.task_id_hex || '';
+    const label = dispatch?.unavailable ? t().dispatchUnavailable : status;
+    if (byId('dispatchStatus')?.textContent !== label) setText('dispatchStatus', label);
+    setText('dispatchDetail', dispatch?.unavailable ? '' : detail);
+    const orderLink = byId('dispatchOrderLink');
+    const intentId = dispatchIntent(data);
+    const managed = /^\/trial\/[0-9a-f]{16}\/proxy\/\d+\/$/.test(location.pathname);
+    if (orderLink) {
+      orderLink.hidden = !managed || !intentId || !dispatch?.state;
+      if (!orderLink.hidden) orderLink.href = `dashboard?${new URLSearchParams({ intent_id: intentId })}#trialPlans`;
+    }
+  }
+
+  async function refreshDispatch(readOrder) {
+    const snapshot = latestState;
+    if (snapshot?.ui_state?.phase !== 'done' || !snapshot.ros2_dispatch?.state) return;
+    const id = dispatchIntent(snapshot);
+    if (!id) return;
+    const previous = snapshot.ros2_dispatch;
+    let dispatch;
+    try {
+      const order = await readOrder(id);
+      if (!order) return;
+      if (order.intent_id !== id || !order.dispatch_state) throw new Error('Invalid order status');
+      dispatch = {
+        intent_id: id, state: order.dispatch_state, control: order.execution_control,
+        reason: order.dispatch_reason, task_id_hex: previous.task_id_hex,
+        error: previous.state === order.dispatch_state ? previous.error : null,
+      };
+    } catch {
+      dispatch = { ...previous, unavailable: true };
+    }
+    // A chat reply, history switch or reset supersedes this in-flight result.
+    if (latestState !== snapshot || snapshot.ros2_dispatch !== previous) return;
+    snapshot.ros2_dispatch = dispatch;
+    renderDispatch(snapshot);
+  }
+
   function updateState(data, lang, options = {}) {
     language = lang === 'en' ? 'en' : 'zh';
     latestState = data;
@@ -232,17 +282,7 @@
     byId('worksheetState')?.setAttribute('data-phase', ui.phase || '');
     renderProgress(ui);
     show('confirmationCard', active && ui.phase === 'confirming' && !ui.read_only);
-    const dispatch = data.ros2_dispatch;
-    show('dispatchCard', ui.phase === 'done' && Boolean(dispatch?.state));
-    setText('dispatchStatus', t().dispatchStates[dispatch?.state] || dispatch?.state || '');
-    setText('dispatchDetail', dispatch?.reason || dispatch?.error || dispatch?.task_id_hex || '');
-    const orderLink = byId('dispatchOrderLink');
-    const intentId = dispatch?.intent_id || data.final_json?.intent_id || data.built_json?.intent_id;
-    const managed = /^\/trial\/[0-9a-f]{16}\/proxy\/\d+\/$/.test(location.pathname);
-    if (orderLink) {
-      orderLink.hidden = !managed || !intentId || !dispatch?.state;
-      if (!orderLink.hidden) orderLink.href = `dashboard?${new URLSearchParams({ intent_id: intentId })}#trialPlans`;
-    }
+    renderDispatch(data);
     window.SEAgentTaskInsights?.updateState(data, language, options);
     updateTaskShortcut();
     updateControls();
@@ -379,7 +419,7 @@
     resizeComposer();
   }
 
-  window.SEAgentWorkspace = { renderWelcome, setLanguage, updateState, setInteractionState, onUserMessage, reset, resizeComposer, isNearBottom, followLatest };
+  window.SEAgentWorkspace = { renderWelcome, setLanguage, updateState, refreshDispatch, setInteractionState, onUserMessage, reset, resizeComposer, isNearBottom, followLatest };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true });
   else init();
 })();

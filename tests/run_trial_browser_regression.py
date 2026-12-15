@@ -131,6 +131,12 @@ def fixture():
                 return jsonify(events=[])
             return jsonify(events=[{"intent_id": INTENT, "scheduled_for": now.isoformat()}])
         if path == "api/mcp/dispatch":
+            if request.args.get("view") == "workspace":
+                assert request.method == "GET" and request.args["intent_id"] == INTENT
+                if mode.get("order") == "offline":
+                    return jsonify(code=503), 503
+                return jsonify(intent_id=INTENT, dispatch_state=mode.get("order", "PENDING"),
+                               execution_control=mode.get("control"))
             if mode["value"] == "expired":
                 return jsonify(intent_id=INTENT, dispatch_state="BLOCKED", dispatch_reason="任务时间窗口已经结束")
             return jsonify(intent_id=INTENT, dispatch_state="DEFERRED", confirmation_token="fixture",
@@ -267,6 +273,32 @@ async def verify(base, state):
         assert not await client.eval_js("document.getElementById('messages').textContent.includes('任务信息已补全')")
         assert await client.eval_js("!document.getElementById('dispatchCard').hidden")
         print("PASS archived dispatch state survives navigation and follow-up")
+
+        await client.eval_js(f"{box}.value = '保留对话输入'")
+        await client.eval_js(f"""window.updateSidebar({{
+          ui_state: {{phase:'done', task_type_key:'pipeline_inspection', slots:[], actions:{{can_send:true}}}},
+          ros2_dispatch: {{intent_id:'{INTENT}', state:'SCHEDULED'}}
+        }})""")
+        mode["order"] = "DEFERRED"
+        status = "document.getElementById('dispatchStatus').textContent"
+        await client.wait_for_condition(f"{status} === '到点待复检'", timeout=15)
+        assert await client.eval_js("document.body.textContent.includes('待复检工单 1')")
+        for order, control, expected in [
+            ("DEFERRED", "pause", "执行已暂停"), ("DEFERRED", "cancel", "已取消"),
+            ("BLOCKED", None, "执行受阻"), ("offline", None, "正在重试"),
+            ("SENT", None, "已发送，等待回执"), ("CONFIRMED", None, "已收到回执"),
+        ]:
+            mode.update(order=order, control=control)
+            await client.eval_js("window.dispatchEvent(new Event('focus'))")
+            await client.wait_for_condition(f"{status}.includes('{expected}')", timeout=12)
+            assert await client.eval_js(box + ".value") == "保留对话输入"
+        await client.eval_js("""window.SEAgentWorkspace.refreshDispatch(() => new Promise(resolve => {
+            window.finishOldOrder = resolve;
+        }))""")
+        await client.eval_js("""window.updateSidebar({ui_state:{phase:'collecting',slots:[],actions:{can_send:true}}})""")
+        await client.eval_js(f"window.finishOldOrder({{intent_id:'{INTENT}', dispatch_state:'SENT'}})")
+        assert await client.eval_js("document.getElementById('dispatchCard').hidden")
+        print("PASS workspace order follows due, controls, outage and receipt without overwriting new tasks")
 
         mode["release_sample"] = Event()
         await client.navigate(base + f"/dashboard?intent_id={INTENT}")
