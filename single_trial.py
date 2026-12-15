@@ -346,7 +346,10 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
             if isinstance(body, dict) and body.get("code", 200) == 200:
                 if path == "api/reset" and body.get("reset") is True:
                     replacement = body.get("session_id")
-                    rounds.remember_session(trial, replacement if isinstance(replacement, str) else None)
+                    payload = request_body()
+                    rounds.remember_reset(trial, payload.get("session_id"),
+                                          replacement if isinstance(replacement, str) else None,
+                                          payload.get("client_reset_id"))
                 elif isinstance(body.get("session_id"), str):
                     rounds.remember_session(trial, body["session_id"])
         return response

@@ -68,7 +68,10 @@ def fixture():
                                          "slots": [], "actions": {"can_send": True}})
             if path == "api/reset":
                 assert request.json["preserve_return"]
+                mode.setdefault("resets", []).append(request.json["client_reset_id"])
                 mode["active_session"] = "replacement"
+                if len(mode["resets"]) == 1:
+                    return jsonify(code=502), 502
                 return jsonify(ok=True, reset=True, can_return=True, session_id="replacement")
             if path in {"api/session/state", "api/session/resume"}:
                 if path.endswith("resume"):
@@ -367,7 +370,11 @@ async def verify(base, state):
         await client.eval_js(back + ".click()")
         assert await client.eval_js("window.warned") and mode["active_session"] == "new-child"
         await client.eval_js("document.getElementById('resetBtn').click()")
+        await client.wait_for_condition("document.getElementById('messages').textContent.includes('未能核对重置结果')")
+        assert await client.eval_js(send + ".disabled")
+        await client.eval_js("document.getElementById('resetBtn').click()")
         await client.wait_for_condition(welcome + f" && !{back}.hidden && !{send}.disabled")
+        assert len(mode["resets"]) == 2 and len(set(mode["resets"])) == 1
         await client.navigate(base + "/")
         await client.wait_for_condition(welcome + f" && !{back}.hidden && !{send}.disabled")
         await client.eval_js(back + ".click()")

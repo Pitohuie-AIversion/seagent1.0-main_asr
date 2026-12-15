@@ -35,6 +35,7 @@
     let recordingRevision = 0;
     let trialEnded = false;
     let retryTurn = null;
+    let pendingReset = null;
     let sessionGeneration = 0;
     window.sessionGeneration = sessionGeneration;
     let currentActions = { can_send: true };
@@ -162,7 +163,7 @@
         restoreFailed: "还原失败: ",
         restoreNetError: "还原失败，请检查网络",
         networkError: "网络错误，请重试。",
-        resetFailed: "重新开始失败，当前会话已保留，请重试。",
+        resetFailed: "未能核对重置结果，请再次点击“重新开始”或刷新页面。",
         emergencyBadge: "紧急任务",
         emergencyInterventionBadge: "紧急干预",
 
@@ -265,7 +266,7 @@ Please describe your operational requirements directly, or ask the question you 
         restoreFailed: "Restore failed: ",
         restoreNetError: "Restore failed, please check network",
         networkError: "Network error, please try again.",
-        resetFailed: "Restart failed. The current session was preserved; please try again.",
+        resetFailed: "Restart could not be verified. Retry Restart or reload this page.",
         emergencyBadge: "Urgent task",
         emergencyInterventionBadge: "Emergency intervention",
 
@@ -2285,6 +2286,11 @@ Please describe your operational requirements directly, or ask the question you 
       }
     }
 
+    function newOperationId() {
+      return Array.from(crypto.getRandomValues(new Uint8Array(16)),
+        byte => byte.toString(16).padStart(2, '0')).join('');
+    }
+
     async function sendMessage(msg, options = {}) {
       // Issue #31: isSending 防重发送
       if (trialEnded || restoringSession || isSending || !msg.trim() || isDone) return;
@@ -2293,8 +2299,7 @@ Please describe your operational requirements directly, or ask the question you 
       if (managedTrial && options.asrRequestId) payload.asr_request_id = options.asrRequestId;
       const signature = JSON.stringify(payload);
       const retry = retryTurn?.signature === signature && retryTurn.generation === sessionGeneration;
-      payload.client_turn_id = retry ? retryTurn.id : Array.from(crypto.getRandomValues(new Uint8Array(16)),
-        byte => byte.toString(16).padStart(2, '0')).join('');
+      payload.client_turn_id = retry ? retryTurn.id : newOperationId();
       retryTurn = null;
       composerRevision++;
       const submittedComposer = options.fromComposer && messageInput.value === msg;
@@ -2496,7 +2501,8 @@ Please describe your operational requirements directly, or ask the question you 
     }
 
     async function reset() {
-      if (restoringSession || trialEnded) return false;
+      if (restoringSession || trialEnded || resetBtn.disabled) return false;
+      resetBtn.disabled = true;
       window.reset = reset;
       cancelActiveRequest();
       sessionGeneration++;
@@ -2509,11 +2515,12 @@ Please describe your operational requirements directly, or ask the question you 
 
       let replacement = null;
       if (resetSessionId) {
+        pendingReset ??= newOperationId();
         try {
           const res = await fetch(API_BASE + '/api/reset', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ session_id: resetSessionId, preserve_return: true })
+            body: JSON.stringify({ session_id: resetSessionId, preserve_return: true, client_reset_id: pendingReset })
           });
           const data = await res.json();
           if (!res.ok || data.ok !== true || data.reset !== true) {
@@ -2522,14 +2529,16 @@ Please describe your operational requirements directly, or ask the question you 
           if (data.can_return && data.session_id) replacement = data.session_id;
         } catch (err) {
           console.error('Reset failed', err);
-          // Keep the previous session selected until reset succeeds.
-          isSending = false;
+          // The worker may have rotated the id. Only retry or reload until we know the outcome.
+          resetBtn.disabled = trialEnded;
           applyInteractionState(currentActions, currentReadOnly);
           addMessage('bot', I18N[currentLang].resetFailed);
           return false;
         }
       }
 
+      pendingReset = null;
+      resetBtn.disabled = trialEnded;
       selectSession(replacement, Boolean(replacement));
       lastResponseData = null;
       trialSession?.then(module => module.showPlannedStart(null, currentLang));

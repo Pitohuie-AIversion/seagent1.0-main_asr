@@ -4,6 +4,7 @@ web_backend.py - Web 后端主控
 共享只读模型（LLMClient, KnowledgeBase）。
 """
 
+from collections import OrderedDict
 from contextlib import ExitStack
 
 from src.trial_diagnostics import timestamp as trial_timestamp
@@ -988,6 +989,27 @@ def _process_chat():
         }), 500
 
 
+# Guarded by _sessions_lock. Keep only ids, never a copy of the discarded draft.
+_reset_receipts = OrderedDict()
+
+
+def _reset_result(replacement):
+    if replacement:
+        return jsonify(ok=True, reset=True, session_id=replacement, can_return=True)
+    return jsonify(ok=True, reset=True)
+
+
+def _retry_reset(sid, operation, preserve):
+    if not operation:
+        return _reset_result(None)
+    receipt = _reset_receipts.get(sid)
+    if receipt and receipt[:2] == (operation, preserve):
+        replacement = receipt[2]
+        if not replacement or replacement in _sessions_manager:
+            return _reset_result(replacement)
+    return jsonify(ok=False, code=409, msg="会话已变更，请刷新后核对当前会话。"), 409
+
+
 @app.route("/api/reset", methods=["POST"])
 def api_reset():
     data = request.json or {}
@@ -1001,33 +1023,39 @@ def api_reset():
             "retryable": False,
         }), 400
 
+    operation = data.get("client_reset_id")
+    preserve = data.get("preserve_return") is True
+    if operation is not None and (not isinstance(operation, str) or not re.fullmatch(r"[a-f0-9]{32}", operation)):
+        return jsonify(ok=False, code=400, msg="无效的重置标识。"), 400
     with _sessions_lock:
         mgr = _sessions_manager.get(sid)
-    if mgr is None:
-        with _sess_lock:
-            _sessions.pop(sid, None)
-        return jsonify({"ok": True, "reset": True})
+        if mgr is None:
+            with _sess_lock:
+                _sessions.pop(sid, None)
+            return _retry_reset(sid, operation, preserve)
 
     with mgr._session_lock:
         with _sessions_lock:
             if _sessions_manager.get(sid) is not mgr:
-                return jsonify({"ok": True, "reset": True})
+                return _retry_reset(sid, operation, preserve)
             previous = getattr(mgr, "_previous_session_id", None)
             replacement_id = None
-            if data.get("preserve_return") is True and previous in _sessions_manager:
+            if preserve and previous in _sessions_manager:
                 # Rotate the id so cached replies for the discarded child cannot be replayed.
                 replacement_id = str(uuid.uuid4())
                 replacement = DialogueManager(_shared_llm, _shared_kb, session_id=replacement_id)
                 replacement._previous_session_id = previous
                 _sessions_manager[replacement_id] = replacement
             _sessions_manager.pop(sid, None)
+            if operation:
+                _reset_receipts[sid] = (operation, preserve, replacement_id)
+                while len(_reset_receipts) > 256:
+                    _reset_receipts.popitem(last=False)
         with _sess_lock:
             _sessions.pop(sid, None)
         mgr.reset()
 
-    if replacement_id:
-        return jsonify(ok=True, reset=True, session_id=replacement_id, can_return=True)
-    return jsonify({"ok": True, "reset": True})
+    return _reset_result(replacement_id)
 
 
 def _can_return(mgr):

@@ -82,6 +82,26 @@ def test_reset_from_history_keeps_return_path_but_invalidates_old_id(workspace):
     assert not client.get("/api/session/state", query_string=empty).json["can_return"]
 
 
+def test_lost_reset_response_replays_same_replacement_and_rejects_stale_request(workspace):
+    client, parent = workspace
+    hid = save_conversation("past", [], {}, {}, "normal", "collecting", slot_store=parent.slot_store)
+    child = client.post("/api/history/load", json={
+        "history_id": hid, "session_id": "current", "open_separately": True,
+    }).json["session_id"]
+    payload = dict(session_id=child, preserve_return=True, client_reset_id="a" * 32)
+    first = client.post("/api/reset", json=payload)
+    assert first.status_code == 200 and first.json["can_return"]
+    assert client.post("/api/reset", json=payload).json == first.json
+    replacement = first.json["session_id"]
+    assert set(web._sessions_manager) == {"current", replacement}
+    assert client.post("/api/reset", json={**payload, "client_reset_id": "b" * 32}).status_code == 409
+    assert client.post("/api/reset", json={**payload, "preserve_return": False}).status_code == 409
+    assert client.post("/api/reset", json={**payload, "client_reset_id": 42}).status_code == 400
+    assert client.post("/api/session/resume", json={"session_id": replacement}).json["session_id"] == "current"
+    client.post("/api/reset", json={"session_id": replacement})
+    assert client.post("/api/reset", json=payload).status_code == 409
+
+
 def test_followup_reports_current_dispatch_without_republishing(workspace, monkeypatch):
     client, manager = workspace
     manager.phase = "done"

@@ -263,6 +263,13 @@ class TrialRounds:
                 return item[0], item[3]
             return None
 
+    def remember_reset(self, trial, previous, replacement, operation):
+        with self._lock:
+            current = self._require_current(trial.id)
+            if operation and current.session_id not in (previous, replacement):
+                raise TrialError("会话已切换，请刷新后核对当前会话。", 409)
+            current.session_id = replacement
+
     def remember_session(self, trial, session_id):
         with self._lock:
             if self._latest and self._latest.id == trial.id and self._latest.status == "active":

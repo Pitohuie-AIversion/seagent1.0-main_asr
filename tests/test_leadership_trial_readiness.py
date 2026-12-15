@@ -61,6 +61,25 @@ def test_trial_remembers_replacement_session_after_history_reset(trial_setup, mo
         result.pop("session_id", None)
 
 
+def test_replayed_reset_cannot_displace_a_newer_trial_session(trial_setup, monkeypatch):
+    _, app, _ = trial_setup
+    admin, tester = app.test_client(), app.test_client()
+    entry = claim(tester, open_round(admin, admin_headers(admin))["link"]).json["entry"]
+    result = {"session_id": "child"}
+    monkeypatch.setattr(single_trial, "proxy_to_runtime", lambda *a, **kw: jsonify(result))
+    url(tester, entry + "api/chat", method="POST", json={"message": "draft"})
+    payload = {"client_reset_id": "a" * 32, "session_id": "child", "preserve_return": True}
+    result.update(reset=True, ok=True, session_id="replacement", can_return=True)
+    for _ in range(2):
+        assert url(tester, entry + "api/reset", method="POST", json=payload).status_code == 200
+        assert url(tester, entry + "_trial/status").json["session_id"] == "replacement"
+    result["session_id"] = "newer"
+    url(tester, entry + "api/chat", method="POST", json={"message": "new"})
+    result["session_id"] = "replacement"
+    assert url(tester, entry + "api/reset", method="POST", json=payload).status_code == 409
+    assert url(tester, entry + "_trial/status").json["session_id"] == "newer"
+
+
 def test_expired_trial_accepts_only_feedback_prepared_before_expiry(trial_setup):
     rounds, app, clock = trial_setup
     admin, tester, other = [app.test_client() for _ in range(3)]
