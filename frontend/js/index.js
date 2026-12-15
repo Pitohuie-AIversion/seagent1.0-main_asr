@@ -35,6 +35,7 @@
     let recordingRevision = 0;
     let trialEnded = false;
     let retryTurn = null;
+    let publicationUncertain = false;
     let pendingReset = null;
     let trialEpoch = null;
     let sessionGeneration = 0;
@@ -724,10 +725,13 @@ Please describe your operational requirements directly, or ask the question you 
 
     async function refreshSessionStateAfterReload() {
       if (!sessionId) return;
+      const sid = sessionId, generation = sessionGeneration, sequence = currentRequestSeq;
       try {
-        const res = await fetch(API_BASE + '/api/session/state?session_id=' + encodeURIComponent(sessionId) + '&refresh_constraints=1');
+        const res = await fetch(API_BASE + '/api/session/state?session_id=' + encodeURIComponent(sid) + '&refresh_constraints=1',
+          { cache: 'no-store', signal: AbortSignal.timeout(5000) });
         const data = await res.json();
-        if (data.ok && data.exists && data.ui_state) {
+        if (generation !== sessionGeneration || sequence !== currentRequestSeq || sid !== sessionId) return;
+        if (data.ok && data.exists && data.session_id === sid && data.ui_state) {
           updateSidebar(data);
         }
       } catch (err) {
@@ -796,7 +800,8 @@ Please describe your operational requirements directly, or ask the question you 
       voiceBtn.disabled = !canSend || !trialAsrAvailable || Boolean(asrAbortController);
       voiceBtn.title = trialAsrAvailable ? '' : I18N[currentLang].trialVoiceUnavailable;
       isDone = !currentActions.can_send;
-      workspace.setInteractionState({ isSending, canSend, actions: currentActions, readOnly: currentReadOnly });
+      const actionsForDisplay = publicationUncertain ? { ...currentActions, can_publish: false } : currentActions;
+      workspace.setInteractionState({ isSending, canSend, actions: actionsForDisplay, readOnly: currentReadOnly });
     }
 
     function cancelActiveRequest() {
@@ -857,6 +862,7 @@ Please describe your operational requirements directly, or ask the question you 
     function updateSidebar(data, origin = 'snapshot') {
       window.updateSidebar = updateSidebar;
       lastResponseData = data;
+      publicationUncertain = false;
       trialSession?.then(module => module.showPlannedStart(data.planned_start_at, currentLang));
 
       const uiState = data.ui_state;
@@ -2305,7 +2311,11 @@ Please describe your operational requirements directly, or ask the question you 
       const payload = { session_id: sessionId, message: msg, source, language: currentLang };
       if (managedTrial && options.asrRequestId) payload.asr_request_id = options.asrRequestId;
       const signature = JSON.stringify(payload);
+      if (!publicationUncertain && lastResponseData?.publication_token) {
+        payload.publication_token = lastResponseData.publication_token;
+      }
       const retry = retryTurn?.signature === signature && retryTurn.generation === sessionGeneration;
+      if (retry && retryTurn.token) payload.publication_token = retryTurn.token;
       payload.client_turn_id = retry ? retryTurn.id : newOperationId();
       retryTurn = null;
       composerRevision++;
@@ -2318,7 +2328,8 @@ Please describe your operational requirements directly, or ask the question you 
       const submittedBubble = addMessage('user', msg);
       function keepForRetry() {
         if (mySeq !== currentRequestSeq || myGen !== sessionGeneration) return;
-        retryTurn = { signature, generation: myGen, id: payload.client_turn_id };
+        publicationUncertain = true;
+        retryTurn = { signature, generation: myGen, id: payload.client_turn_id, token: payload.publication_token };
         submittedBubble?.remove();
         if (!options.selection && !messageInput.value) {
           messageInput.value = msg;
@@ -2361,6 +2372,16 @@ Please describe your operational requirements directly, or ask the question you 
         }
 
         if (!res.ok || data.ok === false || (data.code && data.code !== 200)) {
+          if (data.error === 'DraftChanged') {
+            publicationUncertain = true;
+            submittedBubble?.remove();
+            await refreshSessionStateAfterReload();
+            if (myGen !== sessionGeneration) return;
+            addMessage('bot', currentLang === 'zh'
+              ? '未发布。请核对最新任务参数后重新确认，如未能更新请刷新页面。'
+              : 'Not published. Check the latest parameters and confirm again. Reload if necessary.');
+            return;
+          }
           if (res.status === 429 || res.status >= 500 || data.retryable) keepForRetry();
           const errMsg = data.msg || data.message || '请求处理异常';
           const reqId = data.request_id ? ` [request_id: ${data.request_id}]` : '';
@@ -2383,7 +2404,10 @@ Please describe your operational requirements directly, or ask the question you 
           selectSession(data.session_id, data.can_return);
         }
 
-        if (data.reply) {
+        if (data.replayed && Array.isArray(data.history) && data.history.length) {
+          messageContainer.replaceChildren();
+          for (const entry of data.history) addMessage(entry.role, entry.content);
+        } else if (data.reply) {
           addMessage('bot', data.reply);
         }
 
@@ -2564,6 +2588,7 @@ Please describe your operational requirements directly, or ask the question you 
       resetBtn.disabled = trialEnded;
       selectSession(replacement, Boolean(replacement));
       lastResponseData = null;
+      publicationUncertain = false;
       trialSession?.then(module => module.showPlannedStart(null, currentLang));
       workspace.reset(currentLang);
       messageContainer.innerHTML = '';

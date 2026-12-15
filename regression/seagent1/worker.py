@@ -108,6 +108,7 @@ def run_dialogue(case, kb, llm):
     records = []
     previous_digests = []
     previous_collected = None
+    publication_token = None
     try:
         for index, step in enumerate(case["steps"], 1):
             message = step.get("message")
@@ -127,8 +128,10 @@ def run_dialogue(case, kb, llm):
                     break
             response = client.post("/api/chat", json={
                 "session_id": session_id, "request_id": f"{session_id}-{index}", "message": message,
+                "publication_token": publication_token,
                 **({"source": "voice", "language": "en"} if asr else {}),
             })
+            publication_token = (response.get_json(silent=True) or {}).get("publication_token")
             actual = response_contract(response, kb, session_id)
             if asr is not None:
                 actual["asr"] = asr

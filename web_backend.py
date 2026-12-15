@@ -44,6 +44,7 @@ from src.simulated_time import (
     get_current_datetime, get_simulated_time, reset_system_clock, system_clock_scope, use_system_clock,
 )
 from src.chat_turns import ChatTurns, TurnConflict
+from src.publication_review import DraftChanged, publication_review, publication_token
 from src.history_manager import save_conversation, list_history, load_history
 from src.review_events import scan_due_reviews
 from src.result_paths import get_result_dir, get_task_dir
@@ -777,10 +778,12 @@ def api_chat():
     try:
         ticket, cached = _chat_turns.begin(data)
         if cached is not None:
-            with _sessions_lock:
-                if cached["session_id"] not in _sessions_manager:
-                    raise TurnConflict("原会话已经结束，请重新开始。")
-            return jsonify({**cached, "request_id": request_id, "replayed": True})
+            # Replay the receipt, never its old task panel or dispatch side effects.
+            snapshot = _session_snapshot(cached["session_id"]).get_json()
+            if not snapshot["exists"]:
+                raise TurnConflict("原会话已经结束，请重新开始。")
+            return jsonify(**snapshot, request_id=request_id, replayed=True,
+                           reply=cached["reply"], newly_archived=False, ros2_control=None)
     except TurnConflict as exc:
         return jsonify(code=409, error="TurnConflict", msg=str(exc), request_id=request_id,
                        retryable=exc.retryable), 409
@@ -788,7 +791,8 @@ def api_chat():
     try:
         response = app.make_response(_process_chat())
         if response.status_code == 200:
-            body = response.get_json()
+            result = response.get_json()
+            body = {"session_id": result["session_id"], "reply": result["reply"]}
         return response
     finally:
         _chat_turns.finish(ticket, body)
@@ -850,6 +854,7 @@ def _process_chat():
             session_locks.enter_context(capture_trial_draft(
                 trial_directory, request.headers.get(TRIAL_REQUEST_HEADER), mgr, sid,
             ))
+            session_locks.enter_context(publication_review(sid, data.get("publication_token")))
             phase_before = mgr.phase
             g.seagent_task_event = {"phase_from": phase_before}
             language = data.get("language")
@@ -913,6 +918,7 @@ def _process_chat():
                 "can_return": _can_return(mgr),
                 "request_id": request_id,
                 "reply": reply,
+                "publication_token": publication_token(mgr, sid),
                 # ui_state: 统一前端状态契约（Issue #31）
                 "ui_state": ui_state,
                 # compat fields: 旧字段保留兼容，前端新逻辑应使用 ui_state
@@ -937,6 +943,9 @@ def _process_chat():
                 raise TypeError(f"Field '{k}' is not JSON serializable: {type(v)} -> {v}") from e
 
         return jsonify(resp_data)
+    except DraftChanged:
+        return jsonify(ok=False, code=409, error="DraftChanged", request_id=request_id,
+                       msg="任务参数尚未核对或已有变化。请核对最新参数后再确认发布。"), 409
     except SlotVersionConflict as svc:
         logging.error(f"Slot version conflict in /api/chat: {svc}", exc_info=True)
         return jsonify({
@@ -1089,10 +1098,13 @@ def _session_snapshot(sid, refresh_constraints=False):
         mgr = _sessions_manager.get(sid)
 
     if not mgr:
-        return jsonify({"ok": True, "code": 200, "exists": False}), 200
+        return jsonify(ok=True, code=200, exists=False)
 
     constraint_refresh = None
     with mgr._session_lock:
+        with _sessions_lock:
+            if _sessions_manager.get(sid) is not mgr:
+                return jsonify(ok=True, code=200, exists=False)
         if refresh_constraints:
             try:
                 constraint_refresh = mgr.refresh_external_state_constraints()
@@ -1108,6 +1120,7 @@ def _session_snapshot(sid, refresh_constraints=False):
             "ok": True,
             "code": 200,
             "exists": True,
+            "publication_token": publication_token(mgr, sid),
             "planned_start_at": _draft_start(mgr),
             "can_return": _can_return(mgr),
             "session_id": sid,
@@ -1480,6 +1493,7 @@ def api_history_load():
             "code": 200,
             "session_id": sid,
             "can_return": _can_return(mgr),
+            "publication_token": publication_token(mgr, sid),
             "planned_start_at": _draft_start(mgr),
             "conversation_history": mgr.conversation_history,
             # ui_state: 统一前端状态契约（Issue #31）

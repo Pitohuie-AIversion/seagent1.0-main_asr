@@ -42,11 +42,12 @@ def run_smoke(run, verify_usage=False):
             raise RuntimeError(f"Expected HTTP {code}, got {response.status_code}: {response.get_json()}")
         return response.get_json()
 
-    def chat(message, sid=None, language="zh"):
+    def chat(message, sid=None, language="zh", publication_token=None):
         start = time.perf_counter()
         headers = {TRIAL_REQUEST_HEADER: "req_" + secrets.token_hex(8)} if verify_usage else {}
         response = client.post("/api/chat", headers=headers,
-                               json={"message": message, "session_id": sid, "language": language})
+                               json={"message": message, "session_id": sid, "language": language,
+                                     "publication_token": publication_token})
         data = expect(response)
         evidence.setdefault("chat_ms", []).append(round((time.perf_counter() - start) * 1000, 2))
         return data
@@ -72,7 +73,7 @@ def run_smoke(run, verify_usage=False):
         if not scheduled:
             clock.set_current_time(start)
             sample()
-        result = chat("确认发布", data["session_id"])
+        result = chat("确认发布", data["session_id"], publication_token=data["publication_token"])
         if not result["done"]:
             raise RuntimeError(f"Expected published order: {result['reply']}")
         return result["final_json"]["intent_id"]

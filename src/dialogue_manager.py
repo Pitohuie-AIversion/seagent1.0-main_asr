@@ -183,6 +183,7 @@ from .task_urgency import (
 )
 from .task_intent_builder import TaskIntentBuilder
 from .relative_time_parser import TemporalKind, parse_relative_datetime_detail
+from .publication_review import verify_publication_review
 from .telemetry_observations import equivalent_resample
 from .simulated_time import get_current_datetime
 from .time_context import get_time_context, is_standalone_time_query
@@ -1907,6 +1908,7 @@ class DialogueManager:
             self.conversation_history.append({"role": "assistant", "content": reply})
             return reply
 
+        verify_publication_review(self)
         deadline = plan_beyond_trial(self._last_built_json.get("start_time"))
         if deadline:
             limit = deadline.strftime("%Y-%m-%d %H:%M")

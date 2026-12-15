@@ -300,3 +300,46 @@ def test_future_notice_does_not_carry_across_other_validation_changes(scheduled_
         manager._refresh_future_notice_ack(previous, changed)
         assert manager.slot_store.validation_acknowledgements == [original]
         assert not manager._get_valid_acknowledgements(changed)
+
+
+def test_publication_requires_the_reviewed_draft_even_after_a_lost_edit(workspace, monkeypatch, tmp_path):
+    from tests.test_slot_consistency import seed_complete_valid_pipeline_task
+    from tests.interaction_plan_support import extraction_result, slot_candidate
+
+    client, manager = workspace
+    monkeypatch.setattr(web, "_shared_mcp_bridge", None)
+    seed_complete_valid_pipeline_task(manager, manager.kb)
+    manager._refresh_validation("preview")
+    initial = client.get("/api/session/state?session_id=current").json
+    manager.llm.queue_plan(make_plan("WRITE"))
+    manager.llm.queue_extraction(extraction_result(slot_candidate("water_depth", 280.0)))
+    changed = client.post("/api/chat", json={"session_id": "current", "message": "水深改为280米"}).json
+    assert changed["collected"]["water_depth"] == 280 and changed["ui_state"]["phase"] == "confirming"
+    for token, message in ((initial.get("publication_token"), "确认发布"), (None, "Confirm publication")):
+        blocked = client.post("/api/chat", json={
+            "session_id": "current", "message": message, "publication_token": token,
+        })
+        assert blocked.status_code == 409 and blocked.json["error"] == "DraftChanged"
+        assert manager.phase == "confirming" and not list(tmp_path.rglob("task_intent_*.json"))
+    assert initial["publication_token"] != changed["publication_token"]
+    publish = {"session_id": "current", "message": "确认发布",
+               "publication_token": changed["publication_token"], "client_turn_id": "e" * 32}
+    assert client.post("/api/chat", json=publish).json["newly_archived"]
+    assert client.post("/api/chat", json=publish).json["newly_archived"] is False
+    assert len(list(tmp_path.rglob("task_intent_*.json"))) == 1
+
+
+def test_turn_replay_preserves_live_draft_and_does_not_repeat_side_effects(workspace, monkeypatch):
+    client, manager = workspace
+    process = Mock(return_value="已记录")
+    monkeypatch.setattr(manager, "process", process)
+    payload = dict(session_id="current", message="水深280米", client_turn_id="f" * 32)
+    manager._last_built_json = {"water_depth": 280}
+    first = client.post("/api/chat", json=payload).json
+    manager._last_built_json = {"water_depth": 260}
+    client.post("/api/chat", json={**payload, "message": "水深260米", "client_turn_id": "a" * 32})
+    replay = client.post("/api/chat", json=payload).json
+    assert first["collected"]["water_depth"] == 280
+    assert replay["replayed"] and replay["collected"]["water_depth"] == 260
+    assert not replay["newly_archived"] and not replay.get("ros2_control")
+    assert process.call_count == 2
