@@ -16,7 +16,7 @@ SEAgent 对话管理器与 MCP ROS 2 通信闭环桥接集成器
 import logging
 from typing import Any, Dict, Optional
 from .bridge_service import SEAgentMCPBridgeService
-from src.ros_execution import check_schedule, live_ros_policy, validate_current_intent
+from src.ros_policy import live_ros_policy
 from src.simulated_time import get_current_datetime, reset_system_clock, use_system_clock
 
 logger = logging.getLogger(__name__)
@@ -61,6 +61,10 @@ def dispatch_dialogue_result(
 
     if dialogue_manager.phase != "done" or not dialogue_manager.final_result:
         raise ValueError(f"DialogueManager 尚未处于 done 阶段（当前阶段: {dialogue_manager.phase}），无法下发。")
+
+    # Core package compatibility exports also load this adapter. Defer the
+    # execution dependency so standalone execution and review imports work.
+    from src.ros_execution import check_schedule, validate_current_intent
 
     task_intent = dialogue_manager.final_result
     live = live_ros_policy(service)

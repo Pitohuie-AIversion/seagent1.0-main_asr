@@ -363,11 +363,9 @@ class OutputBuilder:
 
     @staticmethod
     def _validate_datetime(raw: Any) -> str | None:
-        if not isinstance(raw, str):
+        if not isinstance(raw, str) or "T" not in raw:
             return None
-        import re
-        pattern = r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$"
-        return raw if re.match(pattern, raw) else None
+        return FieldNormalizer._normalize_datetime(raw)
 
     # ══════════════════════════════════════════════════════════════════════════
     # allowed_values 解析

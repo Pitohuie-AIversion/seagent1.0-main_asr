@@ -27,6 +27,7 @@ from enum import Enum
 from typing import Any, Optional
 from zoneinfo import ZoneInfo
 
+from .task_time import parse_task_datetime, task_instant
 from .duration_parser import (
     DurationSpec,
     DurationState,
@@ -839,10 +840,8 @@ def _parse_iso_datetime(text: str) -> Optional[datetime]:
     raw = text.strip()
     if not raw:
         return None
-    if raw.endswith("Z"):
-        raw = raw[:-1] + "+00:00"
     try:
-        return datetime.fromisoformat(raw)
+        return parse_task_datetime(raw)
     except ValueError:
         return None
 
@@ -1012,6 +1011,7 @@ def _resolve_previous_duration(
     previous_start: Optional[datetime],
     previous_end: Optional[datetime],
     previous_duration_seconds: Optional[float],
+    zone: ZoneInfo,
 ) -> Optional[float]:
     if previous_duration_seconds is not None:
         try:
@@ -1022,8 +1022,15 @@ def _resolve_previous_duration(
 
     if previous_start is None or previous_end is None:
         return None
-    seconds = (previous_end - previous_start).total_seconds()
+    seconds = (task_instant(previous_end, zone) - task_instant(previous_start, zone)).total_seconds()
     return seconds if seconds > 0 else None
+
+
+def _add_duration(start: datetime, seconds: float, zone: ZoneInfo) -> datetime:
+    end = task_instant(start, zone) + timedelta(seconds=seconds)
+    if start.utcoffset() is not None:
+        return end.astimezone(start.tzinfo)
+    return end.astimezone(zone).replace(tzinfo=None)
 
 
 def format_datetime_template(dt: datetime) -> str:
@@ -1046,7 +1053,8 @@ def parse_time_range(
     if base_dt is None:
         from .simulated_time import get_current_datetime
         base_dt = get_current_datetime()
-    base_naive = base_dt.replace(tzinfo=None) if base_dt.tzinfo else base_dt
+    zone = ZoneInfo(timezone_id)
+    base_naive = base_dt.astimezone(zone).replace(tzinfo=None) if base_dt.utcoffset() is not None else base_dt
 
     result = TimeRangeParseResult()
     if not _normalize_missing_text(start_text) and previous_start is not None:
@@ -1078,7 +1086,7 @@ def parse_time_range(
         end_text,
         base_naive,
         timezone_id,
-        date_context=start.value.date(),
+        date_context=task_instant(start.value, zone).astimezone(zone).date(),
     )
     result.end_time = end
     if end.state == TimeFieldState.INVALID:
@@ -1092,6 +1100,7 @@ def parse_time_range(
             previous_start,
             previous_end,
             previous_duration_seconds,
+            zone,
         )
         if previous_duration is None or duration.delta_seconds is None:
             return _fail_time_range(
@@ -1117,6 +1126,7 @@ def parse_time_range(
             previous_start,
             previous_end,
             previous_duration_seconds,
+            zone,
         )
         if duration_seconds is None:
             return _fail_time_range(
@@ -1131,7 +1141,7 @@ def parse_time_range(
         )
         result.duration.raw_text = duration.raw_text
     elif duration.state == DurationState.MISSING and previous_start and previous_end:
-        duration_seconds = (previous_end - previous_start).total_seconds()
+        duration_seconds = (task_instant(previous_end, zone) - task_instant(previous_start, zone)).total_seconds()
         result.duration = _duration_from_seconds(
             duration_seconds,
             state=DurationState.EXPLICIT,
@@ -1144,7 +1154,7 @@ def parse_time_range(
     if (
         end.state == TimeFieldState.EXPLICIT
         and end_dt is not None
-        and end_dt <= start_dt
+        and task_instant(end_dt, zone) <= task_instant(start_dt, zone)
         and not end.has_explicit_date
     ):
         end_dt = end_dt + timedelta(days=1)
@@ -1160,7 +1170,7 @@ def parse_time_range(
         )
 
     if result.end_time.state == TimeFieldState.MISSING and duration_seconds is not None:
-        derived_end = start_dt + timedelta(seconds=duration_seconds)
+        derived_end = _add_duration(start_dt, duration_seconds, zone)
         result.end_time = _derived_time_point(derived_end, "duration_arithmetic")
         result.resolution_method = (
             "duration_delta_from_history"
@@ -1169,15 +1179,15 @@ def parse_time_range(
         )
     elif result.end_time.state == TimeFieldState.EXPLICIT and duration.state == DurationState.MISSING:
         assert result.end_time.value is not None
-        duration_seconds = (result.end_time.value - start_dt).total_seconds()
+        duration_seconds = (task_instant(result.end_time.value, zone) - task_instant(start_dt, zone)).total_seconds()
         if duration_seconds <= 0:
             return _fail_time_range(result, "END_NOT_AFTER_START", "结束时间必须晚于开始时间")
         result.duration = _duration_from_seconds(duration_seconds)
         result.resolution_method = "end_minus_start"
     elif result.end_time.state == TimeFieldState.EXPLICIT and duration_seconds is not None:
         assert result.end_time.value is not None
-        calculated_end = start_dt + timedelta(seconds=duration_seconds)
-        if calculated_end != result.end_time.value:
+        calculated_end = _add_duration(start_dt, duration_seconds, zone)
+        if task_instant(calculated_end, zone) != task_instant(result.end_time.value, zone):
             return _fail_time_range(
                 result,
                 "TIME_RANGE_CONFLICT",
@@ -1195,7 +1205,8 @@ def parse_time_range(
             "开始时间之后必须提供持续时间或结束时间",
         )
 
-    if result.end_time.value is None or result.end_time.value <= result.start_time.value:
+    if (result.end_time.value is None
+            or task_instant(result.end_time.value, zone) <= task_instant(start_dt, zone)):
         return _fail_time_range(result, "END_NOT_AFTER_START", "结束时间必须晚于开始时间")
 
     result.success = True

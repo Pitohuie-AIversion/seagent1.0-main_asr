@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 from collections import deque
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -26,6 +27,7 @@ CONFIG_DIR = BASE_DIR / "config"
 RELOAD_MODULE_ORDER = [
     "src.exceptions",
     "src.result_paths",
+    "src.task_time",
     "src.simulated_time",
     "src.environment_info",
     "src.state_info",
@@ -36,6 +38,7 @@ RELOAD_MODULE_ORDER = [
     "src.model_profile",
     "src.session_state",
     "src.session_state_shadow",
+    "src.constraint_config",
     "src.knowledge_retriever",
     "src.normalizer",
     "src.validator",
@@ -143,7 +146,7 @@ def check_changed_files() -> List[str]:
     changed = []
     for fpath, mtime in current_mtimes.items():
         old_mtime = _file_mtimes.get(fpath)
-        if old_mtime is None or mtime > old_mtime:
+        if old_mtime is None or mtime != old_mtime:
             changed.append(fpath)
 
     # 检查是否有删除的文件
@@ -152,6 +155,48 @@ def check_changed_files() -> List[str]:
             changed.append(fpath)
 
     return changed
+
+
+def _replace_runtime_state(web_mod, configuration):
+    """Stage replacements before publishing shared references or active sessions."""
+    kb = sys.modules["src.knowledge_retriever"].KnowledgeBase(configuration=configuration)
+    manager_class = sys.modules["src.dialogue_manager"].DialogueManager
+    history = sys.modules["src.history_manager"]
+    bindings = {
+        "_shared_kb": kb,
+        "DialogueManager": manager_class,
+        "normalize_terminology": sys.modules["src.asr_normalizer"].normalize_terminology,
+        "build_frontend_ui_state": sys.modules["src.ui_state_builder"].build_frontend_ui_state,
+        "save_conversation": history.save_conversation,
+        "list_history": history.list_history,
+        "load_history": history.load_history,
+    }
+    with web_mod._sessions_lock:
+        active = dict(web_mod._sessions_manager)
+    replacements = {}
+    refreshed = []
+    with ExitStack() as locks:
+        for sid, manager in active.items():
+            if not manager._session_lock.acquire(blocking=False):
+                raise RuntimeError(f"Session {sid} is busy; retry the reload")
+            locks.callback(manager._session_lock.release)
+            replacement = manager_class(web_mod._shared_llm, kb, session_id=sid)
+            replacement.load_snapshot(manager.export_snapshot())
+            refresh = replacement.refresh_external_state_constraints()
+            if isinstance(refresh, dict) and refresh.get("refreshed"):
+                refreshed.append({
+                    "session_id": sid, "phase": refresh.get("phase"),
+                    "hard_violations": refresh.get("hard_violations", 0),
+                    "soft_violations": refresh.get("soft_violations", 0),
+                })
+            replacements[sid] = replacement
+
+        with web_mod._sessions_lock:
+            if active != web_mod._sessions_manager:
+                raise RuntimeError("Active sessions changed; retry the reload")
+            vars(web_mod).update(bindings)
+            web_mod._sessions_manager.update(replacements)
+    return refreshed
 
 
 def perform_reload(changed_files: Optional[List[str]] = None) -> Tuple[bool, str, List[str]]:
@@ -166,6 +211,16 @@ def perform_reload(changed_files: Optional[List[str]] = None) -> Tuple[bool, str
 
     with _reload_lock:
         try:
+            from src.knowledge_retriever import KnowledgeBase
+
+            observed_mtimes = _scan_monitored_files()
+            try:
+                configuration = KnowledgeBase.read_configuration()
+            except ValueError:
+                # Report the rejected version once and let the next edit retry.
+                _file_mtimes = observed_mtimes
+                raise
+            # Config validation finishes before any loaded modules are mutated.
             # 1. 按顺序 reload 模块
             for mod_name in RELOAD_MODULE_ORDER:
                 if mod_name in sys.modules:
@@ -179,71 +234,11 @@ def perform_reload(changed_files: Optional[List[str]] = None) -> Tuple[bool, str
                     except Exception:
                         pass
 
-            # 2. 刷新 web_backend 模块内的引用
             if "web_backend" in sys.modules:
-                web_mod = sys.modules["web_backend"]
-                
-                # 重新挂载核心类与函数
-                new_kb_cls = None
-                if "src.knowledge_retriever" in sys.modules:
-                    new_kb_cls = sys.modules["src.knowledge_retriever"].KnowledgeBase
-                    web_mod._shared_kb = new_kb_cls()
-                if "src.dialogue_manager" in sys.modules:
-                    web_mod.DialogueManager = sys.modules["src.dialogue_manager"].DialogueManager
-                if "src.asr_normalizer" in sys.modules:
-                    web_mod.normalize_terminology = sys.modules["src.asr_normalizer"].normalize_terminology
-                if "src.ui_state_builder" in sys.modules:
-                    web_mod.build_frontend_ui_state = sys.modules["src.ui_state_builder"].build_frontend_ui_state
-                if "src.history_manager" in sys.modules:
-                    web_mod.save_conversation = sys.modules["src.history_manager"].save_conversation
-                    web_mod.list_history = sys.modules["src.history_manager"].list_history
-                    web_mod.load_history = sys.modules["src.history_manager"].load_history
-
-                # 3. 平滑迁移活跃会话的 DialogueManager 实例（保持会话状态）
-                if hasattr(web_mod, "_sessions_lock") and hasattr(web_mod, "_sessions_manager"):
-                    with web_mod._sessions_lock:
-                        new_dm_cls = sys.modules["src.dialogue_manager"].DialogueManager
-                        for sid, old_mgr in list(web_mod._sessions_manager.items()):
-                            try:
-                                snap = old_mgr.export_snapshot()
-                                new_mgr = new_dm_cls(
-                                    web_mod._shared_llm,
-                                    web_mod._shared_kb,
-                                    session_id=sid,
-                                )
-                                new_mgr.load_snapshot(snap)
-                                if new_kb_cls and hasattr(new_mgr, "kb"):
-                                    new_mgr.kb.__class__ = new_kb_cls
-                                if hasattr(new_mgr, "refresh_external_state_constraints"):
-                                    try:
-                                        refresh = new_mgr.refresh_external_state_constraints()
-                                        if isinstance(refresh, dict) and refresh.get("refreshed"):
-                                            refreshed_sessions.append({
-                                                "session_id": sid,
-                                                "phase": refresh.get("phase"),
-                                                "hard_violations": refresh.get("hard_violations", 0),
-                                                "soft_violations": refresh.get("soft_violations", 0),
-                                            })
-                                    except Exception as exc:
-                                        logger.warning("[Hot-Reload] 会话 %s 强刷新外部约束失败: %s", sid, exc)
-                                web_mod._sessions_manager[sid] = new_mgr
-                            except Exception as err:
-                                logger.warning(
-                                    "[Hot-Reload] 会话 %s 迁移失败，已重置为空会话: %s",
-                                    sid,
-                                    err,
-                                )
-                                new_mgr = new_dm_cls(
-                                    web_mod._shared_llm,
-                                    web_mod._shared_kb,
-                                    session_id=sid,
-                                )
-                                if new_kb_cls and hasattr(new_mgr, "kb"):
-                                    new_mgr.kb.__class__ = new_kb_cls
-                                web_mod._sessions_manager[sid] = new_mgr
+                refreshed_sessions = _replace_runtime_state(sys.modules["web_backend"], configuration)
 
             # 更新记录的文件时间戳
-            _file_mtimes = _scan_monitored_files()
+            _file_mtimes = observed_mtimes
             elapsed_ms = (time.perf_counter() - start_time) * 1000.0
             msg = f"热重载成功，耗时 {elapsed_ms:.1f}ms，重载模块: {len(reloaded_mods)} 个"
             _record_reload_event(

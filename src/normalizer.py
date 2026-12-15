@@ -15,6 +15,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation, ROUND_DOWN
 from typing import Any, Callable
 
+from .task_time import parse_task_datetime
 from .coord_parser import parse_coord_value
 
 
@@ -210,24 +211,13 @@ class FieldNormalizer:
 
     @staticmethod
     def _normalize_datetime(raw: Any) -> str | None:
-        """接受常见 ISO 日期时间写法，统一到无时区、秒级格式。"""
-        if isinstance(raw, datetime):
-            parsed = raw
-        elif isinstance(raw, str):
-            text = unicodedata.normalize("NFKC", raw).strip()
-            if not text:
-                return None
-            try:
-                parsed = datetime.fromisoformat(text)
-            except ValueError:
-                return None
-        else:
+        """Keep explicit offsets and preserve the legacy format of local values."""
+        if not isinstance(raw, (datetime, str)):
             return None
-
-        # 任务时间目前采用本地模拟时间，不允许带时区值混入后产生隐式换算。
-        if parsed.tzinfo is not None:
+        try:
+            return parse_task_datetime(raw).isoformat(timespec="seconds")
+        except ValueError:
             return None
-        return parsed.replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%S")
 
     def _normalize_string(self, raw: str, allowed: list[str]) -> str | None:
         normalized_text = self._normalize_text(raw)

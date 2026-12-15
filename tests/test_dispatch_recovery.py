@@ -977,3 +977,26 @@ def test_restored_workbench_reports_latest_durable_dispatch(archive, intent, mon
     assert refreshed["state"] == "SENT"
     assert refreshed["task_id_hex"] == response.get_json()["task_id_hex"]
     assert "error" not in refreshed
+
+
+@pytest.mark.parametrize("start", [
+    "2026-08-31T09:00:00+08:00", "2026-08-31T01:00:00Z", "2026-08-30T20:00:00-05:00",
+])
+def test_review_feed_uses_the_same_instant_for_legacy_archives(archive, intent, start):
+    from src.review_events import scan_due_reviews
+    from src.task_intent_builder import load_published_intent
+
+    builder, task_dir = archive
+    intent["time"] = {"start": start, "end": "2026-08-31T10:00:00"}
+    intent["conditions"]["runtime_validation"]["required"] = True
+    builder.persist(intent)
+    filename = task_dir / f"task_intent_{intent['intent_id']}.json"
+    stored = filename.read_bytes()
+    journal = DispatchJournal(task_dir)
+    exact_start = datetime.fromisoformat("2026-08-31T01:00:00+00:00")
+
+    assert scan_due_reviews(journal, builder.kb.task_schemas, exact_start - timedelta(seconds=1)) == 0
+    assert scan_due_reviews(journal, builder.kb.task_schemas, exact_start) == 1
+    assert journal.review_events(exact_start)[0]["scheduled_for"] == "2026-08-31T01:00:00.000000+00:00"
+    assert load_published_intent(intent["intent_id"], builder.kb.task_schemas) == intent
+    assert filename.read_bytes() == stored

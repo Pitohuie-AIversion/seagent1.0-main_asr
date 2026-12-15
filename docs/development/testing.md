@@ -14,7 +14,7 @@ make test-full
 
 | 入口 | 验证内容 |
 |---|---|
-| `make test` | 编译检查、受维护的 CPU 回归（包括 WebM/Opus）、热重载专项和 17 条准入用例 |
+| `make test` | 编译检查、受维护的 CPU 回归（包括 WebM/Opus）、热重载专项、回环 ROS 协议与桥接专项、17 条准入用例 |
 | `make test-full` | 历史全量 pytest。用例失败时命令退出非零，可用 JUnit 定位失败及子用例 |
 | GPU 工作流 | 真实模型推理和浏览器联调，使用单独的 GPU Runner 和模型环境 |
 

@@ -14,6 +14,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from .constraint_config import CHECK_FIELDS as _CHECK_FIELDS
 from .coord_parser import parse_coord_value
 from .exceptions import (
     StateSelectorError,
@@ -26,6 +27,7 @@ from .knowledge_retriever import (
 )
 from .simulated_time import get_current_datetime, uses_system_clock
 from .state_info import TELEMETRY_MAX_FUTURE_SKEW_SECONDS
+from .task_time import BEIJING_TZ, task_instant
 from .telemetry_observations import (
     FIELD_ALIASES, OBSERVATIONS, observation_age_limits, observation_problem_message, observation_problems,
 )
@@ -141,35 +143,6 @@ class ValidationResult:
         )
 
 
-# check_type → 该约束关注的字段集合
-_EQUIPMENT_FIELDS = ["equipment_unit_id", "equipment_family", "equipment_type", "equipment_name"]
-
-_CHECK_FIELDS: dict[str, list[str]] = {
-    "robot_category":              _EQUIPMENT_FIELDS,
-    "depth_vs_rov_limit":          [*_EQUIPMENT_FIELDS, "water_depth"],
-    "forbidden_area":              ["start_point", "end_point", "oilfield_coordinates", "cable_position"],
-    "start_end_points_distinct":   ["start_point", "end_point"],
-    "dvl_high_risk":               ["start_point", "oilfield_coordinates", "cable_position"],
-    "seabed_compatibility":        [*_EQUIPMENT_FIELDS, "start_point", "oilfield_coordinates"],
-    "obstacle_dense":              [*_EQUIPMENT_FIELDS, "start_time"],
-    "mothership_support":          [*_EQUIPMENT_FIELDS, "start_time"],
-    "turbidity":                   [*_EQUIPMENT_FIELDS, "start_time"],
-    "current_velocity":            [*_EQUIPMENT_FIELDS, "start_time"],
-    "state_confidence":            [*_EQUIPMENT_FIELDS, "start_time"],
-    "state_timestamp":             [*_EQUIPMENT_FIELDS, "start_time"],
-    "robot_overall_status":        [*_EQUIPMENT_FIELDS, "start_time"],
-    "robot_survival_status":       [*_EQUIPMENT_FIELDS, "start_time"],
-    "robot_thruster_status":       [*_EQUIPMENT_FIELDS, "start_time"],
-    "robot_depth_keeping_status":  [*_EQUIPMENT_FIELDS, "start_time"],
-    "robot_sonar_status":          [*_EQUIPMENT_FIELDS, "start_time"],
-    "robot_vision_status":         [*_EQUIPMENT_FIELDS, "start_time"],
-    "robot_manipulator_status":    [*_EQUIPMENT_FIELDS, "start_time"],
-    "robot_communication_status":  [*_EQUIPMENT_FIELDS, "start_time"],
-    "start_time_not_in_past":      ["start_time"],
-    "end_time_after_start_time":   ["start_time", "end_time"],
-    "future_task_runtime_notice":  ["start_time"],
-}
-
 _DYNAMIC_CHECKS = {
     "current_velocity",
     "turbidity",
@@ -247,25 +220,12 @@ class TaskValidator:
             return None, None
         if isinstance(val, bool):
             return None, {"code": "MALFORMED_TIME_FORMAT", "message": f"{field_name} 不能为布尔值。"}
-        dt = None
-        if isinstance(val, datetime):
-            dt = val
-        elif isinstance(val, str):
-            text = val.strip().replace("：", ":")
-            if text.endswith("Z"):
-                text = text[:-1] + "+00:00"
-            try:
-                dt = datetime.fromisoformat(text.replace("T", " "))
-            except (ValueError, TypeError):
-                return None, {"code": "MALFORMED_TIME_FORMAT", "message": f"{field_name} ('{val}') 时间格式非法，无法解析。"}
-        else:
+        if not isinstance(val, (str, datetime)):
             return None, {"code": "MALFORMED_TIME_FORMAT", "message": f"{field_name} 类型非法。"}
-
-        if dt is not None:
-            if dt.tzinfo is None:
-                dt = dt.replace(tzinfo=ZoneInfo("Asia/Shanghai"))
-            else:
-                dt = dt.astimezone(ZoneInfo("Asia/Shanghai"))
+        try:
+            dt = task_instant(val).astimezone(BEIJING_TZ)
+        except (ValueError, OverflowError):
+            return None, {"code": "MALFORMED_TIME_FORMAT", "message": f"{field_name} ('{val}') 时间格式非法，无法解析。"}
         return dt, None
 
     @staticmethod

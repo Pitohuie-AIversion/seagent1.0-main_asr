@@ -14,6 +14,7 @@ import re
 from typing import Any
 from zoneinfo import ZoneInfo
 from .business_queries import scenario_depths
+from .constraint_config import validate_constraints
 from .environment_info import EnvironmentInfo
 from .simulated_time import get_current_datetime
 from .state_info import RobotStateInfo
@@ -206,18 +207,36 @@ class RobotSelectionDataError(ValueError):
 
 
 class KnowledgeBase:
-    def __init__(self):
-        self.load_all()  # 改成调用方法
+    def __init__(self, configuration=None):
+        self.load_all(configuration)
 
-    # ✅ 新增：热重载配置
-    def load_all(self):
-        self.task_schemas: dict = _load("task_schemas.yaml")
-        self.robot_fleet: dict = _load("robot_fleet.yaml")
-        self.assets: dict = _load("assets.yaml")
-        self.constraints: list = _load("constraints.yaml")["constraints"]
-        self.environment: dict = _load("oilfield.yaml")
+    @staticmethod
+    def read_configuration():
+        configuration = {}
+        for filename in ("task_schemas.yaml", "robot_fleet.yaml", "assets.yaml", "constraints.yaml", "oilfield.yaml"):
+            try:
+                data = _load(filename)
+            except (OSError, yaml.YAMLError) as exc:
+                raise ValueError(f"{filename}: {exc}") from exc
+            if not isinstance(data, dict):
+                raise ValueError(f"{filename}: expected a mapping")
+            configuration[filename] = data
+        templates = configuration["task_schemas.yaml"].get("task_templates")
+        if not isinstance(templates, dict):
+            raise ValueError("task_schemas.yaml: task_templates must be a mapping")
+        validate_constraints(configuration["constraints.yaml"], templates)
+        return configuration
 
-        self.env_info = EnvironmentInfo()
+    def load_all(self, configuration=None):
+        if configuration is None:
+            configuration = self.read_configuration()
+        self.task_schemas = configuration["task_schemas.yaml"]
+        self.robot_fleet = configuration["robot_fleet.yaml"]
+        self.assets = configuration["assets.yaml"]
+        self.constraints = configuration["constraints.yaml"]["constraints"]
+        self.environment = configuration["oilfield.yaml"]
+
+        self.env_info = EnvironmentInfo(self.environment)
         self.state_info = RobotStateInfo(device_max_age_seconds=observation_age_limits(self.constraints)["device"])
         self._robot_variants_cache: list[dict] | None = None
         self.ROV2type = self.get_ROV2type()

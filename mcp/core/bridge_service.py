@@ -21,7 +21,7 @@ from typing import Any, Dict, Optional
 from src.dispatch_journal import (
     ControlNotSent, DispatchJournal, DispatchOutcomeUnknown, DispatchPreflightBlocked, DispatchStateError,
 )
-from src.ros_execution import live_ros_policy
+from src.ros_policy import live_ros_policy
 from src.task_intent_builder import needs_runtime_validation
 
 from .rosbridge_client import (

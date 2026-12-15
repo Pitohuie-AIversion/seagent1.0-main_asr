@@ -31,7 +31,7 @@ def get_business_timezone() -> ZoneInfo:
 class SimulatedTime:
     def __init__(self):
         self._lock = threading.Lock()          # 仍需导入 threading
-        self._base_real_time: Optional[float] = None
+        self._base_monotonic: Optional[float] = None
         self._simulated_start: Optional[datetime] = None
 
     def start(self):
@@ -40,7 +40,7 @@ class SimulatedTime:
         with self._lock:
             if self._simulated_start is None:
                 self._simulated_start = datetime.now(tz)
-                self._base_real_time = time.time()
+                self._base_monotonic = time.monotonic()
 
     def stop(self):
         """兼容接口，无实际作用"""
@@ -50,7 +50,7 @@ class SimulatedTime:
         """重置模拟时间，恢复使用系统真实时间"""
         with self._lock:
             self._simulated_start = None
-            self._base_real_time = None
+            self._base_monotonic = None
 
     def set_current_time(self, dt: datetime):
         """设置模拟当前时间"""
@@ -61,15 +61,15 @@ class SimulatedTime:
             dt = dt.astimezone(tz)
         with self._lock:
             self._simulated_start = dt
-            self._base_real_time = time.time()
+            self._base_monotonic = time.monotonic()
 
     def get_current_time(self) -> datetime:
         """获取当前模拟时间"""
         tz = ZoneInfo("Asia/Shanghai")
         with self._lock:
-            if self._simulated_start is None or self._base_real_time is None:
+            if self._simulated_start is None or self._base_monotonic is None:
                 return datetime.now(tz)
-            elapsed = time.time() - self._base_real_time
+            elapsed = time.monotonic() - self._base_monotonic
             dt = self._simulated_start + timedelta(seconds=elapsed)
             return dt.astimezone(tz)
 

@@ -11,7 +11,7 @@ import stat
 import tempfile
 import threading
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -22,13 +22,13 @@ from .knowledge_retriever import KnowledgeBase
 from .result_paths import get_task_dir
 from .simulated_time import get_current_datetime
 from .trial_metrics import measure_stage
+from .task_time import BEIJING_TZ, parse_task_datetime, task_instant
 from .utils import (
     validate_uuid4,  # noqa: F401  (re-exported for backwards compat)
     is_finite_number,
     is_exact_int,
 )
 
-BEIJING_TZ = timezone(timedelta(hours=8))
 logger = logging.getLogger(__name__)
 TASK_ALLOWED_ROBOT_TYPES = {
     "pipeline_inspection": {"observation_rov", "auv"},
@@ -128,7 +128,7 @@ def _parse_optional_task_time(value: Any, field_name: str) -> tuple[datetime | N
     if not isinstance(value, str) or not value.strip():
         return None, f"time.{field_name} must be an ISO-8601 string or null"
     try:
-        return datetime.fromisoformat(value.strip().replace("Z", "+00:00")), None
+        return task_instant(value), None
     except ValueError:
         return None, f"time.{field_name} is not a valid ISO-8601 timestamp"
 
@@ -165,12 +165,8 @@ def _task_intent_payload_error(intent: dict) -> str | None:
     end_time, end_error = _parse_optional_task_time(time_info.get("end"), "end")
     if end_error:
         return end_error
-    if start_time is not None and end_time is not None:
-        try:
-            if end_time <= start_time:
-                return "time.end must be later than time.start"
-        except TypeError:
-            return "time.start and time.end must use compatible timezone forms"
+    if start_time is not None and end_time is not None and end_time <= start_time:
+        return "time.end must be later than time.start"
 
     location = intent.get("location")
     if not isinstance(location, dict):
@@ -470,7 +466,7 @@ class TaskIntentBuilder:
 
         is_future = (
             val_dict.get("overall_status") == "pending_runtime_validation"
-            or (start_time is not None and datetime.fromisoformat(start_time) > get_current_datetime())
+            or (start_time is not None and task_instant(start_time) > task_instant(get_current_datetime()))
         )
 
         conditions = {
@@ -741,11 +737,11 @@ class TaskIntentBuilder:
             return None
 
         try:
-            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            parsed = parse_task_datetime(value)
         except ValueError as exc:
             raise TaskPersistenceError(f"非法任务时间格式: {value}") from exc
 
-        if parsed.tzinfo is None:
+        if parsed.utcoffset() is None:
             parsed = parsed.replace(tzinfo=BEIJING_TZ)
 
         return parsed.isoformat(timespec="seconds")

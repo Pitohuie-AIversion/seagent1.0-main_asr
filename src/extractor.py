@@ -19,6 +19,7 @@ from .trial_metrics import measure_stage
 from .model_profile import ModelRole, _is_unsupported_role_keyword_error
 from .normalizer import FieldNormalizer
 from .operation_time_evidence import OPERATION_TIME_EVIDENCE, scope_operation_times
+from .task_time import parse_task_datetime
 from .relative_time_parser import parse_relative_datetime, parse_time_range
 
 MAX_EXTRACTION_USER_HISTORY = 6
@@ -747,10 +748,8 @@ class ParameterExtractor:
         text = str(value).strip()
         if not text or text.lower() in ("none", "null"):
             return None
-        if text.endswith("Z"):
-            text = text[:-1] + "+00:00"
         try:
-            return datetime.fromisoformat(text)
+            return parse_task_datetime(text)
         except ValueError:
             return None
 
@@ -813,6 +812,9 @@ class ParameterExtractor:
         normalized = start_cand.get("normalized_value")
         if start_cand.get("resolution_method") == OPERATION_TIME_EVIDENCE:
             return normalized
+        explicit = ParameterExtractor._parse_state_datetime(raw)
+        if explicit is not None and explicit.utcoffset() is not None:
+            return raw
         if raw and (
             ParameterExtractor._has_date_semantics(raw)
             or ParameterExtractor._has_date_semantics(user_message)
@@ -1061,6 +1063,9 @@ class ParameterExtractor:
         # 1. 相对时间口语确定性校正
         if key in ("start_time", "end_time") and candidate.get("resolution_method") not in ("duration_arithmetic", "cross_day_auto_corrected"):
             existing_norm = candidate.get("normalized_value")
+            raw_time = self._parse_state_datetime(candidate.get("raw_value"))
+            if raw_time is not None and raw_time.utcoffset() is not None:
+                return {**candidate, "normalized_value": raw_time.isoformat(timespec="seconds")}, None
             if isinstance(existing_norm, str) and re.match(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}", existing_norm.strip()):
                 return candidate, None
 

@@ -19,6 +19,8 @@ ROOT = Path(__file__).resolve().parents[1]
 MAINTAINED = (
     "regression/seagent1",
     "tests/test_runtime_config.py",
+    "tests/test_core_correctness.py",
+    "tests/test_shared_services.py",
     "tests/test_slot_collection_telemetry_deferral.py",
     "tests/test_test_runtime_isolation.py",
     "tests/test_run_startup.py",
@@ -43,7 +45,6 @@ MAINTAINED = (
     "tests/test_robot_state_api_contract.py",
     "tests/test_telemetry_observations.py",
     "tests/test_issue_12_runtime_availability_gate.py",
-    "mcp/tests/test_bridge_runtime_contract.py",
     "tests/test_asr_api.py",
     "tests/test_asr_audio_validation.py",
     "tests/test_translate_api.py",
@@ -52,6 +53,15 @@ MAINTAINED = (
     "tests/test_payload_mutation_restoration.py",
     "tests/test_robot_capability_preselection.py",
     "tests/test_robot_cascade_registry.py",
+)
+ROS = (
+    "mcp/tests/test_bidirectional_closed_loop.py",
+    "mcp/tests/test_bridge_service.py",
+    "mcp/tests/test_bridge_runtime_contract.py",
+    "mcp/tests/test_dialogue_mcp_integration.py",
+    "mcp/tests/test_ros_group_protocol_contract.py",
+    "mcp/tests/test_rosbridge_client.py",
+    "mcp/tests/test_sealien_protocol_integration.py",
 )
 RELOAD = ("tests/test_hot_reload.py", "tests/test_asr_hot_reload.py")
 
@@ -212,7 +222,7 @@ def main():
             print("\n".join(report["preflight"]["errors"]), file=sys.stderr)
             return 2
 
-        stages = ("compile", "maintained", "reload", "admission") if args.suite == "gate" else ("full",)
+        stages = ("compile", "maintained", "reload", "ros", "admission") if args.suite == "gate" else ("full",)
         for name in stages:
             directory = scratch / name
             cwd = directory / "project"
@@ -227,7 +237,7 @@ def main():
                 command = ["regression/seagent1/run_suite.py", "--suite", "full", "--layer", "admission",
                            "--output", str(evidence / "admission.json")]
             else:
-                cases = {"maintained": MAINTAINED, "reload": RELOAD, "full": ()}[name]
+                cases = {"maintained": MAINTAINED, "reload": RELOAD, "ros": ROS, "full": ()}[name]
                 command = pytest_command(evidence, directory, cases)
             report["stages"][name] = run_stage(name, command, cwd, env, evidence, timeout)
             report_to(output, report)

@@ -36,8 +36,6 @@ from mcp.shim.rosbridge_client import (
 )
 from mcp.shim.mock_rosbridge_server import MockRosbridgeServer, received_publishes, active_tasks
 
-ROSBRIDGE_PORT = 9092  # 与 test_architecture_validation.py (9091) 隔离
-
 
 # ============================================================================
 # Fixtures
@@ -45,7 +43,7 @@ ROSBRIDGE_PORT = 9092  # 与 test_architecture_validation.py (9091) 隔离
 
 @pytest.fixture(scope="module")
 def rosbridge_server():
-    srv = MockRosbridgeServer(port=ROSBRIDGE_PORT)
+    srv = MockRosbridgeServer(port=0)
     srv.start()
     time.sleep(0.3)
     yield srv
@@ -64,7 +62,7 @@ def clear_state(rosbridge_server):
 def ws_client(rosbridge_server):
     """已连接的 RosbridgeClient 实例"""
     from mcp.shim.rosbridge_client import RosbridgeClient
-    client = RosbridgeClient("127.0.0.1", ROSBRIDGE_PORT, connect_timeout=3.0)
+    client = RosbridgeClient("127.0.0.1", rosbridge_server.port, connect_timeout=3.0)
     client.connect()
     yield client
     client.disconnect()
@@ -80,6 +78,8 @@ def _intent(task_type="tree_valve_operation", depth=300.0, lat=20.815, lon=115.7
         "target": {"latitude": lat, "longitude": lon},
         "speed_ms": 1.5,
     }
+    if task_type in {"tree_valve_operation", "valve_operation"}:
+        details["operation"] = "insert"
     if task_type == "pipeline_inspection":
         details = {
             "start_point": {"latitude": lat, "longitude": lon},
@@ -466,7 +466,8 @@ class TestTaskStatusTracker:
         """[O2] 解析 task_list 中 ONGOING 状态的任务"""
         from mcp.shim.task_status_tracker import TaskStatusTracker
         msg = {
-            "pose": {}, "twist": {}, "alt": 0.0, "ctr_mode": 0, "health": 0,
+            "pose": {"pose": {"position": {"x": 0.0, "y": 0.0, "z": 0.0}}},
+            "twist": {}, "alt": 0.0, "ctr_mode": 0, "health": 0,
             "task_list": [
                 {"task": {"task_type": 4, "task_id": 0x80001}, "status": 3},  # ONGOING
                 {"task": {"task_type": 2, "task_id": 0x80002}, "status": 5},  # FINISH
@@ -487,7 +488,8 @@ class TestTaskStatusTracker:
             (0, "READY"), (1, "PLAN"), (3, "ONGOING"), (5, "FINISH"), (7, "FAIL")
         ]:
             msg = {
-                "pose": {}, "twist": {}, "alt": 0.0, "ctr_mode": 0, "health": 0,
+                "pose": {"pose": {"position": {"x": 0.0, "y": 0.0, "z": 0.0}}},
+                "twist": {}, "alt": 0.0, "ctr_mode": 0, "health": 0,
                 "task_list": [{"task": {"task_type": 4, "task_id": 1}, "status": status_val}],
             }
             t = TaskStatusTracker._parse_sys_status(msg)

@@ -4,11 +4,12 @@ from typing import Dict, Any
 
 
 class EnvironmentInfo:
-    def __init__(self):
-        config_path = Path(__file__).parent.parent / "config" / "oilfield.yaml"
-        # 读取YAML配置文件
-        with open(config_path, "r", encoding="utf-8") as f:
-            self.config = yaml.safe_load(f)
+    def __init__(self, config=None):
+        if config is None:
+            config_path = Path(__file__).parent.parent / "config" / "oilfield.yaml"
+            with open(config_path, "r", encoding="utf-8") as f:
+                config = yaml.safe_load(f)
+        self.config = config
 
         # 提取三大区域数据
         self.oil_fields = self.config.get("oil_fields", [])

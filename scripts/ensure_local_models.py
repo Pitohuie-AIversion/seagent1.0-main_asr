@@ -6,12 +6,18 @@ from contextlib import contextmanager
 import fcntl
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
 import json
+import logging
 import os
 from pathlib import Path
+import signal
 import socket
 import subprocess
+from tempfile import NamedTemporaryFile
 import time
 from urllib.parse import urlsplit
+
+
+LOGGER = logging.getLogger(__name__)
 
 
 QWEN_URL = "http://127.0.0.1:8000/v1"
@@ -110,6 +116,49 @@ def port_in_use(port):
         return False
 
 
+
+def _write_pid(pid_file, process):
+    with NamedTemporaryFile("w", dir=pid_file.parent, delete=False) as handle:
+        temporary = Path(handle.name)
+        try:
+            handle.write(f"{process.pid}\n")
+            handle.flush()
+            temporary.replace(pid_file)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def _model_exit_status(process):
+    # Keep the child unreaped until cleanup so its session ID cannot be reused.
+    result = os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+    if result is None:
+        return None
+    return result.si_status if result.si_code == os.CLD_EXITED else -result.si_status
+
+
+def _stop_spawned_process(process, pid_file):
+    # Popen created this session in this startup attempt.
+    status = _model_exit_status(process)
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    deadline = time.monotonic() + 5
+    while status is None and time.monotonic() < deadline:
+        time.sleep(0.05)
+        status = _model_exit_status(process)
+    # A worker can outlive the session leader and ignore SIGTERM.
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    process.wait(timeout=5)
+
+    # The startup lock is held. Keep a PID entry belonging to any other process.
+    if pid_file.exists() and pid_file.read_text() == f"{process.pid}\n":
+        pid_file.unlink(missing_ok=True)
+
+
 def ensure_service(service, base_url=None, model=None, api_key=None, *, timeout=150):
     default_url, default_id, state_name, process_name = SERVICES[service]
     base_url, model = (base_url or default_url).rstrip("/"), model or default_id
@@ -122,28 +171,34 @@ def ensure_service(service, base_url=None, model=None, api_key=None, *, timeout=
     pid_file = state / f"{process_name}.pid"
     log_file = state / f"{process_name}.autostart.log"
     process = None
-    started = False
     with startup_lock(state / "service.lock"):
         if model_ready(base_url, model, api_key):
             return "reused"
-        if not port_in_use(urlsplit(base_url).port):
-            args, env, model_path = configured_command(service, Path.home(), state)
-            if not known_process(pid_file, model_path):
-                with log_file.open("ab") as log:
-                    process = subprocess.Popen(
-                        args, env={**os.environ, **env}, stdin=subprocess.DEVNULL,
-                        stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
-                    )
-                pid_file.write_text(f"{process.pid}\n")
-                started = True
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            if model_ready(base_url, model, api_key):
-                return "started" if started else "reused"
-            if process is not None and process.poll() is not None:
-                raise RuntimeError(f"{model} exited with status {process.returncode}. See {log_file}")
-            time.sleep(1)
-        raise RuntimeError(f"{model} did not become ready at {base_url}. See {log_file} or the active service log.")
+        try:
+            if not port_in_use(urlsplit(base_url).port):
+                args, env, model_path = configured_command(service, Path.home(), state)
+                if not known_process(pid_file, model_path):
+                    with log_file.open("ab") as log:
+                        process = subprocess.Popen(
+                            args, env={**os.environ, **env}, stdin=subprocess.DEVNULL,
+                            stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
+                        )
+                    _write_pid(pid_file, process)
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                if model_ready(base_url, model, api_key):
+                    return "started" if process is not None else "reused"
+                if process is not None and (status := _model_exit_status(process)) is not None:
+                    raise RuntimeError(f"{model} exited with status {status}. See {log_file}")
+                time.sleep(1)
+            raise RuntimeError(f"{model} did not become ready at {base_url}. See {log_file} or the active service log.")
+        except BaseException:
+            if process is not None:
+                try:
+                    _stop_spawned_process(process, pid_file)
+                except (OSError, subprocess.TimeoutExpired):
+                    LOGGER.exception("Could not clean up failed startup for %s (PID %s)", model, process.pid)
+            raise
 
 
 def main():

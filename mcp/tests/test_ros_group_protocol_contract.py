@@ -34,6 +34,7 @@ def _target_intent(task_type: str = "underwater_move") -> dict:
             "type": task_type,
             "details": {
                 "target": {"latitude": 20.0, "longitude": 115.0},
+                **({"operation": "insert"} if task_type == "tree_valve_operation" else {}),
             },
         },
     }
@@ -108,6 +109,14 @@ def test_protocol_spec_covers_all_ui_protocol_topics_and_directions():
             "/vision/plug_hole",
             "sealien_ctrlpilot_msgmanagement/msg/ConnectChristmasTreePlug",
             "subscribe",
+        ),
+        "depth_status": ("/sensor/depth", "sealien_ctrlpilot_msgmanagement/msg/DepthStatus", "subscribe"),
+        "imu_dvl_status": ("/sensor/imu_dvl", "sealien_ctrlpilot_msgmanagement/msg/ImuDvlStatus", "subscribe"),
+        "thruster_status": (
+            "/sensor/thruster_status", "sealien_ctrlpilot_msgmanagement/msg/ThrusterStatus", "subscribe",
+        ),
+        "heartbeat_status": (
+            "/system/heartbeat", "sealien_ctrlpilot_msgmanagement/msg/HeartbeatStatus", "subscribe",
         ),
     }
 
@@ -236,3 +245,15 @@ def test_rosbridge_helpers_use_protocol_topic_and_type_constants(monkeypatch):
             "sealien_ctrlpilot_msgmanagement/msg/ConnectChristmasTreePlug",
         ),
     ]
+
+
+@pytest.mark.parametrize("operation,reason", [(None, "未明确"), ("withdraw", "未定义")])
+def test_valve_without_supported_explicit_action_does_not_generate_frame(operation, reason):
+    intent = _target_intent("tree_valve_operation")
+    details = intent["task"]["details"]
+    if operation is None:
+        del details["operation"]
+    else:
+        details["operation"] = operation
+    with pytest.raises(ProtocolValidationError, match=reason):
+        intent_to_syscmd(intent, task_id=0x80001)

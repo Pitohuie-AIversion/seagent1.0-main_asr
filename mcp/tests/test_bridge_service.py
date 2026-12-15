@@ -31,12 +31,10 @@ from mcp.shim.bridge_service import SEAgentMCPBridgeService
 from mcp.shim.mock_rosbridge_server import MockRosbridgeServer, received_publishes, active_tasks
 from src.state_info import RobotStateInfo
 
-PORT = 9095
-
 
 @pytest.fixture(scope="module")
 def rosbridge_server():
-    srv = MockRosbridgeServer(port=PORT)
+    srv = MockRosbridgeServer(port=0)
     srv.start()
     time.sleep(0.3)
     yield srv
@@ -69,7 +67,7 @@ def spec_file(tmp_path):
 @pytest.fixture
 def bridge(rosbridge_server, state_info):
     service = SEAgentMCPBridgeService(
-        host="127.0.0.1", port=PORT, state_info=state_info, connect_timeout=3.0
+        host="127.0.0.1", port=rosbridge_server.port, state_info=state_info, connect_timeout=3.0
     )
     service.start()
     time.sleep(0.2)
@@ -95,6 +93,7 @@ class TestBridgeService:
             "priority": 15,
             "location": {"oilfield": "流花11-1油田", "water_depth_m": 300.0},
             "task": {"type": "tree_valve_operation", "details": {
+                "operation": "insert",
                 "target": {"latitude": 20.815, "longitude": 115.735},
                 "speed_ms": 1.5,
             }},
@@ -200,7 +199,7 @@ class TestBridgeService:
         intent = {
             "schema_version": 2, "task_type": "tree_valve_operation",
             "location": {"water_depth_m": 300.0},
-            "task": {"details": {"target": {"latitude": 20.815, "longitude": 115.735}}}
+            "task": {"details": {"operation": "insert", "target": {"latitude": 20.815, "longitude": 115.735}}}
         }
         tid = bridge.dispatch_intent(intent)
 

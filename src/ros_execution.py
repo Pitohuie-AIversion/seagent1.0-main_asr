@@ -1,27 +1,20 @@
 """Pre-execution review for an immutable, archived ROS work order."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from hmac import compare_digest
-import os
 
 from mcp.core.sealien_protocol import ProtocolValidationError, validate_valve_operation
 from src.dispatch_journal import DispatchPreflightBlocked, DispatchStateError, intent_digest
 from src.exceptions import StateSelectorError, StateSnapshotValidationError
+from src.ros_policy import live_ros_policy  # compatibility export
 from src.simulated_time import evaluate_at, uses_system_clock
 from src.task_intent_builder import needs_runtime_validation
+from src.task_time import task_instant
 from src.telemetry_observations import (
     OBSERVATIONS, observation_age_limits, observation_problem_message, observation_problems,
 )
 from src.validator import TaskValidator, is_telemetry_readiness
 
-BEIJING_TZ = timezone(timedelta(hours=8))
-
-
-def live_ros_policy(bridge) -> bool:
-    if os.environ.get("SEAGENT_ROS_SITE_MODE") == "real" or os.environ.get("MCP_MODE") == "real":
-        return True
-    return (getattr(bridge, "gateway_mode", None) == "real"
-            or getattr(bridge, "host", None) not in {None, "127.0.0.1", "localhost", "::1"})
 
 
 class ExecutionReviewRequired(DispatchPreflightBlocked):
@@ -34,8 +27,7 @@ def task_time(intent: dict, field: str) -> datetime | None:
     value = (intent.get("time") or {}).get(field)
     if value is None:
         return None
-    parsed = datetime.fromisoformat(value)
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=BEIJING_TZ)
+    return task_instant(value)
 
 
 def _check_valve_operation(intent: dict) -> None:
@@ -47,6 +39,7 @@ def _check_valve_operation(intent: dict) -> None:
 
 def check_schedule(intent: dict, now: datetime) -> None:
     _check_valve_operation(intent)
+    now = task_instant(now)
     start, end = task_time(intent, "start"), task_time(intent, "end")
     if end is not None and now >= end:
         raise ExecutionReviewRequired("任务时间窗口已经结束，请重新规划", retry_allowed=False)
@@ -97,17 +90,14 @@ def validate_current_intent(intent: dict, kb, now: datetime) -> None:
     # Keep the freshness check immediately before writing the task frame.
     if needs_runtime_validation(intent):
         raise DispatchPreflightBlocked("执行前准入待完成")
+    now = task_instant(now)
     start = task_time(intent, "start")
     if start is not None and start > now:
         raise DispatchPreflightBlocked("任务未到计划时间")
     _check_valve_operation(intent)
-    end = (intent.get("time") or {}).get("end")
-    if end:
-        end_time = datetime.fromisoformat(end)
-        if end_time.tzinfo is None:
-            end_time = end_time.replace(tzinfo=BEIJING_TZ)
-        if end_time <= now:
-            raise DispatchPreflightBlocked("任务时间窗口已经结束，请重新规划")
+    end = task_time(intent, "end")
+    if end is not None and end <= now:
+        raise DispatchPreflightBlocked("任务时间窗口已经结束，请重新规划")
     validated = ((intent.get("conditions") or {}).get("validation") or {}).get("state_snapshot") or {}
     unit_id = validated.get("unit_id")
     if uses_system_clock() and (not unit_id or validated.get("state_version") is None):
@@ -137,11 +127,9 @@ def validate_current_intent(intent: dict, kb, now: datetime) -> None:
                         for constraint in kb.constraints if constraint.get("id") == "C019"), None)
         if max_age is not None:
             try:
-                updated_at = datetime.fromisoformat(current["updated_at"])
+                updated_at = task_instant(current["updated_at"])
             except (KeyError, TypeError, ValueError) as exc:
                 raise DispatchPreflightBlocked("缺少有效的单机遥测时间戳，请重新校验任务后下发") from exc
-            if updated_at.tzinfo is None:
-                updated_at = updated_at.replace(tzinfo=BEIJING_TZ)
             if (now - updated_at).total_seconds() > max_age:
                 raise DispatchPreflightBlocked("单机遥测已过期，请重新校验任务后下发")
 
