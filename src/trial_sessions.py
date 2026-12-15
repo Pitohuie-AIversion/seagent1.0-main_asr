@@ -300,6 +300,13 @@ class TrialRounds:
                 # Retain the operation across a lost worker response and browser reload.
                 current.pending_reset_id = operation
 
+    def reject_reset(self, trial, operation, epoch):
+        """Release only a reset known to have failed before any session was removed."""
+        with self._lock:
+            current = self._require_current(trial.id)
+            if current.session_epoch == epoch and current.pending_reset_id == operation:
+                current.pending_reset_id = None
+
     def remember_reset(self, trial, previous, replacement, operation, epoch):
         with self._lock:
             current = self._require_current(trial.id)

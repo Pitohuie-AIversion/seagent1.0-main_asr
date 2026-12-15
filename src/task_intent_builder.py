@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 from .dispatch_journal import DispatchJournal
-from .exceptions import IntentIdConflict, TaskPersistenceError
+from .exceptions import ArchiveReviewRequired, IntentIdConflict, TaskPersistenceError
 from .id_sequence import next_daily_id, validate_intent_id, validate_task_id, validate_task_id_for_task_type
 from .knowledge_retriever import KnowledgeBase
 from .result_paths import get_task_dir
@@ -666,33 +666,29 @@ class TaskIntentBuilder:
                 # 6. 原子 no-overwrite 提交正式文件
                 _atomic_commit_noreplace(tmp_file, final_file)
 
-                # 7. 强制执行文件与目录 fsync，异常时 fail closed 抛出 TaskPersistenceError
+                # After the link, a retry cannot safely publish the same order again.
                 try:
-                    f_fd = os.open(final_file, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0))
-                    try:
-                        os.fsync(f_fd)
-                    finally:
-                        os.close(f_fd)
-                except Exception as e:
-                    raise TaskPersistenceError(f"File fsync failed for {final_file.name}: {e}") from e
-
-                try:
-                    d_fd = os.open(task_dir, os.O_RDONLY)
-                    try:
-                        os.fsync(d_fd)
-                    finally:
-                        os.close(d_fd)
-                except Exception as e:
-                    raise TaskPersistenceError(f"Directory fsync failed for {task_dir}: {e}") from e
-
-                # Record dispatch eligibility only after the archive is durable.
-                DispatchJournal(task_dir).register_archived(intent)
+                    for path in (final_file, task_dir):
+                        flags = os.O_RDONLY | os.O_NOFOLLOW
+                        if path == task_dir:
+                            flags |= os.O_DIRECTORY
+                        fd = os.open(path, flags)
+                        try:
+                            os.fsync(fd)
+                        except OSError as error:
+                            kind = "Directory" if path == task_dir else "File"
+                            raise TaskPersistenceError(f"{kind} fsync failed for {path.name}: {error}") from error
+                        finally:
+                            os.close(fd)
+                    DispatchJournal(task_dir).register_archived(intent)
+                except Exception as error:
+                    raise ArchiveReviewRequired(intent_id, error) from error
                 return final_file.name
 
             except FileExistsError:
                 _preserve_failed_claim(claim_file, validated_stat, staging_bytes)
                 raise IntentIdConflict(f"Intent ID conflict for {intent_id}: target file exists.")
-            except IntentIdConflict:
+            except (IntentIdConflict, ArchiveReviewRequired):
                 _preserve_failed_claim(claim_file, validated_stat, staging_bytes)
                 raise
             except Exception as e:

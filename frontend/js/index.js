@@ -867,6 +867,9 @@ Please describe your operational requirements directly, or ask the question you 
       trialSession?.then(module => module.showPlannedStart(data.planned_start_at, currentLang));
 
       const uiState = data.ui_state;
+      if (origin !== 'render' && (data.archive_review_id || data.history_pending)) {
+        showStorageNotice(data);
+      }
 
       // ── 任务类型和 ID ──────────────────────────────────────────────
       let taskTypeDisplay = '未识别';
@@ -2303,6 +2306,19 @@ Please describe your operational requirements directly, or ask the question you 
       }
     }
 
+    function showStorageNotice(data) {
+      const zh = currentLang === 'zh';
+      if (data.archive_review_id) {
+        addMessage('bot', zh
+          ? `工单 ${data.archive_review_id} 已生成文件，归档尚未确认。请联系管理员核查，勿重复发布。`
+          : `Order ${data.archive_review_id} was written but archiving is unconfirmed. Ask an administrator to review it. Do not publish again.`);
+      } else if (data.history_pending) {
+        addMessage('bot', zh
+          ? '工单已归档，对话历史尚未保存。请保留当前会话，稍后刷新页面补存，无需重新发布。'
+          : 'Order archived. Conversation history was not saved. Keep this session and refresh later to retry saving. Do not publish again.');
+      }
+    }
+
     function sessionHeaders() {
       const headers = { 'Content-Type': 'application/json' };
       if (managedTrial && trialEpoch !== null) headers['X-Trial-Session-Epoch'] = String(trialEpoch);
@@ -2387,6 +2403,13 @@ Please describe your operational requirements directly, or ask the question you 
             await reconcileSelection();
             return;
           }
+          if (data.error === 'ArchiveReviewRequired') {
+            publicationUncertain = true;
+            submittedBubble?.remove();
+            await refreshSessionStateAfterReload();
+            if (myGen === sessionGeneration && !lastResponseData?.archive_review_id) showStorageNotice(data);
+            return;
+          }
           if (data.error === 'WarningsChanged') {
             publicationUncertain = true;
             submittedBubble?.remove();
@@ -2419,6 +2442,7 @@ Please describe your operational requirements directly, or ask the question you 
           submittedBubble?.remove();
           if (submittedComposer && messageInput.value === msg) messageInput.value = '';
           await reconcileSelection();
+          if (!trialEnded && data.history_pending) showStorageNotice(data);
           const order = data.final_json?.intent_id || data.ros2_dispatch?.intent_id || data.task_id || '';
           const state = data.ros2_dispatch?.state || 'UNKNOWN';
           if (myGen === sessionGeneration && !trialEnded) addMessage('bot', currentLang === 'zh'
@@ -2515,6 +2539,10 @@ Please describe your operational requirements directly, or ask the question you 
         body: JSON.stringify({ session_id: id, expected_session_id: expected, preserve_return: true, client_reset_id: pendingReset }),
       });
       const data = await res.json();
+      if (data.error === 'HistorySavePending') {
+        pendingReset = null;
+        throw new DOMException(data.msg, 'HistorySavePending');
+      }
       if (managedTrial && res.status === 409 && data.error === 'SessionChanged') {
         pendingReset = null;
         throw new DOMException(data.msg, 'SessionChanged');
@@ -2674,6 +2702,13 @@ Please describe your operational requirements directly, or ask the question you 
           if (err.name === 'SessionChanged') {
             isSending = false;
             await reconcileSelection();
+            return false;
+          }
+          if (err.name === 'HistorySavePending') {
+            isSending = false;
+            resetBtn.disabled = trialEnded;
+            applyInteractionState(currentActions, currentReadOnly);
+            showStorageNotice({ history_pending: true });
             return false;
           }
           console.error('Reset failed', err);

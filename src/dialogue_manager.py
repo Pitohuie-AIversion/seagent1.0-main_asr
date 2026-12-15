@@ -204,7 +204,7 @@ from .slot_store import (
     reset_slot_to_missing,
 )
 
-from .exceptions import TaskPersistenceError, IntentIdConflict, IdReservationError, TaskRollbackError
+from .exceptions import ArchiveReviewRequired, TaskPersistenceError, IntentIdConflict, IdReservationError, TaskRollbackError
 from .intent_router import IntentRouter, IntentRouteResult
 from .trial_metrics import classify_confirmation, classify_validation, measure_stage
 from .trial_schedule import plan_beyond_trial
@@ -336,6 +336,8 @@ class DialogueManager:
 
         # 会话锁（按 session 隔离并发控制）
         self._session_lock = threading.RLock()
+        self.archive_review_id = None
+        self.history_pending = False
 
         # 内存控制状态（Issue #10 运行期控制请求记录）
         self.control_state: str = "idle"
@@ -1908,6 +1910,8 @@ class DialogueManager:
             self.conversation_history.append({"role": "assistant", "content": reply})
             return reply
 
+        if getattr(self, "archive_review_id", None):
+            raise ArchiveReviewRequired(self.archive_review_id)
         verify_publication_review(self)
         deadline = plan_beyond_trial(self._last_built_json.get("start_time"))
         if deadline:
@@ -2073,6 +2077,8 @@ class DialogueManager:
             else:
                 ti_builder.publish_staging(staging_file, ti_json_artifact)
         except Exception as exc:
+            if isinstance(exc, ArchiveReviewRequired):
+                self.archive_review_id = exc.intent_id
             # 回滚：包含 reserve, commit_transaction, prepare, create_staging, publish_staging 在内的全流程失败保护
             target_phase = self.phase if self.phase == "blocked_soft" else prev_phase
             target_blocking = copy.deepcopy(self._blocking_violations) if self.phase == "blocked_soft" else prev_blocking_violations
@@ -8137,6 +8143,8 @@ class DialogueManager:
 
     def reset(self):
         with self._session_lock:
+            self.archive_review_id = None
+            self.history_pending = False
             self.conversation_history = []
             self.slot_store = SlotStore(self.kb)
             self.task_state = self.slot_store.get_task_state()

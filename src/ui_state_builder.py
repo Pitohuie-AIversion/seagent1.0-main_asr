@@ -587,6 +587,9 @@ def _build_frontend_ui_state_locked(manager: "DialogueManager") -> dict:
         constraint_state = _build_constraint_state(manager)
         actions = _compute_actions(phase, dialogue_mode)
         read_only = _compute_read_only(phase, dialogue_mode)
+        if isinstance(getattr(manager, "archive_review_id", None), str):
+            actions = dict.fromkeys(actions, False)
+            read_only = True
 
         return {
             "state_status": "ok",

@@ -18,6 +18,8 @@ _review = ContextVar("publication_review", default=None)
 
 
 def publication_token(manager, session_id):
+    if isinstance(getattr(manager, "archive_review_id", None), str):
+        return None
     if manager.phase == "blocked_soft":
         # Bind the review to what changed for the user, not the sampling clock.
         warnings = [v.to_dict() for v in manager._blocking_violations if v.severity == "soft"]

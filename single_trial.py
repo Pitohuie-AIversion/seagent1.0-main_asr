@@ -365,6 +365,9 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
                     "code": error.status, "msg": str(error), "request_id": request_id,
                 })
             raise
+        if (path == "api/reset" and response.status_code == 503 and response.is_json
+                and response.get_json().get("error") == "HistorySavePending"):
+            rounds.reject_reset(trial, request_body().get("client_reset_id"), g.session_epoch)
         record_outcome(trace, response.status_code, response)
         if path == "api/mcp/execution-review-events" and response.status_code == 200 and response.is_json:
             feed = response.get_json()

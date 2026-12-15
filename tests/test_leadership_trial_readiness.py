@@ -432,3 +432,16 @@ def test_only_original_first_turn_can_retry_without_session_id(trial_setup, monk
         response = url(tester, entry + "api/chat", method="POST", headers=headers,
                        json={"session_id": None, "message": "first", "client_turn_id": turn * 32})
         assert response.status_code == expected
+
+
+def test_history_save_rejection_releases_only_its_pending_reset(trial_setup, monkeypatch):
+    rounds, app, _ = trial_setup
+    admin, tester = app.test_client(), app.test_client()
+    entry = claim(tester, open_round(admin, admin_headers(admin))["link"]).json["entry"]
+    rounds._latest.session_id = "draft"
+    monkeypatch.setattr(single_trial, "proxy_to_runtime", lambda *a, **kw:
+                        single_trial.make_response(jsonify(error="HistorySavePending"), 503))
+    payload = {"session_id": "draft", "preserve_return": True, "client_reset_id": "c" * 32}
+    assert url(tester, entry + "api/reset", method="POST", json=payload).status_code == 503
+    status = url(tester, entry + "_trial/status").json
+    assert status["session_id"] == "draft" and status["pending_reset_id"] is None

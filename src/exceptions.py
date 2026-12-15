@@ -7,6 +7,14 @@ class TaskPersistenceError(Exception):
     """TaskIntent 文件持久化失败。"""
 
 
+class ArchiveReviewRequired(TaskPersistenceError):
+    """The final path was created but durability or registration is unconfirmed."""
+
+    def __init__(self, intent_id, cause=None):
+        self.intent_id = intent_id
+        super().__init__(f"Archive requires review for {intent_id}: {cause or 'unconfirmed'}")
+
+
 class TaskRollbackError(TaskPersistenceError):
     """TaskIntent 发布失败后的状态回滚异常。"""
 

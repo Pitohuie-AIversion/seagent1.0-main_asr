@@ -721,7 +721,7 @@ def api_asr():
         }), 500
 
 from src.slot_store import SlotVersionConflict
-from src.exceptions import TaskPersistenceError, TaskRollbackError, IntentIdConflict, IdReservationError
+from src.exceptions import ArchiveReviewRequired, TaskPersistenceError, TaskRollbackError, IntentIdConflict, IdReservationError
 
 
 @measure_stage("automatic_dispatch", classify_automatic_dispatch)
@@ -806,6 +806,38 @@ def _draft_start(manager):
     return instant.isoformat() if instant else None
 
 
+def _save_session_history(mgr, sid):
+    """Called under the session lock. Only write the latest version of this branch."""
+    try:
+        save_conversation(
+            session_id=sid,
+            conversation_history=mgr.conversation_history,
+            task_state=mgr.task_state,
+            built_json=mgr._last_built_json,
+            mode=mgr.mode,
+            phase=mgr.phase,
+            intent_id=mgr.task_state.get('intent_id'),
+            slot_store=mgr.slot_store,
+            dialogue_mode=mgr.dialogue_mode,
+            last_mode_transition=mgr.last_mode_transition,
+            mode_transition_history=mgr.mode_transition_history,
+            control_state=mgr.control_state,
+            last_control_request=mgr.last_control_request,
+            history_branch=getattr(mgr, "_history_branch", None),
+        )
+    except Exception:
+        logging.exception("保存历史快照失败")
+        mgr.history_pending = True
+        return False
+    mgr.history_pending = False
+    return True
+
+
+def _history_unavailable():
+    return jsonify(ok=False, code=503, error="HistorySavePending", history_pending=True,
+                   msg="工单已归档，对话历史尚未保存。已保留当前会话，请稍后重试。", retryable=True), 503
+
+
 def _process_chat():
     request_id = _api_request_id()
     try:
@@ -837,6 +869,11 @@ def _process_chat():
                         "request_id": request_id,
                         "retryable": True,
                     }), 409
+            review_id = getattr(mgr, "archive_review_id", None)
+            if isinstance(review_id, str) and review_id:
+                raise ArchiveReviewRequired(review_id)
+            if getattr(mgr, "history_pending", False) is True and not _save_session_history(mgr, sid):
+                return _history_unavailable()
             new_draft = getattr(mgr, "starts_separate_urgency_draft", None)
             if new_draft is not None and new_draft(msg) is True:
                 previous = sid
@@ -870,25 +907,7 @@ def _process_chat():
             if mgr.phase == "done":
                 if phase_before == "done":
                     ros2_control = _apply_dialogue_control(mgr, msg)
-                try:
-                    save_conversation(
-                        session_id=sid,
-                        conversation_history=mgr.conversation_history,
-                        task_state=mgr.task_state,
-                        built_json=mgr._last_built_json,
-                        mode=mgr.mode,
-                        phase=mgr.phase,
-                        intent_id=mgr.task_state.get('intent_id'),
-                        slot_store=mgr.slot_store,
-                        dialogue_mode=mgr.dialogue_mode,
-                        last_mode_transition=mgr.last_mode_transition,
-                        mode_transition_history=mgr.mode_transition_history,
-                        control_state=mgr.control_state,
-                        last_control_request=mgr.last_control_request,
-                        history_branch=getattr(mgr, "_history_branch", None),
-                    )
-                except Exception as e:
-                    logging.error("保存历史快照失败: %s", e, exc_info=True)
+                _save_session_history(mgr, sid)
 
                 # 只有首次进入 done 才触发自动下发；重复确认不会再次发布。
                 ros2_dispatch = (_restored_dispatch(mgr) if phase_before == "done"
@@ -933,6 +952,7 @@ def _process_chat():
                 "emergency": mgr.mode == "emergency",
                 "final_json": mgr._last_built_json if mgr.phase == "done" else None,
                 "planned_start_at": _draft_start(mgr),
+                "history_pending": getattr(mgr, "history_pending", False) is True,
                 "newly_archived": phase_before != "done" and mgr.phase == "done",
                 "ros2_dispatch": ros2_dispatch,
                 "ros2_control": ros2_control,
@@ -960,15 +980,20 @@ def _process_chat():
             "request_id": request_id if 'request_id' in locals() else "req_unknown",
             "retryable": True
         }), 409
+    except ArchiveReviewRequired as error:
+        return jsonify(ok=False, code=409, error="ArchiveReviewRequired", request_id=request_id,
+                       intent_id=error.intent_id, archive_review_id=error.intent_id, dispatch_state="UNTRACKED",
+                       msg=f"工单 {error.intent_id} 已生成文件，归档尚未确认。请联系管理员核查，勿重复发布。",
+                       retryable=False), 409
     except IntentIdConflict as iic:
         logging.error(f"Intent ID conflict in /api/chat: {iic}", exc_info=True)
         return jsonify({
             "ok": False,
             "code": 409,
             "error": "IntentIdConflict",
-            "msg": "Intent ID 存在冲突，未覆盖已有任务文件。",
+            "msg": "工单编号已存在，未覆盖已有文件。请联系管理员核查，勿重复发布。",
             "request_id": request_id if 'request_id' in locals() else "req_unknown",
-            "retryable": True
+            "retryable": False
         }), 409
     except (TaskPersistenceError, IdReservationError, TaskRollbackError) as tpe:
         logging.error(f"Task persistence error in /api/chat: {tpe}", exc_info=True)
@@ -1048,6 +1073,8 @@ def api_reset():
             return _retry_reset(sid, operation, preserve)
 
     with mgr._session_lock:
+        if getattr(mgr, "history_pending", False) is True and not _save_session_history(mgr, sid):
+            return _history_unavailable()
         with _sessions_lock:
             if _sessions_manager.get(sid) is not mgr:
                 return _retry_reset(sid, operation, preserve)
@@ -1113,7 +1140,9 @@ def _session_snapshot(sid, refresh_constraints=False, *, restoring=False):
         with _sessions_lock:
             if _sessions_manager.get(sid) is not mgr:
                 return jsonify(ok=True, code=200, exists=False)
-        if refresh_constraints:
+        if getattr(mgr, "history_pending", False) is True:
+            _save_session_history(mgr, sid)
+        if refresh_constraints and not getattr(mgr, "archive_review_id", None):
             try:
                 constraint_refresh = mgr.refresh_external_state_constraints()
             except Exception as exc:
@@ -1128,6 +1157,8 @@ def _session_snapshot(sid, refresh_constraints=False, *, restoring=False):
             "ok": True,
             "code": 200,
             "exists": True,
+            "history_pending": getattr(mgr, "history_pending", False) is True,
+            "archive_review_id": getattr(mgr, "archive_review_id", None),
             "publication_token": publication_token(mgr, sid),
             "planned_start_at": _draft_start(mgr),
             "can_return": _can_return(mgr),

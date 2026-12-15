@@ -414,3 +414,73 @@ def test_busy_restore_is_bounded_and_never_reads_a_partial_turn(workspace):
             assert busy.status_code == 503 and busy.json["error"] == "SessionBusy"
             assert "history" not in busy.json
     assert client.get(path).json["history"] == manager.conversation_history
+
+
+@pytest.fixture
+def publishing(workspace, monkeypatch):
+    from tests.test_slot_consistency import seed_complete_valid_pipeline_task
+
+    client, manager = workspace
+    monkeypatch.setattr(web, "get_mcp_bridge", lambda: None)
+    seed_complete_valid_pipeline_task(manager, manager.kb)
+    manager._refresh_validation("preview")
+    token = client.get("/api/session/state?session_id=current").json["publication_token"]
+    return client, {"session_id": "current", "message": "确认发布",
+                    "publication_token": token, "client_turn_id": "d" * 32}
+
+
+def test_archive_registration_failure_requires_review_instead_of_republishing(publishing, tmp_path, monkeypatch):
+    client, payload = publishing
+    with monkeypatch.context() as fault:
+        fault.setattr(web.DispatchJournal, "register_archived", Mock(side_effect=OSError("journal unavailable")))
+        first = client.post("/api/chat", json=payload)
+    assert first.status_code == 409 and first.json["error"] == "ArchiveReviewRequired"
+    assert not first.json["retryable"] and first.json["dispatch_state"] == "UNTRACKED"
+    path, = tmp_path.rglob("task_intent_*.json")
+    saved = path.read_bytes()
+    state = client.get("/api/session/state?session_id=current").json
+    assert state["archive_review_id"] == first.json["intent_id"] == "TI2026063001"
+    assert not state["ui_state"]["actions"]["can_publish"] and not state["publication_token"]
+    for turn in ("d", "e"):
+        retry = client.post("/api/chat", json=dict(payload, client_turn_id=turn * 32))
+        assert retry.status_code == 409 and not retry.json["retryable"]
+        assert retry.json["error"] == "ArchiveReviewRequired"
+    assert list(tmp_path.rglob("task_intent_*.json")) == [path] and path.read_bytes() == saved
+    assert not web.list_history()
+
+
+@pytest.mark.parametrize("recover_at", ["replay", "reset", "snapshot"])
+def test_failed_history_save_recovers_without_republishing(publishing, monkeypatch, tmp_path, recover_at):
+    client, payload = publishing
+    reset = dict(session_id="current", client_reset_id="b" * 32, preserve_return=True)
+    with monkeypatch.context() as fault:
+        fault.setattr(web, "save_conversation", Mock(side_effect=OSError("history full")))
+        first = client.post("/api/chat", json=payload)
+        assert first.status_code == 200 and first.json["newly_archived"]
+        assert first.json["history_pending"] and not web.list_history()
+        blocked = client.post("/api/reset", json=reset)
+        assert blocked.status_code == 503 and blocked.json["error"] == "HistorySavePending"
+        assert client.get("/api/session/state?session_id=current").json["history_pending"]
+    if recover_at == "replay":
+        result = client.post("/api/chat", json=payload).json
+        assert result["replayed"] and not result["newly_archived"] and not result["history_pending"]
+    elif recover_at == "snapshot":
+        assert not client.get("/api/session/state?session_id=current").json["history_pending"]
+    assert client.post("/api/reset", json=reset).json["reset"]
+    record, = web.list_history()
+    assert web.load_history(record["id"])["conversation_history"][-2]["content"] == "确认发布"
+    assert len(list(tmp_path.rglob("task_intent_*.json"))) == 1
+
+
+def test_early_write_failure_remains_retryable_and_does_not_require_review(publishing, monkeypatch, tmp_path):
+    from src.task_intent_builder import TaskIntentBuilder
+
+    client, payload = publishing
+    with monkeypatch.context() as fault:
+        fault.setattr(TaskIntentBuilder, "create_staging", Mock(side_effect=web.TaskPersistenceError("unavailable")))
+        first = client.post("/api/chat", json=payload)
+    assert first.status_code == 500 and first.json["retryable"]
+    assert not list(tmp_path.rglob("task_intent_*.json"))
+    state = client.get("/api/session/state?session_id=current").json
+    assert not state["archive_review_id"] and state["ui_state"]["actions"]["can_publish"]
+    assert client.post("/api/chat", json=dict(payload, publication_token=state["publication_token"])).json["newly_archived"]
