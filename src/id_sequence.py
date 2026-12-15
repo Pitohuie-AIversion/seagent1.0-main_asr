@@ -19,7 +19,7 @@ from .utils import validate_uuid4  # noqa: F401  (re-export for backwards compat
 logger = logging.getLogger("backend.id_sequence")
 
 _LOCK = threading.Lock()
-_COUNTERS: dict[str, int] = {}
+_COUNTERS: dict[str | tuple[Path, str], int] = {}
 
 
 def validate_intent_id(intent_id: Any) -> bool:
@@ -117,66 +117,47 @@ def next_daily_task_id(
 
     同一天内所有任务类别共享同一个全局递增序号 counter_key `TASK:{date_text}`。
     """
-    if not validate_task_prefix(prefix):
-        raise IdReservationError(f"Invalid task prefix: {prefix!r}")
-    if not date_text or len(date_text) != 8 or not date_text.isdigit():
-        raise IdReservationError(f"Invalid date_text for task ID: {date_text!r}")
+    prefixes = _task_prefixes(date_text, allowed_prefixes)
+    _validate_requested_prefix(prefix, prefixes)
+    number = _synchronize_task_counter(date_text, width, scan_specs, prefixes, reserve=True)
+    return f"{prefix}-{date_text}-{number:0{width}d}"
 
-    if allowed_prefixes is None:
-        raise IdReservationError("allowed_prefixes must be provided from task schema whitelist")
 
-    valid_prefixes = {p for p in allowed_prefixes if validate_task_prefix(p)}
-    if not valid_prefixes:
-        raise IdReservationError("allowed_prefixes contains no valid task prefixes")
+def reconcile_daily_task_sequence(
+    date_text: str,
+    width: int = 3,
+    scan_specs: Iterable[tuple[Path | Callable[[], Path], str]] = (),
+    allowed_prefixes: Iterable[str] | None = None,
+) -> int:
+    """Persist the highest known number after an import or recovery without reserving an ID."""
+    prefixes = _task_prefixes(date_text, allowed_prefixes)
+    return _synchronize_task_counter(date_text, width, scan_specs, prefixes, reserve=False)
 
-    if prefix not in valid_prefixes:
-        raise IdReservationError(f"Task prefix {prefix!r} is not in allowed_prefixes whitelist: {sorted(valid_prefixes)}")
 
-    scan_specs_list = list(scan_specs)
+def _synchronize_task_counter(date_text, width, scan_specs, prefixes, *, reserve):
     counter_key = f"TASK:{date_text}"
     lock_file = _get_lock_file_path()
     counter_file = _get_counter_file_path()
+    memory_key = (counter_file.absolute(), counter_key)
 
     with _LOCK:
         try:
-            try:
-                lock_handle = open(lock_file, "a+", encoding="utf-8")
-            except Exception as exc:
-                logger.error("Failed to open lock file %s: %s", lock_file, exc, exc_info=True)
-                raise IdReservationError(f"Failed to open lock file {lock_file}: {exc}") from exc
-
-            try:
-                try:
-                    fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX)
-                except Exception as exc:
-                    logger.error("Failed to acquire flock on %s: %s", lock_file, exc, exc_info=True)
-                    raise IdReservationError(f"Failed to acquire flock on {lock_file}: {exc}") from exc
-
-                try:
-                    persistent_counters = _load_persistent_counters(counter_file)
-                    persistent_seq = persistent_counters.get(counter_key, 0)
-                    disk_max = _max_existing_task_sequence(date_text, width, scan_specs_list, allowed_prefixes)
-                    memory_seq = _COUNTERS.get(counter_key, 0)
-                    next_seq = max(persistent_seq, disk_max, memory_seq) + 1
-
-                    updated_counters = dict(persistent_counters)
-                    updated_counters[counter_key] = next_seq
-                    _persist_counters(counter_file, updated_counters, counter_key)
-
-                    _COUNTERS[counter_key] = next_seq
-                    return f"{prefix}-{date_text}-{next_seq:0{width}d}"
-                finally:
-                    try:
-                        fcntl.flock(lock_handle.fileno(), fcntl.LOCK_UN)
-                    except Exception:
-                        pass
-            finally:
-                lock_handle.close()
+            with open(lock_file, "a+", encoding="utf-8") as lock_handle:
+                fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX)
+                counters = _load_persistent_counters(counter_file)
+                persistent = counters.get(counter_key)
+                disk_max = _max_existing_task_sequence(date_text, width, scan_specs, prefixes)
+                number = max(persistent or 0, disk_max, _COUNTERS.get(memory_key, 0)) + int(reserve)
+                if number != persistent:
+                    counters[counter_key] = number
+                    _persist_counters(counter_file, counters, counter_key)
+                _COUNTERS[memory_key] = number
+                return number
         except IdReservationError:
             raise
         except Exception as exc:
-            logger.error("Task ID reservation failed for %s: %s", counter_key, exc, exc_info=True)
-            raise IdReservationError(f"Task ID reservation failed for {counter_key}: {exc}") from exc
+            logger.error("Task ID sequence update failed for %s: %s", counter_key, exc, exc_info=True)
+            raise IdReservationError(f"Task ID sequence update failed for {counter_key}: {exc}") from exc
 
 
 def peek_daily_task_id(
@@ -188,7 +169,9 @@ def peek_daily_task_id(
 ) -> str:
     """预览下一个任务业务编号 (<PREFIX>-YYYYMMDD-NNN)，**只读操作**。
 
-    计算若现在正式 reserve 所会分配的下一个序号，但：
+    正常读取持久化序列，当天尚无计数时从已有档案估算。
+    历史导入或计数恢复后可先执行 reconcile_daily_task_sequence()。
+    此操作：
       - 不更新持久化 counter 文件；
       - 不更新内存 _COUNTERS；
       - 不创建任何任务文件；
@@ -201,37 +184,35 @@ def peek_daily_task_id(
 
     counter 文件损坏时 fail closed（抛出 IdReservationError），不吞异常。
     """
-    if not validate_task_prefix(prefix):
-        raise IdReservationError(f"Invalid task prefix: {prefix!r}")
+    prefixes = _task_prefixes(date_text, allowed_prefixes)
+    _validate_requested_prefix(prefix, prefixes)
+    counter_key = f"TASK:{date_text}"
+    counter_file = _get_counter_file_path()
+    persistent = _load_persistent_counters(counter_file).get(counter_key)
+    if persistent is None:
+        persistent = _max_existing_task_sequence(date_text, width, scan_specs, prefixes)
+    number = max(persistent, _COUNTERS.get((counter_file.absolute(), counter_key), 0)) + 1
+    return f"{prefix}-{date_text}-{number:0{width}d}"
+
+
+def _task_prefixes(date_text, allowed_prefixes):
     if not date_text or len(date_text) != 8 or not date_text.isdigit():
         raise IdReservationError(f"Invalid date_text for task ID: {date_text!r}")
-
     if allowed_prefixes is None:
         raise IdReservationError("allowed_prefixes must be provided from task schema whitelist")
-
     valid_prefixes = {p for p in allowed_prefixes if validate_task_prefix(p)}
     if not valid_prefixes:
         raise IdReservationError("allowed_prefixes contains no valid task prefixes")
+    return valid_prefixes
 
+
+def _validate_requested_prefix(prefix, valid_prefixes):
+    if not validate_task_prefix(prefix):
+        raise IdReservationError(f"Invalid task prefix: {prefix!r}")
     if prefix not in valid_prefixes:
         raise IdReservationError(
             f"Task prefix {prefix!r} is not in allowed_prefixes whitelist: {sorted(valid_prefixes)}"
         )
-
-    scan_specs_list = list(scan_specs)
-    counter_key = f"TASK:{date_text}"
-    counter_file = _get_counter_file_path()
-
-    # 只读取，不获取写锁，不修改任何状态
-    with _LOCK:
-        # _load_persistent_counters 在损坏时会抛出 IdReservationError（fail closed）
-        persistent_counters = _load_persistent_counters(counter_file)
-        persistent_seq = persistent_counters.get(counter_key, 0)
-        disk_max = _max_existing_task_sequence(date_text, width, scan_specs_list, allowed_prefixes)
-        memory_seq = _COUNTERS.get(counter_key, 0)
-        next_seq = max(persistent_seq, disk_max, memory_seq) + 1
-        # 注意：不写回 _COUNTERS，不写回 counter_file
-        return f"{prefix}-{date_text}-{next_seq:0{width}d}"
 
 
 def _load_persistent_counters(counter_file: Path) -> dict[str, int]:

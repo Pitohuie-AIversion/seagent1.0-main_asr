@@ -1157,6 +1157,40 @@ class TestPreviewReserve(unittest.TestCase):
         after_num = int(p_after.split("-")[-1])
         self.assertEqual(after_num, before_num + 1, "reserve 后 preview 应递增 1")
 
+    def test_preview_reads_persistent_sequence_without_scanning_managed_history(self):
+        date = "20261215"
+        specs = [(self._tmp_task_dir, "task_id"), (self._tmp_history_dir, "task_id")]
+        self.assertEqual(next_daily_task_id("PI", date, 3, specs, ["PI", "PB"]), f"PI-{date}-001")
+        with patch("src.id_sequence._max_existing_task_sequence", side_effect=AssertionError("opened history")):
+            self.assertEqual(self.peek("PB", date, 3, specs, ["PI", "PB"]), f"PB-{date}-002")
+
+    def test_import_reconciliation_preserves_highest_number_without_reserving(self):
+        from src.id_sequence import reconcile_daily_task_sequence
+
+        date = "20261215"
+        prefixes = ["PI", "PB"]
+        specs = [(self._tmp_task_dir, "task_id"), (self._tmp_history_dir, "task_id")]
+        self.assertEqual(next_daily_task_id("PI", date, 3, specs, prefixes), f"PI-{date}-001")
+        (self._tmp_history_dir / "imported.json").write_text(json.dumps({"built_json": {"task_id": f"PB{date}042"}}))
+        (self._tmp_task_dir / "migrated.json").write_text(json.dumps({"task_id": f"PI-{date}-069"}))
+        self.assertEqual(reconcile_daily_task_sequence(date, 3, specs, prefixes), 69)
+        self.assertEqual(reconcile_daily_task_sequence(date, 3, specs, prefixes), 69)
+        self.assertEqual(self.peek("PB", date, 3, specs, prefixes), f"PB-{date}-070")
+        (self._tmp_task_dir / "later.json").write_text(json.dumps({"task_id": f"PB-{date}-099"}))
+        self.assertEqual(next_daily_task_id("PI", date, 3, specs, prefixes), f"PI-{date}-100")
+        self.assertEqual(reconcile_daily_task_sequence(date, 3, specs, prefixes), 100)
+
+    def test_preview_does_not_wait_for_a_task_number_reservation(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        date = "20261215"
+        prefixes = ["PI"]
+        next_daily_task_id("PI", date, allowed_prefixes=prefixes)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with id_sequence._LOCK:
+                preview = pool.submit(self.peek, "PI", date, allowed_prefixes=prefixes)
+                self.assertEqual(preview.result(timeout=3), f"PI-{date}-002")
+
     # ──────────────────────────────────────────────────────
     # Test 33: 两个草稿可以显示相同 preview（允许行为）
     # ──────────────────────────────────────────────────────

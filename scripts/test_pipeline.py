@@ -33,6 +33,7 @@ MAINTAINED = (
     "tests/test_leadership_trial_readiness.py",
     "tests/test_backend_request_logging.py",
     "tests/test_dispatch_recovery.py",
+    "tests/test_issue_11_deterministic_task_id.py",
     "tests/test_failure_recovery_benchmark.py",
     "tests/test_assets_contract.py",
     "tests/test_issue_14_dialogue_validation_gate.py",
