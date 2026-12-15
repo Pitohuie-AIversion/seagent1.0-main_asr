@@ -7008,9 +7008,9 @@ class DialogueManager:
             else:
                 if ftype == "datetime":
                     val_str = str(target_val)
-                    pattern = r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$"
-                    if re.match(pattern, val_str):
-                        slot.value = val_str
+                    normalized_time = self.builder._validate_datetime(val_str)
+                    if normalized_time is not None:
+                        slot.value = normalized_time
                         slot.candidate_value = None
                         slot.status = "valid"
                         slot.validation_error = None

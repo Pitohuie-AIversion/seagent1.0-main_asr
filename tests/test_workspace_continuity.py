@@ -127,3 +127,22 @@ def test_collecting_turn_exposes_beijing_start_without_changing_task(workspace, 
     assert manager.phase == "collecting"
     manager.phase = "rejected"
     assert client.get("/api/session/state?session_id=current").json["planned_start_at"] is None
+
+
+@pytest.mark.parametrize("value, expected", [
+    ("2026-12-15T11:00:00", "2026-12-15T03:00:00+00:00"),
+    ("2026-12-15T03:00:00+00:00", "2026-12-15T03:00:00+00:00"),
+    ("2026-12-14T22:00:00-05:00", "2026-12-15T03:00:00+00:00"),
+    ("2026-12-15T03:00:00Z", "2026-12-15T03:00:00+00:00"),
+    ("2026-02-30T11:00:00", None),
+])
+def test_schedule_hint_uses_the_same_instant_after_dialogue_validation(workspace, value, expected):
+    from src.slot_store import Slot
+    _, manager = workspace
+    slots = {"start_time": Slot("start_time", candidate_value=value, status="candidate")}
+    manager._normalize_and_validate_in_transaction(slots, "pipeline_inspection")
+    slot = slots["start_time"]
+    assert slot.status == ("valid" if expected else "invalid")
+    if expected:
+        manager._last_built_json = {"start_time": slot.value}
+        assert web._draft_start(manager) == expected
