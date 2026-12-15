@@ -412,7 +412,22 @@ def test_live_profile_requires_trusted_ingress_before_real_policy_loopback(tmp_p
     gateway = MockRosbridgeServer(0)
     gateway.start()
     try:
-        with SEAgentMCPBridgeService(port=gateway.port, journal=DispatchJournal(tmp_path / "task")) as bridge:
+        location = {"latitude": draft["start_point"]["lat"], "longitude": draft["start_point"]["lon"],
+                    "depth_m": draft["water_depth"]}
+        runtime = tmp_path / "live-runtime.yaml"
+        policy = yaml.safe_load((ROOT / "config/ros2_runtime.yaml").read_text())
+        policy["gateway"] = {"host": "127.0.0.1", "port": gateway.port, "mode": "real"}
+        policy["live_dispatch"] = {
+            "routes": [{"unit_id": unit, "host": "127.0.0.1", "port": gateway.port, "namespace": ""}],
+            "coordinates": {"input_type": "wgs84", "frame_id": "odom", "depth_direction": "negative_z",
+                            "origin": {"latitude": location["latitude"], "longitude": location["longitude"], "altitude": 0},
+                            "max_distance_m": 25000, "max_depth_m": 500},
+            "telemetry": {"device_max_age_seconds": 90, "environment_max_age_seconds": 120,
+                          "environment_radius_m": 20000, "environment_depth_tolerance_m": 10},
+        }
+        runtime.write_text(yaml.safe_dump(policy))
+        with SEAgentMCPBridgeService(runtime_config_path=runtime, state_info=kb.state_info,
+                                    journal=DispatchJournal(tmp_path / "task")) as bridge:
             monkeypatch.setattr(web_backend, "_shared_mcp_bridge", bridge)
             client = web_backend.app.test_client()
             headers = {"X-ROS-Operator-Token": "fixture-operator", "X-Dispatch-Recovery-Token": "fixture-recovery"}
@@ -428,11 +443,14 @@ def test_live_profile_requires_trusted_ingress_before_real_policy_loopback(tmp_p
             assert ingress.status_code == 200, ingress.json
             assert client.post("/api/mcp/execution-review", json=ref, headers=headers).status_code == 409
             for group, fields in GROUP_FIELDS.items():
+                observation = {"group": group, "source": "fixture-collector", "observed_at": due.isoformat()}
+                if group == "environment":
+                    observation["location"] = location
                 ingress = client.post(
                     "/api/robot/set-state-info",
                     json={"robot_name": unit,
                           "params": {key: value for key, value in dataset["normal_telemetry"].items() if key in fields},
-                          "observation": {"group": group, "source": "fixture-collector", "observed_at": due.isoformat()}},
+                          "observation": observation},
                     headers={"X-ROS-Telemetry-Token": "fixture-telemetry"},
                 )
                 assert ingress.status_code == 200, ingress.json
