@@ -103,14 +103,54 @@ class TrialRounds:
         self._lock = RLock()
         self._latest: TrialRound | None = None
         self._feedback_grace = {}
+        self._pending_ends: dict[str, dict] = {}
         self._close_interrupted_rounds()
 
     @staticmethod
     def _persist(directory: Path, summary: dict):
-        path = directory / "trial.json"
+        TrialRounds._write_summary(directory / "trial.json", summary)
+
+    @staticmethod
+    def _write_summary(path, summary):
         temporary = path.with_suffix(".tmp")
         temporary.write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         temporary.replace(path)
+
+    def _save_end(self, directory, summary):
+        trial_id = directory.name
+        marker = directory / "trial.end.json"
+        try:
+            self._persist(directory, summary)
+        except OSError:
+            if trial_id not in self._pending_ends:
+                LOGGER.exception("Trial ended, metadata write pending for %s", trial_id)
+                self._pending_ends[trial_id] = summary
+                try:
+                    self._write_summary(marker, summary)
+                except OSError:
+                    LOGGER.exception("Trial end retained in memory only for %s", trial_id)
+            return
+        self._pending_ends.pop(trial_id, None)
+        try:
+            marker.unlink(missing_ok=True)
+        except OSError:
+            LOGGER.warning("Could not remove obsolete trial end marker for %s", trial_id)
+
+    def _retry_ends(self):
+        for trial_id, summary in list(self._pending_ends.items()):
+            self._save_end(self.root / trial_id, summary)
+
+    def _summary(self, trial):
+        summary = trial.summary()
+        if trial.id in self._pending_ends:
+            summary["summary_pending"] = True
+        return summary
+
+    def report_summary(self, trial_id):
+        with self._lock:
+            if trial_id in self._pending_ends:
+                return dict(self._pending_ends[trial_id], summary_pending=True)
+            return json.loads((self.root / trial_id / "trial.json").read_text(encoding="utf-8"))
 
     def _close_interrupted_rounds(self):
         for path in self.root.glob("*/trial.json"):
@@ -124,8 +164,20 @@ class TrialRounds:
                 LOGGER.warning("Skipping unreadable historical trial metadata for %s", path.parent.name)
                 continue
             if summary["status"] in {"waiting", "active"}:
-                summary.update(status="ended", reason="supervisor_restarted", ended_at=self.wall_clock().isoformat())
-                self._persist(path.parent, summary)
+                marker = path.parent / "trial.end.json"
+                try:
+                    saved = json.loads(marker.read_text(encoding="utf-8"))
+                    if (not isinstance(saved, dict) or saved.get("id") != path.parent.name
+                            or saved.get("status") not in {"ended", "expired"} or not saved.get("ended_at")):
+                        raise ValueError("invalid end marker")
+                except FileNotFoundError:
+                    summary.update(status="ended", reason="supervisor_restarted", ended_at=self.wall_clock().isoformat())
+                except (OSError, ValueError):
+                    LOGGER.exception("Cannot verify trial end marker for %s", path.parent.name)
+                    continue
+                else:
+                    summary = saved
+                self._save_end(path.parent, summary)
 
     @staticmethod
     def _minutes(value):
@@ -173,25 +225,27 @@ class TrialRounds:
         trial.accepted_token = None
         trial.recovery_id = trial.recovery_token = trial.recovery_deadline = None
         try:
-            self._persist(trial.directory, trial.summary())
+            self._save_end(trial.directory, trial.summary())
         finally:
             trial.runtime.stop()
 
     def status(self):
         with self._lock:
+            self._retry_ends()
             self._current()
-            return self._latest.summary() if self._latest else None
+            return self._summary(self._latest) if self._latest else None
 
     def management_state(self):
         with self._lock:
             self._current()
             if self._latest is None:
                 return None, None
-            return self._latest.summary(), self._latest.claim_token
+            return self._summary(self._latest), self._latest.claim_token
 
     def create(self, claim_minutes, duration_minutes):
         claim_minutes, duration_minutes = self._minutes(claim_minutes), self._minutes(duration_minutes)
         with self._lock:
+            self._retry_ends()
             if self._current():
                 raise TrialError("请先结束当前场次。", 409)
             trial_id = secrets.token_hex(8)
@@ -366,12 +420,17 @@ class TrialRounds:
 
     def end(self, trial_id):
         with self._lock:
+            self._retry_ends()
+            trial = self._latest
+            if trial and trial.id == trial_id and trial.reason == "operator_ended":
+                return self._summary(trial)
             trial = self._require_current(trial_id)
             self._end(trial, "ended", "operator_ended")
-            return trial.summary()
+            return self._summary(trial)
 
     def close(self):
         with self._lock:
+            self._retry_ends()
             trial = self._current()
             if trial:
                 self._end(trial, "ended", "supervisor_stopped")

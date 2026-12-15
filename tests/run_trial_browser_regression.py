@@ -77,6 +77,11 @@ def fixture():
                                    "archived", "restore_error", "malformed", "absent", "timeout",
                                } else None),
                            asr_available=mode["value"] != "text_only")
+        if mode["value"] == "archive_review" and path == "api/session/state":
+            return jsonify(ok=True, exists=True, history=[], session_id="trial-session", archive_review_id=INTENT,
+                           ui_state={"phase": "confirming", "workflow_phase": "archive_review",
+                                     "task_type_key": "pipeline_inspection", "slots": [], "read_only": True,
+                                     "archive_review_id": INTENT, "actions": {"can_send": False}})
         if mode["value"] == "publication":
             if path == "api/session/state":
                 if mode.get("committed"):
@@ -464,6 +469,13 @@ async def verify(base, state):
             if lost:
                 assert mode["lookup"] == mode["turn"]
             assert await client.eval_js("document.getElementById('publishTaskBtn').disabled")
+        mode.update(value="archive_review")
+        await client.navigate(base + "/")
+        for field in ("worksheetState", "phaseWarnings", "taskProgress", "interactionStatus", "taskNextStepBody"):
+            await client.wait_for_condition(f"document.getElementById('{field}').textContent.includes('归档待核查')")
+        assert await client.eval_js(f"document.getElementById('taskNextStepBody').textContent.includes('{INTENT}')")
+        assert await client.eval_js(f"{send}.disabled && document.getElementById('publishTaskBtn').disabled")
+        print("PASS archive review is consistent across the restored workbench")
         mode.pop("active_session")
         print("PASS publication blocks restart and a lost receipt is recovered without another chat")
 

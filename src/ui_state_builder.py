@@ -587,7 +587,9 @@ def _build_frontend_ui_state_locked(manager: "DialogueManager") -> dict:
         constraint_state = _build_constraint_state(manager)
         actions = _compute_actions(phase, dialogue_mode)
         read_only = _compute_read_only(phase, dialogue_mode)
-        if isinstance(getattr(manager, "archive_review_id", None), str):
+        review_id = getattr(manager, "archive_review_id", None)
+        needs_review = isinstance(review_id, str) and bool(review_id)
+        if needs_review:
             actions = dict.fromkeys(actions, False)
             read_only = True
 
@@ -596,7 +598,8 @@ def _build_frontend_ui_state_locked(manager: "DialogueManager") -> dict:
             "dialogue_mode": dialogue_mode,
             "mode": mode,
             "phase": phase,
-            "workflow_phase": _compute_workflow_phase(phase),
+            "workflow_phase": "archive_review" if needs_review else _compute_workflow_phase(phase),
+            **({"archive_review_id": review_id} if needs_review else {}),
             "task_type_key": task_type_key,
             "task_id": task_id,
             "task_id_preview": task_id_preview,

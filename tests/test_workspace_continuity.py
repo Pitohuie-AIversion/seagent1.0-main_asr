@@ -468,7 +468,10 @@ def test_archive_registration_failure_requires_review_instead_of_republishing(pu
     saved = path.read_bytes()
     state = client.get("/api/session/state?session_id=current").json
     assert state["archive_review_id"] == first.json["intent_id"] == "TI2026063001"
-    assert not state["ui_state"]["actions"]["can_publish"] and not state["publication_token"]
+    assert state["ui_state"]["workflow_phase"] == "archive_review"
+    assert state["ui_state"]["archive_review_id"] == first.json["intent_id"]
+    assert state["ui_state"]["read_only"] and not any(state["ui_state"]["actions"].values())
+    assert not state["publication_token"]
     for turn in ("d", "e"):
         retry = client.post("/api/chat", json=dict(payload, client_turn_id=turn * 32))
         assert retry.status_code == 409 and not retry.json["retryable"]

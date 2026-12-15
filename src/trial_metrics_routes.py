@@ -1,6 +1,5 @@
 """Show authenticated trial usage, failure reasons and readiness evidence."""
 
-import json
 import logging
 import sqlite3
 
@@ -46,13 +45,15 @@ def readiness(summary, dispatch, original_available):
     return checks
 
 
-def register_usage_admin(app, root, capture_health):
+def register_usage_admin(app, rounds, capture_health):
+    root = rounds.root
+
     def load_report(trial_id):
         if not TRIAL_ID.fullmatch(trial_id):
             raise TrialError("未找到该试用场次。", 404)
         directory = root / trial_id
         try:
-            trial = json.loads((directory / "trial.json").read_text(encoding="utf-8"))
+            trial = rounds.report_summary(trial_id)
         except FileNotFoundError:
             raise TrialError("未找到该试用场次。", 404) from None
         metrics = TrialMetrics(directory)
@@ -93,7 +94,7 @@ def register_usage_admin(app, root, capture_health):
             if not TRIAL_ID.fullmatch(path.parent.name):
                 continue
             try:
-                trials.append(json.loads(path.read_text(encoding="utf-8")))
+                trials.append(rounds.report_summary(path.parent.name))
             except (OSError, ValueError):
                 LOGGER.warning("Could not read trial summary for %s", path.parent.name)
         trials.sort(key=lambda item: item["created_at"], reverse=True)

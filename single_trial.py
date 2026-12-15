@@ -126,7 +126,7 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
         except STORAGE_ERRORS:
             evidence_fault(trial_id, "outcome", request_id)
 
-    register_usage_admin(app, rounds.root, capture_health)
+    register_usage_admin(app, rounds, capture_health)
 
     def record_outcome(trace, status, response=None):
         try:

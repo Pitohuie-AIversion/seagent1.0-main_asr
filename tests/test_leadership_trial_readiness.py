@@ -487,3 +487,36 @@ def test_history_save_rejection_releases_only_its_pending_reset(trial_setup, mon
     assert url(tester, entry + "api/reset", method="POST", json=payload).status_code == 503
     status = url(tester, entry + "_trial/status").json
     assert status["session_id"] == "draft" and status["pending_reset_id"] is None
+
+
+@pytest.mark.parametrize("restart", [True, False])
+def test_failed_end_summary_remains_visible_and_preserves_operator_reason(trial_setup, monkeypatch, restart):
+    rounds, app, _ = trial_setup
+    admin, tester = app.test_client(), app.test_client()
+    headers = admin_headers(admin)
+    entry = claim(tester, open_round(admin, headers)["link"]).json["entry"]
+    trial = rounds._latest
+    path = f"/manage/trial/{trial.id}/end"
+    report = f"/manage/usage/{trial.id}/report.json"
+
+    def unavailable(*args):
+        raise OSError("trial.json temporarily unavailable")
+
+    with monkeypatch.context() as fault:
+        fault.setattr(rounds, "_persist", unavailable)
+        result = url(admin, path, headers=headers, method="POST", json={})
+        assert result.status_code == 200 and result.json["trial"]["summary_pending"]
+        assert not trial.runtime.is_running()
+        assert url(tester, entry + "_trial/status").status_code == 410
+        summary = url(admin, report, headers=headers).json["trial"]
+        assert summary["status"] == "ended" and summary["reason"] == "operator_ended"
+        assert summary["summary_pending"]
+        assert "待补写" in url(admin, "/manage/usage", headers=headers).get_data(as_text=True)
+    if restart:
+        TrialRounds(rounds.root, runtime_factory=TestWorker).close()
+    else:
+        assert url(admin, path, headers=headers, method="POST", json={}).status_code == 200
+        open_round(admin, headers)
+    stored = json.loads((trial.directory / "trial.json").read_text())
+    assert stored["ended_at"] == summary["ended_at"] and stored["reason"] == "operator_ended"
+    assert not stored.get("summary_pending")

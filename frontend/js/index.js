@@ -1161,6 +1161,7 @@ Please describe your operational requirements directly, or ask the question you 
         if (uiState.dialogue_mode === 'knowledge_qa') phaseLabel = currentLang === 'zh' ? '知识问答' : 'Knowledge Q&A';
         if (uiState.dialogue_mode === 'emergency_intervention') phaseLabel = I18N[currentLang].emergencyInterventionBadge;
         else if (uiState.mode === 'emergency') phaseLabel = currentLang === 'zh' ? '紧急模式' : 'Emergency';
+        if (uiState.archive_review_id) phaseLabel = currentLang === 'zh' ? '归档待核查' : 'Archive review required';
         const phasePrefix = currentLang === 'zh' ? '阶段：' : 'Phase: ';
         const statusHtml = `<div class="phase-badge" style="margin-bottom:6px; font-size:0.85em;"><span style="opacity:0.75;">${phasePrefix}</span><span style="color:var(--accent-cyan); font-weight:600;">${phaseLabel}</span></div>`;
         let constraintHtml = '';

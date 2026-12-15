@@ -205,6 +205,12 @@
   }
 
   function nextStep(ui) {
+    if (ui.archive_review_id) return {
+      tone: 'warning',
+      text: lang === 'zh'
+        ? `工单 ${ui.archive_review_id} 归档待核查。请联系管理员，勿重复发布。`
+        : `Order ${ui.archive_review_id} requires archive review. Contact an administrator. Do not publish again.`,
+    };
     if (['done', 'rejected'].includes(ui.phase)) return { text: t()[ui.phase], tone: 'neutral' };
     if (ui.read_only) return { text: t().readOnly, tone: 'neutral' };
     const cs = ui.constraint_state || {};

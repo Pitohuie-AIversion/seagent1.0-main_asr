@@ -17,7 +17,7 @@
       queryExample: '金牛座一号机的最大作业水深是多少？', taskExample: '创建一个海底管线巡检任务。',
       exampleLabel: '填入示例', exampleHint: '点击示例填入输入框，编辑后发送', details: '了解系统能力与使用说明',
       idle: '等待输入', busy: '正在处理', chat: '对话中', query: '知识查询 · 只读', task: '任务规划', archived: '任务已归档', emergency: '紧急干预模式',
-      empty: '待创建', collecting: '待补充', validating: '核验中', confirming: '待确认', done: '已归档', rejected: '已结束',
+      archive_review: '归档待核查', empty: '待创建', collecting: '待补充', validating: '核验中', confirming: '待确认', done: '已归档', rejected: '已结束',
       blocked_soft: '待处理警告', blocked_hard: '条件未满足', steps: ['参数收集', '任务准入', '确认归档'],
       modifyPrompt: '修改任务参数：', waiting: '正在提交…', log: '对话记录', sidebar: '任务与会话', progress: '任务流程',
       changesTitle: '本轮参数变更', unavailable: '状态暂不可用', errorTitle: '任务状态暂不可用', errorBody: '当前返回的任务状态不完整，请恢复会话状态后再核对和发布。',
@@ -44,7 +44,7 @@
       queryExample: 'What is the maximum operating depth of Taurus Unit 1?', taskExample: 'Create a subsea pipeline inspection task.',
       exampleLabel: 'Use example', exampleHint: 'Examples fill the composer; review and send when ready', details: 'Capabilities and usage guide',
       idle: 'Awaiting input', busy: 'Processing', chat: 'In conversation', query: 'Knowledge query · Read-only', task: 'Task planning', archived: 'Task archived', emergency: 'Emergency intervention',
-      empty: 'Not started', collecting: 'Collecting', validating: 'Validating', confirming: 'Confirming', done: 'Archived', rejected: 'Closed',
+      archive_review: 'Archive review required', empty: 'Not started', collecting: 'Collecting', validating: 'Validating', confirming: 'Confirming', done: 'Archived', rejected: 'Closed',
       blocked_soft: 'Warning to review', blocked_hard: 'Conditions not met', steps: ['Parameters', 'Admission', 'Confirmation'],
       modifyPrompt: 'Modify task parameters: ', waiting: 'Submitting…', log: 'Conversation history', sidebar: 'Task and session', progress: 'Task workflow',
       changesTitle: 'Changes this turn', unavailable: 'State unavailable', errorTitle: 'Task state unavailable', errorBody: 'The returned task state is incomplete. Recover the session state before reviewing or publishing.',
@@ -177,6 +177,7 @@
     let state;
     if (ui.state_status === 'error') state = t().unavailable;
     else if (['done', 'rejected'].includes(phase)) state = t()[phase];
+    else if (ui.archive_review_id) state = t().archive_review;
     else if (ui.read_only) state = t().shortcutReadOnly;
     else if (['blocked_soft', 'blocked_hard', 'confirming', 'validating'].includes(phase)) state = t()[phase];
     else if (phase === 'collecting') {
@@ -196,6 +197,12 @@
     if (!progress) return;
     progress.replaceChildren();
     const phase = ui.workflow_phase || ui.phase;
+    if (phase === 'archive_review') {
+      const step = make('li', 'current', t().archive_review);
+      step.setAttribute('aria-current', 'step');
+      progress.append(step);
+      return;
+    }
     if (phase === 'rejected') return;
     const current = { collecting: 0, validating: 1, blocked_soft: 1, blocked_hard: 1, confirming: 2, done: 3 }[phase] ?? 0;
     t().steps.forEach((label, index) => {
@@ -278,8 +285,9 @@
     show('collectedCard', active && (slots.some(slot => slot.status !== 'missing') || (!data.ui_state && Object.keys(data.collected || {}).length > 0)));
     const valid = slots.filter(slot => slot.status === 'valid').length;
     setText('fieldCount', slots.length ? `${valid} / ${slots.length}` : '');
-    setText('worksheetState', unavailable ? t().unavailable : active ? t()[ui.phase || data.phase] || t().task : t().empty);
-    byId('worksheetState')?.setAttribute('data-phase', ui.phase || '');
+    const phase = ui.archive_review_id ? 'archive_review' : ui.phase;
+    setText('worksheetState', unavailable ? t().unavailable : active ? t()[phase || data.phase] || t().task : t().empty);
+    byId('worksheetState')?.setAttribute('data-phase', phase || '');
     renderProgress(ui);
     show('confirmationCard', active && ui.phase === 'confirming' && !ui.read_only);
     renderDispatch(data);
@@ -303,7 +311,8 @@
     document.querySelectorAll('[data-example]').forEach(button => { button.disabled = !interaction.canSend || interaction.isSending; });
     const mode = latestState?.ui_state?.dialogue_mode;
     const emergency = mode === 'emergency_intervention' || latestState?.ui_state?.mode === 'emergency';
-    const status = interaction.isSending ? t().busy : latestState?.ui_state?.state_status === 'error' ? t().unavailable : emergency ? t().emergency : mode === 'knowledge_qa' ? t().query
+    const status = latestState?.ui_state?.archive_review_id ? t().archive_review
+      : interaction.isSending ? t().busy : latestState?.ui_state?.state_status === 'error' ? t().unavailable : emergency ? t().emergency : mode === 'knowledge_qa' ? t().query
       : latestState?.ui_state?.phase === 'done' ? t().archived : hasTask(latestState) ? t().task : hasConversation ? t().chat : t().idle;
     setText('interactionStatus', status);
     byId('interactionStatus')?.classList.toggle('is-busy', interaction.isSending);
