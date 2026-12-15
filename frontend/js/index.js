@@ -1670,8 +1670,7 @@ Please describe your operational requirements directly, or ask the question you 
         const selectedList = getSelectedList();
         if (!isSending && selectedList.length > 0) {
           const fieldSelectionText = `确认选择${labelText}：${selectedList.join('、')}`;
-          messageInput.value = fieldSelectionText;
-          sendMessage(fieldSelectionText);
+          sendMessage(fieldSelectionText, { selection: true });
         }
       });
       panel.appendChild(confirmBtn);
@@ -1725,8 +1724,7 @@ Please describe your operational requirements directly, or ask the question you 
         if (!isSending && selectedValues.size > 0) {
           const selectedList = Array.from(selectedValues);
           const fieldSelectionText = `确认选择${labelText}：${selectedList.join('、')}`;
-          messageInput.value = fieldSelectionText;
-          sendMessage(fieldSelectionText);
+          sendMessage(fieldSelectionText, { selection: true });
         }
       });
 
@@ -2299,7 +2297,7 @@ Please describe your operational requirements directly, or ask the question you 
         byte => byte.toString(16).padStart(2, '0')).join('');
       retryTurn = null;
       composerRevision++;
-      const submittedComposer = messageInput.value === msg;
+      const submittedComposer = options.fromComposer && messageInput.value === msg;
       isSending = true;
       applyInteractionState(currentActions, currentReadOnly);
       const mySeq = ++currentRequestSeq;
@@ -2310,7 +2308,7 @@ Please describe your operational requirements directly, or ask the question you 
         if (mySeq !== currentRequestSeq || myGen !== sessionGeneration) return;
         retryTurn = { signature, generation: myGen, id: payload.client_turn_id };
         submittedBubble?.remove();
-        if (!messageInput.value) {
+        if (!options.selection && !messageInput.value) {
           messageInput.value = msg;
           composerAsrRequest = options.asrRequestId || null;
           workspace.resizeComposer();
@@ -2558,8 +2556,16 @@ Please describe your operational requirements directly, or ask the question you 
 
     function sendComposerMessage() {
       const asrRequestId = composerAsrRequest;
-      return sendMessage(messageInput.value, asrRequestId ? { source: 'voice', asrRequestId } : {});
+      return sendMessage(messageInput.value, {
+        fromComposer: true, source: asrRequestId ? 'voice' : 'text', asrRequestId,
+      });
     }
+
+    messageInput.addEventListener('seagent:composer-replaced', () => {
+      if (composerAsrRequest) setAsrStatus('', false);
+      composerAsrRequest = null;
+      messageInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
 
     messageInput.addEventListener('beforeinput', () => {
       if (messageInput.selectionStart === 0 && messageInput.selectionEnd === messageInput.value.length) {

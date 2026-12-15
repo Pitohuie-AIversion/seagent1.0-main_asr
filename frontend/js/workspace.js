@@ -144,9 +144,9 @@
       const button = event.target.closest('[data-example]');
       if (!button || !interaction.canSend || interaction.isSending) return;
       const input = byId('messageInput');
-      input.value = button.dataset.example;
-      resizeComposer();
-      input.focus();
+      if (input.value && !confirm(language === 'zh'
+        ? '使用示例会替换输入框中的文字，继续吗？' : 'Replace your draft with this example?')) return;
+      fillComposer(button.dataset.example);
     });
     updateControls();
   }
@@ -303,6 +303,13 @@
     resizeComposer();
   }
 
+  function fillComposer(text) {
+    const input = byId('messageInput');
+    input.value = text;
+    input.dispatchEvent(new Event('seagent:composer-replaced'));
+    input.focus();
+  }
+
   function resizeComposer() {
     const input = byId('messageInput');
     if (!input) return;
@@ -358,9 +365,8 @@
     byId('modifyTaskBtn')?.addEventListener('click', () => {
       if (interaction.isSending || interaction.readOnly || !interaction.canSend || !interaction.actions?.can_modify) return;
       const input = byId('messageInput');
-      if (!input.value.trim()) input.value = t().modifyPrompt;
-      resizeComposer();
-      input.focus();
+      if (!input.value.trim()) fillComposer(t().modifyPrompt);
+      else input.focus();
       input.setSelectionRange(input.value.length, input.value.length);
     });
     const setCompact = () => {

@@ -1,6 +1,7 @@
 """Run isolated browser behavior regressions against the managed-trial UI."""
 
 import asyncio
+import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import shutil
@@ -115,7 +116,9 @@ def fixture():
             assert request.files.get("audio")
             audio_received.set()
             audio_done.wait(10)
-            return jsonify(code=200, corrected_text="已取消的迟到转写", direct_to_llm=False)
+            response = jsonify(code=200, corrected_text="已取消的迟到转写", direct_to_llm=False)
+            response.headers["X-Request-ID"] = "req_" + "a" * 16
+            return response
         if path == "api/mcp/status":
             mode["samples"] = mode.get("samples", 0) + 1
             first = mode["samples"] == 1
@@ -339,6 +342,44 @@ async def verify(base, state):
         await client.wait_for_condition(f"{back}.hidden && document.getElementById('messages').textContent.includes('原始草稿')")
         mode.pop("active_session")
         print("PASS return from separate task and reset survives reload, draft exit warns")
+
+        mode["value"] = "planning"
+        await client.navigate(base + "/")
+        await client.wait_for_condition(welcome + f" && !{voice}.disabled")
+        await client.eval_js(voice + ".click()")
+        await client.wait_for_condition(voice + ".getAttribute('aria-pressed') === 'true'", timeout=10)
+        await asyncio.sleep(0.6)
+        await client.eval_js(voice + ".click()")
+        await client.wait_for_condition(box + ".value === '已取消的迟到转写'", timeout=10)
+        example = "document.querySelector('[data-example]')"
+        await client.eval_js(f"window.confirm = () => false; {example}.click()")
+        assert await client.eval_js(box + ".value") == "已取消的迟到转写"
+        await client.eval_js(f"window.confirm = () => true; {example}.click()")
+        assert await client.eval_js(f"{box}.value === {example}.dataset.example")
+        await client.eval_js(send + ".click()")
+        await client.wait_for_condition(f"!{send}.disabled && !{box}.value")
+        assert mode["last_chat"]["source"] == "text" and "asr_request_id" not in mode["last_chat"]
+        for grouped in (True, False):
+            slot = {"key": "payload", "schema_type": "list", "status": "missing", "allowed_values": ["巡检相机"]}
+            if grouped:
+                slot["payload_groups"] = {"Visual_sensor": ["巡检相机"]}
+            state_data = {"ui_state": {"phase": "collecting", "task_type_key": "pipeline_inspection",
+                                       "slots": [slot], "actions": {"can_send": True}}}
+            await client.eval_js(f"window.updateSidebar({json.dumps(state_data)})")
+            await client.eval_js(f"{box}.value = '保留明早九点'; {box}.dispatchEvent(new Event('input'))")
+            choose = ".payload-option-btn" if grouped else ".option-chip-btn"
+            submit = ".payload-selector-confirm" if grouped else ".option-chip-confirm-btn"
+            await client.eval_js(f"document.querySelector('{choose}').click()")
+            mode["value"] = "busy"
+            await client.eval_js(f"document.querySelector('{submit}').click()")
+            await client.wait_for_condition(f"!{send}.disabled")
+            failed = mode["last_chat"]
+            assert "巡检相机" in failed["message"] and await client.eval_js(box + ".value") == "保留明早九点"
+            mode["value"] = "planning"
+            await client.eval_js(f"document.querySelector('{submit}').click()")
+            await client.wait_for_condition(f"!{send}.disabled && !document.querySelector('{submit}')")
+            assert failed == mode["last_chat"] and await client.eval_js(box + ".value") == "保留明早九点"
+        print("PASS examples clear speech attribution and both selection retries preserve manual drafts")
     finally:
         try:
             await client.send("Browser.close", timeout=3)
