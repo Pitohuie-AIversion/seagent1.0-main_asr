@@ -339,7 +339,7 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
             finish_submission(evidence, trial.id, request_id, response.status_code, result)
         if request_id:
             response.headers["X-Request-ID"] = request_id
-        if response.status_code < 400 and request.method == "POST" and path in {"api/chat", "api/history/load", "api/reset"}:
+        if response.status_code < 400 and request.method == "POST" and path in {"api/chat", "api/history/load", "api/session/resume", "api/reset"}:
             body = response.get_json(silent=True)
             if isinstance(body, dict) and body.get("code", 200) == 200:
                 if path == "api/reset" and body.get("reset") is True:

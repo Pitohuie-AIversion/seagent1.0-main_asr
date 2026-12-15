@@ -1321,3 +1321,16 @@ button[data-icon], a[data-icon] { justify-content: center; }
 [data-theme="dark"] ::-webkit-scrollbar-track { background: rgba(5, 12, 36, 0.55); }
 [data-theme="dark"] ::-webkit-scrollbar-thumb { background: #28438A; border-radius: 6px; }
 [data-theme="dark"] ::-webkit-scrollbar-thumb:hover { background: #4D7CFF; }
+
+#historyPreview {
+  width: min(680px, 90vw); padding: 20px; color: var(--text-primary);
+  background: var(--brand-white); border: 1px solid #94a7d5; border-radius: 14px;
+}
+#historyPreview::backdrop { background: rgb(10 25 66 / 40%); }
+#historyPreviewTitle { margin: 0 0 12px; font-size: 18px; }
+#historyPreviewContent { max-height: 60vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+#historyPreviewContent pre { white-space: pre-wrap; font-size: 13px; }
+.history-preview-actions, .transcript-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.history-preview-actions { justify-content: flex-end; }
+#historyReturn { margin-top: 8px; }
+[data-theme="dark"] #historyPreview { background: #13223e; color: #e1eaff; }

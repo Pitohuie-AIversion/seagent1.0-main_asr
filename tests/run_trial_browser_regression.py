@@ -58,11 +58,18 @@ def fixture():
             return jsonify(code=200, current_time=now.isoformat())
         if path == "api/session/state" and mode["value"] == "archived":
             return jsonify(**archived(), ok=True, exists=True, history=[{"role": "assistant", "content": "工单已归档"}])
+        if path == "api/history/list":
+            return jsonify(code=200, data=[dict(id="saved.json", task_id="PI-1",
+                                                task_type="pipeline_inspection", saved_at=now.isoformat())])
+        if path in {"api/history/preview", "api/history/load"}:
+            result = archived()
+            result["conversation_history"] = [{"role": "assistant", "content": "另一份已归档工单"}]
+            return jsonify(result)
         if path == "api/chat":
             if mode["value"] == "busy":
                 return jsonify(code=429, msg="内测模型正在处理请求，请稍后重试"), 429
             if mode["value"] == "archived":
-                return jsonify(archived())
+                return jsonify(**archived(), newly_archived=False)
             chat_received.set()
             chat_done.wait(10)
             return jsonify(code=200, reply="已取消的迟到回复")
@@ -146,6 +153,35 @@ async def verify(base, state):
         assert await client.eval_js(box + ".value") == ""
         print("PASS reset cancels chat, releases live microphone tracks, and cancels pending audio upload")
 
+        for action in ("append", "restore"):
+            audio_received.clear()
+            audio_done.clear()
+            await client.eval_js(voice + ".click()")
+            await client.wait_for_condition(voice + ".getAttribute('aria-pressed') === 'true'", timeout=10)
+            await asyncio.sleep(0.55)
+            await client.eval_js(voice + ".click()")
+            assert await asyncio.to_thread(audio_received.wait, 10)
+            if action == "append":
+                await client.eval_js(f"{box}.value = '手工补充'; {box}.dispatchEvent(new Event('input'))")
+                audio_done.set()
+                await client.wait_for_condition("!!document.querySelector('[data-transcript=append]')")
+                assert await client.eval_js(box + ".value") == "手工补充"
+                await client.eval_js("document.querySelector('[data-transcript=append]').click()")
+                assert await client.eval_js(box + ".value") == "手工补充 已取消的迟到转写"
+                await client.eval_js(f"{box}.value = ''; {box}.dispatchEvent(new Event('input'))")
+            else:
+                await client.eval_js("document.getElementById('historyBtn').click()")
+                await client.wait_for_condition("!!document.querySelector('.history-item')")
+                await client.eval_js("document.querySelector('.history-item').click()")
+                await client.wait_for_condition("document.getElementById('historyPreviewContent').textContent.includes('另一份')")
+                assert await client.eval_js(welcome)
+                await client.eval_js("document.getElementById('historyRestore').click()")
+                await client.wait_for_condition("document.getElementById('messages').textContent.includes('另一份')")
+                audio_done.set()
+                await asyncio.sleep(0.35)
+                assert await client.eval_js(box + ".value") == ""
+        print("PASS delayed transcript, read-only history preview and isolated restore")
+
         mode["value"] = "text_only"
         await client.navigate(base + "/")
         await client.wait_for_condition(welcome + f" && !{send}.disabled")
@@ -159,7 +195,11 @@ async def verify(base, state):
         assert await client.eval_js("!document.getElementById('dispatchCard').hidden")
         order_url = await client.eval_js("document.getElementById('dispatchOrderLink').href")
         assert order_url.endswith(f"/dashboard?intent_id={INTENT}#trialPlans")
-        print("PASS archived dispatch state restored after navigation")
+        await client.eval_js("window.sendMessage('当前水深？')")
+        await client.wait_for_condition(f"!{send}.disabled && document.getElementById('messages').textContent.includes('当前水深')")
+        assert not await client.eval_js("document.getElementById('messages').textContent.includes('任务信息已补全')")
+        assert await client.eval_js("!document.getElementById('dispatchCard').hidden")
+        print("PASS archived dispatch state survives navigation and follow-up")
 
         await client.navigate(base + f"/dashboard?intent_id={INTENT}")
         await client.wait_for_condition(f"document.getElementById('trialPlanSummary')?.textContent.includes('{ROBOT}')")

@@ -123,7 +123,15 @@
           </div>
         </details>
 
-        <section class="history-card"><div class="card-heading"><h3 class="info-title" id="title-history">历史记录</h3><button id="historyBtn" type="button" data-icon="history" aria-label="查看历史记录">查看历史</button></div><div id="historyList" style="display:none;"></div></section>
+        <section class="history-card"><div class="card-heading"><h3 class="info-title" id="title-history">历史记录</h3><button id="historyBtn" type="button" data-icon="history" aria-label="查看历史记录">查看历史</button></div><button id="historyReturn" type="button" hidden>返回原会话</button><div id="historyList" style="display:none;"></div>
+          <dialog id="historyPreview" aria-labelledby="historyPreviewTitle">
+            <h2 id="historyPreviewTitle"></h2>
+            <div id="historyPreviewContent"></div>
+            <div class="history-preview-actions">
+              <button type="button" id="historyClose">关闭</button>
+              <button type="button" id="historyRestore">恢复会话</button>
+            </div>
+          </dialog></section>
         <button class="reset-btn" id="resetBtn" type="button" data-icon="reset" aria-label="重新开始对话">重新开始</button>
         <p class="sidebar-note" data-ui="archiveNote">任务归档、指令发送与执行结果分别记录</p>
       </aside>

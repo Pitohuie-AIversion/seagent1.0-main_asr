@@ -31,6 +31,9 @@
     let currentAbortController = null;
     let asrAbortController = null;
     let composerAsrRequest = null;
+    let composerRevision = 0;
+    let recordingRevision = 0;
+    let trialEnded = false;
     let sessionGeneration = 0;
     window.sessionGeneration = sessionGeneration;
     let currentActions = { can_send: true };
@@ -427,6 +430,7 @@ Please describe your operational requirements directly, or ask the question you 
       document.getElementById('title-missing').innerText = I18N[currentLang].missing;
       document.getElementById('title-finaljson').innerText = I18N[currentLang].finaljson;
       document.getElementById('title-history').innerText = I18N[currentLang].history;
+      document.getElementById('historyReturn').textContent = currentLang === 'zh' ? '返回原会话' : 'Return to previous session';
       document.getElementById('historyBtn').innerText = I18N[currentLang].historyBtn;
       document.getElementById('resetBtn').innerText = I18N[currentLang].resetBtn;
       document.getElementById('historyBtn').setAttribute('aria-label', I18N[currentLang].historyBtn);
@@ -783,10 +787,10 @@ Please describe your operational requirements directly, or ask the question you 
       window.applyInteractionState = applyInteractionState;
       currentReadOnly = !!readOnly;
       // read_only 约束任务编辑，不等于关闭整个对话。终态仍可继续查询和讨论。
-      const canSend = !!currentActions.can_send && !isSending && !restoringSession;
+      const canSend = !!currentActions.can_send && !isSending && !restoringSession && !trialEnded;
       messageInput.disabled = !canSend && !restoringSession;
       sendBtn.disabled = !canSend;
-      voiceBtn.disabled = !canSend || !trialAsrAvailable;
+      voiceBtn.disabled = !canSend || !trialAsrAvailable || Boolean(asrAbortController);
       voiceBtn.title = trialAsrAvailable ? '' : I18N[currentLang].trialVoiceUnavailable;
       isDone = !currentActions.can_send;
       workspace.setInteractionState({ isSending, canSend, actions: currentActions, readOnly: currentReadOnly });
@@ -2003,6 +2007,7 @@ Please describe your operational requirements directly, or ask the question you 
         throw new Error(I18N[currentLang].voiceNotSupport);
       }
 
+      recordingRevision = composerRevision;
       const recordingGeneration = sessionGeneration;
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
@@ -2034,6 +2039,33 @@ Please describe your operational requirements directly, or ask the question you 
       isRecording = true;
       showRecording(true);
       setAsrStatus(I18N[currentLang].voiceRecording);
+    }
+
+    function offerTranscript(data, transcript, requestId) {
+      setAsrStatus(renderAsrNormalization(data));
+      const actions = document.createElement('div');
+      actions.className = 'transcript-actions';
+      const labels = currentLang === 'zh' ? ['追加转写', '替换文字', '取消'] : ['Append', 'Replace', 'Cancel'];
+      ['append', 'replace', 'cancel'].forEach((action, index) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = labels[index];
+        button.dataset.transcript = action;
+        button.onclick = () => {
+          if (action !== 'cancel') {
+            if (messageInput.disabled || trialEnded) return;
+            const prefix = action === 'append' && messageInput.value ? messageInput.value + ' ' : '';
+            messageInput.value = prefix + transcript;
+            composerAsrRequest = requestId;
+            composerRevision++;
+            workspace.resizeComposer();
+            messageInput.focus();
+          }
+          setAsrStatus('', false);
+        };
+        actions.append(button);
+      });
+      asrPanel.append(actions);
     }
 
     async function stopVoiceRecording() {
@@ -2073,6 +2105,10 @@ Please describe your operational requirements directly, or ask the question you 
         const hasRiskOrChanges = (data.warnings && data.warnings.length > 0) ||
                                  (data.replacements && data.replacements.length > 0) ||
                                  !!data.normalization_changed;
+        if (messageInput.value || composerRevision !== recordingRevision || isSending || isDone) {
+          offerTranscript(data, transcript, requestId);
+          return;
+        }
         const shouldAutoSend = directToLlm && !hasRiskOrChanges;
 
         if (shouldAutoSend) {
@@ -2081,6 +2117,7 @@ Please describe your operational requirements directly, or ask the question you 
         } else {
           composerAsrRequest = requestId;
           messageInput.value = transcript;
+          workspace.resizeComposer();
           setAsrStatus(renderAsrNormalization(data, false), true);
           messageInput.focus();
         }
@@ -2089,12 +2126,12 @@ Please describe your operational requirements directly, or ask the question you 
         setAsrStatus(`${I18N[currentLang].voiceError}${escapeHtml(err.message || err)}`);
       } finally {
         if (asrAbortController === controller) asrAbortController = null;
-        if (asrGeneration === sessionGeneration && !isDone) voiceBtn.disabled = false;
+        if (asrGeneration === sessionGeneration) applyInteractionState(currentActions, currentReadOnly);
       }
     }
 
     async function toggleVoiceRecording() {
-      if (restoringSession || !trialAsrAvailable) return;
+      if (restoringSession || !trialAsrAvailable || trialEnded || asrAbortController) return;
       const wasRecording = isRecording;
       try {
         if (wasRecording) {
@@ -2135,7 +2172,7 @@ Please describe your operational requirements directly, or ask the question you 
           listDiv.querySelectorAll('.history-item').forEach(el => {
             el.addEventListener('click', async () => {
               const hid = el.getAttribute('data-id');
-              await restoreHistory(hid);
+              await previewHistory(hid);
               listDiv.style.display = 'none';
             });
           });
@@ -2150,77 +2187,89 @@ Please describe your operational requirements directly, or ask the question you 
       }
     }
 
+    const historyDialog = document.getElementById('historyPreview');
+    const historyReturn = document.getElementById('historyReturn');
+    const historyRestore = document.getElementById('historyRestore');
+    const historyClose = document.getElementById('historyClose');
+    let previewNumber = 0;
+    historyClose.onclick = () => historyDialog.close();
+    historyReturn.onclick = () => restoreHistory(null);
+
+    async function previewHistory(historyId) {
+      if (isSending || restoringSession || trialEnded) return;
+      const number = ++previewNumber;
+      const content = document.getElementById('historyPreviewContent');
+      const zh = currentLang === 'zh';
+      const title = document.getElementById('historyPreviewTitle');
+      title.textContent = zh ? '历史预览 · 只读' : 'History preview · Read only';
+      historyClose.textContent = zh ? '关闭' : 'Close';
+      historyRestore.textContent = zh ? '恢复会话' : 'Restore session';
+      historyRestore.disabled = true;
+      content.textContent = zh ? '正在读取…' : 'Loading…';
+      historyDialog.showModal();
+      try {
+        const query = new URLSearchParams({ history_id: historyId });
+        const res = await fetch(API_BASE + '/api/history/preview?' + query, {cache: 'no-store'});
+        const data = await res.json();
+        if (!historyDialog.open || number !== previewNumber) return;
+        if (!res.ok || data.code !== 200) throw new Error(data.msg || res.status);
+        const lines = data.conversation_history.map(m => {
+          const name = m.role === 'user' ? (zh ? '用户' : 'User') : 'SEAgent';
+          return name + '\n' + m.content;
+        });
+        content.textContent = lines.join('\n\n');
+        const details = document.createElement('pre');
+        details.textContent = JSON.stringify(data.built_json, null, 2);
+        content.append(details);
+        content.scrollTop = 0;
+        historyRestore.disabled = false;
+        historyRestore.onclick = () => {
+          historyDialog.close();
+          restoreHistory(historyId);
+        };
+      } catch (error) {
+        if (number === previewNumber) content.textContent = I18N[currentLang].restoreFailed + error.message;
+      }
+    }
+
     async function restoreHistory(historyId) {
-      cancelActiveRequest();
+      if (isSending || restoringSession || trialEnded) return;
+      if (messageInput.value && !confirm(currentLang === 'zh'
+        ? '切换会话将清空尚未发送的文字。继续切换？' : 'Switch sessions and discard unsent text?')) return;
+      const generation = ++sessionGeneration;
+      window.sessionGeneration = generation;
       isSending = true;
       applyInteractionState(currentActions, currentReadOnly);
-      const restoreSeq = ++currentRequestSeq;
-      const restoreGen = sessionGeneration;
+      await cancelVoiceActivity();
+      if (generation !== sessionGeneration) return;
       currentAbortController = new AbortController();
-      let effectiveSessionId = sessionId;
-      if (!effectiveSessionId) {
-        effectiveSessionId = 'temp_' + Date.now();
-      }
-
       try {
-        const res = await fetch(API_BASE + '/api/history/load', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ history_id: historyId, session_id: effectiveSessionId }),
+        const res = await fetch(API_BASE + (historyId ? '/api/history/load' : '/api/session/resume'), {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ history_id: historyId, session_id: sessionId, open_separately: true }),
           signal: currentAbortController.signal,
         });
         const data = await res.json();
-        if (restoreSeq !== currentRequestSeq || restoreGen !== sessionGeneration) return;
-        if (data.code !== 200) {
-          alert(I18N[currentLang].restoreFailed + (data.msg || 'unknown'));
+        if (generation !== sessionGeneration) return;
+        if (!res.ok || !data.session_id || !data.ui_state) {
+          alert(I18N[currentLang].restoreFailed + (data.msg || res.status));
           return;
         }
-        if (data.session_id) sessionId = data.session_id;
-        else sessionId = effectiveSessionId;
-        try { localStorage.setItem(sessionStorageKey, sessionId); } catch(e){}
-
-        messageContainer.innerHTML = '';
-        for (const msg of data.conversation_history) {
-          addMessage(msg.role, msg.content);
-        }
-
-        // Issue #31: 优先使用 ui_state 恢复状态
-        if (data.ui_state) {
-          updateSidebar(data);
-          // applyInteractionState 已在 updateSidebar 内调用
-          if (data.ui_state.phase === 'done' || data.ui_state.read_only) {
-            addMessage('bot', I18N[currentLang].historyLoadedReadOnly);
-          }
-        } else {
-          // compat 路径
-          const isCompleted = (data.phase === 'done');
-          updateSidebar({
-            task_type: data.task_type,
-            emergency: data.mode === 'emergency',
-            collected: data.built_json,
-            missing: data.missing,
-            final_json: isCompleted ? data.built_json : null
-          });
-          if (isCompleted) {
-            document.getElementById('resultCard').style.display = 'block';
-            document.getElementById('finalJson').innerText = JSON.stringify(data.built_json, null, 2);
-            messageInput.disabled = true;
-            sendBtn.disabled = true;
-            addMessage('bot', I18N[currentLang].historyLoadedReadOnly);
-          } else {
-            document.getElementById('resultCard').style.display = 'none';
-            messageInput.disabled = false;
-            sendBtn.disabled = false;
-          }
-        }
-
+        sessionId = data.session_id;
+        try { localStorage.setItem(sessionStorageKey, sessionId); } catch {}
+        composerAsrRequest = null;
+        messageInput.value = '';
+        workspace.reset(currentLang);
+        messageContainer.replaceChildren();
+        for (const msg of data.conversation_history || data.history || []) addMessage(msg.role, msg.content);
+        historyReturn.hidden = !data.can_return;
+        updateSidebar(data);
+        if (historyId && data.ui_state.read_only) addMessage('bot', I18N[currentLang].historyLoadedReadOnly);
         document.getElementById('historyList').style.display = 'none';
-      } catch (err) {
-        if (err.name === 'AbortError') return;
-        console.error('还原历史失败', err);
-        alert(I18N[currentLang].restoreNetError);
+      } catch (error) {
+        if (error.name !== 'AbortError' && generation === sessionGeneration) alert(I18N[currentLang].restoreNetError);
       } finally {
-        if (restoreSeq === currentRequestSeq && restoreGen === sessionGeneration) {
+        if (generation === sessionGeneration) {
           isSending = false;
           currentAbortController = null;
           applyInteractionState(currentActions, currentReadOnly);
@@ -2230,10 +2279,11 @@ Please describe your operational requirements directly, or ask the question you 
 
     async function sendMessage(msg, options = {}) {
       // Issue #31: isSending 防重发送
-      if (restoringSession || isSending || !msg.trim() || isDone) return;
+      if (trialEnded || restoringSession || isSending || !msg.trim() || isDone) return;
       const source = options.source || 'text';
       const payload = { session_id: sessionId, message: msg, source, language: currentLang };
       if (managedTrial && options.asrRequestId) payload.asr_request_id = options.asrRequestId;
+      composerRevision++;
       const submittedComposer = messageInput.value === msg;
       isSending = true;
       applyInteractionState(currentActions, currentReadOnly);
@@ -2304,7 +2354,7 @@ Please describe your operational requirements directly, or ask the question you 
 
         const phase = data.ui_state ? data.ui_state.phase : (data.done ? 'done' : null);
         if (phase === 'done' && !data.rejected) {
-          if (data.final_json) {
+          if (data.final_json && data.newly_archived !== false) {
             addMessage('bot', I18N[currentLang].taskSuccessMsg);
             addMessage('bot', '```json\n' + JSON.stringify(data.final_json, null, 2) + '\n```');
             if (managedTrial && data.ros2_dispatch?.state === "SCHEDULED" && data.final_json.intent_id) {
@@ -2331,8 +2381,6 @@ Please describe your operational requirements directly, or ask the question you 
           currentAbortController = null;
           applyInteractionState(currentActions, currentReadOnly);
           messageInput.focus();
-        } else {
-          isSending = false;
         }
       }
     }
@@ -2362,6 +2410,7 @@ Please describe your operational requirements directly, or ask the question you 
           try { localStorage.removeItem(sessionStorageKey); } catch {}
         }
         if (data.ok && data.exists) {
+          historyReturn.hidden = !data.can_return;
           messageContainer.innerHTML = '';
           if (data.history && data.history.length > 0) {
             for (const m of data.history) {
@@ -2420,6 +2469,7 @@ Please describe your operational requirements directly, or ask the question you 
 
       try { localStorage.removeItem(sessionStorageKey); } catch(e){}
       sessionId = null;
+      historyReturn.hidden = true;
       lastResponseData = null;
       workspace.reset(currentLang);
       messageContainer.innerHTML = '';
@@ -2447,7 +2497,13 @@ Please describe your operational requirements directly, or ask the question you 
       return sendMessage(messageInput.value, asrRequestId ? { source: 'voice', asrRequestId } : {});
     }
 
+    messageInput.addEventListener('beforeinput', () => {
+      if (messageInput.selectionStart === 0 && messageInput.selectionEnd === messageInput.value.length) {
+        composerAsrRequest = null;
+      }
+    });
     messageInput.addEventListener('input', () => {
+      composerRevision++;
       if (!messageInput.value) composerAsrRequest = null;
     });
     sendBtn.addEventListener('click', sendComposerMessage);
@@ -2482,6 +2538,13 @@ Please describe your operational requirements directly, or ask the question you 
 
 
     window.reset = reset;
+    document.addEventListener('seagent:trial-ended', () => {
+      trialEnded = true;
+      sessionGeneration++;
+      historyDialog.close();
+      cancelActiveRequest();
+      cancelVoiceActivity();
+    });
     window.restoreHistory = restoreHistory;
     window.sendMessage = sendMessage;
     window.updateSidebar = updateSidebar;

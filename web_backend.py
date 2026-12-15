@@ -841,8 +841,9 @@ def api_chat():
                     logging.error("保存历史快照失败: %s", e, exc_info=True)
 
                 # 只有首次进入 done 才触发自动下发；重复确认不会再次发布。
-                ros2_dispatch = _dispatch_ros2_on_done_transition(mgr, phase_before)
-                if ros2_dispatch:
+                ros2_dispatch = (_restored_dispatch(mgr) if phase_before == "done"
+                                 else _dispatch_ros2_on_done_transition(mgr, phase_before))
+                if ros2_dispatch and phase_before != "done":
                     g.seagent_task_event["dispatch_state"] = ros2_dispatch["state"]
                     error = ros2_dispatch.get("error")
                     intent_id = (getattr(mgr, "final_result", None) or {}).get("intent_id")
@@ -879,6 +880,7 @@ def api_chat():
                 "task_id_preview": mgr.task_id_preview,
                 "emergency": mgr.mode == "emergency",
                 "final_json": mgr._last_built_json if mgr.phase == "done" else None,
+                "newly_archived": phase_before != "done" and mgr.phase == "done",
                 "ros2_dispatch": ros2_dispatch,
                 "ros2_control": ros2_control,
             }
@@ -978,6 +980,21 @@ def get_session_state():
     if not sid:
         return jsonify({"ok": False, "code": 400, "error": "MissingSessionId", "msg": "session_id 不能为空", "retryable": False}), 400
     refresh_constraints = str(request.args.get("refresh_constraints", "")).strip().lower() in {"1", "true", "yes", "on"}
+    return _session_snapshot(sid, refresh_constraints)
+
+
+@app.post("/api/session/resume")
+def resume_previous_session():
+    sid = (request.get_json() or {}).get("session_id")
+    with _sessions_lock:
+        current = _sessions_manager.get(sid) if isinstance(sid, str) else None
+        previous = getattr(current, "_previous_session_id", None)
+        if previous not in _sessions_manager:
+            return jsonify(code=409, msg="原会话已结束，请重新选择历史记录。"), 409
+    return _session_snapshot(previous)
+
+
+def _session_snapshot(sid, refresh_constraints=False):
 
     with _sessions_lock:
         mgr = _sessions_manager.get(sid)
@@ -1002,6 +1019,7 @@ def get_session_state():
             "ok": True,
             "code": 200,
             "exists": True,
+            "can_return": bool(getattr(mgr, "_previous_session_id", None)),
             "session_id": sid,
             # ui_state: 统一前端状态契约（Issue #31）
             "ui_state": ui_state,
@@ -1318,13 +1336,16 @@ def api_history_list():
         return jsonify({"code": 500, "msg": str(e)}), 500
 
 
-@app.route("/api/history/load", methods=["POST"])
+@app.get("/api/history/preview")
+@app.post("/api/history/load")
 def api_history_load():
-    """加载指定的历史快照，并恢复到当前会话"""
-    data = request.get_json() or {}
+    """Preview never creates a session. The workspace restores into a separate manager."""
+    preview = request.method == "GET"
+    data = request.args if preview else request.get_json() or {}
     history_id = data.get("history_id")
+    separate = data.get("open_separately") is True
     sid = data.get("session_id")
-    if not history_id or not sid:
+    if not history_id or not (preview or separate or sid) or (sid is not None and not isinstance(sid, str)):
         return jsonify({"code": 400, "msg": "缺少 history_id 或 session_id"}), 400
 
     try:
@@ -1339,7 +1360,16 @@ def api_history_load():
     if not snapshot:
         return jsonify({"code": 404, "msg": "历史记录不存在"}), 404
 
-    mgr = get_or_create_manager(sid)
+    if preview:
+        return jsonify(code=200, conversation_history=snapshot.get("conversation_history", []),
+                       task_id=snapshot.get("task_id"), built_json=snapshot.get("built_json") or {})
+
+    previous = sid
+    if separate:
+        sid = str(uuid.uuid4())
+        mgr = DialogueManager(_shared_llm, _shared_kb, session_id=sid)
+    else:
+        mgr = get_or_create_manager(sid)
     with mgr._session_lock:
         try:
             mgr.load_snapshot(snapshot)
@@ -1351,9 +1381,15 @@ def api_history_load():
             return jsonify({"code": 500, "msg": f"恢复历史记录失败: {exc}"}), 500
 
         ui_state = build_frontend_ui_state(mgr)
+        if separate:
+            with _sessions_lock:
+                if previous in _sessions_manager:
+                    mgr._previous_session_id = previous
+                _sessions_manager[sid] = mgr
         return jsonify({
             "code": 200,
             "session_id": sid,
+            "can_return": bool(getattr(mgr, "_previous_session_id", None)),
             "conversation_history": mgr.conversation_history,
             # ui_state: 统一前端状态契约（Issue #31）
             "ui_state": ui_state,

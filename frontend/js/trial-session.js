@@ -31,6 +31,7 @@ async function checkTrial() {
       const draftInProgress = dialog?.open && !document.getElementById("feedbackForm")?.hidden;
       const receiptVisible = dialog?.open && !document.getElementById("feedbackReceipt")?.hidden;
       if (!data.feedback_until || (!draftInProgress && !receiptVisible)) {
+        document.dispatchEvent(new Event("seagent:trial-ended"));
         exitTrial();
         return;
       }
