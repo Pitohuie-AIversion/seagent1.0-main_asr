@@ -60,6 +60,8 @@ def proxy_to_runtime(runtime, path, request_id=None, *, capture=False):
             forwarded[TRIAL_REQUEST_HEADER] = request_id
     if path == "api/chat" and getattr(g, "trial_ends_at", None):
         forwarded[TRIAL_END_HEADER] = g.trial_ends_at
+        if getattr(g, "replay_only", False):
+            forwarded["X-Trial-Replay-Only"] = "1"
     if path in RECOVERY_ROUTES:
         forwarded["X-Dispatch-Recovery-Token"] = runtime.recovery_token
     # The target address always belongs to the worker started by this supervisor.
@@ -298,12 +300,13 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
                                    g.session_epoch, payload.get("preserve_return") is True)
             elif g.session_epoch != epoch or pending:
                 raise SessionChanged()
-            elif "X-Trial-Session-Epoch" in request.headers:
+            elif "X-Trial-Session-Epoch" in request.headers or (path == "api/chat" and trial.first_turn_id):
                 payload = request_body()
                 source = payload.get("session_id")
                 first_retry = (path == "api/chat" and source is None and trial.first_turn_id
                                and payload.get("client_turn_id") == trial.first_turn_id)
-                if source != g.session_before and not first_retry:
+                g.replay_only = bool(first_retry and g.session_before)
+                if "X-Trial-Session-Epoch" in request.headers and source != g.session_before and not first_retry:
                     raise SessionChanged()
         if path == "_trial/usage":
             if request.method != "POST":
@@ -393,6 +396,8 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
                     )
                     response.set_data(app.json.dumps(body))
                 elif isinstance(body.get("session_id"), str):
+                    if getattr(g, "replay_only", False) and body["session_id"] != g.session_before:
+                        raise SessionChanged()
                     try:
                         body["session_epoch"] = rounds.remember_session(
                             trial, body["session_id"], g.session_epoch, g.session_before,

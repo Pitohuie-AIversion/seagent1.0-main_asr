@@ -25,7 +25,7 @@ class ChatTurns:
         with self._lock:
             return (session_id, turn_id) in self._running
 
-    def begin(self, data):
+    def begin(self, data, *, replay_only=False):
         key = (data.get("session_id") or None, data["client_turn_id"])
         fields = {k: data.get(k) for k in ("message", "language", "source", "asr_request_id")}
         digest = sha256(json.dumps(fields, sort_keys=True).encode()).digest()
@@ -40,6 +40,8 @@ class ChatTurns:
                 if digest != original:
                     raise TurnConflict("本轮消息内容已变化，请重新提交。")
                 return None, body
+            if replay_only:
+                return None, None
             self._running.add(key)
             return (key, digest), None
 

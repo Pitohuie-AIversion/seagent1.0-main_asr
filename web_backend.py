@@ -146,10 +146,18 @@ def check_and_hot_reload_modules():
             logging.warning("Hot reload check failed for %s: %s", mod_name, exc)
 
 
-def get_or_create_manager(sid: str) -> DialogueManager:
+def _discarded_session():
+    return jsonify(ok=False, code=409, error="SessionChanged", retryable=False,
+                   msg="会话已重置，请核对当前会话。"), 409
+
+
+def get_or_create_manager(sid: str) -> DialogueManager | None:
     """获取或创建会话专属的 DialogueManager 实例"""
     check_and_hot_reload_modules()
     with _sessions_lock:
+        if sid in _reset_receipts:
+            # A stale request may have passed the supervisor before reset committed.
+            return None
         if sid not in _sessions_manager:
             _sessions_manager[sid] = DialogueManager(_shared_llm, _shared_kb, session_id=sid)
         return _sessions_manager[sid]
@@ -776,7 +784,11 @@ def api_chat():
         return jsonify(code=400, msg="无效的会话或消息标识。", retryable=False), 400
     request_id = _api_request_id(data.get("request_id"))
     try:
-        ticket, cached = _chat_turns.begin(data)
+        replay_only = request.headers.get("X-Trial-Replay-Only") == "1"
+        ticket, cached = _chat_turns.begin(data, replay_only=replay_only)
+        if ticket is None and cached is None:
+            return jsonify(ok=False, code=409, error="SessionChanged", retryable=False,
+                           msg="首条消息回执已过期，请核对当前会话。"), 409
         if cached is not None:
             # Replay the receipt, never its old task panel or dispatch side effects.
             snapshot = _session_snapshot(cached["session_id"]).get_json()
@@ -856,6 +868,8 @@ def _process_chat():
             }), 400
 
         mgr = get_or_create_manager(sid)
+        if mgr is None:
+            return _discarded_session()
 
         with ExitStack() as session_locks:
             session_locks.enter_context(mgr._session_lock)
@@ -1066,6 +1080,8 @@ def api_reset():
     if operation is not None and (not isinstance(operation, str) or not re.fullmatch(r"[a-f0-9]{32}", operation)):
         return jsonify(ok=False, code=400, msg="无效的重置标识。"), 400
     with _sessions_lock:
+        if sid in _reset_receipts:
+            return _retry_reset(sid, operation, preserve)
         mgr = _sessions_manager.get(sid)
         if mgr is None:
             with _sess_lock:
@@ -1516,6 +1532,8 @@ def api_history_load():
         mgr = DialogueManager(_shared_llm, _shared_kb, session_id=sid)
     else:
         mgr = get_or_create_manager(sid)
+        if mgr is None:
+            return _discarded_session()
     with mgr._session_lock:
         try:
             mgr.load_snapshot(snapshot)
@@ -1701,6 +1719,8 @@ def dispatch_mcp_task():
         if not isinstance(sid, str):
             return jsonify({"code": 400, "msg": "session_id 必须是字符串"}), 400
         mgr = get_or_create_manager(sid)
+        if mgr is None:
+            return _discarded_session()
         if mgr.phase != "done" or not mgr.final_result:
             return jsonify({"code": 400, "msg": f"当前会话 {sid} 尚未处于 done 阶段，无可下发的任务"}), 400
         intent_to_send = mgr.final_result

@@ -457,6 +457,25 @@ def test_only_original_first_turn_can_retry_without_session_id(trial_setup, monk
         assert response.status_code == expected
 
 
+def test_first_retry_requires_replay_and_cannot_select_a_different_session(trial_setup, monkeypatch):
+    rounds, app, _ = trial_setup
+    admin, tester = app.test_client(), app.test_client()
+    entry = claim(tester, open_round(admin, admin_headers(admin))["link"]).json["entry"]
+    data = dict(session_id=None, message="首条", client_turn_id="a" * 32)
+    headers = {"X-Trial-Session-Epoch": "0"}
+    seen = []
+
+    def proxy(*args, **kwargs):
+        seen.append(getattr(single_trial.g, "replay_only", False))
+        return jsonify(session_id="original" if len(seen) == 1 else "wrong")
+
+    monkeypatch.setattr(single_trial, "proxy_to_runtime", proxy)
+    assert url(tester, entry + "api/chat", method="POST", headers=headers, json=data).status_code == 200
+    assert url(tester, entry + "api/chat", method="POST", headers=headers, json=data).status_code == 409
+    assert seen == [False, True]
+    assert rounds.session_snapshot(rounds._latest) == ("original", 0, None)
+
+
 def test_history_save_rejection_releases_only_its_pending_reset(trial_setup, monkeypatch):
     rounds, app, _ = trial_setup
     admin, tester = app.test_client(), app.test_client()

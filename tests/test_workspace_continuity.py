@@ -18,6 +18,7 @@ def workspace(tmp_path, monkeypatch):
     manager.conversation_history = [{"role": "user", "content": "水深300米"}]
     monkeypatch.setattr(web, "_sessions_manager", {"current": manager})
     monkeypatch.setattr(web, "_sessions", {})
+    monkeypatch.setattr(web, "_reset_receipts", web.OrderedDict())
     monkeypatch.setattr(web, "_chat_turns", web.ChatTurns())
     monkeypatch.setattr(web, "_shared_llm", llm)
     monkeypatch.setattr(web, "_shared_kb", manager.kb)
@@ -91,6 +92,8 @@ def test_lost_reset_response_replays_same_replacement_and_rejects_stale_request(
     payload = dict(session_id=child, preserve_return=True, client_reset_id="a" * 32)
     first = client.post("/api/reset", json=payload)
     assert first.status_code == 200 and first.json["can_return"]
+    late = client.post("/api/chat", json=dict(session_id=child, message="迟到的请求", client_turn_id="c" * 32))
+    assert late.status_code == 409 and child not in web._sessions_manager
     assert client.post("/api/reset", json=payload).json == first.json
     replacement = first.json["session_id"]
     assert set(web._sessions_manager) == {"current", replacement}
@@ -147,6 +150,31 @@ def test_first_turn_retry_before_session_id_and_failure_recovery(workspace, monk
     retry = client.post("/api/chat", json=payload)
     assert retry.json["session_id"] == result.json["session_id"]
     assert process.call_count == 2
+
+
+@pytest.mark.parametrize("eviction", ["time", "capacity"])
+def test_first_turn_replay_only_never_creates_a_second_draft(workspace, monkeypatch, eviction):
+    client, _ = workspace
+    now = 0
+    monkeypatch.setattr("src.chat_turns.monotonic", lambda: now)
+    monkeypatch.setattr(web, "_chat_turns", web.ChatTurns(limit=2))
+    process = Mock(return_value="已记录")
+    monkeypatch.setattr(DialogueManager, "process", process)
+    payload = dict(message="首次发送", client_turn_id="b" * 32)
+    sid = client.post("/api/chat", json=payload).json["session_id"]
+    headers = {"X-Trial-Replay-Only": "1"}
+    followup = dict(session_id=sid, message="水深 280 米", client_turn_id="c" * 32)
+    assert client.post("/api/chat", json=followup).status_code == 200
+    now = 899
+    assert client.post("/api/chat", json=payload, headers=headers).json["replayed"]
+    if eviction == "capacity":
+        client.post("/api/chat", json=dict(followup, client_turn_id="e" * 32))
+    else:
+        now = 901
+    before = process.call_count
+    late = client.post("/api/chat", json=payload, headers=headers)
+    assert late.status_code == 409 and late.json["error"] == "SessionChanged"
+    assert set(web._sessions_manager) == {"current", sid} and process.call_count == before
 
 
 def test_duplicate_in_flight_does_not_enter_model_twice(workspace, monkeypatch):
