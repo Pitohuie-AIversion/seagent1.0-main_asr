@@ -44,6 +44,8 @@
     let currentActions = { can_send: true };
     let currentReadOnly = false;
     let timeUpdateInterval = null;
+    let clockSample = null;
+    let clockRequestPending = false;
     let isTimePickerEditing = false;
     let lastReloadEventId = 0;
     let reloadPollTimer = null;
@@ -1788,32 +1790,40 @@ Please describe your operational requirements directly, or ask the question you 
     }
 
     async function updateSimulatedTime(isInit = false) {
+      if (trialEnded || clockRequestPending || (managedTrial && restoringSession)) return;
+      clockRequestPending = true;
       try {
-        const res = await fetch(API_BASE + '/api/time/current');
-        const data = await res.json();
-        if (data.code === 200) {
-          const dt = new Date(data.current_time);
-          const formatter = { hour12: false, ...(managedTrial ? { timeZone: "Asia/Shanghai" } : {}) };
-          const formatted = dt.toLocaleString(currentLang === 'zh' ? 'zh-CN' : 'en-US', formatter);
-          document.getElementById('simulatedTimeDisplay').innerText = formatted;
-
-          const picker = document.getElementById('timePicker');
-          if (picker && (isInit || !isTimePickerEditing)) {
-            const year = dt.getFullYear();
-            const month = String(dt.getMonth() + 1).padStart(2, '0');
-            const day = String(dt.getDate()).padStart(2, '0');
-            const hours = String(dt.getHours()).padStart(2, '0');
-            const minutes = String(dt.getMinutes()).padStart(2, '0');
-            const localValue = `${year}-${month}-${day}T${hours}:${minutes}`;
-            if (picker.value !== localValue) {
-              picker.value = localValue;
-            }
+        // Keep the display ticking locally while leaving connections free for chat and restore.
+        if (!managedTrial || !clockSample || performance.now() - clockSample.at >= 15000) {
+          const res = await fetch(API_BASE + '/api/time/current', {
+            signal: AbortSignal.timeout(5000), priority: 'low',
+          });
+          const data = await res.json();
+          const time = Date.parse(data.current_time);
+          if (!res.ok || data.code !== 200 || !Number.isFinite(time)) return;
+          clockSample = { time, at: performance.now() };
+        }
+        const elapsed = managedTrial ? performance.now() - clockSample.at : 0;
+        const dt = new Date(clockSample.time + elapsed);
+        const formatter = { hour12: false, ...(managedTrial ? { timeZone: "Asia/Shanghai" } : {}) };
+        const formatted = dt.toLocaleString(currentLang === 'zh' ? 'zh-CN' : 'en-US', formatter);
+        document.getElementById('simulatedTimeDisplay').innerText = formatted;
+        const picker = document.getElementById('timePicker');
+        if (picker && (isInit || !isTimePickerEditing)) {
+          const year = dt.getFullYear();
+          const month = String(dt.getMonth() + 1).padStart(2, '0');
+          const day = String(dt.getDate()).padStart(2, '0');
+          const hours = String(dt.getHours()).padStart(2, '0');
+          const minutes = String(dt.getMinutes()).padStart(2, '0');
+          const localValue = `${year}-${month}-${day}T${hours}:${minutes}`;
+          if (picker.value !== localValue) {
+            picker.value = localValue;
           }
-        } else {
-          console.warn('获取模拟时间失败:', data);
         }
       } catch (err) {
         console.error('获取模拟时间网络错误:', err);
+      } finally {
+        clockRequestPending = false;
       }
     }
 
@@ -2609,7 +2619,7 @@ Please describe your operational requirements directly, or ask the question you 
     }
 
     async function readTrialSelection() {
-      const response = await fetch(API_BASE + '/_trial/status', { cache: 'no-store', signal: AbortSignal.timeout(5000) });
+      const response = await fetch(API_BASE + '/_trial/status', { cache: 'no-store', priority: 'high', signal: AbortSignal.timeout(9000) });
       if (!response.ok) throw new Error('Trial status unavailable');
       return response.json();
     }
@@ -2654,7 +2664,7 @@ Please describe your operational requirements directly, or ask the question you 
         return true;
       }
       const res = await fetch(API_BASE + '/api/session/state?restore=1&session_id=' + encodeURIComponent(savedSid), {
-        cache: 'no-store', signal: AbortSignal.timeout(5000),
+        cache: 'no-store', priority: 'high', signal: AbortSignal.timeout(5000),
       });
       const data = await res.json();
       if (trialEnded) return true;
@@ -2825,7 +2835,8 @@ Please describe your operational requirements directly, or ask the question you 
     updateSimulatedTime(true);
     if (timeUpdateInterval) clearInterval(timeUpdateInterval);
     timeUpdateInterval = setInterval(() => updateSimulatedTime(false), 1000);
-    startReloadEventPolling();
+    // internal_beta disables hot reload for the entire trial worker lifetime.
+    if (!managedTrial) startReloadEventPolling();
   }
 
   if (document.readyState === 'loading') {

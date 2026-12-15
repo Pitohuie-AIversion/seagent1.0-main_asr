@@ -107,7 +107,10 @@ def fixture():
                 return jsonify(ok=True, exists=True, session_id=sid, can_return=sid != "original",
                                history=history, ui_state={"phase": "collecting", "slots": [],
                                                          "actions": {"can_send": True}})
+        if path == "api/dev/reload-events":
+            mode["reload_polls"] = mode.get("reload_polls", 0) + 1
         if path == "api/time/current":
+            mode["clock_reads"] = mode.get("clock_reads", 0) + 1
             return jsonify(code=200, current_time=now.isoformat())
         if path == "api/session/state":
             if mode["value"] == "restore_error":
@@ -247,6 +250,10 @@ async def verify(base, state):
         await asyncio.sleep(0.3)
         assert not await client.eval_js("document.body.textContent.includes('已取消的迟到回复')")
         assert await client.eval_js(box + ".value") == ""
+        assert not mode.get("reload_polls"), "managed trials disable hot reload"
+        reads = mode.get("clock_reads", 0)
+        await asyncio.sleep(2.2)
+        assert mode.get("clock_reads", 0) - reads <= 1
         print("PASS reset cancels chat, releases live microphone tracks, and cancels pending audio upload")
 
         for action in ("append", "restore"):
