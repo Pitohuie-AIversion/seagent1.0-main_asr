@@ -36,6 +36,7 @@
     let trialEnded = false;
     let retryTurn = null;
     let publicationUncertain = false;
+    let publicationLookup = null;
     let pendingReset = null;
     let recoverySessionId = null;
     let trialEpoch = null;
@@ -2362,9 +2363,17 @@ Please describe your operational requirements directly, or ask the question you 
       const myGen = sessionGeneration;
       currentAbortController = new AbortController();
       const submittedBubble = addMessage('user', msg);
+      // Typed confirmations and the publish button use the same reviewed draft.
+      const confirming = Boolean(payload.publication_token && lastResponseData?.ui_state?.phase === 'confirming');
+      if (confirming) resetBtn.disabled = true;
+      let checkReceipt = false;
       function keepForRetry() {
         if (mySeq !== currentRequestSeq || myGen !== sessionGeneration) return;
         publicationUncertain = true;
+        if (confirming) {
+          checkReceipt = true;
+          return;
+        }
         retryTurn = { signature, generation: myGen, id: payload.client_turn_id, token: payload.publication_token };
         submittedBubble?.remove();
         if (!options.selection && !messageInput.value) {
@@ -2509,6 +2518,14 @@ Please describe your operational requirements directly, or ask the question you 
         if (mySeq === currentRequestSeq && myGen === sessionGeneration) {
           isSending = false;
           currentAbortController = null;
+          if (checkReceipt && !trialEnded) {
+            publicationLookup = { sid: payload.session_id, turn: payload.client_turn_id };
+            restoringSession = true;
+            document.getElementById('historyBtn').disabled = true;
+            applyInteractionState(currentActions, currentReadOnly);
+            await restoreSessionFromStorage();
+          }
+          if (confirming) resetBtn.disabled = trialEnded || restoringSession;
           applyInteractionState(currentActions, currentReadOnly);
           messageInput.focus();
         }
@@ -2525,6 +2542,7 @@ Please describe your operational requirements directly, or ask the question you 
     }
 
     function finishStartup() {
+      publicationLookup = null;
       restoringSession = false;
       resetBtn.disabled = trialEnded;
       document.getElementById('historyBtn').disabled = trialEnded;
@@ -2663,7 +2681,9 @@ Please describe your operational requirements directly, or ask the question you 
         startEmptySession();
         return true;
       }
-      const res = await fetch(API_BASE + '/api/session/state?restore=1&session_id=' + encodeURIComponent(savedSid), {
+      const checking = publicationLookup?.sid === savedSid;
+      const lookup = checking ? '&publication_turn_id=' + encodeURIComponent(publicationLookup.turn) : '';
+      const res = await fetch(API_BASE + '/api/session/state?restore=1&session_id=' + encodeURIComponent(savedSid) + lookup, {
         cache: 'no-store', priority: 'high', signal: AbortSignal.timeout(5000),
       });
       const data = await res.json();
@@ -2686,6 +2706,16 @@ Please describe your operational requirements directly, or ask the question you 
       }
       for (const m of data.history) addMessage(m.role, m.content);
       if (!data.history.length) addWelcomeMessage();
+      const order = data.final_json?.intent_id;
+      if (order && data.ui_state.phase === 'done') {
+        addMessage('bot', currentLang === 'zh'
+          ? `工单 ${order} 已归档，请勿重复发布。`
+          : `Order ${order} was archived. Do not publish again.`);
+      } else if (publicationLookup && !data.archive_review_id) {
+        addMessage('bot', currentLang === 'zh'
+          ? '未收到发布回执，请核对会话和历史工单后再操作。'
+          : 'No publication receipt received. Check the conversation and order history before continuing.');
+      }
       removeReloadNotificationBubbles();
       updateSidebar(data);
       selectSession(savedSid, data.can_return);

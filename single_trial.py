@@ -329,7 +329,8 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
         except (TrialError, HTTPException) as exc:
             status = exc.status if isinstance(exc, TrialError) else exc.code
             if metrics:
-                metrics.finish(event_id, stage, status, {}, round((perf_counter() - started) * 1000, 2))
+                metrics.finish(event_id, stage, status, getattr(g, "committed_order", {}),
+                               round((perf_counter() - started) * 1000, 2))
             raise
         if metrics:
             result = response.get_json(silent=True) if response.is_json else {}
@@ -402,6 +403,12 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
                             raise
                         # The worker committed. Deliver the receipt without reselecting the old session.
                         body["selection_changed"] = True
+                    except TrialError as error:
+                        # Access can expire between the worker commit and the selection update.
+                        # Keep the receipt internal and return the original access error.
+                        if error.status == 410 and path == "api/chat" and body.get("newly_archived") is True:
+                            g.committed_order = body
+                        raise
                     response.set_data(app.json.dumps(body))
         return response
 

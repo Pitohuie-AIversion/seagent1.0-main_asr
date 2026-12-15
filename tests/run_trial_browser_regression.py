@@ -77,6 +77,22 @@ def fixture():
                                    "archived", "restore_error", "malformed", "absent", "timeout",
                                } else None),
                            asr_available=mode["value"] != "text_only")
+        if mode["value"] == "publication":
+            if path == "api/session/state":
+                if mode.get("committed"):
+                    mode["lookup"] = request.args.get("publication_turn_id")
+                    return jsonify(**archived(), ok=True, exists=True, history=[])
+                return jsonify(ok=True, exists=True, history=[], session_id="trial-session", publication_token="token",
+                               ui_state={"phase": "confirming", "task_type_key": "pipeline_inspection", "slots": [],
+                                         "actions": {"can_send": True, "can_confirm": True, "can_publish": True}})
+            if path == "api/chat":
+                mode["turn"] = request.json["client_turn_id"]
+                mode["started"].set()
+                assert mode["finish"].wait(15)
+                mode["committed"] = True
+                if mode["lost"]:
+                    return jsonify(code=502), 502
+                return jsonify(**archived(), newly_archived=True)
         if mode["value"] == "switch":
             if path == "api/reset" and mode.pop("stale_reset", False):
                 mode["active_session"] = "original"
@@ -429,6 +445,27 @@ async def verify(base, state):
         print("PASS stale reset reconciles without retry and busy restore follows the latest selection")
         mode.pop("active_session")
         print("PASS return from separate task and reset survives reload, draft exit warns")
+
+        for lost in (False, True):
+            mode.update(value="publication", active_session="trial-session", committed=False,
+                        started=Event(), finish=Event(), lost=lost)
+            await client.navigate(base + "/")
+            await client.wait_for_condition("!document.getElementById('publishTaskBtn').disabled")
+            action = "window.sendMessage('确认发布')" if lost else "document.getElementById('publishTaskBtn').click()"
+            await client.eval_js(action + "; void 0")
+            try:
+                assert await asyncio.to_thread(mode["started"].wait, 5)
+                assert await client.eval_js("document.getElementById('resetBtn').disabled")
+                await client.eval_js("document.getElementById('resetBtn').click()")
+            finally:
+                mode["finish"].set()
+            await client.wait_for_condition(f"document.getElementById('messages').textContent.includes('{INTENT}')"
+                                            " && !document.getElementById('resetBtn').disabled")
+            if lost:
+                assert mode["lookup"] == mode["turn"]
+            assert await client.eval_js("document.getElementById('publishTaskBtn').disabled")
+        mode.pop("active_session")
+        print("PASS publication blocks restart and a lost receipt is recovered without another chat")
 
         mode["value"] = "planning"
         await client.navigate(base + "/")

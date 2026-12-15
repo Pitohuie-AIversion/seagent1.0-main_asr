@@ -1108,6 +1108,10 @@ def get_session_state():
     sid = request.args.get("session_id")
     if not sid:
         return jsonify({"ok": False, "code": 400, "error": "MissingSessionId", "msg": "session_id 不能为空", "retryable": False}), 400
+    # A submitted confirmation can still be queued before acquiring the session lock.
+    turn_id = request.args.get("publication_turn_id")
+    if turn_id and _chat_turns.is_running(sid, turn_id):
+        return jsonify(ok=False, code=503, error="SessionBusy", retryable=True), 503
     refresh_constraints = str(request.args.get("refresh_constraints", "")).strip().lower() in {"1", "true", "yes", "on"}
     return _session_snapshot(sid, refresh_constraints, restoring=request.args.get("restore") == "1")
 

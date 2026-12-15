@@ -87,6 +87,8 @@ def dispatch_outcome(state):
 
 
 def api_outcome(stage, status, body):
+    if stage == "conversation" and status == 410 and body.get("newly_archived") is True:
+        return "ok", "receipt_HTTP_410"
     reason = body.get("error")
     reason = reason if isinstance(reason, str) and reason in ERROR_CODES else f"HTTP_{status}"
     state = body.get("dispatch_state")

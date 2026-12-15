@@ -21,6 +21,10 @@ class ChatTurns:
         self._completed = OrderedDict()
         self._running = set()
 
+    def is_running(self, session_id, turn_id):
+        with self._lock:
+            return (session_id, turn_id) in self._running
+
     def begin(self, data):
         key = (data.get("session_id") or None, data["client_turn_id"])
         fields = {k: data.get(k) for k in ("message", "language", "source", "asr_request_id")}

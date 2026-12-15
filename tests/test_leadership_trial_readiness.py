@@ -396,6 +396,29 @@ def test_late_chat_cannot_reselect_parent_after_history_switch(trial_setup, monk
     assert resumed.json["session_id"] == "A" and resumed.json["session_epoch"] == epoch + 2
 
 
+@pytest.mark.parametrize("archived", [False, True])
+def test_expiry_after_worker_reply_keeps_only_committed_order_in_usage(trial_setup, monkeypatch, archived):
+    rounds, app, clock = trial_setup
+    admin, tester = app.test_client(), app.test_client()
+    entry = claim(tester, open_round(admin, admin_headers(admin))["link"]).json["entry"]
+    trial = rounds._latest
+
+    def proxy(*args, **kwargs):
+        clock["tick"] = trial.deadline + 1
+        return jsonify(session_id="A", newly_archived=archived,
+                       final_json={"intent_id": "TI2026063001"} if archived else None)
+
+    monkeypatch.setattr(single_trial, "proxy_to_runtime", proxy)
+    result = url(tester, entry + "api/chat", method="POST", json={"message": "确认发布"})
+    assert result.status_code == 410 and b"TI2026063001" not in result.data
+    assert trial.session_id is None and trial.status == "expired"
+    rid = result.headers["X-Request-ID"]
+    assert TrialEvidence(trial.directory).get(rid)["result"]["newly_archived"] is archived
+    with sqlite3.connect(trial.directory / "usage.sqlite3") as db:
+        rows = db.execute("SELECT outcome,reason,intent_id FROM metrics WHERE request_id=?", (rid,)).fetchall()
+    assert rows == ([("ok", "receipt_HTTP_410", "TI2026063001")] if archived else [("blocked", "HTTP_410", None)])
+
+
 def test_reset_lost_before_proxy_commit_recovers_on_reload(trial_setup, monkeypatch):
     _, app, _ = trial_setup
     admin, tester = app.test_client(), app.test_client()
