@@ -78,6 +78,14 @@ def fixture():
                                } else None),
                            asr_available=mode["value"] != "text_only")
         if mode["value"] == "switch":
+            if path == "api/reset" and mode.pop("stale_reset", False):
+                mode["active_session"] = "original"
+                mode["epoch"] += 1
+                return jsonify(error="SessionChanged"), 409
+            if path == "api/session/state" and mode.pop("busy", False):
+                mode["active_session"] = "original"
+                mode["epoch"] += 1
+                return jsonify(error="SessionBusy"), 503
             if path == "api/chat":
                 mode["active_session"] = "new-child"
                 return jsonify(code=200, session_id="new-child", can_return=True, reply="新草稿",
@@ -401,6 +409,17 @@ async def verify(base, state):
         await client.wait_for_condition(welcome + f" && !{back}.hidden && !{send}.disabled")
         await client.eval_js(back + ".click()")
         await client.wait_for_condition(f"{back}.hidden && document.getElementById('messages').textContent.includes('原始草稿')")
+        mode.update(stale_reset=True)
+        await client.eval_js(box + ".value = '继续编辑'")
+        await client.eval_js("document.getElementById('resetBtn').click()")
+        await client.wait_for_condition(f"!{send}.disabled && document.getElementById('messages').textContent.includes('会话选择已重新核对')")
+        assert await client.eval_js(box + ".value") == "继续编辑"
+        assert len(mode["resets"]) == 2
+        mode.update(active_session="old", busy=True)
+        await client.navigate(base + "/")
+        await client.wait_for_condition(f"!{send}.disabled && document.getElementById('messages').textContent.includes('原始草稿')")
+        assert not mode.get("busy") and await client.eval_js(back + ".hidden")
+        print("PASS stale reset reconciles without retry and busy restore follows the latest selection")
         mode.pop("active_session")
         print("PASS return from separate task and reset survives reload, draft exit warns")
 

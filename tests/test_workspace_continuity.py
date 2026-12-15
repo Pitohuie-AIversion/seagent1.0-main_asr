@@ -400,3 +400,17 @@ def test_acknowledge_only_the_displayed_warnings(workspace, change, refresh):
     assert {a.value for a in manager.slot_store.validation_acknowledgements} == {
         v.observed_value for v in manager.slot_store.validation_result.violations
     }
+
+
+def test_busy_restore_is_bounded_and_never_reads_a_partial_turn(workspace):
+    from concurrent.futures import ThreadPoolExecutor
+
+    client, manager = workspace
+    path = "/api/session/state?session_id=current&restore=1"
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with manager._session_lock:
+            future = pool.submit(client.get, path)
+            busy = future.result(timeout=4)
+            assert busy.status_code == 503 and busy.json["error"] == "SessionBusy"
+            assert "history" not in busy.json
+    assert client.get(path).json["history"] == manager.conversation_history

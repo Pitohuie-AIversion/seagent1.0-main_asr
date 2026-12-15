@@ -305,10 +305,12 @@ class TrialRounds:
             current = self._require_current(trial.id)
             if operation and current.last_reset == (operation, previous, replacement):
                 if current.session_id != replacement:
-                    raise TrialError("会话已切换，请刷新后核对当前会话。", 409)
+                    raise SessionChanged()
                 return current.session_epoch
-            if epoch != current.session_epoch or (operation and previous and current.session_id != previous):
-                raise TrialError("会话已切换，请刷新后核对当前会话。", 409)
+            # Even an empty selection is a precondition: first chat retains the epoch.
+            if (epoch != current.session_epoch or (operation and current.session_id != previous)
+                    or (current.pending_reset_id and current.pending_reset_id != operation)):
+                raise SessionChanged()
             current.session_id = replacement
             current.pending_reset_id = None
             current.first_turn_id = None

@@ -287,7 +287,10 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
                 operation = request_body().get("client_reset_id")
                 if not isinstance(operation, str) or not re.fullmatch(r"[a-f0-9]{32}", operation):
                     raise TrialError("新会话请求标识无效。", 400)
-                epoch = rounds.remember_reset(trial, None, None, operation, g.session_epoch)
+                expected = request_body().get("expected_session_id")
+                if expected is not None and (not isinstance(expected, str) or not expected.strip()):
+                    raise TrialError("无效的会话标识。", 400)
+                epoch = rounds.remember_reset(trial, expected, None, operation, g.session_epoch)
                 return jsonify(ok=True, reset=True, session_epoch=epoch)
             if path == "api/reset":
                 payload = request_body()

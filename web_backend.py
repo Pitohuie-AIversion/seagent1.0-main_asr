@@ -1082,7 +1082,7 @@ def get_session_state():
     if not sid:
         return jsonify({"ok": False, "code": 400, "error": "MissingSessionId", "msg": "session_id 不能为空", "retryable": False}), 400
     refresh_constraints = str(request.args.get("refresh_constraints", "")).strip().lower() in {"1", "true", "yes", "on"}
-    return _session_snapshot(sid, refresh_constraints)
+    return _session_snapshot(sid, refresh_constraints, restoring=request.args.get("restore") == "1")
 
 
 @app.post("/api/session/resume")
@@ -1096,7 +1096,7 @@ def resume_previous_session():
     return _session_snapshot(previous)
 
 
-def _session_snapshot(sid, refresh_constraints=False):
+def _session_snapshot(sid, refresh_constraints=False, *, restoring=False):
 
     with _sessions_lock:
         mgr = _sessions_manager.get(sid)
@@ -1105,7 +1105,11 @@ def _session_snapshot(sid, refresh_constraints=False):
         return jsonify(ok=True, code=200, exists=False)
 
     constraint_refresh = None
-    with mgr._session_lock:
+    with ExitStack() as locks:
+        # Don't leave abandoned snapshot requests queued behind a long inference.
+        if not mgr._session_lock.acquire(timeout=1.5 if restoring else -1):
+            return jsonify(ok=False, code=503, error="SessionBusy", retryable=True), 503
+        locks.callback(mgr._session_lock.release)
         with _sessions_lock:
             if _sessions_manager.get(sid) is not mgr:
                 return jsonify(ok=True, code=200, exists=False)

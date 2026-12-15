@@ -121,7 +121,15 @@ def test_clear_first_turn_invalidates_late_results_and_survives_reload(trial_set
         assert future.result().status_code == 409
     assert url(tester, status).json["session_id"] == "new-draft"
     assert url(tester, clear, method="POST", headers=original, json={"client_reset_id": "b" * 32}).status_code == 409
-    assert url(tester, clear, method="POST", headers=current, json={"client_reset_id": "c" * 32}).status_code == 200
+    # A second tab can still show the welcome screen at the same epoch.
+    stale = url(tester, clear, method="POST", headers=current,
+                json={"session_id": None, "client_reset_id": "c" * 32})
+    assert stale.status_code == 409 and stale.json["error"] == "SessionChanged"
+    assert url(tester, status).json["session_id"] == "new-draft"
+    for _ in range(2):
+        explicit = url(tester, clear, method="POST", headers=current,
+                       json={"expected_session_id": "new-draft", "client_reset_id": "d" * 32})
+        assert explicit.status_code == 200
     assert url(tester, status).json["session_id"] is None
     assert url(tester, status).json["session_epoch"] == 2
 

@@ -37,6 +37,7 @@
     let retryTurn = null;
     let publicationUncertain = false;
     let pendingReset = null;
+    let recoverySessionId = null;
     let trialEpoch = null;
     let sessionGeneration = 0;
     window.sessionGeneration = sessionGeneration;
@@ -2500,18 +2501,24 @@ Please describe your operational requirements directly, or ask the question you 
     function startEmptySession() {
       if (trialEnded) return;
       selectSession(null);
+      publicationUncertain = false;
+      applyInteractionState(RESET_ACTIONS, false);
       messageContainer.replaceChildren();
       addWelcomeMessage();
       finishStartup();
     }
 
-    async function requestReset(id) {
+    async function requestReset(id, expected = null) {
       pendingReset ??= newOperationId();
       const res = await fetch(API_BASE + (id ? '/api/reset' : '/_trial/session/new'), {
         method: 'POST', headers: sessionHeaders(), signal: AbortSignal.timeout(15000),
-        body: JSON.stringify({ session_id: id, preserve_return: true, client_reset_id: pendingReset }),
+        body: JSON.stringify({ session_id: id, expected_session_id: expected, preserve_return: true, client_reset_id: pendingReset }),
       });
       const data = await res.json();
+      if (managedTrial && res.status === 409 && data.error === 'SessionChanged') {
+        pendingReset = null;
+        throw new DOMException(data.msg, 'SessionChanged');
+      }
       if (!res.ok || data.ok !== true || data.reset !== true) throw new Error(data.msg || String(res.status));
       if (Number.isSafeInteger(data.session_epoch)) trialEpoch = data.session_epoch;
       pendingReset = null;
@@ -2524,10 +2531,11 @@ Please describe your operational requirements directly, or ask the question you 
       try {
         if (managedTrial) {
           pendingReset = null;
-          await requestReset(null);
+          await requestReset(null, recoverySessionId);
         }
         startEmptySession();
-      } catch {
+      } catch (error) {
+        if (error.name === 'SessionChanged') return reconcileSelection();
         if (!trialEnded) offerSessionRecovery();
       }
     }
@@ -2572,48 +2580,77 @@ Please describe your operational requirements directly, or ask the question you 
       }
     }
 
+    async function readTrialSelection() {
+      const response = await fetch(API_BASE + '/_trial/status', { cache: 'no-store', signal: AbortSignal.timeout(5000) });
+      if (!response.ok) throw new Error('Trial status unavailable');
+      return response.json();
+    }
+
     async function restoreSessionFromStorage() {
-      if (trialEnded) return;
+      const generation = sessionGeneration;
       messageContainer.replaceChildren();
-      try {
-        let savedSid = null;
-        if (managedTrial) {
-          const response = await fetch(API_BASE + '/_trial/status', { cache: 'no-store', signal: AbortSignal.timeout(5000) });
-          if (!response.ok) throw new Error('Trial status unavailable');
-          const trial = await response.json();
-          trialEpoch = Number.isSafeInteger(trial.session_epoch) ? trial.session_epoch : null;
-          pendingReset = trial.pending_reset_id || null;
-          savedSid = trial.session_id;
-          if (savedSid !== null && (typeof savedSid !== 'string' || !savedSid.trim())) throw new Error('Invalid trial session');
-          if (typeof trial.asr_available === 'boolean') trialAsrAvailable = trial.asr_available;
-          if (pendingReset && savedSid) savedSid = await requestReset(savedSid);
-        } else {
-          try { savedSid = localStorage.getItem(sessionStorageKey); } catch {}
+      let timeouts = 0;
+      for (let attempt = 0; attempt < 6; attempt++) {
+        if (trialEnded || generation !== sessionGeneration) return;
+        try {
+          if (await restoreOnce()) return;
+        } catch (error) {
+          if (error.name === 'TimeoutError' && ++timeouts < 2) continue;
+          if (error.name !== 'SessionChanged') break;
         }
-        if (!savedSid) return startEmptySession();
-        const res = await fetch(API_BASE + '/api/session/state?session_id=' + encodeURIComponent(savedSid), {
-          cache: 'no-store', signal: AbortSignal.timeout(5000),
-        });
-        if (!res.ok) throw new Error('Session unavailable');
-        const data = await res.json();
-        if (trialEnded) return;
-        if (data.ok !== true) throw new Error('Invalid session response');
-        if (data.exists === false) {
-          if (managedTrial) return offerSessionRecovery();
-          return startEmptySession();
-        }
-        if (data.exists !== true || data.session_id !== savedSid || !data.ui_state || !Array.isArray(data.history)) {
-          throw new Error('Incomplete session snapshot');
-        }
-        for (const m of data.history) addMessage(m.role, m.content);
-        if (!data.history.length) addWelcomeMessage();
-        removeReloadNotificationBubbles();
-        updateSidebar(data);
-        selectSession(savedSid, data.can_return);
-        finishStartup();
-      } catch (error) {
-        if (!trialEnded) offerSessionRecovery();
+        messageContainer.textContent = currentLang === 'zh' ? '正在等待会话更新…' : 'Waiting for the conversation to update…';
+        await new Promise(resolve => setTimeout(resolve, 350));
       }
+      if (!trialEnded && generation === sessionGeneration) offerSessionRecovery();
+    }
+
+    async function restoreOnce() {
+      let savedSid = null;
+      if (managedTrial) {
+        const trial = await readTrialSelection();
+        if (trialEnded) return true;
+        trialEpoch = Number.isSafeInteger(trial.session_epoch) ? trial.session_epoch : null;
+        pendingReset = trial.pending_reset_id || null;
+        savedSid = trial.session_id;
+        if (savedSid !== null && (typeof savedSid !== 'string' || !savedSid.trim())) throw new Error('Invalid trial session');
+        if (typeof trial.asr_available === 'boolean') trialAsrAvailable = trial.asr_available;
+        recoverySessionId = savedSid;
+        if (pendingReset && savedSid) savedSid = await requestReset(savedSid);
+      } else {
+        try { savedSid = localStorage.getItem(sessionStorageKey); } catch {}
+      }
+      if (!savedSid) {
+        startEmptySession();
+        return true;
+      }
+      const res = await fetch(API_BASE + '/api/session/state?restore=1&session_id=' + encodeURIComponent(savedSid), {
+        cache: 'no-store', signal: AbortSignal.timeout(5000),
+      });
+      const data = await res.json();
+      if (trialEnded) return true;
+      if (res.status === 503 && data.error === 'SessionBusy') return false;
+      if (!res.ok || data.ok !== true) throw new Error('Invalid session response');
+      if (managedTrial) {
+        const latest = await readTrialSelection();
+        if (trialEnded) return true;
+        if (latest.session_id !== savedSid || latest.pending_reset_id ||
+            (latest.session_epoch ?? null) !== trialEpoch) return false;
+      }
+      if (data.exists === false) {
+        if (managedTrial) offerSessionRecovery();
+        else startEmptySession();
+        return true;
+      }
+      if (data.exists !== true || data.session_id !== savedSid || !data.ui_state || !Array.isArray(data.history)) {
+        throw new Error('Incomplete session snapshot');
+      }
+      for (const m of data.history) addMessage(m.role, m.content);
+      if (!data.history.length) addWelcomeMessage();
+      removeReloadNotificationBubbles();
+      updateSidebar(data);
+      selectSession(savedSid, data.can_return);
+      finishStartup();
+      return true;
     }
 
     async function reset() {
@@ -2634,6 +2671,11 @@ Please describe your operational requirements directly, or ask the question you 
         try {
           replacement = await requestReset(resetSessionId);
         } catch (err) {
+          if (err.name === 'SessionChanged') {
+            isSending = false;
+            await reconcileSelection();
+            return false;
+          }
           console.error('Reset failed', err);
           // The worker may have rotated the id. Only retry or reload until we know the outcome.
           resetBtn.disabled = trialEnded;
