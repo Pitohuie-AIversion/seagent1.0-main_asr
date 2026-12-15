@@ -36,6 +36,7 @@
     let trialEnded = false;
     let retryTurn = null;
     let pendingReset = null;
+    let trialEpoch = null;
     let sessionGeneration = 0;
     window.sessionGeneration = sessionGeneration;
     let currentActions = { can_send: true };
@@ -2254,7 +2255,7 @@ Please describe your operational requirements directly, or ask the question you 
       currentAbortController = new AbortController();
       try {
         const res = await fetch(API_BASE + (historyId ? '/api/history/load' : '/api/session/resume'), {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          method: 'POST', headers: sessionHeaders(),
           body: JSON.stringify({ history_id: historyId, session_id: sessionId, open_separately: true }),
           signal: currentAbortController.signal,
         });
@@ -2284,6 +2285,12 @@ Please describe your operational requirements directly, or ask the question you 
           applyInteractionState(currentActions, currentReadOnly);
         }
       }
+    }
+
+    function sessionHeaders() {
+      const headers = { 'Content-Type': 'application/json' };
+      if (managedTrial && trialEpoch !== null) headers['X-Trial-Session-Epoch'] = String(trialEpoch);
+      return headers;
     }
 
     function newOperationId() {
@@ -2324,7 +2331,7 @@ Please describe your operational requirements directly, or ask the question you 
       try {
         const res = await fetch(API_BASE + '/api/chat', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: sessionHeaders(),
           body: JSON.stringify(payload),
           signal: currentAbortController.signal,
         });
@@ -2439,6 +2446,30 @@ Please describe your operational requirements directly, or ask the question you 
       finishStartup();
     }
 
+    async function requestReset(id) {
+      pendingReset ??= newOperationId();
+      const res = await fetch(API_BASE + (id ? '/api/reset' : '/_trial/session/new'), {
+        method: 'POST', headers: sessionHeaders(), signal: AbortSignal.timeout(15000),
+        body: JSON.stringify({ session_id: id, preserve_return: true, client_reset_id: pendingReset }),
+      });
+      const data = await res.json();
+      if (!res.ok || data.ok !== true || data.reset !== true) throw new Error(data.msg || String(res.status));
+      if (Number.isSafeInteger(data.session_epoch)) trialEpoch = data.session_epoch;
+      pendingReset = null;
+      return data.can_return && data.session_id ? data.session_id : null;
+    }
+
+    async function chooseNewSession() {
+      if (trialEnded) return;
+      messageContainer.replaceChildren();
+      try {
+        if (managedTrial) await requestReset(null);
+        startEmptySession();
+      } catch {
+        if (!trialEnded) offerSessionRecovery();
+      }
+    }
+
     function offerSessionRecovery() {
       const zh = currentLang === 'zh';
       const panel = document.createElement('section');
@@ -2450,7 +2481,7 @@ Please describe your operational requirements directly, or ask the question you 
       panel.append(message);
       for (const [id, label, action] of [
         ['retryRestore', zh ? '重新恢复' : 'Retry restore', restoreSessionFromStorage],
-        ['startEmptySession', zh ? '开始新会话' : 'Start new session', startEmptySession],
+        ['startEmptySession', zh ? '开始新会话' : 'Start new session', chooseNewSession],
       ]) {
         const button = document.createElement('button');
         button.type = 'button';
@@ -2471,6 +2502,8 @@ Please describe your operational requirements directly, or ask the question you 
           const response = await fetch(API_BASE + '/_trial/status', { cache: 'no-store', signal: AbortSignal.timeout(5000) });
           if (!response.ok) throw new Error('Trial status unavailable');
           const trial = await response.json();
+          trialEpoch = Number.isSafeInteger(trial.session_epoch) ? trial.session_epoch : null;
+          pendingReset = null;
           savedSid = trial.session_id;
           if (savedSid !== null && (typeof savedSid !== 'string' || !savedSid.trim())) throw new Error('Invalid trial session');
           if (typeof trial.asr_available === 'boolean') trialAsrAvailable = trial.asr_available;
@@ -2514,19 +2547,9 @@ Please describe your operational requirements directly, or ask the question you 
       const resetSessionId = sessionId;
 
       let replacement = null;
-      if (resetSessionId) {
-        pendingReset ??= newOperationId();
+      if (resetSessionId || managedTrial) {
         try {
-          const res = await fetch(API_BASE + '/api/reset', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ session_id: resetSessionId, preserve_return: true, client_reset_id: pendingReset })
-          });
-          const data = await res.json();
-          if (!res.ok || data.ok !== true || data.reset !== true) {
-            throw new Error(data.msg || `HTTP ${res.status}`);
-          }
-          if (data.can_return && data.session_id) replacement = data.session_id;
+          replacement = await requestReset(resetSessionId);
         } catch (err) {
           console.error('Reset failed', err);
           // The worker may have rotated the id. Only retry or reload until we know the outcome.

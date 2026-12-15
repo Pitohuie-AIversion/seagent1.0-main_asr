@@ -49,11 +49,16 @@ def fixture():
             return send_from_directory(frontend, "index.html" if not path else "ros2_dashboard.html")
         if path.startswith("static/"):
             return send_from_directory(frontend, path.removeprefix("static/"))
+        if path == "_trial/session/new":
+            assert request.method == "POST" and request.json["client_reset_id"]
+            mode["epoch"] = mode.get("epoch", 0) + 1
+            mode["active_session"] = None
+            return jsonify(ok=True, reset=True, session_epoch=mode["epoch"])
         if path == "_trial/status":
             if mode["value"] == "initial":
                 status_ready.wait(10)
             deadline = end + timedelta(hours=1) if mode.get("extended") else end
-            return jsonify(ends_at=deadline.isoformat(), server_now=now.isoformat(),
+            return jsonify(ends_at=deadline.isoformat(), server_now=now.isoformat(), session_epoch=mode.get("epoch", 0),
                            latest_start_at=(deadline - timedelta(minutes=1)).isoformat(),
                            session_id=mode.get("active_session") or (
                                "trial-session" if mode["value"] in {
@@ -101,6 +106,7 @@ def fixture():
             result["conversation_history"] = [{"role": "assistant", "content": "另一份已归档工单"}]
             return jsonify(result)
         if path == "api/chat":
+            assert request.headers["X-Trial-Session-Epoch"] == str(mode.get("epoch", 0))
             mode["last_chat"] = request.json
             mode.setdefault("turn_ids", []).append(request.json.get("client_turn_id"))
             if mode["value"] == "planning":
@@ -198,6 +204,7 @@ async def verify(base, state):
         print("PASS same turn identifier after busy and lost responses")
         await client.eval_js("document.getElementById('resetBtn').click()")
         await client.wait_for_condition(welcome + f" && !{send}.disabled")
+        assert mode["epoch"] == 1
         chat_done.set()
         assert await client.eval_js(box + ".value") == ""
         await client.wait_for_condition("document.querySelectorAll('#messages .user').length === 0")
@@ -352,7 +359,10 @@ async def verify(base, state):
             await client.navigate(base + "/")
             if reason == "restore_error":
                 await client.wait_for_condition("!!document.getElementById('startEmptySession')")
+                previous_epoch = mode["epoch"]
                 await client.eval_js("document.getElementById('startEmptySession').click()")
+                await client.wait_for_condition(welcome + f" && !{send}.disabled")
+                assert mode["epoch"] == previous_epoch + 1
             await client.wait_for_condition(welcome + f" && !{send}.disabled")
             mode["value"] = "planning"
             await client.eval_js("window.sendMessage('独立提问')")

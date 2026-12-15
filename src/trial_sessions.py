@@ -58,6 +58,8 @@ class TrialRound:
     recovery_token: str | None = None
     recovery_deadline: float | None = None
     session_id: str | None = None
+    session_epoch: int = 0
+    last_reset: tuple[str, str | None, str | None] | None = None
     feedback_key: bytes = field(default_factory=lambda: secrets.token_bytes(32))
 
     @property
@@ -240,6 +242,8 @@ class TrialRounds:
                     return trial
                 if (token_matches(token, trial.recovery_token)
                         and self.clock() < trial.recovery_deadline):
+                    trial.session_epoch += 1
+                    trial.last_reset = None
                     trial.browser = browser
                     trial.lease = secrets.token_urlsafe(32)
                     trial.accepted_token = token
@@ -263,17 +267,41 @@ class TrialRounds:
                 return item[0], item[3]
             return None
 
-    def remember_reset(self, trial, previous, replacement, operation):
+    def session_snapshot(self, trial):
         with self._lock:
             current = self._require_current(trial.id)
-            if operation and current.session_id not in (previous, replacement):
+            return current.session_id, current.session_epoch
+
+    def check_reset(self, trial, previous, operation, epoch):
+        """Reject stale resets before forwarding a destructive request to the worker."""
+        with self._lock:
+            current = self._require_current(trial.id)
+            last = current.last_reset
+            if operation and last and last[:2] == (operation, previous) and last[2] == current.session_id:
+                return
+            if epoch != current.session_epoch or (operation and current.session_id != previous):
+                raise TrialError("会话已切换，请刷新后核对当前会话。", 409)
+
+    def remember_reset(self, trial, previous, replacement, operation, epoch):
+        with self._lock:
+            current = self._require_current(trial.id)
+            if operation and current.last_reset == (operation, previous, replacement):
+                if current.session_id != replacement:
+                    raise TrialError("会话已切换，请刷新后核对当前会话。", 409)
+                return current.session_epoch
+            if epoch != current.session_epoch or (operation and previous and current.session_id != previous):
                 raise TrialError("会话已切换，请刷新后核对当前会话。", 409)
             current.session_id = replacement
+            current.session_epoch += 1
+            current.last_reset = (operation, previous, replacement) if operation else None
+            return current.session_epoch
 
-    def remember_session(self, trial, session_id):
+    def remember_session(self, trial, session_id, epoch):
         with self._lock:
-            if self._latest and self._latest.id == trial.id and self._latest.status == "active":
-                self._latest.session_id = session_id
+            current = self._require_current(trial.id)
+            if current.session_epoch != epoch:
+                raise TrialError("本次请求所属会话已结束。", 409)
+            current.session_id = session_id
 
     def extend(self, trial_id, minutes):
         minutes = self._minutes(minutes)

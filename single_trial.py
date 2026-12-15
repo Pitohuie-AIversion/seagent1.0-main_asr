@@ -8,6 +8,7 @@ from ipaddress import ip_address
 import logging
 import os
 from pathlib import Path
+import re
 import secrets
 import signal
 import ssl
@@ -265,10 +266,30 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
             else:
                 raise
         if path == "_trial/status":
+            sid, epoch = rounds.session_snapshot(trial)
             return jsonify({"ends_at": trial.ends_at.isoformat(), "server_now": rounds.wall_clock().isoformat(),
                             "latest_start_at": (trial.ends_at - REVIEW_WINDOW).isoformat(),
-                            "session_id": trial.session_id,
+                            "session_id": sid, "session_epoch": epoch,
                             "asr_available": getattr(trial.runtime, "asr_available", True)})
+        if request.method == "POST" and path in {
+            "api/chat", "api/history/load", "api/session/resume", "api/reset", "_trial/session/new",
+        }:
+            _, epoch = rounds.session_snapshot(trial)
+            supplied = request.headers.get("X-Trial-Session-Epoch", str(epoch))
+            if not re.fullmatch(r"[0-9]{1,16}", supplied):
+                raise TrialError("会话版本无效。", 400)
+            g.session_epoch = int(supplied)
+            if path == "_trial/session/new":
+                operation = request_body().get("client_reset_id")
+                if not isinstance(operation, str) or not re.fullmatch(r"[a-f0-9]{32}", operation):
+                    raise TrialError("新会话请求标识无效。", 400)
+                epoch = rounds.remember_reset(trial, None, None, operation, g.session_epoch)
+                return jsonify(ok=True, reset=True, session_epoch=epoch)
+            if path == "api/reset":
+                payload = request_body()
+                rounds.check_reset(trial, payload.get("session_id"), payload.get("client_reset_id"), g.session_epoch)
+            elif g.session_epoch != epoch:
+                raise TrialError("会话已切换，请刷新后重试。", 409)
         if path == "_trial/usage":
             if request.method != "POST":
                 raise TrialError("请使用试用页面上报使用情况。", 405)
@@ -347,11 +368,13 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
                 if path == "api/reset" and body.get("reset") is True:
                     replacement = body.get("session_id")
                     payload = request_body()
-                    rounds.remember_reset(trial, payload.get("session_id"),
-                                          replacement if isinstance(replacement, str) else None,
-                                          payload.get("client_reset_id"))
+                    body["session_epoch"] = rounds.remember_reset(
+                        trial, payload.get("session_id"), replacement if isinstance(replacement, str) else None,
+                        payload.get("client_reset_id"), g.session_epoch,
+                    )
+                    response.set_data(app.json.dumps(body))
                 elif isinstance(body.get("session_id"), str):
-                    rounds.remember_session(trial, body["session_id"])
+                    rounds.remember_session(trial, body["session_id"], g.session_epoch)
         return response
 
     return app

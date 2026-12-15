@@ -80,6 +80,51 @@ def test_replayed_reset_cannot_displace_a_newer_trial_session(trial_setup, monke
     assert url(tester, entry + "_trial/status").json["session_id"] == "newer"
 
 
+def test_clear_first_turn_invalidates_late_results_and_survives_reload(trial_setup, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    _, app, _ = trial_setup
+    admin, tester, other = (app.test_client() for _ in range(3))
+    entry = claim(tester, open_round(admin, admin_headers(admin))["link"]).json["entry"]
+    other.set_cookie(single_trial.COOKIE, tester.get_cookie(single_trial.COOKIE, path=entry).value, path=entry)
+    entered, release = Event(), Event()
+
+    def reply(*args, **kwargs):
+        if not entered.is_set():
+            entered.set()
+            assert release.wait(10)
+            return jsonify(session_id="cancelled")
+        return jsonify(session_id="new-draft")
+
+    monkeypatch.setattr(single_trial, "proxy_to_runtime", reply)
+    clear = entry + "_trial/session/new"
+    status = entry + "_trial/status"
+    original = {"X-Trial-Session-Epoch": "0"}
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(url, other, entry + "api/chat", method="POST",
+                             headers=original, json={"message": "first"})
+        try:
+            assert entered.wait(5)
+            for _ in range(2):
+                response = url(tester, clear, method="POST", headers=original, json={"client_reset_id": "b" * 32})
+                assert response.status_code == 200 and response.json["session_epoch"] == 1
+            assert url(tester, status).json["session_id"] is None
+            assert url(tester, entry + "api/chat", method="POST", headers=original,
+                       json={"message": "stale"}).status_code == 409
+            current = {"X-Trial-Session-Epoch": "1"}
+            assert url(tester, entry + "api/chat", method="POST", headers=current,
+                       json={"message": "new"}).status_code == 200
+        finally:
+            release.set()
+        assert future.result().status_code == 409
+    assert url(tester, status).json["session_id"] == "new-draft"
+    assert url(tester, clear, method="POST", headers=original, json={"client_reset_id": "b" * 32}).status_code == 409
+    assert url(tester, clear, method="POST", headers=current, json={"client_reset_id": "c" * 32}).status_code == 200
+    assert url(tester, status).json["session_id"] is None
+    assert url(tester, status).json["session_epoch"] == 2
+
+
 def test_expired_trial_accepts_only_feedback_prepared_before_expiry(trial_setup):
     rounds, app, clock = trial_setup
     admin, tester, other = [app.test_client() for _ in range(3)]
