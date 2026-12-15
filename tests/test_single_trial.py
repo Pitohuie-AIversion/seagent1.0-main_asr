@@ -222,3 +222,49 @@ def test_supervisor_recovery_closes_old_metadata_and_exclusively_locks_root(tmp_
             assert summary["status"] == "ended" and summary["reason"] == "supervisor_restarted"
         finally:
             rounds.close()
+
+
+def test_extension_retries_do_not_add_time_twice(trial_setup):
+    rounds, app, _ = trial_setup
+    admin = app.test_client()
+    headers = admin_headers(admin)
+    opened = open_round(admin, headers)
+    claim(app.test_client(), opened["link"])
+    path = "/manage/trial/" + opened["trial"]["id"] + "/extend"
+    before = rounds.status()["ends_at"]
+    data = dict(minutes=30, expected_ends_at=before, operation_id="a" * 32)
+    for _ in range(2):
+        response = url(admin, path, method="POST", headers=headers, json=data)
+        assert response.status_code == 200
+        after = response.json["trial"]["ends_at"]
+        assert datetime.fromisoformat(after) - datetime.fromisoformat(before) == timedelta(minutes=30)
+    for conflict in ({**data, "minutes": 5}, {**data, "operation_id": "b" * 32}):
+        assert url(admin, path, method="POST", headers=headers, json=conflict).status_code == 409
+    next_request = {**data, "expected_ends_at": after, "operation_id": "b" * 32}
+    assert url(admin, path, method="POST", headers=headers, json=next_request).status_code == 200
+    assert url(admin, path, method="POST", headers=headers, json=data).status_code == 409
+    assert datetime.fromisoformat(rounds.status()["ends_at"]) - datetime.fromisoformat(before) == timedelta(hours=1)
+
+
+def test_recovery_generation_changes_on_reissue_claim_and_expiry(trial_setup):
+    rounds, app, clock = trial_setup
+    admin = app.test_client()
+    headers = admin_headers(admin)
+    trial, token = rounds.create(2, 30)
+    claim(app.test_client(), "#" + token)
+    def generate():
+        response = url(admin, "/manage/trial/" + trial["id"] + "/recover", method="POST", json={}, headers=headers)
+        return response.json
+    def status():
+        return url(admin, "/manage/trial", headers=headers).json
+    first = generate()
+    assert first["trial"]["recovery_id"] == status()["trial"]["recovery_id"]
+    assert status()["link"] is None
+    second = generate()
+    assert first["trial"]["recovery_id"] != second["trial"]["recovery_id"]
+    assert claim(app.test_client(), second["link"]).status_code == 200
+    assert not status()["trial"]["recovery_id"]
+    third = generate()
+    clock["tick"] += 601
+    assert not status()["trial"]["recovery_id"]
+    assert claim(app.test_client(), third["link"]).status_code == 410

@@ -245,7 +245,9 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
         if action == "recover":
             return jsonify(with_link(rounds.recovery_link(trial_id)))
         if action == "extend":
-            return jsonify(with_link((rounds.extend(trial_id, body.get("minutes")), None)))
+            extended = rounds.extend(trial_id, body.get("minutes"), body.get("operation_id"),
+                                     body.get("expected_ends_at"))
+            return jsonify(with_link((extended, None)))
         if action == "end":
             return jsonify(with_link((rounds.end(trial_id), None)))
         raise TrialError("未知的场次操作。", 404)

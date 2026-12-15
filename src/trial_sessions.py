@@ -62,6 +62,8 @@ class TrialRound:
     accepted_token: str | None = None
     recovery_token: str | None = None
     recovery_deadline: float | None = None
+    recovery_id: str | None = None
+    last_extension: tuple[str, str, int] | None = None
     session_id: str | None = None
     session_epoch: int = 0
     pending_reset_id: str | None = None
@@ -81,6 +83,7 @@ class TrialRound:
             "id": self.id,
             "status": self.status,
             "duration_minutes": self.duration_minutes,
+            "recovery_id": self.recovery_id,
             "created_at": stamp(self.created_at),
             "claim_expires_at": stamp(self.claim_expires_at),
             "claimed_at": stamp(self.claimed_at),
@@ -142,6 +145,8 @@ class TrialRounds:
         if now >= deadline:
             self._end(trial, "expired", "time_limit")
             return None
+        if trial.recovery_deadline is not None and now >= trial.recovery_deadline:
+            trial.recovery_id = trial.recovery_token = trial.recovery_deadline = None
         if not trial.runtime.is_running():
             self._end(trial, "ended", "runtime_unavailable")
             return None
@@ -166,7 +171,7 @@ class TrialRounds:
         trial.lease = None
         trial.browser = None
         trial.accepted_token = None
-        trial.recovery_token = None
+        trial.recovery_id = trial.recovery_token = trial.recovery_deadline = None
         try:
             self._persist(trial.directory, trial.summary())
         finally:
@@ -226,6 +231,7 @@ class TrialRounds:
             trial = self._require_current(trial_id)
             if trial.status != "active":
                 raise TrialError("仅试用中的场次可补发恢复链接。", 409)
+            trial.recovery_id = secrets.token_hex(12)
             trial.recovery_token = secrets.token_urlsafe(32)
             trial.recovery_deadline = min(trial.deadline, self.clock() + RECOVERY_MINUTES * 60)
             return trial.summary(), trial.recovery_token
@@ -255,8 +261,7 @@ class TrialRounds:
                     trial.browser = browser
                     trial.lease = secrets.token_urlsafe(32)
                     trial.accepted_token = token
-                    trial.recovery_token = None
-                    trial.recovery_deadline = None
+                    trial.recovery_id = trial.recovery_token = trial.recovery_deadline = None
                     return trial
             raise TrialError("试用链接已过期或在其他浏览器领取，请联系内测负责人恢复。", 410)
 
@@ -326,14 +331,26 @@ class TrialRounds:
                 current.session_id = session_id
             return current.session_epoch
 
-    def extend(self, trial_id, minutes):
+    def extend(self, trial_id, minutes, operation_id=None, expected_ends_at=None):
         minutes = self._minutes(minutes)
+        operation = None
+        if operation_id is not None or expected_ends_at is not None:
+            if not (isinstance(operation_id, str) and re.fullmatch(r"[a-f0-9]{32}", operation_id)
+                    and isinstance(expected_ends_at, str)):
+                raise TrialError("延长请求缺少有效的操作编号或原截止时间。", 400)
+            operation = (operation_id, expected_ends_at, minutes)
         with self._lock:
             trial = self._require_current(trial_id)
             if trial.status != "active":
                 raise TrialError("链接领取后才可延长试用。", 409)
+            if operation:
+                if trial.last_extension == operation:
+                    return trial.summary()
+                if (trial.ends_at.isoformat() != expected_ends_at or
+                        (trial.last_extension and trial.last_extension[0] == operation_id)):
+                    raise TrialError("截止时间或延长参数已有变化，请核对最新场次状态。", 409)
             trial = replace(trial, deadline=trial.deadline + minutes * 60,
-                            ends_at=trial.ends_at + timedelta(minutes=minutes))
+                            ends_at=trial.ends_at + timedelta(minutes=minutes), last_extension=operation)
             self._persist(trial.directory, trial.summary())
             self._latest = trial
             return trial.summary()

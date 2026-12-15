@@ -72,13 +72,26 @@
     let busy = false;
     let viewVersion = 0;
     let recoveryLink = null;
+    let pendingExtension = null;
+
+    function clearExtension() {
+      pendingExtension = null;
+      extendForm.elements.minutes.disabled = false;
+      extendForm.querySelector("button").textContent = "延长试用";
+    }
 
     function render(data) {
       current = data.trial;
       const waiting = current?.status === "waiting";
       const active = current?.status === "active";
-      if (!active || recoveryLink?.id !== current.id) recoveryLink = null;
-      if (active && data.link) recoveryLink = { id: current.id, link: data.link };
+      if (!active || pendingExtension?.id !== current.id) clearExtension();
+      if (recoveryLink && (!active || recoveryLink.id !== current.id || recoveryLink.version !== current.recovery_id)) {
+        recoveryLink = null;
+        if (active) message.textContent = "上一条恢复链接已领取、过期或被替换。";
+      }
+      if (active && data.link && current.recovery_id) {
+        recoveryLink = { id: current.id, version: current.recovery_id, link: data.link };
+      }
       invite.hidden = !waiting && !recoveryLink;
       document.getElementById("reissue").hidden = !waiting;
       document.getElementById("recover").hidden = !active;
@@ -103,14 +116,15 @@
         headers: { "Content-Type": "application/json", "X-Trial-CSRF": csrf },
         body: JSON.stringify(payload),
       } : {};
+      options.signal = AbortSignal.timeout(payload ? 90000 : 5000);
       const response = await fetch(path, options);
       const data = await response.json();
-      if (!response.ok) throw new Error(data.msg);
+      if (!response.ok) throw Object.assign(new Error(data.msg), { status: response.status });
       return data;
     }
 
     async function refresh() {
-      const version = viewVersion;
+      const version = ++viewVersion;
       try {
         const data = await requestTrial("/manage/trial");
         if (!busy && version === viewVersion) render(data);
@@ -125,10 +139,18 @@
       viewVersion++;
       message.textContent = "正在处理…";
       try {
-        render(await requestTrial(path, payload));
+        const result = await requestTrial(path, payload);
+        if (payload.operation_id) clearExtension();
+        render(result);
         message.textContent = success;
       } catch (error) {
-        message.textContent = error.message;
+        if (payload.operation_id && (!error.status || error.status >= 500)) {
+          message.textContent = "延长结果未核实，请点击核对上次延长，不会重复增加时间。";
+          extendForm.querySelector("button").textContent = "核对上次延长";
+        } else {
+          if (payload.operation_id) clearExtension();
+          message.textContent = error.message;
+        }
       } finally {
         busy = false;
       }
@@ -143,6 +165,20 @@
       }, "新场次已开启。");
     });
     document.getElementById("copy").addEventListener("click", async () => {
+      if (busy) return;
+      const displayed = link.value;
+      if (recoveryLink) {
+        const version = ++viewVersion;
+        try {
+          const latest = await requestTrial("/manage/trial");
+          if (version !== viewVersion || busy) return;
+          render(latest);
+          if (!recoveryLink || link.value !== displayed) return;
+        } catch {
+          message.textContent = "无法核对恢复链接，请稍后重试。";
+          return;
+        }
+      }
       try {
         await navigator.clipboard.writeText(link.value);
         message.textContent = "已复制试用链接。";
@@ -163,7 +199,17 @@
     document.getElementById("recoverOpen").addEventListener("click", recoverTrial);
     extendForm.addEventListener("submit", event => {
       event.preventDefault();
-      update(action("extend"), { minutes: extendForm.elements.minutes.valueAsNumber }, "已延长试用时长。");
+      if (busy || !current) return;
+      if (!pendingExtension) {
+        const operation = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+          byte => byte.toString(16).padStart(2, "0")).join("");
+        pendingExtension = { id: current.id, payload: {
+          operation_id: operation, expected_ends_at: current.ends_at,
+          minutes: extendForm.elements.minutes.valueAsNumber,
+        } };
+        extendForm.elements.minutes.disabled = true;
+      }
+      update(action("extend"), pendingExtension.payload, "已延长试用时长，请核对截止时间。");
     });
     endButton.addEventListener("click", () => update(action("end"), {}, "已结束场次。"));
     refresh();
