@@ -1178,6 +1178,7 @@ def test_real_routing_uses_two_loopback_gateways_and_correct_receipt_namespace(a
         old = bridge.tracker
         bridge.reconnect("127.0.0.1", alpha.port)
         assert bridge.tracker is not old and bridge.tracker.get_task_status(second_id) is None
+        _wait_for(lambda: bridge.tracker.message_count)
         send_status(alpha, "/alpha/task/system_status", first_id)
         _wait_for(lambda: bridge.tracker.get_task_status(first_id))
         bridge.refresh_dispatch_evidence()
