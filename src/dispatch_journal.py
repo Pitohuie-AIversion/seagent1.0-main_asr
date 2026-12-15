@@ -9,6 +9,7 @@ from pathlib import Path
 import sqlite3
 
 from .id_sequence import validate_intent_id
+from .review_schedule_index import enqueue_missing_archives, ensure_review_index, schedule_times, write_review_index
 
 
 class DispatchStateError(RuntimeError):
@@ -147,7 +148,9 @@ class DispatchJournal:
         if not validate_intent_id(intent_id):
             raise DispatchStateError("下发登记要求有效的正式 intent_id")
         digest = intent_digest(intent)
+        times = schedule_times(intent)
         with self._db() as db:
+            ensure_review_index(db)
             db.execute("""
                 INSERT INTO dispatch (intent_id, digest, state, updated_at)
                 VALUES (?, ?, 'PENDING', ?) ON CONFLICT(intent_id) DO NOTHING
@@ -168,6 +171,7 @@ class DispatchJournal:
             """, (intent_id, digest))
             if not self._matching_record(db, intent)["archive_confirmed"]:
                 raise DispatchArchiveUnconfirmed("工单归档确认与已登记内容不一致，请先人工核查")
+            write_review_index(db, [(intent_id, digest, *times)])
 
     def get(self, intent: dict) -> dict | None:
         if not self.path.exists():
@@ -474,7 +478,7 @@ class DispatchJournal:
             """, [(_now(), gateway, task_id, task_type, observed_at) for task_id, task_type in observed_tasks])
 
     def review_candidates(self) -> list[str]:
-        """Include existing durable archives and exclude already recorded reminders."""
+        """Unindexed reference scan for comparing the index to existing archives."""
         if not self.path.exists():
             return []
         with self._db() as db:
@@ -489,6 +493,53 @@ class DispatchJournal:
                   )
                 ORDER BY d.intent_id
             """)]
+
+    def review_index_batch(self, now: datetime, *, limit: int) -> list[tuple[str, str]]:
+        if not self.path.exists():
+            return []
+        with self._db() as db:
+            ensure_review_index(db)
+            return [tuple(row) for row in db.execute("""
+                SELECT q.intent_id, q.digest FROM execution_review_index_queue AS q
+                JOIN dispatch_archives USING (intent_id, digest)
+                WHERE q.retry_at <= ? ORDER BY q.retry_at, q.intent_id LIMIT ?
+            """, (_utc_time(now), limit))]
+
+    def complete_review_index_batch(self, entries, retry_later, retry_at: datetime) -> None:
+        with self._db() as db:
+            write_review_index(db, entries)
+            db.executemany("""
+                UPDATE execution_review_index_queue SET retry_at = ? WHERE intent_id = ? AND digest = ?
+            """, [(_utc_time(retry_at), intent_id, digest) for intent_id, digest in retry_later])
+
+    def reset_review_index(self) -> None:
+        if not self.path.exists():
+            return
+        with self._db() as db:
+            ensure_review_index(db, repair=True)
+            db.execute("DELETE FROM execution_review_schedule")
+            db.execute("DELETE FROM execution_review_index_queue")
+            enqueue_missing_archives(db)
+
+    def indexed_review_candidates(self, now: datetime) -> list[str]:
+        if not self.path.exists():
+            return []
+        current = _utc_time(now)
+        with self._db() as db:
+            ensure_review_index(db)
+            return [row["intent_id"] for row in db.execute("""
+                SELECT s.intent_id FROM execution_review_schedule AS s
+                JOIN dispatch AS d USING (intent_id, digest)
+                JOIN dispatch_archives AS a USING (intent_id, digest)
+                LEFT JOIN dispatch_execution AS x USING (intent_id)
+                WHERE s.scheduled_for <= ? AND (s.expires_at IS NULL OR s.expires_at > ?)
+                  AND d.state = 'PENDING' AND x.control IS NULL
+                  AND NOT EXISTS (
+                    SELECT 1 FROM execution_review_events AS e
+                    WHERE e.intent_id = s.intent_id AND e.digest = s.digest
+                  )
+                ORDER BY s.intent_id
+            """, (current, current))]
 
     def record_review_due(self, intent: dict, scheduled_for: datetime, expires_at: datetime | None) -> bool:
         """Recheck eligibility and enqueue the event atomically across processes."""

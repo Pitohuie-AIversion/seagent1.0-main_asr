@@ -1053,6 +1053,106 @@ def test_review_feed_uses_the_same_instant_for_legacy_archives(archive, intent, 
     assert filename.read_bytes() == stored
 
 
+def test_review_scan_opens_only_due_archives_and_keeps_digest_guard(archive, intent, monkeypatch):
+    from src import review_events
+
+    builder, task_dir = archive
+    now = datetime(2026, 8, 31, 2, tzinfo=timezone.utc)
+    orders = []
+    for ordinal in range(1, 5):
+        order = deepcopy(intent)
+        order["intent_id"] = f"TI20260831{ordinal:02d}"
+        order["task_id"] = f"PI-20260831-{ordinal:03d}"
+        orders.append(order)
+    due, future, expired, immediate = orders
+    _schedule_review_event(due, now)
+    _schedule_review_event(future, now + timedelta(hours=1))
+    _schedule_review_event(expired, now - timedelta(hours=1))
+    for order in orders:
+        builder.persist(order)
+
+    opened = Mock(wraps=review_events.load_published_intent)
+    monkeypatch.setattr(review_events, "load_published_intent", opened)
+    assert review_events.scan_due_reviews(DispatchJournal(task_dir), builder.kb.task_schemas, now) == 1
+    assert [call.args[0] for call in opened.call_args_list] == [due["intent_id"]]
+    opened.reset_mock()
+    path = task_dir / f"task_intent_{future['intent_id']}.json"
+    path.write_text(json.dumps({**future, "priority": 9}))
+    assert review_events.scan_due_reviews(DispatchJournal(task_dir), builder.kb.task_schemas, now + timedelta(hours=1)) == 0
+    assert [call.args[0] for call in opened.call_args_list] == [future["intent_id"]]
+
+
+def test_review_index_upgrades_and_rebuilds_a_legacy_database_copy(archive, intent, tmp_path, monkeypatch):
+    from src import review_events
+
+    builder, task_dir = archive
+    now = datetime(2026, 8, 31, 2, tzinfo=timezone.utc)
+    _schedule_review_event(intent, now)
+    due = intent
+    received = {**deepcopy(intent), "intent_id": "TI2026083102", "task_id": "PI-20260831-002"}
+    ordinary = {**deepcopy(intent), "intent_id": "TI2026083103", "task_id": "PI-20260831-003",
+                "time": {"start": None, "end": None}, "conditions": {}}
+    for item in (due, received, ordinary):
+        builder.persist(item)
+    original = DispatchJournal(task_dir)
+    original.reserve(received, 2, lambda: 0x80001)
+    original.begin(received["intent_id"], "mock")
+    original.finish(received["intent_id"], sent=True)
+    original.reconcile("mock", [(0x80001, 2)], received_at=datetime.now(timezone.utc).isoformat())
+    before = original.get(received)
+
+    legacy_dir = tmp_path / "legacy-copy"
+    legacy_dir.mkdir()
+    archive_bytes = {path.name: path.read_bytes() for path in task_dir.glob("task_intent_*.json")}
+    for name, content in archive_bytes.items():
+        (legacy_dir / name).write_bytes(content)
+    copy = DispatchJournal(legacy_dir)
+    with closing(sqlite3.connect(original.path)) as source, closing(sqlite3.connect(copy.path)) as target:
+        source.backup(target)
+        target.executescript("""
+            DROP TRIGGER enqueue_review_index;
+            DROP TABLE execution_review_schedule;
+            DROP TABLE execution_review_index_queue;
+        """)
+    schemas = builder.kb.task_schemas
+    assert review_events.compare_review_index(copy, schemas, now)["missing"] == [due["intent_id"]]
+    monkeypatch.setattr(review_events, "REVIEW_INDEX_BATCH_SIZE", 1)
+    assert review_events.backfill_review_index(copy, schemas) == (3, 0)
+    assert review_events.compare_review_index(copy, schemas, now) == {
+        "due": 1, "indexed_due": 1, "missing": [], "unexpected": [], "unreadable": [],
+    }
+    assert review_events.scan_due_reviews(copy, schemas, now) == 1
+    copy.reset_review_index()
+    assert review_events.scan_due_reviews(copy, schemas, now) == 0
+    assert copy.get(received) == before
+    assert len(copy.review_events(now)) == 1
+    assert {path.name: path.read_bytes() for path in legacy_dir.glob("task_intent_*.json")} == archive_bytes
+
+
+def test_unreadable_archive_does_not_stall_backfill_and_can_be_restored(archive, intent, monkeypatch):
+    from src import review_events
+
+    builder, task_dir = archive
+    now = datetime(2026, 8, 31, 2, tzinfo=timezone.utc)
+    _schedule_review_event(intent, now)
+    other = {**deepcopy(intent), "intent_id": "TI2026083102", "task_id": "PI-20260831-002"}
+    bad_path = task_dir / builder.persist(intent)
+    builder.persist(other)
+    content = bad_path.read_bytes()
+    bad_path.unlink()
+    journal = DispatchJournal(task_dir)
+    journal.reset_review_index()
+    monkeypatch.setattr(review_events, "REVIEW_INDEX_BATCH_SIZE", 1)
+    assert review_events.scan_due_reviews(journal, builder.kb.task_schemas, now) == 1
+    assert [event["intent_id"] for event in journal.review_events(now)] == [other["intent_id"]]
+    bad_path.write_bytes(content)
+    assert review_events.scan_due_reviews(journal, builder.kb.task_schemas, now) == 0
+    assert review_events.backfill_review_index(
+        journal, builder.kb.task_schemas, retry_now=datetime.now(timezone.utc) + timedelta(minutes=1),
+    ) == (1, 0)
+    assert review_events.scan_due_reviews(journal, builder.kb.task_schemas, now) == 1
+
+
 def test_real_coordinates_use_explicit_origin_axes_and_bounds(archive, intent):
     from mcp.core.rosbridge_client import intent_to_syscmd
     from mcp.core.runtime_config import Ros2RuntimeConfigError

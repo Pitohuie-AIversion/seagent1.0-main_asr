@@ -324,11 +324,11 @@ def validate_task_intent(intent: Any, task_schemas: dict | None = None) -> bool:
     return False
 
 
-def load_published_intent(intent_id: str, task_schemas: dict) -> dict:
+def load_published_intent(intent_id: str, task_schemas: dict, *, task_dir: Path | None = None) -> dict:
     """Read only a complete official artifact under the existing publish lock."""
     if not validate_intent_id(intent_id):
         raise ValueError("无效的正式工单编号")
-    task_dir = get_task_dir(create=False)
+    task_dir = get_task_dir(create=False) if task_dir is None else task_dir
     if not task_dir.is_dir():
         raise FileNotFoundError(intent_id)
     with TaskPublishLock(task_dir):
