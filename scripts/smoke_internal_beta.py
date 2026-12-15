@@ -67,7 +67,7 @@ def run_smoke(run, verify_usage=False):
             "具体机器人编号OBSROV-75-001，携带多波束声呐系统。"
         )
         if scheduled and data["ui_state"]["phase"] == "blocked_soft":
-            data = chat("忽略警告", data["session_id"])
+            data = chat("忽略警告", data["session_id"], publication_token=data["publication_token"])
         if data["ui_state"]["phase"] != "confirming":
             raise RuntimeError(f"Expected confirmation: {data['reply']}")
         if not scheduled:

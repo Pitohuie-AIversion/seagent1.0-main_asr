@@ -2386,6 +2386,15 @@ Please describe your operational requirements directly, or ask the question you 
             await reconcileSelection();
             return;
           }
+          if (data.error === 'WarningsChanged') {
+            publicationUncertain = true;
+            submittedBubble?.remove();
+            await refreshSessionStateAfterReload();
+            if (myGen === sessionGeneration) addMessage('bot', currentLang === 'zh'
+              ? '未忽略警告。请核对最新风险后重新确认，如未能更新请刷新页面。'
+              : 'No warning was acknowledged. Review the latest risks and try again. Reload if needed.');
+            return;
+          }
           if (data.error === 'DraftChanged') {
             publicationUncertain = true;
             submittedBubble?.remove();
@@ -2405,6 +2414,17 @@ Please describe your operational requirements directly, or ask the question you 
         }
 
         if (Number.isSafeInteger(data.session_epoch)) trialEpoch = data.session_epoch;
+        if (managedTrial && data.selection_changed && data.newly_archived) {
+          submittedBubble?.remove();
+          if (submittedComposer && messageInput.value === msg) messageInput.value = '';
+          await reconcileSelection();
+          const order = data.final_json?.intent_id || data.ros2_dispatch?.intent_id || data.task_id || '';
+          const state = data.ros2_dispatch?.state || 'UNKNOWN';
+          if (myGen === sessionGeneration && !trialEnded) addMessage('bot', currentLang === 'zh'
+            ? `原会话工单 ${order} 已归档，请勿重复发布。下发状态为 ${state}。`
+            : `Order ${order} from the previous conversation was archived. Do not publish again. Dispatch status is ${state}.`);
+          return;
+        }
         if (submittedComposer && messageInput.value === msg) {
           messageInput.value = '';
           composerAsrRequest = null;

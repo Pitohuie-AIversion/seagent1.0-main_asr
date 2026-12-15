@@ -368,3 +368,35 @@ def test_history_followups_survive_return_and_later_writes(workspace, monkeypatc
     assert len(messages) == 2 and "查询水深" in messages.pop(original["id"])
     branch, = messages.values()
     assert "查询任务载荷" in branch and "查询设备型号" in branch and "查询水深" not in branch
+
+
+@pytest.mark.parametrize("change,refresh", [
+    ({"turbidity": 35, "water_turbidity": 35}, False),
+    ({"turbidity": 1, "water_turbidity": 1, "current_velocity": 0.7}, True),
+    ({"current_velocity": 0.7}, True),
+])
+def test_acknowledge_only_the_displayed_warnings(workspace, change, refresh):
+    from tests.test_slot_consistency import seed_complete_valid_pipeline_task
+
+    client, manager = workspace
+    seed_complete_valid_pipeline_task(manager, manager.kb)
+    unit = manager.task_state["equipment_unit_id"]
+    manager.kb.state_info.set_status(unit, {"turbidity": 12, "water_turbidity": 12})
+    state = "/api/session/state?session_id=current&refresh_constraints=1"
+    shown = client.get(state).json
+    assert shown["ui_state"]["phase"] == "blocked_soft"
+    manager.kb.state_info.set_status(unit, change)
+    if refresh:
+        client.get(state)
+    payload = {"session_id": "current", "message": "忽略警告"}
+    for token in (shown.get("publication_token"), None):
+        stale = client.post("/api/chat", json=dict(payload, publication_token=token))
+        assert stale.status_code == 409 and stale.json["error"] == "WarningsChanged"
+        assert manager.phase == "blocked_soft" and not manager.slot_store.validation_acknowledgements
+    latest = client.get(state).json
+    confirmed = client.post("/api/chat", json=dict(payload, publication_token=latest["publication_token"]))
+    assert confirmed.status_code == 200 and manager.phase == "confirming"
+    assert not confirmed.json["newly_archived"]
+    assert {a.value for a in manager.slot_store.validation_acknowledgements} == {
+        v.observed_value for v in manager.slot_store.validation_result.violations
+    }

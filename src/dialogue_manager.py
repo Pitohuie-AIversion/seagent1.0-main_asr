@@ -183,7 +183,7 @@ from .task_urgency import (
 )
 from .task_intent_builder import TaskIntentBuilder
 from .relative_time_parser import TemporalKind, parse_relative_datetime_detail
-from .publication_review import verify_publication_review
+from .publication_review import verify_publication_review, verify_warning_review
 from .telemetry_observations import equivalent_resample
 from .simulated_time import get_current_datetime
 from .time_context import get_time_context, is_standalone_time_query
@@ -1787,7 +1787,7 @@ class DialogueManager:
                 and ack.field in v.related_fields and ack.value == v.observed_value
             ):
                 continue
-            if ack.value != getattr(v, "observed_value", None) and ack.field not in getattr(v, "related_fields", []):
+            if v.severity != "soft" or ack.value != getattr(v, "observed_value", None):
                 continue
             valid_acks.append(ack)
         return valid_acks
@@ -1802,7 +1802,7 @@ class DialogueManager:
         missing = self._missing_user_fields(task_type_key) if task_type_key else []
         target_purpose = "preview" if task_type_key and not missing else "interactive"
 
-        res = self._refresh_validation(purpose=target_purpose)
+        res = verify_warning_review(self) or self._refresh_validation(purpose=target_purpose)
         status_ref = res.state_snapshot.get("status_ref") if res.state_snapshot else None
         state_ver = res.state_snapshot.get("state_version") if res.state_snapshot else None
 
@@ -7591,6 +7591,8 @@ class DialogueManager:
 
             ack_val = getattr(ack, "value", None) if not isinstance(ack, dict) else ack.get("value")
 
+            if ack_val != getattr(v, "observed_value", None):
+                continue
             if (
                 ack_tv == getattr(res, "task_version", 1)
                 and ack_vv == getattr(res, "validation_version", 1)

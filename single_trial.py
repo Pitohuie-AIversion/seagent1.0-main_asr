@@ -386,10 +386,16 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
                     )
                     response.set_data(app.json.dumps(body))
                 elif isinstance(body.get("session_id"), str):
-                    body["session_epoch"] = rounds.remember_session(
-                        trial, body["session_id"], g.session_epoch, g.session_before,
-                        request_body().get("client_turn_id") if path == "api/chat" else None,
-                    )
+                    try:
+                        body["session_epoch"] = rounds.remember_session(
+                            trial, body["session_id"], g.session_epoch, g.session_before,
+                            request_body().get("client_turn_id") if path == "api/chat" else None,
+                        )
+                    except SessionChanged:
+                        if path != "api/chat" or body.get("newly_archived") is not True:
+                            raise
+                        # The worker committed. Deliver the receipt without reselecting the old session.
+                        body["selection_changed"] = True
                     response.set_data(app.json.dumps(body))
         return response
 

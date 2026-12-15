@@ -3,6 +3,7 @@ import io
 import json
 import sqlite3
 
+import pytest
 from flask import jsonify
 
 import single_trial
@@ -334,7 +335,8 @@ def test_trial_reports_latest_start_and_updates_after_extension(trial_setup):
     assert (latest() - before).total_seconds() == 300
 
 
-def test_late_chat_cannot_reselect_parent_after_history_switch(trial_setup, monkeypatch):
+@pytest.mark.parametrize("archived", [False, True])
+def test_late_chat_cannot_reselect_parent_after_history_switch(trial_setup, monkeypatch, archived):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
 
@@ -348,6 +350,9 @@ def test_late_chat_cannot_reselect_parent_after_history_switch(trial_setup, monk
         if single_trial.request.json.get("message") == "slow":
             entered.set()
             assert release.wait(10)
+            if archived:
+                return jsonify(session_id="A", newly_archived=True, final_json={"intent_id": "TI2026063001"},
+                               ros2_dispatch={"state": "PENDING"})
         return jsonify(session_id="B" if path == "api/history/load" else "A")
 
     monkeypatch.setattr(single_trial, "proxy_to_runtime", proxy)
@@ -363,7 +368,17 @@ def test_late_chat_cannot_reselect_parent_after_history_switch(trial_setup, monk
                            json={"session_id": "A", "history_id": "old.json"})
         finally:
             release.set()
-        assert future.result().status_code == 409
+        result = future.result()
+        if archived:
+            assert result.status_code == 200 and result.json["selection_changed"]
+            assert result.json["newly_archived"] and result.json["ros2_dispatch"]["state"] == "PENDING"
+            rid = result.headers["X-Request-ID"]
+            directory = trial_setup[0]._latest.directory
+            assert TrialEvidence(directory).get(rid)["status"] == 200
+            with sqlite3.connect(directory / "usage.sqlite3") as db:
+                assert db.execute("SELECT outcome FROM metrics WHERE request_id=?", (rid,)).fetchone() == ("ok",)
+        else:
+            assert result.status_code == 409
     assert switched.json["session_epoch"] == epoch + 1
     assert url(tester, entry + "_trial/status").json["session_id"] == "B"
     assert url(other, entry + "api/chat", method="POST", headers=headers,

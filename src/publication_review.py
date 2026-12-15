@@ -10,10 +10,23 @@ class DraftChanged(Exception):
     pass
 
 
+class WarningsChanged(Exception):
+    pass
+
+
 _review = ContextVar("publication_review", default=None)
 
 
 def publication_token(manager, session_id):
+    if manager.phase == "blocked_soft":
+        # Bind the review to what changed for the user, not the sampling clock.
+        warnings = [v.to_dict() for v in manager._blocking_violations if v.severity == "soft"]
+        if not warnings:
+            return None
+        return intent_digest({
+            "session": session_id, "mode": manager.mode, "version": manager.slot_store.version,
+            "task": manager.task_state, "warnings": sorted(warnings, key=intent_digest),
+        })
     if manager.phase != "confirming":
         return None
     # Sampling timestamps and telemetry versions belong to the final safety checks.
@@ -38,3 +51,16 @@ def verify_publication_review(manager):
         session_id, supplied = review
         if not supplied or supplied != publication_token(manager, session_id):
             raise DraftChanged
+
+
+def verify_warning_review(manager):
+    """Refresh under the chat lock before acknowledging any member of the set."""
+    review = _review.get()
+    if review is None:
+        return
+    session_id, supplied = review
+    manager.refresh_external_state_constraints()
+    if (manager.phase != "blocked_soft" or not supplied
+            or supplied != publication_token(manager, session_id)):
+        raise WarningsChanged
+    return manager.slot_store.validation_result

@@ -44,7 +44,7 @@ from src.simulated_time import (
     get_current_datetime, get_simulated_time, reset_system_clock, system_clock_scope, use_system_clock,
 )
 from src.chat_turns import ChatTurns, TurnConflict
-from src.publication_review import DraftChanged, publication_review, publication_token
+from src.publication_review import DraftChanged, WarningsChanged, publication_review, publication_token
 from src.history_manager import save_conversation, list_history, load_history
 from src.review_events import scan_due_reviews
 from src.result_paths import get_result_dir, get_task_dir
@@ -944,6 +944,9 @@ def _process_chat():
                 raise TypeError(f"Field '{k}' is not JSON serializable: {type(v)} -> {v}") from e
 
         return jsonify(resp_data)
+    except WarningsChanged:
+        return jsonify(ok=False, code=409, error="WarningsChanged", request_id=request_id,
+                       msg="警告已变化或尚未核对，请查看当前风险后重新确认。"), 409
     except DraftChanged:
         return jsonify(ok=False, code=409, error="DraftChanged", request_id=request_id,
                        msg="任务参数尚未核对或已有变化。请核对最新参数后再确认发布。"), 409
