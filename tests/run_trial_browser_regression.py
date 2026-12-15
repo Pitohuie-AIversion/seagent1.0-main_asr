@@ -51,7 +51,9 @@ def fixture():
         if path == "_trial/status":
             if mode["value"] == "initial":
                 status_ready.wait(10)
-            return jsonify(ends_at=end.isoformat(), server_now=now.isoformat(),
+            deadline = end + timedelta(hours=1) if mode.get("extended") else end
+            return jsonify(ends_at=deadline.isoformat(), server_now=now.isoformat(),
+                           latest_start_at=(deadline - timedelta(minutes=1)).isoformat(),
                            session_id="trial-session" if mode["value"] == "archived" else None,
                            asr_available=mode["value"] != "text_only")
         if path == "api/time/current":
@@ -67,6 +69,9 @@ def fixture():
             return jsonify(result)
         if path == "api/chat":
             mode.setdefault("turn_ids", []).append(request.json.get("client_turn_id"))
+            if mode["value"] == "planning":
+                return jsonify(code=200, reply="请补充参数", planned_start_at=end.isoformat(),
+                               ui_state={"phase": "collecting", "slots": [], "actions": {"can_send": True}})
             if mode["value"] == "lost":
                 return jsonify(code=502, msg="未收到结果"), 502
             if mode["value"] == "busy":
@@ -210,6 +215,13 @@ async def verify(base, state):
         assert await client.eval_js(voice + ".disabled")
         assert await client.eval_js("document.body.textContent.includes('可以继续文字试用')")
         print("PASS text-only workspace with ASR unavailable")
+
+        mode["value"] = "planning"
+        await client.eval_js("window.sendMessage('稍后开工')")
+        await client.wait_for_condition("document.querySelector('#trialScheduleNote:not([hidden])')?.textContent.includes('开工时间')")
+        mode["extended"] = True
+        await client.wait_for_condition("document.getElementById('trialScheduleNote').hidden", timeout=15)
+        print("PASS planning warning appears before confirmation and clears after extension")
 
         mode["value"] = "archived"
         await client.navigate(base + "/")

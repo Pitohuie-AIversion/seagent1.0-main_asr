@@ -19,6 +19,29 @@ export function beijingTime(value) {
 const exitTrial = () => location.replace("/");
 let status;
 let expired = false;
+let scheduleNote;
+let latestStart;
+let serverNow;
+let plannedStart;
+let language;
+
+export function showPlannedStart(value, lang) {
+  plannedStart = Date.parse(value);
+  language = lang;
+  renderScheduleNote();
+}
+
+function renderScheduleNote() {
+  if (!scheduleNote) return;
+  const late = plannedStart > serverNow && plannedStart > latestStart;
+  scheduleNote.hidden = !late;
+  if (!late) return;
+  const limit = beijingTime(latestStart);
+  const message = language === "en"
+    ? `For execution review, schedule the start by ${limit} Beijing time or ask to extend the trial.`
+    : `为本场到点复检预留时间，请把开工时间改到北京时间 ${limit} 或之前，或请管理员延长试用。`;
+  if (scheduleNote.textContent !== message) scheduleNote.textContent = message;
+}
 
 async function checkTrial() {
   try {
@@ -48,7 +71,10 @@ async function checkTrial() {
       }
     } else if (response.ok) {
       const data = await response.json();
-      const remaining = Date.parse(data.ends_at) - Date.parse(data.server_now);
+      latestStart = Date.parse(data.latest_start_at);
+      serverNow = Date.parse(data.server_now);
+      renderScheduleNote();
+      const remaining = Date.parse(data.ends_at) - serverNow;
       const ending = remaining < 5 * 60 * 1000 ? " · 试用即将结束，请及时提交反馈" : "";
       const label = `模拟 ROS · 北京时间 ${beijingTime(data.ends_at)} 截止${ending}`;
       if (status.textContent !== label) status.textContent = label;
@@ -69,6 +95,13 @@ if (mount) {
   status.setAttribute("role", "status");
   status.textContent = "模拟 ROS · 正在读取试用时限";
   bar.append(status);
+  if (!monitor) {
+    scheduleNote = document.createElement("span");
+    scheduleNote.id = "trialScheduleNote";
+    scheduleNote.hidden = true;
+    scheduleNote.setAttribute("role", "status");
+    bar.append(scheduleNote);
+  }
   document.querySelector("main").before(bar);
 
   const style = document.createElement("link");

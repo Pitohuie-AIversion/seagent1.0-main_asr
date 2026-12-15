@@ -139,15 +139,16 @@ class TrialFeedback:
             try:
                 report = self._read(path.parent)
                 current = workflow(report)
-                if stage and current["stage"] != stage:
-                    continue
                 item = {key: report[key] for key in ("id", "trial_id", "status", "submitted_at")}
                 item.update(stage=current["stage"], priority=current.get("triage", {}).get("priority"))
                 reports.append(item)
             except (OSError, ValueError, KeyError, TypeError, AttributeError):
                 unavailable += 1
                 LOGGER.warning("Unable to list feedback %s", path.parent.name)
-        return sorted(reports, key=lambda item: item["submitted_at"], reverse=True)[:50], unavailable
+        reports.sort(key=lambda item: (item["submitted_at"], item["id"], item["trial_id"]), reverse=True)
+        if stage:
+            reports = [item for item in reports if item["stage"] == stage]
+        return reports, unavailable
 
     def set_status(self, trial_id, feedback_id, status):
         if not isinstance(status, str) or status not in STATUSES:

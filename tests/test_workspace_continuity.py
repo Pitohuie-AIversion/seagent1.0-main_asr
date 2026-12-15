@@ -114,3 +114,16 @@ def test_duplicate_in_flight_does_not_enter_model_twice(workspace, monkeypatch):
         finally:
             release.set()
         assert first.result().status_code == 200
+
+
+def test_collecting_turn_exposes_beijing_start_without_changing_task(workspace, monkeypatch):
+    client, manager = workspace
+    manager._last_built_json = {"start_time": "2026-12-15T11:00:00"}
+    monkeypatch.setattr(manager, "process", Mock(return_value="请补充参数"))
+    result = client.post("/api/chat", json={"session_id": "current", "message": "稍后开工"})
+    assert result.json["planned_start_at"] == "2026-12-15T03:00:00+00:00"
+    refreshed = client.get("/api/session/state?session_id=current").json
+    assert refreshed["planned_start_at"] == result.json["planned_start_at"]
+    assert manager.phase == "collecting"
+    manager.phase = "rejected"
+    assert client.get("/api/session/state?session_id=current").json["planned_start_at"] is None

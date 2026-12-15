@@ -8,7 +8,7 @@ from contextlib import ExitStack
 
 from src.trial_diagnostics import timestamp as trial_timestamp
 from src.trial_evidence import REQUEST_ID, TRIAL_REQUEST_HEADER, capture_trial_draft
-from src.trial_schedule import TRIAL_END_HEADER, trial_schedule_window
+from src.trial_schedule import TRIAL_END_HEADER, planned_start, trial_schedule_window
 from src.trial_metrics import (
     TrialMetrics, begin_steps, classify_automatic_dispatch, collected_steps, end_steps, measure_stage,
 )
@@ -793,6 +793,14 @@ def api_chat():
         _chat_turns.finish(ticket, body)
 
 
+def _draft_start(manager):
+    if manager.phase in {"done", "rejected"}:
+        return None
+    value = (manager._last_built_json or {}).get("start_time") or manager.task_state.get("start_time")
+    instant = planned_start(value)
+    return instant.isoformat() if instant else None
+
+
 def _process_chat():
     request_id = _api_request_id()
     try:
@@ -913,6 +921,7 @@ def _process_chat():
                 "task_id_preview": mgr.task_id_preview,
                 "emergency": mgr.mode == "emergency",
                 "final_json": mgr._last_built_json if mgr.phase == "done" else None,
+                "planned_start_at": _draft_start(mgr),
                 "newly_archived": phase_before != "done" and mgr.phase == "done",
                 "ros2_dispatch": ros2_dispatch,
                 "ros2_control": ros2_control,
@@ -1052,6 +1061,7 @@ def _session_snapshot(sid, refresh_constraints=False):
             "ok": True,
             "code": 200,
             "exists": True,
+            "planned_start_at": _draft_start(mgr),
             "can_return": bool(getattr(mgr, "_previous_session_id", None)),
             "session_id": sid,
             # ui_state: 统一前端状态契约（Issue #31）
@@ -1423,6 +1433,7 @@ def api_history_load():
             "code": 200,
             "session_id": sid,
             "can_return": bool(getattr(mgr, "_previous_session_id", None)),
+            "planned_start_at": _draft_start(mgr),
             "conversation_history": mgr.conversation_history,
             # ui_state: 统一前端状态契约（Issue #31）
             "ui_state": ui_state,

@@ -27,13 +27,19 @@ def trial_schedule_window(value):
         _TRIAL_END.reset(token)
 
 
-def plan_beyond_trial(value):
-    deadline = _TRIAL_END.get()
-    if deadline is None or not isinstance(value, str) or not value.strip():
+def planned_start(value):
+    if not isinstance(value, str) or not value.strip():
         return None
     try:
-        start = task_instant(value)
+        return task_instant(value)
     except ValueError:
+        return None
+
+
+def plan_beyond_trial(value):
+    deadline = _TRIAL_END.get()
+    start = planned_start(value)
+    if deadline is None or start is None:
         return None
     latest = deadline - REVIEW_WINDOW
     if start > task_instant(get_current_datetime()) and start > latest:

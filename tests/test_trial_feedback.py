@@ -151,3 +151,35 @@ def test_feedback_inbox_isolates_a_damaged_report(trial_setup):
     assert "有 1 条反馈暂时无法读取" in inbox.get_data(as_text=True)
     assert ids[1] in inbox.get_data(as_text=True)
     assert url(admin, f"/manage/feedback/{trial_id}/{ids[0]}", headers=headers).status_code == 503
+
+
+def test_feedback_pagination_filtering_and_open_counts(trial_setup, monkeypatch):
+    from src.trial_feedback import TrialFeedback
+
+    rounds, app, _ = trial_setup
+    admin = app.test_client()
+    headers = admin_headers(admin)
+    trial_id = open_round(admin, headers)["trial"]["id"]
+    store = TrialFeedback(rounds.root)
+    ids = []
+    for index in range(52):
+        monkeypatch.setattr("src.trial_feedback.timestamp", lambda: f"2026-12-01T00:00:{index:02d}Z")
+        report, _ = store.submit(trial_id, f"{index:032x}", "分页测试", [], {})
+        ids.append(report["id"])
+    store.update_followup(trial_id, ids[1], {
+        "action": "triage", "revision": 0, "priority": "high", "category": "defect", "note": "test",
+    })
+
+    def listing(filters):
+        return url(admin, "/manage/feedback?" + filters, headers=headers).get_data(as_text=True)
+
+    first = listing("stage=open")
+    assert "共 52 条" in first and "待分诊 51 条" in first
+    assert "符合条件 51 条" in first and "下一页" in first and ids[0] not in first
+    second = listing("stage=open&page=2")
+    assert ids[0] in second and ids[1] not in second and ids[51] not in second
+    assert "上一页" in second and "下一页" not in second and "stage=open" in second
+    high = listing("priority=high")
+    assert ids[1] in high and ids[0] not in high and "符合条件 1 条" in high
+    assert ids[0] in listing("q=" + ids[0])
+    assert url(admin, "/manage/feedback?priority=unknown", headers=headers).status_code == 400

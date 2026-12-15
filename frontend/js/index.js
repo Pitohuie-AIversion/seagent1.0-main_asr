@@ -855,6 +855,7 @@ Please describe your operational requirements directly, or ask the question you 
     function updateSidebar(data, origin = 'snapshot') {
       window.updateSidebar = updateSidebar;
       lastResponseData = data;
+      trialSession?.then(module => module.showPlannedStart(data.planned_start_at, currentLang));
 
       const uiState = data.ui_state;
 
@@ -2484,6 +2485,7 @@ Please describe your operational requirements directly, or ask the question you 
       sessionId = null;
       historyReturn.hidden = true;
       lastResponseData = null;
+      trialSession?.then(module => module.showPlannedStart(null, currentLang));
       workspace.reset(currentLang);
       messageContainer.innerHTML = '';
       addWelcomeMessage();

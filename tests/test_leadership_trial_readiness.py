@@ -236,3 +236,23 @@ def test_partial_worker_response_returns_json_and_saves_outcome(trial_setup, mon
     evidence = TrialEvidence(rounds.root / opened["trial"]["id"]).get(request_id)
     assert evidence["status"] == 502 and evidence["result"]["request_id"] == request_id
     worker.close.assert_called_once()
+
+
+def test_trial_reports_latest_start_and_updates_after_extension(trial_setup):
+    _, app, _ = trial_setup
+    admin, tester = app.test_client(), app.test_client()
+    headers = admin_headers(admin)
+    opened = open_round(admin, headers)
+    entry = claim(tester, opened["link"]).json["entry"]
+
+    def latest():
+        data = url(tester, entry + "_trial/status").json
+        limit = datetime.fromisoformat(data["latest_start_at"])
+        assert (datetime.fromisoformat(data["ends_at"]) - limit).total_seconds() == 60
+        return limit
+
+    before = latest()
+    response = url(admin, "/manage/trial/" + opened["trial"]["id"] + "/extend",
+                   method="POST", json={"minutes": 5}, headers=headers)
+    assert response.status_code == 200
+    assert (latest() - before).total_seconds() == 300

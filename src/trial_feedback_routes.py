@@ -85,9 +85,23 @@ def register_feedback_admin(app, feedback, csrf):
         stage = request.args.get("stage", "")
         if stage and stage not in STAGES:
             raise TrialError("请选择有效的反馈阶段。", 400)
-        reports, unavailable = feedback.list(search, stage)
-        return render_template("feedback_admin.html", reports=reports, unavailable=unavailable, search=search,
-                               stages=STAGES, priorities=PRIORITIES, stage_filter=stage)
+        priority = request.args.get("priority", "")
+        if priority and priority not in PRIORITIES:
+            raise TrialError("请选择有效的反馈优先级。", 400)
+        page_size = 50
+        reports, unavailable = feedback.list("")
+        matches = [item for item in reports
+                   if (not search or item["id"] == search)
+                   and (not stage or item["stage"] == stage)
+                   and (not priority or item["priority"] == priority)]
+        pages = max(1, (len(matches) + page_size - 1) // page_size)
+        page = min(pages, max(1, request.args.get("page", default=1, type=int)))
+        offset = (page - 1) * page_size
+        return render_template("feedback_admin.html", reports=matches[offset:offset + page_size],
+                               unavailable=unavailable, search=search, total=len(reports), matched=len(matches),
+                               pending=sum(item["stage"] == "open" for item in reports),
+                               page=page, pages=pages, offset=offset, stages=STAGES, priorities=PRIORITIES,
+                               stage_filter=stage, priority_filter=priority)
 
     @app.get("/manage/feedback/<trial_id>/<feedback_id>")
     def feedback_detail(trial_id, feedback_id):

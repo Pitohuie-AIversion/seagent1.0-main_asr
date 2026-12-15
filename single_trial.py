@@ -27,7 +27,7 @@ from src.trial_feedback_routes import (
 from src.trial_metrics import BROWSER_EVENTS, REQUEST_STAGES, TrialMetrics
 from src.trial_metrics_routes import register_usage_admin
 from src.trial_runtime import lock_trial_root
-from src.trial_schedule import TRIAL_END_HEADER
+from src.trial_schedule import REVIEW_WINDOW, TRIAL_END_HEADER
 from src.trial_sessions import TOKEN, TrialError, TrialRounds
 
 
@@ -266,6 +266,7 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
                 raise
         if path == "_trial/status":
             return jsonify({"ends_at": trial.ends_at.isoformat(), "server_now": rounds.wall_clock().isoformat(),
+                            "latest_start_at": (trial.ends_at - REVIEW_WINDOW).isoformat(),
                             "session_id": trial.session_id,
                             "asr_available": getattr(trial.runtime, "asr_available", True)})
         if path == "_trial/usage":

@@ -160,6 +160,7 @@
   {% else %}
   <a href="{{ url_for('manage') }}">返回内测管理</a>
   <h1>试用反馈</h1>
+  <p>共 {{ total }} 条 · 待分诊 {{ pending }} 条 · 符合条件 {{ matched }} 条</p>
   <section>
     <form method="get">
       <label for="feedbackSearch">反馈编号</label>
@@ -171,18 +172,32 @@
         <option value="{{ key }}"{% if key == stage_filter %} selected{% endif %}>{{ label }}</option>
         {% endfor %}
       </select>
+      <label for="priorityFilter">优先级</label>
+      <select id="priorityFilter" name="priority">
+        <option value="">全部优先级</option>
+        {% for key, label in priorities.items() %}
+        <option value="{{ key }}"{% if key == priority_filter %} selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
       <button type="submit">查找</button>
-      {% if search or stage_filter %}<a href="{{ url_for('feedback_list') }}">查看最近反馈</a>{% endif %}
+      {% if search or stage_filter or priority_filter %}<a href="{{ url_for('feedback_list') }}">查看最近反馈</a>{% endif %}
     </form>
     {% if reports %}
-    <ol>
+    <ol start="{{ offset + 1 }}">
       {% for item in reports %}
       <li><a href="{{ url_for('feedback_detail', trial_id=item.trial_id, feedback_id=item.id) }}">{{ item.id }}</a>
           <span class="meta">{{ stages[item.stage] }}{% if item.priority %} · {{ priorities[item.priority] }}优先级{% endif %} · <time datetime="{{ item.submitted_at }}">{{ item.submitted_at }}</time></span></li>
       {% endfor %}
     </ol>
+    {% if pages > 1 %}
+    <nav aria-label="反馈分页">
+      {% if page > 1 %}<a rel="prev" href="{{ url_for('feedback_list', page=page-1, stage=stage_filter, priority=priority_filter, q=search) }}">上一页</a>{% endif %}
+      第 {{ page }} / {{ pages }} 页
+      {% if page < pages %}<a rel="next" href="{{ url_for('feedback_list', page=page+1, stage=stage_filter, priority=priority_filter, q=search) }}">下一页</a>{% endif %}
+    </nav>
+    {% endif %}
     {% else %}
-    <p>{{ "没有符合条件的反馈。" if search or stage_filter else "暂无试用反馈。" }}</p>
+    <p>{{ "没有符合条件的反馈。" if search or stage_filter or priority_filter else "暂无试用反馈。" }}</p>
     {% endif %}
   </section>
   {% endif %}

@@ -23,3 +23,8 @@
 [data-theme="dark"] .trial-session-bar a,
 [data-theme="dark"] .trial-plans a,
 [data-theme="dark"] .trial-plan-link { color: #aac5ff; }
+
+#trialScheduleNote {
+  flex: 1 1 100%; order: 1; padding: .4rem .65rem; border-radius: 6px;
+  background: #fff3d6; color: #714407; line-height: 1.5;
+}
