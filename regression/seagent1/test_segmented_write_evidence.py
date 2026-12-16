@@ -65,6 +65,8 @@ def test_read_after_write_answers_from_committed_state(tmp_path):
     reply = dm.process("把当前草稿的水深改成432米。顺便查一下还缺哪些字段。")
     assert dm.task_state.get("water_depth") == 432
     assert "待补充" in reply and "432" in reply
+    assert reply.count("开始时间") == reply.count("432") == 1
+    assert "仍需补充" not in reply and "携带工具" in reply
     assert len(dm.llm.classify_calls) == 1
 
 

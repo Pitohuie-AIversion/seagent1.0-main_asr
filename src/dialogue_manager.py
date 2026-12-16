@@ -694,10 +694,8 @@ class DialogueManager:
         )
 
     def _answer_projected_read(self, message: str, route: IntentRouteResult, request_id: str) -> str:
-        answer = self._projected_answer(message, route, request_id)
-        return self._ground_read_reply(answer) if answer else ""
-
-    def _projected_answer(self, message: str, route: IntentRouteResult, request_id: str) -> str:
+        # Schema, slot summaries and KB lookups below are already authoritative.
+        # Only the free-form handlers at the end require claim verification.
         plan = route.interaction_plan
         key = self.task_state.get("task_type_key")
         facts = grounded_project_answer(self.kb, message, key)
@@ -767,10 +765,12 @@ class DialogueManager:
             if answer:
                 return answer
         if self._is_environment_status_query(message, route):
-            return self._handle_status_query(message, route, as_environment_status=True)
-        if route.query_intent == "DEVICE_STATUS":
-            return self._handle_status_query(message, route)
-        return self._handle_knowledge_query(message, route, request_id, scoped_read=True)
+            answer = self._handle_status_query(message, route, as_environment_status=True)
+        elif route.query_intent == "DEVICE_STATUS":
+            answer = self._handle_status_query(message, route)
+        else:
+            answer = self._handle_knowledge_query(message, route, request_id, scoped_read=True)
+        return self._ground_read_reply(answer) if answer else ""
 
     def _answer_followup_read(self, message: str, plan, request_id: str) -> str:
         if not plan or not plan.read_followup:
@@ -798,7 +798,7 @@ class DialogueManager:
         projection = self._read_projection(user_message, route)
         plan = route.interaction_plan
         if projection:
-            reply = self._projected_answer(projection, route, request_id)
+            reply = self._answer_projected_read(projection, route, request_id)
             if plan.request_scope == "mixed_off_topic":
                 reply += ("\nI can only help with the underwater operations part of this request."
                           if self._reply_in_english else "\n这条消息里的其他请求超出了水下作业支持范围。")
@@ -836,7 +836,8 @@ class DialogueManager:
         else:
             reply = self._handle_unknown_intent(user_message, route)
 
-        reply = self._ground_read_reply(reply)
+        if not projection:
+            reply = self._ground_read_reply(reply)
         self.conversation_history.append({"role": "user", "content": user_message})
         self.conversation_history.append({"role": "assistant", "content": reply})
 
@@ -4006,9 +4007,18 @@ class DialogueManager:
             reply = self._current_urgency_summary()
         else:
             reply = ""
+        # A request for the remaining fields is answered by the same receipt,
+        # after writing. Do not append a second summary of the same draft.
+        followup_plan = getattr(route.interaction_plan, "read_followup", None)
+        asks_missing = bool(
+            followup_plan and followup_plan.relation == "missing_fields"
+            and followup_plan.subject_type == "task"
+            and self._read_projection(route_text, followup_plan.to_intent_route_result())
+        )
         reply = self._receipt_reply(
             request_id, state_before_turn, accepted_updates, turn_unresolved, missing,
             prefix=reply, urgency_changed=self.mode != mode_before,
+            asks_missing=asks_missing,
         )
         reply = self._ensure_constraint_details(reply, constraint_context)
 
@@ -4019,7 +4029,7 @@ class DialogueManager:
             else:
                 reply = f"操作失败：{err_msg}"
 
-        followup = self._answer_followup_read(route_text, route.interaction_plan, request_id)
+        followup = "" if asks_missing else self._answer_followup_read(route_text, route.interaction_plan, request_id)
         if followup:
             answer = _without_draft_mutation_claims(followup)
             if answer:
@@ -4036,7 +4046,7 @@ class DialogueManager:
     # --------------------------------------------------------------------------
     # 参数更新与规范化
     # --------------------------------------------------------------------------
-    def _receipt_reply(self, request_id, before, accepted, unresolved, missing, *, prefix="", urgency_changed=False):
+    def _receipt_reply(self, request_id, before, accepted, unresolved, missing, *, prefix="", urgency_changed=False, asks_missing=False):
         english = self._reply_in_english
         labels = EN_FIELD_LABELS if english else FIELD_LABELS
         aliases = _field_aliases(missing, labels)
@@ -4078,7 +4088,7 @@ class DialogueManager:
             described=set(receipt["previous"]) | (
                 {"task_type"} if creating and len(receipt["committed"]) > 1 else set()
             ),
-            classified=True,
+            classified=True, asks_missing=asks_missing,
         )
         if summary:
             lines.append(summary)
@@ -4096,6 +4106,7 @@ class DialogueManager:
         urgency_changed: bool = False,
         described: set | None = None,
         classified: bool = False,
+        asks_missing: bool = False,
     ) -> str:
         """Only backend facts can confirm a write."""
         self_obj = None if isinstance(self_or_reply, str) else self_or_reply
@@ -4157,11 +4168,15 @@ class DialogueManager:
             ]
             if labels:
                 labels = list(dict.fromkeys(labels))
-                next_labels = labels if list_all_missing else labels[:3]
+                next_labels = labels if list_all_missing or asks_missing else labels[:3]
                 depth_label = field_labels["water_depth"]
                 if "water_depth" in missing_keys and depth_label not in next_labels and depth_label in labels:
                     next_labels = [depth_label, *next_labels[:2]]
-                suffix_parts.append(("Still required: " + ", ".join(next_labels) + ".") if english_reply else ("仍需补充：" + "、".join(next_labels) + "。"))
+                if english_reply:
+                    suffix_parts.append("Still required: " + ", ".join(next_labels) + ".")
+                else:
+                    heading = "待补充：" if asks_missing else "仍需补充："
+                    suffix_parts.append(heading + "、".join(next_labels) + "。")
                 if not english_reply and any(isinstance(item, dict) and item.get("key") == "payload" for item in prompts[:3]):
                     eq_type = str(
                         (accepted_updates or {}).get("equipment_type")
