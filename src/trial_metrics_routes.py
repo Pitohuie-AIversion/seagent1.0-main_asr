@@ -61,6 +61,7 @@ def register_usage_admin(app, rounds, capture_health):
         try:
             metrics.recover()
             usage_pending = sum(1 for _ in metrics.pending.glob("*.json"))
+            history_pending = sum(1 for _ in (directory / "history_pending").glob("*.json"))
             summary = metrics.summary()
             dispatch = DispatchJournal(directory / "runtime" / "result" / "task").trial_outcomes()
             recent = metrics.recent()
@@ -86,7 +87,7 @@ def register_usage_admin(app, rounds, capture_health):
         return {
             "trial": trial, "usage_available": metrics.path.is_file(), "summary": summary,
             "dispatch": dispatch, "recent": recent, "evidence": coverage, "usage_pending": usage_pending,
-            "checks": readiness(summary, dispatch, original_complete),
+            "history_pending": history_pending, "checks": readiness(summary, dispatch, original_complete),
         }
 
     @app.get("/manage/usage")

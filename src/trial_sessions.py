@@ -11,6 +11,7 @@ import secrets
 from threading import RLock
 import time
 
+from src.history_manager import recover_history
 from src.trial_runtime import TrialRuntime
 
 
@@ -234,6 +235,10 @@ class TrialRounds:
             self._save_end(trial.directory, trial.summary())
         finally:
             trial.runtime.stop()
+            try:
+                recover_history(trial.directory)
+            except OSError:
+                LOGGER.warning("History recovery deferred for %s", trial.id)
 
     def status(self):
         with self._lock:

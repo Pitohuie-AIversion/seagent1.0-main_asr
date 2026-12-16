@@ -13,6 +13,7 @@ from pathlib import Path
 import sqlite3
 from time import perf_counter
 from typing import NamedTuple
+from uuid import uuid4
 
 from src.id_sequence import validate_intent_id
 from src.trial_evidence import REQUEST_ID, atomic_bytes
@@ -290,6 +291,10 @@ class TrialMetrics:
                 break
             try:
                 result = json.loads(path.read_bytes())
+                if re.fullmatch(r"steps-[a-f0-9]{32}", path.stem):
+                    self._store_steps(path.stem, result)
+                    path.unlink(missing_ok=True)
+                    continue
                 if (not REQUEST_ID.fullmatch(path.stem) or not isinstance(result, dict)
                         or result.get("request_id") != path.stem or result.get("stage") not in STAGE_LABELS
                         or result.get("outcome") not in OUTCOME_LABELS or result["outcome"] == "pending"):
@@ -298,7 +303,7 @@ class TrialMetrics:
                 path.unlink(missing_ok=True)
             except FileNotFoundError:
                 continue
-            except (ValueError, TypeError, sqlite3.ProgrammingError):
+            except (ValueError, KeyError, TypeError, sqlite3.ProgrammingError):
                 LOGGER.warning("Invalid staged trial usage result in %s", path.name)
             except (OSError, sqlite3.Error):
                 # Bound the delay of a report request when the database is still locked.
@@ -307,15 +312,34 @@ class TrialMetrics:
     def steps(self, request_id, steps, intent_id=None):
         if not steps:
             return
+        batch_id = "steps-" + uuid4().hex
+        result = dict(request_id=request_id, intent_id=work_order_id(intent_id), steps=list(steps))
         try:
-            with self._write() as db:
-                db.executemany("""
-                    INSERT INTO metrics (request_id, stage, outcome, reason, elapsed_ms, intent_id, recorded_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                """, ((request_id, stage, outcome, reason, elapsed, work_order_id(intent_id), at)
-                      for stage, outcome, reason, elapsed, at in steps))
+            self._store_steps(batch_id, result)
+        except (TypeError, ValueError):
+            LOGGER.warning("Invalid trial measurements")
         except (OSError, sqlite3.Error):
-            LOGGER.warning("Trial step measurements unavailable")
+            try:
+                atomic_bytes(self.pending / (batch_id + ".json"), json.dumps(result).encode())
+            except (OSError, TypeError, ValueError):
+                LOGGER.warning("Trial step measurements unavailable")
+
+    def _store_steps(self, batch_id, result):
+        # Batch identity makes reprocessing idempotent without collapsing repeated model calls.
+        rows = []
+        for stage, outcome, reason, elapsed, at in result["steps"]:
+            if stage not in STAGE_LABELS or outcome not in OUTCOME_LABELS:
+                raise ValueError("Invalid trial measurement")
+            rows.append((result["request_id"], stage, outcome, reason, elapsed,
+                         work_order_id(result["intent_id"]), at))
+        with self._write() as db:
+            db.execute("CREATE TABLE IF NOT EXISTS measurement_batches (batch_id TEXT PRIMARY KEY)")
+            if not db.execute("INSERT OR IGNORE INTO measurement_batches VALUES (?)", (batch_id,)).rowcount:
+                return
+            db.executemany("""
+                INSERT INTO metrics (request_id, stage, outcome, reason, elapsed_ms, intent_id, recorded_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+            """, rows)
 
     def browser(self, stage):
         outcome = "error" if stage not in {"workspace_open", "monitor_open"} else "ok"

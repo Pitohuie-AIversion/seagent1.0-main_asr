@@ -19,6 +19,7 @@ from urllib.parse import quote
 from flask import Flask, Response, g, jsonify, make_response, render_template, request, url_for
 from werkzeug.exceptions import HTTPException
 
+from src.history_manager import recover_history
 from src.trial_diagnostics import TrialDiagnostics
 from src.trial_evidence import ROUTES as EVIDENCE_ROUTES, STORAGE_ERRORS, TRIAL_REQUEST_HEADER, TrialEvidence
 from src.trial_feedback import TrialFeedback
@@ -487,6 +488,13 @@ def watch_rounds(rounds, stop):
                 except STORAGE_ERRORS:
                     LOGGER.warning("Trial evidence recovery could not scan round %s", pending.parent.name)
 
+            for pending in rounds.root.glob("*/history_pending"):
+                if stop.is_set():
+                    return
+                try:
+                    recover_history(pending.parent)
+                except STORAGE_ERRORS:
+                    LOGGER.warning("Trial history recovery could not scan round %s", pending.parent.name)
             for pending in rounds.root.glob("*/usage_pending"):
                 if stop.is_set():
                     return

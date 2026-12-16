@@ -204,3 +204,24 @@ def test_usage_recovery_restores_completed_order_once_after_contention(trial_set
         row, = [item for item in result["recent"] if item["request_id"] == rid]
         assert row["intent_id"] == "TI2026063001" and row["outcome"] == "ok"
         assert calls == [True]
+
+
+def test_step_batches_recover_once_and_keep_repeated_measurements(tmp_path):
+    metrics = TrialMetrics(tmp_path)
+    request_id = "req_0101010101010101"
+    metrics.start(request_id, "conversation")
+    steps = [(stage, "ok", None, 2, "2026-12-15T00:00:00Z")
+             for stage in ("model_call", "model_call", "confirmation", "archive")]
+    with sqlite3.connect(metrics.path) as db:
+        db.execute("BEGIN IMMEDIATE")
+        metrics.steps(request_id, steps, "TI2026063001")
+        pending, = metrics.pending.glob("*.json")
+        content = pending.read_bytes()
+    for _ in range(2):
+        pending.write_bytes(content)
+        metrics.recover()
+        assert not pending.exists()
+        rows = metrics.recent()
+        assert [row["stage"] for row in rows].count("model_call") == 2
+        assert [row["stage"] for row in rows].count("archive") == 1
+        assert [row["stage"] for row in rows].count("confirmation") == 1

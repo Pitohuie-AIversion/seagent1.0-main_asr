@@ -620,3 +620,28 @@ def test_stale_first_write_cannot_change_current_draft(workspace, monkeypatch, a
     assert client.post("/api/" + action, json=data).status_code == 200
     assert client.post("/api/" + action, json=data).status_code == 200
     assert process.call_count == int(action == "chat")
+
+
+def test_history_retry_after_worker_exit_does_not_overwrite_newer_branch(publishing, tmp_path, monkeypatch):
+    from src.history_manager import load_history, recover_history
+    client, payload = publishing
+    trial = tmp_path / "trial"
+    history = trial / "runtime" / "result" / "history"
+    monkeypatch.setenv("SEAGENT_HISTORY_DIR", str(history))
+    monkeypatch.setenv("SEAGENT_TRIAL_EVIDENCE_DIR", str(trial))
+    with monkeypatch.context() as fault:
+        fault.setattr(web, "save_conversation", Mock(side_effect=OSError("history full")))
+        result = client.post("/api/chat", json=payload).json
+        assert result["newly_archived"] and result["history_pending"]
+    pending, = (trial / "history_pending").glob("*.json")
+    saved = pending.read_bytes()
+    recover_history(trial)
+    archived, = history.glob("history_*.json")
+    assert not pending.exists() and load_history(archived.name)["phase"] == "done"
+    manager = web._sessions_manager["current"]
+    manager.conversation_history.append(dict(role="user", content="最新追问"))
+    assert web._save_session_history(manager, "current")
+    pending.write_bytes(saved)
+    recover_history(trial)
+    assert load_history(archived.name)["conversation_history"][-1]["content"] == "最新追问"
+    assert not pending.exists()

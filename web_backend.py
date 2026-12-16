@@ -46,7 +46,7 @@ from src.simulated_time import (
 )
 from src.chat_turns import ChatTurns, TurnConflict
 from src.publication_review import DraftChanged, WarningsChanged, publication_review, publication_token
-from src.history_manager import save_conversation, list_history, load_history
+from src.history_manager import save_conversation, list_history, load_history, stage_history
 from src.review_events import scan_due_reviews
 from src.result_paths import get_result_dir, get_task_dir
 from src.task_intent_builder import BEIJING_TZ, load_published_intent, needs_runtime_validation
@@ -821,8 +821,11 @@ def _draft_start(manager):
 
 def _save_session_history(mgr, sid):
     """Called under the session lock. Only write the latest version of this branch."""
+    values = None
     try:
-        save_conversation(
+        mgr._history_revision = getattr(mgr, "_history_revision", 0) + 1
+        values = dict(
+            history_revision=mgr._history_revision,
             session_id=sid,
             conversation_history=mgr.conversation_history,
             task_state=mgr.task_state,
@@ -838,8 +841,15 @@ def _save_session_history(mgr, sid):
             last_control_request=mgr.last_control_request,
             history_branch=getattr(mgr, "_history_branch", None),
         )
+        save_conversation(**values)
     except Exception:
         logging.exception("保存历史快照失败")
+        directory = os.environ.get("SEAGENT_TRIAL_EVIDENCE_DIR")
+        if directory and values and values.get("intent_id"):
+            try:
+                stage_history(directory, values)
+            except (OSError, TypeError, ValueError):
+                logging.exception("暂存历史快照失败")
         mgr.history_pending = True
         return False
     mgr.history_pending = False

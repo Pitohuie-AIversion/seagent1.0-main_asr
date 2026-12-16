@@ -29,7 +29,8 @@
     <label>按请求编号核对结果 <input name="request_id" pattern="req_[0-9a-f]{16}" required></label>
     <button type="submit">查询</button>
   </form>
-  {% if report.usage_pending %}<p role="alert">有 {{ report.usage_pending }} 条请求结果待补写，当前统计尚不完整。</p>{% endif %}
+  {% if report.history_pending %}<p role="alert">有 {{ report.history_pending }} 份历史快照待补写。</p>{% endif %}
+  {% if report.usage_pending %}<p role="alert">有 {{ report.usage_pending }} 批统计记录待补写，当前统计尚不完整。</p>{% endif %}
   {% if not report.usage_available %}<p class="note">本场暂无阶段 3 使用数据。</p>{% endif %}
   <section>
     <h2>工单流转</h2>

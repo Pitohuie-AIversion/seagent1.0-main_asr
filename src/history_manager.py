@@ -8,11 +8,13 @@ import json
 import logging
 import os
 import tempfile
+from uuid import uuid4
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from .result_paths import get_history_dir
+from .trial_evidence import atomic_bytes
 
 
 logger = logging.getLogger(__name__)
@@ -96,9 +98,14 @@ def save_conversation(
     control_state: Optional[str] = None,
     last_control_request: Optional[Dict[str, Any]] = None,
     history_branch: Optional[str] = None,
+    *,
+    history_revision: int = 0,
+    recovery_dir: Optional[Path] = None,
 ) -> str:
     """保存 v2 对话快照，并返回不含路径的文件名。"""
-    history_dir = _ensure_dir()
+    history_dir = recovery_dir if recovery_dir is not None else _ensure_dir()
+    if recovery_dir is not None:
+        history_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
 
     if intent_id:
         safe_intent_id = _safe_filename_component(intent_id, "intent_id")
@@ -112,6 +119,7 @@ def save_conversation(
     filepath = history_dir / filename
     snapshot = {
         "snapshot_version": SNAPSHOT_VERSION,
+        "history_revision": history_revision,
         "session_id": session_id,
         "saved_at": datetime.now().isoformat(),
         "conversation_history": conversation_history,
@@ -134,9 +142,16 @@ def save_conversation(
     flags = os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW
     lock_fd = os.open(history_dir / ".history_manager.lock", flags, 0o600)
     try:
-        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        fcntl.flock(lock_fd, fcntl.LOCK_EX | (fcntl.LOCK_NB if recovery_dir is not None else 0))
         if filepath.is_symlink():
             raise ValueError("Refusing to overwrite a symbolic-link history file")
+
+        if recovery_dir is not None and filepath.exists():
+            current = json.loads(filepath.read_text(encoding="utf-8"))
+            if current.get("session_id") != session_id:
+                raise ValueError("Refusing to replace another session's history")
+            if current.get("history_revision", 0) >= history_revision:
+                return filename
 
         with tempfile.TemporaryDirectory(prefix=".history-write-", dir=history_dir) as tmp_dir:
             tmp_filepath = Path(tmp_dir) / filename
@@ -153,6 +168,31 @@ def save_conversation(
     finally:
         os.close(lock_fd)
     return filename
+
+
+def stage_history(directory, values):
+    """Save an immutable retry snapshot outside the failed history directory."""
+    data = dict(values, slot_store=_serialize_slot_store(values["slot_store"]))
+    pending = Path(directory) / "history_pending" / (uuid4().hex + ".json")
+    atomic_bytes(pending, json.dumps(data, ensure_ascii=False).encode())
+
+
+def recover_history(directory, limit=20):
+    directory = Path(directory)
+    target = directory / "runtime" / "result" / "history"
+    for index, path in enumerate((directory / "history_pending").glob("*.json")):
+        if index >= limit:
+            break
+        try:
+            values = json.loads(path.read_bytes())
+            if not isinstance(values, dict) or not values.get("intent_id") or not values.get("history_revision"):
+                raise ValueError("Invalid history retry")
+            save_conversation(**values, recovery_dir=target)
+            path.unlink(missing_ok=True)
+        except FileNotFoundError:
+            continue
+        except (OSError, TypeError, ValueError, AttributeError):
+            logger.warning("Could not restore pending conversation %s", path.name)
 
 
 def list_history() -> List[Dict[str, Any]]:
