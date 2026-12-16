@@ -59,6 +59,7 @@ class TrialRuntime:
         env.pop("SEAGENT_ROS_OPERATOR_TOKEN", None)
         env["SEAGENT_DISPATCH_RECOVERY_TOKEN"] = self.recovery_token
         env["SEAGENT_TRIAL_EVIDENCE_DIR"] = str(self.directory)
+        env["SEAGENT_DRAFT_DB"] = str(runtime_dir / "drafts.sqlite3")
 
         child_fd, self._owner_fd = os.pipe()
         try:

@@ -83,7 +83,7 @@ def test_strong_depth_instruction_survives_read_only_plan(tmp_path):
         request_scope="mixed", read_segments=[2],
     )
     dm = manager(tmp_path, plans=[plan], extractions=[depth(420)],
-                 replies=["任务水深已记录。", "天鹰座的最大作业水深是 600 米。"])
+                 replies=["天鹰座的最大作业水深是 600 米。"])
     seed_draft(dm)
     reply = dm.process("把当前草稿的作业水深改成 420 米。顺便说一下天鹰座最大工作深度是多少？")
     assert dm.task_state.get("water_depth") == 420

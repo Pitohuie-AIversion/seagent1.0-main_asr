@@ -34,6 +34,7 @@ import tempfile
 
 from session import Session
 from src.dialogue_manager import DialogueManager
+from src import draft_journal
 from src.dispatch_journal import (
     ControlNotSent, DispatchArchiveUnconfirmed, DispatchJournal, DispatchOutcomeUnknown,
     DispatchPreflightBlocked, DispatchStateError,
@@ -155,7 +156,7 @@ def _discarded_session():
                    msg="会话已重置，请核对当前会话。"), 409
 
 
-def get_or_create_manager(sid: str) -> DialogueManager | None:
+def get_or_create_manager(sid: str, *, restore_only=False) -> DialogueManager | None:
     """获取或创建会话专属的 DialogueManager 实例"""
     check_and_hot_reload_modules()
     with _sessions_lock:
@@ -163,7 +164,17 @@ def get_or_create_manager(sid: str) -> DialogueManager | None:
             # A stale request may have passed the supervisor before reset committed.
             return None
         if sid not in _sessions_manager:
-            _sessions_manager[sid] = DialogueManager(_shared_llm, _shared_kb, session_id=sid)
+            saved = draft_journal.read(sid) if draft_journal.enabled() else None
+            if saved is False or (restore_only and not saved):
+                return None
+            manager = DialogueManager(_shared_llm, _shared_kb, session_id=sid)
+            if saved:
+                manager._journal_seq, state = saved
+                manager.load_snapshot(state["snapshot"], resume_draft=True)
+                manager._decision_revision = state["decision_revision"]
+                manager._previous_session_id = state["previous"]
+                manager.last_turn_result = state.get("last_turn_result")
+            _sessions_manager[sid] = manager
         return _sessions_manager[sid]
 
 
@@ -807,6 +818,13 @@ def _dispatch_ros2_on_done_transition(mgr, phase_before):
 _chat_turns = ChatTurns()
 
 
+@app.errorhandler(draft_journal.StorageFailure)
+def draft_unavailable(error):
+    logger.error("Draft checkpoint unavailable", exc_info=error)
+    return jsonify(ok=False, code=503, error="DraftStorageUnavailable", retryable=True,
+                   msg="暂时无法核对草稿，未确认保存。请使用原请求重试。"), 503
+
+
 @app.route("/api/chat", methods=["POST"])
 def api_chat():
     data = request.get_json(silent=True)
@@ -822,7 +840,10 @@ def api_chat():
         first_scope = None
         if not data.get("session_id") and os.environ.get("SEAGENT_TRIAL_EVIDENCE_DIR") and request.headers.get(TRIAL_REQUEST_HEADER):
             first_scope = (request.headers.get(BROWSER_GENERATION), request.headers.get("X-Trial-Session-Epoch"))
-        ticket, cached = _chat_turns.begin(data, replay_only=replay_only, first_scope=first_scope)
+        ticket = None
+        cached = draft_journal.replay(_chat_turns.identity(data, first_scope)) if draft_journal.enabled() else None
+        if not cached:
+            ticket, cached = _chat_turns.begin(data, replay_only=replay_only, first_scope=first_scope)
         if ticket is None and cached is None:
             return jsonify(ok=False, code=409, error="SessionChanged", retryable=False,
                            msg="首条消息回执已过期，请核对当前会话。"), 409
@@ -834,7 +855,8 @@ def api_chat():
             record_edit_replay(os.environ.get("SEAGENT_TRIAL_EVIDENCE_DIR"), cached.get("edit_request_id"),
                                request.headers.get(TRIAL_REQUEST_HEADER))
             return jsonify(**snapshot, request_id=request_id, replayed=True,
-                           reply=cached["reply"], newly_archived=False, ros2_control=None)
+                           reply=cached["reply"], turn_result=cached.get("turn_result"),
+                           newly_archived=False, ros2_control=None)
     except TurnConflict as exc:
         return jsonify(code=409, error="TurnConflict", msg=str(exc), request_id=request_id,
                        retryable=exc.retryable), 409
@@ -844,6 +866,7 @@ def api_chat():
         if response.status_code == 200:
             result = response.get_json()
             body = {"session_id": result["session_id"], "reply": result["reply"],
+                    "turn_result": result.get("turn_result"),
                     "edit_request_id": getattr(g, "edit_request_id", None)}
         return response
     finally:
@@ -1011,6 +1034,26 @@ def _process_chat(ticket=None):
                 raise
             draft_updated = mgr.phase != "done" and draft_version(mgr) != version_before
             g.edit_request_id = request_id if draft_updated and trial_directory and managed_request else None
+            result = getattr(mgr, "last_turn_result", None)
+            if not isinstance(result, dict):
+                result = None
+            if draft_journal.enabled() and phase_before != "done":
+                try:
+                    draft_journal.persist(mgr, {
+                        "snapshot": mgr.export_snapshot(),
+                        "decision_revision": mgr._decision_revision,
+                        "previous": getattr(mgr, "_previous_session_id", None),
+                        "last_turn_result": result,
+                    }, ticket, result)
+                except draft_journal.StorageFailure:
+                    if mgr.phase == "done":
+                        # The archive owns a completed publication. Never report it as a retryable edit.
+                        logger.exception("Could not checkpoint the archived session")
+                    else:
+                        with _sessions_lock:
+                            if _sessions_manager.get(sid) is mgr:
+                                _sessions_manager.pop(sid)
+                        raise
             if ticket and data.get("session_id"):
                 source_manager._applied_chat_turns[turn] = (digest, g.edit_request_id)
             if g.edit_request_id:
@@ -1064,6 +1107,7 @@ def _process_chat(ticket=None):
                 "can_return": _can_return(mgr),
                 "request_id": request_id,
                 "reply": reply,
+                "turn_result": result,
                 "publication_token": publication_token(mgr, sid),
                 # ui_state: 统一前端状态契约（Issue #31）
                 "ui_state": ui_state,
@@ -1091,6 +1135,8 @@ def _process_chat(ticket=None):
                 raise TypeError(f"Field '{k}' is not JSON serializable: {type(v)} -> {v}") from e
 
         return jsonify(resp_data)
+    except draft_journal.StorageFailure as error:
+        return draft_unavailable(error)
     except WarningsChanged:
         return jsonify(ok=False, code=409, error="WarningsChanged", request_id=request_id,
                        msg="警告已变化或尚未核对，请查看当前风险后重新确认。"), 409
@@ -1192,6 +1238,8 @@ def api_reset():
     preserve = data.get("preserve_return") is True
     if operation is not None and (not isinstance(operation, str) or not re.fullmatch(r"[a-f0-9]{32}", operation)):
         return jsonify(ok=False, code=400, msg="无效的重置标识。"), 400
+    if draft_journal.enabled():
+        get_or_create_manager(sid, restore_only=True)
     with _sessions_lock:
         if sid in _reset_receipts:
             return _retry_reset(sid, operation, preserve)
@@ -1212,6 +1260,8 @@ def api_reset():
         with _sessions_lock:
             if _sessions_manager.get(sid) is not mgr:
                 return _retry_reset(sid, operation, preserve)
+            if draft_journal.enabled():
+                draft_journal.discard(sid)
             previous = getattr(mgr, "_previous_session_id", None)
             replacement_id = None
             initial_version = None
@@ -1247,6 +1297,12 @@ def get_session_state():
     sid = request.args.get("session_id")
     if not sid:
         return jsonify({"ok": False, "code": 400, "error": "MissingSessionId", "msg": "session_id 不能为空", "retryable": False}), 400
+    original = request.args.get("turn_request_id")
+    if original:
+        receipt = draft_journal.lookup(sid, original) if draft_journal.enabled() else None
+        if not receipt:
+            return jsonify(ok=False, code=404, error="UnknownDraftTurn"), 404
+        return jsonify(ok=True, code=200, turn_result=receipt)
     # A submitted confirmation can still be queued before acquiring the session lock.
     turn_id = request.args.get("publication_turn_id")
     if turn_id and _chat_turns.is_running(sid, turn_id):
@@ -1287,9 +1343,7 @@ def resume_previous_session():
 
 
 def _session_snapshot(sid, refresh_constraints=False, *, restoring=False):
-
-    with _sessions_lock:
-        mgr = _sessions_manager.get(sid)
+    mgr = get_or_create_manager(sid, restore_only=True)
 
     if not mgr:
         return jsonify(ok=True, code=200, exists=False)
@@ -1320,6 +1374,7 @@ def _session_snapshot(sid, refresh_constraints=False, *, restoring=False):
             "ok": True,
             "code": 200,
             "exists": True,
+            "last_turn_result": getattr(mgr, "last_turn_result", None),
             "history_pending": getattr(mgr, "history_pending", False) is True,
             "archive_review_id": getattr(mgr, "archive_review_id", None),
             "publication_token": publication_token(mgr, sid),

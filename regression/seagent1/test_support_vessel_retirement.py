@@ -141,7 +141,12 @@ def test_task_reply_only_confirms_committed_fields(knowledge_base, english, mode
 
 def test_mothership_support_warning_is_distinct_from_vessel_number():
     warning = "母船支援偏弱，请核对作业条件。"
-    reply = DialogueManager._ground_write_reply(warning, accepted_updates={"water_depth": 300}, unresolved_inputs=[])
+    from types import SimpleNamespace
+    manager = SimpleNamespace(phase="blocked_soft")
+    reply = DialogueManager._ground_write_reply("", accepted_updates={"water_depth": 300}, unresolved_inputs=[])
+    reply = DialogueManager._ensure_constraint_details(manager, reply, {
+        "type": "soft", "violations": [SimpleNamespace(severity="soft", message=warning)],
+    })
     assert warning in reply
 
 

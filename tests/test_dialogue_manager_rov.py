@@ -605,7 +605,7 @@ class DialogueManagerROVTest(unittest.TestCase):
         self.assertIn("【本轮后端处理结果】", turn_message)
         self.assertIn("轻型工作级深海机器人", turn_message)
 
-    def test_process_passes_committed_slot_delta_to_responder(self):
+    def test_process_reports_committed_slot_delta_without_responder(self):
         llm = ScriptedLLM(
             plans=[make_plan("WRITE")],
             extractions=[
@@ -639,14 +639,11 @@ class DialogueManagerROVTest(unittest.TestCase):
         self.assertGreater(dm.slot_store.version, version_before)
         self.assertEqual(len(llm.classify_calls), 1)
         self.assertEqual(len(llm.extract_calls), 1)
-        self.assertTrue(llm.chat_calls)
-        messages = llm.chat_calls[-1]
-        turn_message = messages[-1]["content"]
-        self.assertIn("【用户本轮原始请求】", turn_message)
-        self.assertIn("使用天鹰座", turn_message)
-        self.assertIn("【本轮后端处理结果】", turn_message)
-        self.assertIn("equipment_family", turn_message)
-        self.assertIn("轻型工作级深海机器人", turn_message)
+        self.assertFalse(llm.chat_calls)
+        receipt = dm.last_turn_result
+        self.assertEqual(receipt["committed"]["equipment_family"], "轻型工作级深海机器人")
+        self.assertIn("轻型工作级深海机器人", receipt["reply"])
+        self.assertEqual(dm.conversation_history[-2]["content"], "使用天鹰座")
         self.assertEqual(
             dm.task_state.get("equipment_family"),
             "轻型工作级深海机器人",

@@ -13,7 +13,7 @@ def draft_result(manager, request_id, before_version, before, accepted, missing,
     rejected = {}
     removed = []
     for key, slot in manager.slot_store.slots.items():
-        if key not in labels:
+        if key not in labels or key == "task_id":
             continue
         if slot.status == "conflict":
             rejected[key] = {"previous": slot.value, "candidate": slot.candidate_value}

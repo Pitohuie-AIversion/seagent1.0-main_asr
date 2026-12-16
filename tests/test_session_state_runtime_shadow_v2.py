@@ -215,7 +215,7 @@ class TestSessionStateRuntimeShadowV2(unittest.TestCase):
                 len(dm_enabled.llm.chat_calls),
             )
 
-        self.assertEqual(count_disabled, (1, 2, 1))
+        self.assertEqual(count_disabled, (1, 2, 0))
         self.assertEqual(count_enabled, count_disabled)
         for dm, version_before in (
             (dm_disabled, v_disabled_before),

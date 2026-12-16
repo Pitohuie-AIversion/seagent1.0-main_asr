@@ -150,7 +150,6 @@ def _without_draft_mutation_claims(reply: str) -> str:
 
 _INTERNAL_DETAIL = re.compile(r"(?<![a-z0-9_])[a-z]+_[a-z_]+(?![a-z0-9_])|[{}]", re.I)
 _DEPTH_TEXT = re.compile(r"水深|深度|\bdepth\b", re.I)
-_LENGTH_CLAIM = re.compile(r"(?:[0-9]+(?:\.[0-9]+)?|[一二两三四五六七八九十百千零]+)\s*(?:米|m\b|metres?\b|meters?\b)", re.I)
 
 
 def _diagnostic_keys(item, labels, accepted):
@@ -196,7 +195,7 @@ def _visible_diagnostics(items, labels, accepted, missing, english):
             continue
         if text in pending or text in resolved:
             continue
-        if _DEPTH_TEXT.search(text) and re.search(r"已提取|已记录|记录为|已保存|已写入", text):
+        if _DRAFT_WRITE_CLAIM.search(text) or re.search(r"已提取|已记录|记录为|已保存|已写入|保存成功|成功保存", text):
             continue
         if any(label in text for label in resolved) and ("无法解析" in text or "Invalid datetime format" in text):
             continue
@@ -230,7 +229,6 @@ from .output_builder import OutputBuilder
 from .validator import TaskValidator, Violation, ValidationResult, is_telemetry_readiness
 from .prompts import (
     OFF_TOPIC_REJECT_TEMPLATE,
-    build_responder_messages,
     build_general_chat_messages,
     build_knowledge_responder_messages,
     build_status_responder_messages,
@@ -2409,6 +2407,14 @@ class DialogueManager:
 
     def _process_internal(self, user_message: str, request_id: str = "req_default") -> str:
         has_draft = bool(self.task_state.get("task_type_key"))
+        # A bare answer to the immediate task-type question can consume the
+        # uncommitted evidence. A new request never inherits it.
+        if self.pending_fields and not has_draft:
+            answer = user_message.strip().rstrip("。！!")
+            if answer in self.kb.get_task_type_map():
+                user_message = f"创建{answer}，水深{self.pending_fields['water_depth']}"
+            self.pending_fields = {}
+            self._decision_revision += 1
         conditional = select_current_draft_condition(user_message, has_draft)
         if conditional is not None:
             if not conditional:
@@ -2884,6 +2890,11 @@ class DialogueManager:
                 return reply
 
             unresolved = list(turn_unresolved)
+            literal = explicit_depth_metres(user_message) if task_type_key is None else None
+            if literal:
+                self.pending_fields = {"water_depth": literal}
+                self._decision_revision += 1
+                unresolved = [f"已识别水深{literal}，尚未写入。请单独回复具体任务类型"]
             if not unresolved:
                 unresolved.append("模型没有返回可验证的任务字段候选")
 
@@ -3963,7 +3974,9 @@ class DialogueManager:
 
         followup = self._answer_followup_read(route_text, route.interaction_plan, request_id)
         if followup:
-            reply = f"{reply}\n\n{followup}"
+            answer = _without_draft_mutation_claims(followup)
+            if answer:
+                reply = f"{reply}\n\n{answer}"
         if draft_turn.off_topic or request_scope == "mixed_off_topic":
             if self._reply_in_english:
                 reply += "\nI can only help with the underwater operations part of this request."
@@ -3986,11 +3999,14 @@ class DialogueManager:
                                missing, diagnostics, labels)
         self.last_turn_result = receipt
         lines = [prefix] if prefix else []
-        for key, old in receipt["previous"].items():
+        for key, previous in receipt["previous"].items():
             new = receipt["committed"][key]
-            if key == "water_depth":
-                lines.append(f"Water depth changed from {old} m to {new} m." if english
-                             else f"水深已从 {old} 米改为 {new} 米。")
+            old = coord_parser.format_slot_display_value(key, previous)
+            if not english:
+                value = coord_parser.format_slot_display_value(key, new)
+                lines.append(f"✅ 已记录：{labels[key]}已从{old}改为{value}。")
+            else:
+                lines.append(f"{labels[key]} changed from {previous} to {new}.")
         for key, value in receipt["unchanged"].items():
             rendered = coord_parser.format_slot_display_value(key, value)
             lines.append(f"{labels[key]} unchanged: {value}." if english
@@ -4002,6 +4018,7 @@ class DialogueManager:
             missing_fields=missing or ([] if self.task_state.get("task_type_key") else None),
             list_all_missing=self.mode == "emergency", urgency_changed=urgency_changed or bool(lines),
             display_updates=self._get_committed_update_display_values(receipt["committed"]),
+            described=set(receipt["previous"]),
             model_generated=False,
         )
         if summary:
@@ -4018,11 +4035,11 @@ class DialogueManager:
         display_updates: dict | None = None,
         list_all_missing: bool = False,
         urgency_changed: bool = False,
+        described: set | None = None,
         model_generated: bool = True,
     ) -> str:
         """Only backend facts can confirm a write."""
         self_obj = None if isinstance(self_or_reply, str) else self_or_reply
-        actual_model_reply = "" if model_generated else model_reply
         english_reply = self_obj is not None and getattr(self_obj, "_reply_in_english", False)
         field_labels = EN_FIELD_LABELS if english_reply else FIELD_LABELS
 
@@ -4041,6 +4058,8 @@ class DialogueManager:
         if user_visible_updates:
             committed = []
             for key, value in user_visible_updates.items():
+                if described and key in described:
+                    continue
                 label = field_labels[key]
                 display_value = (display_updates or {}).get(key, value)
                 if english_reply:
@@ -4054,7 +4073,8 @@ class DialogueManager:
                 else:
                     rendered = coord_parser.format_slot_display_value(key, display_value)
                     committed.append(f"{label}：{rendered}")
-            suffix_parts.append(("Recorded: " + "; ".join(committed) + ".") if english_reply else ("✅ 已记录：" + "；".join(committed) + "。"))
+            if committed:
+                suffix_parts.append(("Recorded: " + "; ".join(committed) + ".") if english_reply else ("✅ 已记录：" + "；".join(committed) + "。"))
 
         if unresolved:
             if english_reply:
@@ -4106,14 +4126,9 @@ class DialogueManager:
         if english_reply:
             if not has_writes:
                 suffix_parts.insert(0, "No task fields were recorded in this turn.")
-            model_text = str(actual_model_reply or "").strip()
-            if is_chinese_prose(model_text):
-                model_text = ""
-            model_text = re.sub(
-                r"\b(?:the |your )?(?:task|mission)(?: has been| was| is) (?:successfully )?(?:published|dispatched)\b",
-                "The task has not been published", model_text, flags=re.I,
-            )
-            return "\n".join(part for part in [model_text, *suffix_parts] if part)
+            if missing_fields:
+                suffix_parts.append("The task has not been published.")
+            return "\n".join(suffix_parts)
 
         suffix = "\n".join(suffix_parts)
 
@@ -7723,6 +7738,11 @@ class DialogueManager:
                 return "\n\n".join([reply.rstrip(), "\n".join(details)])
         if getattr(self, "_reply_in_english", False) and self.phase == "confirming":
             return reply.rstrip() + "\n\nReview the draft, then say 'Confirm and publish'."
+        if context_type.startswith("soft") and self.phase == "blocked_soft":
+            details = [v.message for v in constraint_context.get("violations", [])
+                       if v.severity == "soft" and v.message and v.message not in reply]
+            if details:
+                return "\n".join([reply, *details, "请修改相关参数，或确认接受风险后继续检查。"])
         if not context_type.startswith("hard"):
             return reply
 
@@ -8120,6 +8140,8 @@ class DialogueManager:
         with self._session_lock:
             self.archive_review_id = None
             self.history_pending = False
+            self.pending_fields = {}
+            self.last_turn_result = None
             self.conversation_history = []
             self.slot_store = SlotStore(self.kb)
             self.task_state = self.slot_store.get_task_state()
@@ -8235,6 +8257,7 @@ class DialogueManager:
 
         return {
             "snapshot_version": 2,
+            **({"pending_fields": dict(self.pending_fields)} if self.pending_fields else {}),
             "session_id": self.session_id,
             "conversation_history": copy.deepcopy(self.conversation_history),
             "phase": self.phase,
@@ -8252,7 +8275,7 @@ class DialogueManager:
     # 历史快照恢复
     # --------------------------------------------------------------------------
 
-    def load_snapshot(self, snapshot: dict) -> None:
+    def load_snapshot(self, snapshot: dict, *, resume_draft=False) -> None:
         """原子恢复旧版扁平快照和 snapshot_version=2 完整快照。"""
         session_state_v2_active = is_session_state_v2_enabled()
 
@@ -8268,13 +8291,21 @@ class DialogueManager:
             candidate._load_snapshot_in_place(
                 snapshot,
                 session_state_v2_active=session_state_v2_active,
+                resume_draft=resume_draft,
             )
+            pending = snapshot.get("pending_fields")
+            if pending and not candidate.task_state.get("task_type_key"):
+                depth = pending.get("water_depth") if isinstance(pending, dict) else None
+                if not isinstance(depth, str) or explicit_depth_metres("水深" + depth) != depth:
+                    raise ValueError("Invalid pending water depth")
+                candidate.pending_fields = {"water_depth": depth}
             self._commit_snapshot_runtime_state(candidate)
             self._run_session_state_shadow_check(checkpoint="load_snapshot")
 
     def _commit_snapshot_runtime_state(self, candidate: "DialogueManager") -> None:
         """Commit a fully validated candidate restore to the live manager."""
         runtime_fields = (
+            "pending_fields", "last_turn_result",
             "session_id",
             "conversation_history",
             "slot_store",
@@ -8325,6 +8356,7 @@ class DialogueManager:
         snapshot: dict,
         *,
         session_state_v2_active: bool,
+        resume_draft=False,
     ) -> None:
         """Restore and validate a snapshot on an isolated candidate manager."""
         if session_state_v2_active:
@@ -8635,7 +8667,9 @@ class DialogueManager:
                 source="snapshot_restore",
                 reason="restore validated snapshot phase",
             )
-            if not is_valid_id:
+            # A live checkpoint is not a new history branch. Allocating an ID
+            # here would change the version and reject the user's pending retry.
+            if not is_valid_id and not resume_draft:
                 today = get_current_datetime().strftime("%Y%m%d")
                 task_dir = _ti_builder_module.get_task_dir(create=False)
                 new_id = next_daily_id("TI", today, 2, [(task_dir, "intent_id")])

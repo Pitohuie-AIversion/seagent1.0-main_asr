@@ -40,12 +40,16 @@ class ChatTurns:
         with self._lock:
             return (session_id, turn_id) in self._running
 
-    def begin(self, data, *, replay_only=False, first_scope=None):
+    @staticmethod
+    def identity(data, first_scope=None):
         key = (data.get("session_id") or None, data["client_turn_id"])
         fields = {k: data.get(k) for k in ("message", "language", "source", "asr_request_id")}
         if key[0] is None and first_scope is not None:
             fields["scope"] = first_scope
-        digest = sha256(json.dumps(fields, sort_keys=True).encode()).digest()
+        return key, sha256(json.dumps(fields, sort_keys=True).encode()).digest()
+
+    def begin(self, data, *, replay_only=False, first_scope=None):
+        key, digest = self.identity(data, first_scope)
         with self._lock:
             now = monotonic()
             while self._completed and next(iter(self._completed.values()))[0] <= now:

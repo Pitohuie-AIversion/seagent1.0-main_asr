@@ -62,3 +62,95 @@ def test_no_candidate_cannot_make_untrusted_claims():
     reply = dm.process("请录入刚才那些内容")
     assert "999" not in reply and "未写入" in reply
     assert not dm.last_turn_result["committed"]
+
+
+def test_pending_depth_is_local_to_task_clarification_and_survives_reload():
+    llm = model(empty_extraction(), extraction_result(mission()))
+    dm = DialogueManager(llm, KnowledgeBase())
+    reply = dm.process("安排一个巡检任务，水深300米")
+    assert "尚未写入" in reply and not dm.last_turn_result["committed"]
+    assert dm.last_turn_result["pending"] == {"water_depth": "300米"}
+    restored = DialogueManager(llm, dm.kb)
+    restored.load_snapshot(json.loads(json.dumps(dm.export_snapshot())))
+    restored.process("管缆巡检")
+    assert restored.slot_store.get_task_state()["water_depth"] == 300
+    assert not restored.pending_fields
+
+
+def test_new_draft_does_not_inherit_unconfirmed_depth():
+    dm = DialogueManager(model(empty_extraction(), extraction_result(mission())), KnowledgeBase())
+    dm.process("安排一个巡检任务，水深300米")
+    dm.process("创建管缆巡检")
+    assert "water_depth" not in dm.slot_store.get_task_state()
+    assert not dm.pending_fields
+
+
+@pytest.fixture
+def draft_client(monkeypatch, tmp_path):
+    import web_backend as web
+    from src.chat_turns import ChatTurns
+    monkeypatch.setenv("SEAGENT_DRAFT_DB", str(tmp_path / "draft.sqlite3"))
+    monkeypatch.setenv("SEAGENT_RESULT_DIR", str(tmp_path / "result"))
+    monkeypatch.setattr(web, "_shared_llm", model(extraction_result(mission())))
+    monkeypatch.setattr(web, "_shared_kb", KnowledgeBase())
+    monkeypatch.setattr(web, "_chat_turns", ChatTurns())
+    for key in ("_sessions_manager", "_sessions", "_reset_receipts"):
+        monkeypatch.setattr(web, key, type(getattr(web, key))())
+    return web.app.test_client()
+
+
+def create(client):
+    data = dict(message="创建管缆巡检，水深300米", client_turn_id="a" * 32)
+    response = client.post("/api/chat", json=data)
+    assert response.status_code == 200, response.json
+    assert response.json["turn_result"]["committed"]["water_depth"] == 300
+    return data, response.json
+
+
+def test_restart_replay_and_reset(draft_client, monkeypatch):
+    import web_backend as web
+    from src.chat_turns import ChatTurns
+    client = draft_client
+    data, first = create(client)
+    sid = first["session_id"]
+    version = first["ui_state"]["slot_version"]
+    edit = dict(session_id=sid, message="水深260米", client_turn_id="b" * 32, expected_slot_version=version)
+    updated = client.post("/api/chat", json=edit).json
+    assert updated["turn_result"]["previous"]["water_depth"] == 300
+    assert client.post("/api/chat", json=dict(edit, client_turn_id="c"*32)).status_code == 409
+    monkeypatch.setattr(web, "_chat_turns", ChatTurns())
+    web._sessions_manager.clear()
+    original = client.post("/api/chat", json=data).json
+    assert original["replayed"] and original["collected"]["water_depth"] == 260
+    assert original["turn_result"] == first["turn_result"]
+    assert client.post("/api/chat", json=edit).json["turn_result"] == updated["turn_result"]
+    assert client.post("/api/chat", json=dict(edit, message="水深280米")).status_code == 409
+    query = dict(session_id=sid, turn_request_id=first["request_id"])
+    assert client.get("/api/session/state", query_string=query).json["turn_result"] == first["turn_result"]
+    assert client.get("/api/session/state", query_string=dict(query, session_id="foreign")).status_code == 404
+    assert client.post("/api/reset", json=dict(session_id=sid, client_reset_id="d"*32)).status_code == 200
+    web._sessions_manager.clear()
+    web._reset_receipts.clear()
+    assert not client.get("/api/session/state", query_string={"session_id": sid}).json["exists"]
+    assert client.post("/api/chat", json=data).status_code == 409
+    assert client.get("/api/session/state", query_string=query).status_code == 404
+
+
+def test_failed_persist_never_leaks_success(draft_client, monkeypatch):
+    from src import draft_journal
+    client = draft_client
+    _, first = create(client)
+    sid = first["session_id"]
+    data = dict(message="把水深改为260米", session_id=sid, client_turn_id="f"*32,
+                expected_slot_version=first["ui_state"]["slot_version"])
+    with monkeypatch.context() as m:
+        def fail(*args):
+            raise draft_journal.StorageFailure("disk unavailable")
+        m.setattr(draft_journal, "persist", fail)
+        failed = client.post("/api/chat", json=data)
+        assert failed.status_code == 503 and "reply" not in failed.json
+    restored = client.get("/api/session/state", query_string={"session_id": sid}).json
+    assert restored["collected"]["water_depth"] == 300
+    retried = client.post("/api/chat", json=data)
+    assert retried.status_code == 200, (retried.json, data, restored["ui_state"]["slot_version"])
+    assert retried.json["collected"]["water_depth"] == 260
