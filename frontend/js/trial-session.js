@@ -62,11 +62,9 @@ async function checkTrial() {
         expired = true;
         document.querySelector("main").inert = true;
         document.querySelector("header").inert = true;
-        document.dispatchEvent(new Event("seagent:trial-ended"));
-        const note = document.createElement("p");
-        note.setAttribute("role", "status");
-        note.textContent = `试用已结束。请在北京时间 ${beijingTime(data.feedback_until)} 前提交本条反馈。`;
-        dialog.querySelector("header").after(note);
+        document.dispatchEvent(new CustomEvent("seagent:trial-ended", {
+          detail: { deadline: beijingTime(data.feedback_until) },
+        }));
         dialog.addEventListener("close", exitTrial, { once: true });
       }
     } else if (response.ok) {

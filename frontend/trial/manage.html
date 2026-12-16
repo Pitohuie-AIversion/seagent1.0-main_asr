@@ -81,17 +81,56 @@
     let recoveryLink = null;
     let pendingExtension = null;
 
+    const extensionKey = "seagent:manage:pending-extension";
+    const minutesInput = extendForm.elements.minutes;
+    const extendButton = extendForm.querySelector("button");
+
     function clearExtension() {
       pendingExtension = null;
-      extendForm.elements.minutes.disabled = false;
-      extendForm.querySelector("button").textContent = "延长试用";
+      try { sessionStorage.removeItem(extensionKey); } catch {}
+      minutesInput.disabled = false;
+      extendButton.textContent = "延长试用";
+    }
+
+    function restoreExtension() {
+      let saved;
+      try {
+        saved = JSON.parse(sessionStorage.getItem(extensionKey));
+      } catch {
+        message.textContent = "无法读取上次延长记录，请先核对截止时间和浏览器存储设置。";
+        extendButton.disabled = true;
+        return;
+      }
+      if (!saved) return;
+      if (saved.id !== current.id) {
+        clearExtension();
+        return;
+      }
+      const payload = saved.payload;
+      if (!/^[0-9a-f]{32}$/.test(payload?.operation_id) ||
+          !Number.isInteger(payload.minutes) || payload.minutes < 1 || payload.minutes > 1440 ||
+          !Number.isFinite(Date.parse(payload.expected_ends_at))) {
+        extendButton.disabled = true;
+        message.textContent = "上次延长记录不完整，请先核对截止时间，勿重复延长。";
+        return;
+      }
+      pendingExtension = saved;
+      minutesInput.value = payload.minutes;
+      minutesInput.disabled = true;
+      extendButton.textContent = "核对上次延长";
+      message.textContent = "上次延长结果未核实，核对时将沿用原操作编号。";
     }
 
     function render(data) {
       current = data.trial;
       const waiting = current?.status === "waiting";
       const active = current?.status === "active";
-      if (!active || pendingExtension?.id !== current.id) clearExtension();
+      if (!active || (pendingExtension && pendingExtension.id !== current.id)) {
+        clearExtension();
+        extendButton.disabled = false;
+      } else if (!pendingExtension) {
+        restoreExtension();
+      }
       if (recoveryLink && (!active || recoveryLink.id !== current.id || recoveryLink.version !== current.recovery_id)) {
         recoveryLink = null;
         if (active) message.textContent = "上一条恢复链接已领取、过期或被替换。";
@@ -167,10 +206,10 @@
         render(result);
         message.textContent = success;
       } catch (error) {
-        if (!guarded && payload.operation_id && (!error.status || error.status >= 500)) {
+        if (!guarded && payload.operation_id && ![400, 409].includes(error.status)) {
           message.textContent = "延长结果未核实，请点击核对上次延长，不会重复增加时间。";
           if (error.requestId) message.textContent += " 请求编号 " + error.requestId;
-          extendForm.querySelector("button").textContent = "核对上次延长";
+          extendButton.textContent = "核对上次延长";
         } else {
           if (!guarded && payload.operation_id) clearExtension();
           message.textContent = error.message;
@@ -224,7 +263,7 @@
     document.getElementById("recoverOpen").addEventListener("click", recoverTrial);
     extendForm.addEventListener("submit", event => {
       event.preventDefault();
-      if (busy || !current) return;
+      if (busy || current?.status !== "active" || extendButton.disabled) return;
       if (!pendingExtension) {
         const operation = Array.from(crypto.getRandomValues(new Uint8Array(16)),
           byte => byte.toString(16).padStart(2, "0")).join("");
@@ -232,7 +271,15 @@
           operation_id: operation, expected_ends_at: current.ends_at,
           minutes: extendForm.elements.minutes.valueAsNumber,
         } };
-        extendForm.elements.minutes.disabled = true;
+        // Persist before the first POST, including reloads while the response is in flight.
+        try {
+          sessionStorage.setItem(extensionKey, JSON.stringify(pendingExtension));
+        } catch {
+          pendingExtension = null;
+          message.textContent = "浏览器无法保存延长记录，本次未发送。请允许会话存储后重试。";
+          return;
+        }
+        minutesInput.disabled = true;
       }
       update(action("extend"), pendingExtension.payload, "已延长试用时长，请核对截止时间。");
     });

@@ -73,8 +73,13 @@ def fixture():
         if path.startswith("static/"):
             return send_from_directory(frontend, path.removeprefix("static/"))
         if path == "_trial/feedback/context":
+            mode.setdefault("context_attempts", []).append(request.json["nonce"])
+            if mode.get("context_failures", 0):
+                mode["context_failures"] -= 1
+                return jsonify(code=503), 503
             return jsonify(submit_token="fixture")
         if path == "_trial/feedback":
+            mode["feedback_token"] = request.form.get("submit_token")
             nonce = request.form["nonce"]
             if not mode.get("original_feedback"):
                 mode["original_feedback"] = nonce
@@ -261,7 +266,7 @@ async def verify(base, state):
         box = "document.getElementById('messageInput')"
         send = "document.getElementById('sendBtn')"
         welcome = "document.querySelectorAll('[data-message-kind=welcome]').length === 1"
-        await client.wait_for_condition("typeof window.sendMessage === 'function'", timeout=25)
+        await client.wait_for_condition("typeof window.sendMessage === 'function'")
         await client.eval_js(f"{box}.value = '启动期间保留的文字'")
         assert await client.eval_js(send + ".disabled")
         mode["value"] = "busy"
@@ -597,6 +602,39 @@ async def verify(base, state):
         print("PASS feedback receipt survives close and reopen until an explicit new report")
         print("PASS feedback locks during submit and keeps edits for explicit resubmission")
 
+        mode.update(context_attempts=[], context_failures=1)
+        await client.eval_js("document.getElementById('feedbackClose').click()")
+        await client.eval_js("document.getElementById('trialFeedback').click()")
+        await client.eval_js("document.getElementById('feedbackDescription').value = 'preserve'")
+        await client.wait_for_condition("!document.getElementById('feedbackNotice').hidden")
+        await client.wait_for_condition("document.getElementById('feedbackNotice').hidden")
+        assert len(mode["context_attempts"]) == 2 and len(set(mode["context_attempts"])) == 1
+        await client.eval_js("document.dispatchEvent(new CustomEvent('seagent:trial-ended', {detail:{deadline:'14:00'}}))")
+        await client.wait_for_condition("document.getElementById('feedbackNotice').textContent.includes('14:00')")
+        assert not await client.eval_js("document.getElementById('feedbackSubmit').disabled")
+        await client.eval_js("document.getElementById('feedbackSubmit').click()")
+        await client.wait_for_condition("document.getElementById('feedbackReference').textContent.includes('FB-TWO')")
+        assert mode["feedback_token"] == "fixture"
+        print("PASS feedback retries the same nonce and uses recovered permission during grace")
+
+        mode.update(context_attempts=[], context_failures=100)
+        await client.eval_js("sessionStorage.clear()")
+        await client.navigate(base + "/")
+        await client.wait_for_condition("!!document.getElementById('feedbackNotice')", timeout=20)
+        await client.eval_js("document.getElementById('trialFeedback').click()")
+        await client.eval_js("document.getElementById('feedbackDescription').value = 'keep this text'")
+        await client.wait_for_condition("!document.getElementById('feedbackNotice').hidden")
+        assert not await client.eval_js("document.getElementById('feedbackSubmit').disabled")
+        await client.eval_js("document.dispatchEvent(new CustomEvent('seagent:trial-ended', {detail:{deadline:'14:00'}}))")
+        await client.wait_for_condition("document.getElementById('feedbackSubmit').disabled")
+        assert await client.eval_js("document.getElementById('feedbackDescription').value") == "keep this text"
+        assert not await client.eval_js("document.getElementById('feedbackCopy').hidden")
+        assert "14:00" not in await client.eval_js("document.getElementById('feedbackNotice').textContent")
+        attempts = len(mode["context_attempts"])
+        await asyncio.sleep(1.2)
+        assert len(mode["context_attempts"]) == attempts
+        print("PASS missing feedback permission preserves text and stops retries on expiry")
+
         mode["trial"] = dict(id="1" * 16, status="active", revision=1,
                              ends_at=datetime.now(timezone.utc).isoformat())
         manage_url = base.split(MOUNT)[0] + "/manage"
@@ -604,6 +642,18 @@ async def verify(base, state):
         await client.wait_for_condition("!document.getElementById('end').hidden")
         await client.eval_js("window.confirm = message => {window.warning = message; return false}; document.getElementById('end').click()")
         assert "反馈" in await client.eval_js("window.warning") and not mode.get("end")
+        await client.eval_js("document.querySelector('#extend input').value = 5; document.querySelector('#extend button').click()")
+        verify_extension = "document.querySelector('#extend button').textContent.includes('核对上次延长')"
+        await client.wait_for_condition(verify_extension)
+        await client.navigate(manage_url)
+        await client.wait_for_condition(verify_extension)
+        assert await client.eval_js("document.querySelector('#extend input:disabled').value") == "5"
+        assert len(mode["extend"]) == 1
+        await client.eval_js("document.querySelector('#extend button').click()")
+        await client.wait_for_condition("!document.querySelector('#extend input').disabled")
+        assert len(mode["extend"]) == 2 and mode["extend"][0] == mode["extend"][1]
+        assert not await client.eval_js("sessionStorage.getItem('seagent:manage:pending-extension')")
+        print("PASS extension survives reload and verifies with identical payload")
         await client.eval_js("window.confirm = () => true; document.getElementById('end').click()")
         await client.wait_for_condition("document.getElementById('end').hidden")
         assert len(mode["end"]) == 1

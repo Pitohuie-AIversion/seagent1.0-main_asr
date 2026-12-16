@@ -1,6 +1,10 @@
 /* Feedback stays separate from the workbench's composer and draft. */
 const labels = {
   zh: {
+    atRisk: "暂未取得到期后提交权限。请在试用结束前提交，或复制保留文字。",
+    grace: "试用已结束。请在北京时间 {deadline} 前提交本条反馈。",
+    noGrace: "试用已结束，无法继续提交这条反馈。请复制保留文字。",
+    copy: "复制反馈文字", copied: "已复制", select: "文字已选中，请手动复制",
     title: "反馈", close: "关闭", description: "描述问题", images: "截图（选填）",
     limit: "最多 3 张，每张不超过 5 MB。", note: "系统会附上当前页面、相关请求及脱敏日志。",
     send: "提交反馈", sending: "正在提交…", success: "反馈已提交。编号", progress: "查看处理进度",
@@ -10,6 +14,10 @@ const labels = {
     empty: "请填写问题描述。", failed: "暂时无法提交，已保留表单内容，请重试。",
   },
   en: {
+    atRisk: "Sending after expiry is not yet available. Send before the trial ends or copy your text.",
+    grace: "Trial ended. Send this report before {deadline} Beijing time.",
+    noGrace: "Trial ended. This report can no longer be sent. Copy your text to keep it.",
+    copy: "Copy feedback", copied: "Copied", select: "Text selected. Please copy it manually.",
     title: "Feedback", close: "Close", description: "Describe the issue", images: "Screenshots (optional)",
     limit: "Up to 3 images, 5 MB each.", note: "The current page, related requests and redacted logs are attached.",
     send: "Send feedback", sending: "Sending…", success: "Feedback received. Reference", progress: "View progress",
@@ -51,6 +59,8 @@ export function installFeedback(mount) {
                multiple aria-describedby="feedbackImageLimit">
         <p id="feedbackImageLimit" data-copy="limit"></p>
         <p data-copy="note"></p>
+        <p id="feedbackNotice" role="status" hidden></p>
+        <button id="feedbackCopy" type="button" data-copy="copy" hidden></button>
         <p id="feedbackError" role="alert" hidden></p>
         <button id="feedbackSubmit" type="submit" data-copy="send"></button>
         <button id="feedbackSubmitNew" type="button" data-copy="sendNew" hidden></button>
@@ -101,30 +111,98 @@ export function installFeedback(mount) {
     dialog.querySelectorAll("[data-copy]").forEach(element => {
       element.textContent = language[element.dataset.copy];
     });
-    if (submit.disabled) submit.textContent = language.sending;
+    renderPermission();
+  }
+
+  const notice = dialog.querySelector("#feedbackNotice");
+  const copyButton = dialog.querySelector("#feedbackCopy");
+  const another = dialog.querySelector("#feedbackAnother");
+  const retryDelays = [1000, 3000, 5000];
+  let retryTimer;
+  let ended = false;
+  let deadline = null;
+  let captureFailed = false;
+  let sending = false;
+  let captureVersion = 0;
+
+  function renderPermission() {
+    const canSubmit = !ended || (deadline && submitToken);
+    submit.disabled = sending || !canSubmit;
+    submit.textContent = sending ? copy().sending : copy().send;
+    if (ended) submitNew.hidden = true;
+    const warning = ended
+      ? (canSubmit ? copy().grace.replace("{deadline}", deadline) : copy().noGrace)
+      : (captureFailed ? copy().atRisk : "");
+    notice.textContent = warning;
+    notice.hidden = !warning;
+    copyButton.hidden = !warning || Boolean(submitToken);
+  }
+
+  copyButton.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(description.value);
+      copyButton.textContent = copy().copied;
+    } catch {
+      description.focus();
+      description.select();
+      copyButton.textContent = copy().select;
+    }
+  });
+  description.addEventListener("input", () => { copyButton.textContent = copy().copy; });
+
+  function stopCapture() {
+    clearTimeout(retryTimer);
+    captureVersion++;
   }
 
   function captureContext(captureNonce = makeNonce()) {
+    if (ended) return;
+    stopCapture();
+    const version = captureVersion;
     nonce = captureNonce;
     submitNew.hidden = true;
     submitToken = null;
-    pendingCapture = fetch(`${endpoint}/context`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ nonce, view }),
-      signal: AbortSignal.timeout(2500),
-    }).then(async response => {
-      if (response.ok) {
-        const data = await response.json();
-        if (captureNonce === nonce) submitToken = data.submit_token;
+    captureFailed = false;
+    renderPermission();
+
+    async function attempt(index) {
+      try {
+        const response = await fetch(endpoint + "/context", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ nonce: captureNonce, view }), signal: AbortSignal.timeout(2500),
+        });
+        const token = response.ok && (await response.json()).submit_token;
+        if (typeof token !== "string" || !token) throw new Error("No feedback permission");
+        if (version !== captureVersion) return;
+        submitToken = token;
+        captureFailed = false;
+      } catch {
+        if (version !== captureVersion) return;
+        captureFailed = true;
+        if (index < retryDelays.length && !ended && dialog.open && !form.hidden) {
+          retryTimer = setTimeout(() => {
+            if (version === captureVersion && !ended && dialog.open && !form.hidden) {
+              pendingCapture = attempt(index + 1);
+            }
+          }, retryDelays[index]);
+        }
       }
-    }).catch(() => {
-      // A diagnostic failure must not prevent feedback submission.
-    });
+      renderPermission();
+    }
+    pendingCapture = attempt(0);
   }
 
-  const another = dialog.querySelector("#feedbackAnother");
-  document.addEventListener("seagent:trial-ended", () => { another.hidden = true; });
+  dialog.addEventListener("close", () => {
+    if (!dialog.open && !sending) stopCapture();
+  });
+  document.addEventListener("seagent:trial-ended", event => {
+    ended = true;
+    deadline = event.detail?.deadline;
+    another.hidden = true;
+    clearTimeout(retryTimer);
+    // An already issued token may arrive after the status poll.
+    renderPermission();
+  });
 
   function newReport() {
     captureContext();
@@ -142,6 +220,7 @@ export function installFeedback(mount) {
     description.focus();
   });
   function showReceipt(result) {
+    stopCapture();
     reference.textContent = `${copy().success} ${result.id}`;
     progress.hidden = !result.receipt_url;
     if (result.receipt_url) progress.href = result.receipt_url;
@@ -153,7 +232,7 @@ export function installFeedback(mount) {
 
   async function restoreReceipt() {
     const previous = savedNonce;
-    submit.disabled = description.disabled = pictures.disabled = true;
+    sending = submit.disabled = description.disabled = pictures.disabled = true;
     try {
       const response = await fetch(endpoint + "/receipt", {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -170,7 +249,8 @@ export function installFeedback(mount) {
     } finally {
       // An in-flight submission may still commit after a lookup miss.
       if (receipt.hidden) captureContext(previous);
-      submit.disabled = description.disabled = pictures.disabled = false;
+      sending = description.disabled = pictures.disabled = false;
+      renderPermission();
     }
   }
 
@@ -180,6 +260,8 @@ export function installFeedback(mount) {
     if (receipt.hidden && !description.value.trim() && !pictures.files.length && !submit.disabled) {
       if (savedNonce) restoreReceipt();
       else newReport();
+    } else if (receipt.hidden && !sending && !submitToken && nonce) {
+      captureContext(nonce);
     }
     dialog.showModal();
     if (!receipt.hidden) receipt.focus();
@@ -216,18 +298,26 @@ export function installFeedback(mount) {
     payload.set("nonce", nonce);
     remember(nonce);
     payload.set("view", view);
-    submit.disabled = description.disabled = pictures.disabled = true;
+    sending = submit.disabled = description.disabled = pictures.disabled = true;
     submitNew.hidden = true;
     submit.textContent = copy().sending;
     try {
       await pendingCapture;
+      if (ended && (!deadline || !submitToken)) return;
       if (submitToken) payload.set("submit_token", submitToken);
       const response = await fetch(endpoint, { method: "POST", body: payload, signal: AbortSignal.timeout(60000) });
       const result = await response.json();
       if (response.status === 409 && result.error === "FeedbackChanged") {
         const message = copy().changed.replace("{id}", result.id);
-        submitNew.hidden = !result.can_submit_new;
+        submitNew.hidden = ended || !result.can_submit_new;
         showError(result.can_submit_new ? message : message + " " + copy().ended);
+        return;
+      }
+      if (response.status === 410) {
+        ended = true;
+        deadline = null;
+        stopCapture();
+        submitToken = null;
         return;
       }
       if (!response.ok) {
@@ -238,8 +328,8 @@ export function installFeedback(mount) {
     } catch {
       showError(copy().failed);
     } finally {
-      submit.disabled = description.disabled = pictures.disabled = false;
-      submit.textContent = copy().send;
+      sending = description.disabled = pictures.disabled = false;
+      renderPermission();
     }
   });
 }
