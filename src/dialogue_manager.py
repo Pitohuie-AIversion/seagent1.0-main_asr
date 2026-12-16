@@ -376,6 +376,7 @@ class DialogueManager:
         self.llm = llm
         self.kb = kb
         self.session_id = session_id
+        self._reply_in_english = False
         self.last_turn_result = None
         self.pending_fields = {}
         self.extractor = ParameterExtractor(llm)
