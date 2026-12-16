@@ -88,6 +88,11 @@
     const languagePreference = window.SEAgentLanguage;
     let currentLang = languagePreference?.get() || 'zh';
     let lastResponseData = null;
+    let replacementVersion = null;
+
+    function displayedVersion() {
+      return lastResponseData?.ui_state?.slot_version ?? replacementVersion;
+    }
 
     const I18N = {
       zh: {
@@ -871,6 +876,7 @@ Please describe your operational requirements directly, or ask the question you 
     function updateSidebar(data, origin = 'snapshot') {
       window.updateSidebar = updateSidebar;
       lastResponseData = data;
+      replacementVersion = null;
       publicationUncertain = false;
       trialSession?.then(module => module.showPlannedStart(data.planned_start_at, currentLang));
 
@@ -2363,7 +2369,7 @@ Please describe your operational requirements directly, or ask the question you 
       }
       const retry = retryTurn?.signature === signature && retryTurn.generation === sessionGeneration;
       if (retry && retryTurn.token) payload.publication_token = retryTurn.token;
-      const sentVersion = retry ? retryTurn.version : lastResponseData?.ui_state?.slot_version;
+      const sentVersion = retry ? retryTurn.version : displayedVersion();
       if (sessionId && Number.isSafeInteger(sentVersion)) payload.expected_slot_version = sentVersion;
       payload.client_turn_id = retry ? retryTurn.id : newOperationId();
       retryTurn = null;
@@ -2562,6 +2568,7 @@ Please describe your operational requirements directly, or ask the question you 
 
     function selectSession(id, canReturn = false) {
       sessionId = id;
+      replacementVersion = null;
       historyReturn.hidden = !canReturn;
       try {
         if (id) localStorage.setItem(sessionStorageKey, id);
@@ -2618,7 +2625,7 @@ Please describe your operational requirements directly, or ask the question you 
       finishStartup();
     }
 
-    async function requestReset(id, expected = null, version = lastResponseData?.ui_state?.slot_version) {
+    async function requestReset(id, expected = null, version = displayedVersion()) {
       pendingReset ??= newOperationId();
       const res = await fetch(API_BASE + (id ? '/api/reset' : '/_trial/session/new'), {
         method: 'POST', headers: sessionHeaders(), signal: AbortSignal.timeout(15000),
@@ -2641,7 +2648,7 @@ Please describe your operational requirements directly, or ask the question you 
       if (!res.ok || data.ok !== true || data.reset !== true) throw new Error(data.msg || String(res.status));
       if (Number.isSafeInteger(data.session_epoch)) trialEpoch = data.session_epoch;
       pendingReset = null;
-      return data.can_return && data.session_id ? data.session_id : null;
+      return data.can_return && data.session_id ? data : null;
     }
 
     async function chooseNewSession() {
@@ -2737,7 +2744,7 @@ Please describe your operational requirements directly, or ask the question you 
         if (typeof trial.asr_available === 'boolean') trialAsrAvailable = trial.asr_available;
         recoverySessionId = savedSid;
         if (pendingReset && savedSid) {
-          try { savedSid = await requestReset(savedSid, null, trial.pending_reset_version ?? null); }
+          try { savedSid = (await requestReset(savedSid, null, trial.pending_reset_version ?? null))?.session_id ?? null; }
           catch (error) {
             if (error.name !== 'DraftVersionChanged') throw error;
             return false;
@@ -2837,7 +2844,8 @@ Please describe your operational requirements directly, or ask the question you 
 
       pendingReset = null;
       resetBtn.disabled = trialEnded;
-      selectSession(replacement, Boolean(replacement));
+      selectSession(replacement?.session_id ?? null, Boolean(replacement));
+      replacementVersion = replacement?.slot_version ?? null;
       lastResponseData = null;
       publicationUncertain = false;
       trialSession?.then(module => module.showPlannedStart(null, currentLang));

@@ -645,3 +645,34 @@ def test_history_retry_after_worker_exit_does_not_overwrite_newer_branch(publish
     recover_history(trial)
     assert load_history(archived.name)["conversation_history"][-1]["content"] == "最新追问"
     assert not pending.exists()
+
+
+@pytest.mark.parametrize("action", ["chat", "reset"])
+def test_replacement_receipt_keeps_initial_version_and_requires_browser_version(workspace, action):
+    client, parent = workspace
+    child = web.DialogueManager(parent.llm, session_id="child")
+    child._previous_session_id = "current"
+    web._sessions_manager["child"] = child
+    payload = dict(session_id="child", client_reset_id="a" * 32, preserve_return=True)
+    receipt = client.post("/api/reset", json=payload).json
+    sid = receipt["session_id"]
+    replacement = web._sessions_manager[sid]
+    assert receipt["slot_version"] == replacement.slot_store.version == 0
+    replacement.slot_store.version += 1
+    assert client.post("/api/reset", json=payload).json == receipt
+    data = dict(session_id=sid, message="修改", client_turn_id="b" * 32, client_reset_id="c" * 32)
+    for extra in ({}, {"expected_slot_version": receipt["slot_version"]}):
+        result = client.post("/api/" + action, json={**data, **extra}, headers={"X-Trial-Session-Epoch": "1"})
+        assert result.status_code == 409 and result.json["error"] == "DraftVersionChanged"
+    assert web._sessions_manager[sid] is replacement
+
+
+def test_worker_rejects_old_browser_generation_after_upstream_timeout(workspace, tmp_path, monkeypatch):
+    client, manager = workspace
+    monkeypatch.setenv("SEAGENT_TRIAL_EVIDENCE_DIR", str(tmp_path))
+    (tmp_path / "trial.json").write_text('{"browser_generation": 1}')
+    data = dict(session_id="current", expected_slot_version=manager.slot_store.version)
+    result = client.post("/api/reset", json=data, headers={web.BROWSER_GENERATION: "0"})
+    assert result.status_code == 409 and result.json["error"] == "SessionChanged"
+    assert web._sessions_manager["current"] is manager
+    assert client.post("/api/reset", json=data, headers={web.BROWSER_GENERATION: "1"}).status_code == 200

@@ -296,3 +296,39 @@ def test_management_actions_match_displayed_revision_and_retry_link(trial_setup)
     version = rounds.status()["revision"]
     assert action("end", version, "f").status_code == 200
     assert action("end", version, "f").status_code == 200
+
+
+def test_recovery_waits_for_admitted_write_and_keeps_link(trial_setup, monkeypatch):
+    from threading import Event
+    from flask import jsonify
+    import single_trial
+
+    rounds, app, _ = trial_setup
+    admin, old, new = (app.test_client() for _ in range(3))
+    headers = admin_headers(admin)
+    opened = open_round(admin, headers)
+    entry = claim(old, opened["link"]).json["entry"]
+    tid = opened["trial"]["id"]
+    link = url(admin, f"/manage/trial/{tid}/recover", headers=headers, method="POST", json={}).json["link"]
+    entered, release = Event(), Event()
+
+    def slow(*args, **kwargs):
+        entered.set()
+        assert release.wait(10)
+        return jsonify(session_id="saved")
+
+    monkeypatch.setattr(single_trial, "proxy_to_runtime", slow)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(url, old, entry + "api/chat", method="POST", json={"message": "edit"})
+        try:
+            assert entered.wait(5)
+            assert claim(new, link).status_code == 409
+            assert rounds.status()["status"] == "active"
+        finally:
+            release.set()
+        result = pending.result()
+    assert result.status_code == 200
+    assert claim(new, link).json["session_id"] == "saved"
+    rid = result.headers["X-Request-ID"]
+    assert url(new, entry + "_trial/operations/" + rid).json["outcome"] == "ok"
+    assert url(old, entry + "api/chat", method="POST", json={"message": "late"}).status_code == 403

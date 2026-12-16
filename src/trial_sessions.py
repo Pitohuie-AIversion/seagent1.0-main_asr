@@ -12,7 +12,7 @@ from threading import RLock
 import time
 
 from src.history_manager import recover_history
-from src.trial_runtime import TrialRuntime
+from src.trial_runtime import TrialRuntime, browser_lock
 
 
 MAX_MINUTES = 24 * 60
@@ -67,6 +67,7 @@ class TrialRound:
     last_extension: tuple[str, str, int] | None = None
     session_id: str | None = None
     session_epoch: int = 0
+    browser_generation: int = 0
     pending_reset_id: str | None = None
     pending_reset_version: int | None = None
     revision: int = 0
@@ -86,6 +87,7 @@ class TrialRound:
         return {
             "id": self.id,
             "revision": self.revision,
+            "browser_generation": self.browser_generation,
             "status": self.status,
             "duration_minutes": self.duration_minutes,
             "recovery_id": self.recovery_id,
@@ -352,15 +354,21 @@ class TrialRounds:
                     return trial
                 if (token_matches(token, trial.recovery_token)
                         and self.clock() < trial.recovery_deadline):
-                    trial.revision += 1
-                    trial.session_epoch += 1
-                    trial.first_turn_id = None
-                    trial.last_reset = None
-                    trial.browser = browser
-                    trial.lease = secrets.token_urlsafe(32)
-                    trial.accepted_token = token
-                    trial.recovery_id = trial.recovery_token = trial.recovery_deadline = None
-                    return trial
+                    try:
+                        with browser_lock(trial.directory, transferring=True):
+                            updated = replace(
+                                trial, revision=trial.revision + 1, session_epoch=trial.session_epoch + 1,
+                                browser_generation=trial.browser_generation + 1, first_turn_id=None,
+                                last_reset=None, browser=browser, lease=secrets.token_urlsafe(32),
+                                accepted_token=token, recovery_id=None, recovery_token=None, recovery_deadline=None,
+                            )
+                            self._persist(updated.directory, updated.summary())
+                            self._latest = updated
+                            return updated
+                    except BlockingIOError:
+                        raise TrialError("原浏览器还有操作正在处理，请稍后重新进入。", 409) from None
+                    except OSError:
+                        raise TrialError("暂时无法保存接管状态，请稍后重新进入。", 503) from None
             raise TrialError("试用链接已过期或在其他浏览器领取，请联系内测负责人恢复。", 410)
 
     def authorize(self, trial_id, port, lease):

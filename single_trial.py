@@ -29,7 +29,7 @@ from src.trial_feedback_routes import (
 from src.trial_metrics import BROWSER_EVENTS, REQUEST_STAGES, TrialMetrics
 from src.trial_metrics_routes import register_usage_admin
 from src.trial_operations import operation_result, record_response
-from src.trial_runtime import lock_trial_root
+from src.trial_runtime import BROWSER_GENERATION, browser_lock, lock_trial_root
 from src.trial_schedule import REVIEW_WINDOW, TRIAL_END_HEADER
 from src.trial_sessions import TOKEN, SessionChanged, TrialError, TrialRounds
 
@@ -56,6 +56,10 @@ def proxy_to_runtime(runtime, path, request_id=None, *, capture=False):
     for name in ("Content-Type", "X-Request-ID"):
         if name in request.headers:
             forwarded[name] = request.headers[name]
+    if hasattr(g, "browser_generation"):
+        forwarded[BROWSER_GENERATION] = str(g.browser_generation)
+        if "X-Trial-Session-Epoch" in request.headers:
+            forwarded["X-Trial-Session-Epoch"] = str(g.session_epoch)
     if request_id:
         forwarded["X-Request-ID"] = request_id
         if capture:
@@ -306,6 +310,17 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
                 return render_template("join.html", join=False), 410
             else:
                 raise
+        if request.method == "POST" and path in {
+            "api/chat", "api/history/load", "api/session/resume", "api/reset", "_trial/session/new",
+        }:
+            with browser_lock(trial.directory):
+                # A handoff may have completed between authorization and taking the lock.
+                trial = rounds.authorize(trial_id, port, lease)
+                g.browser_generation = trial.browser_generation
+                return handle_request(trial, path, feedback_only)
+        return handle_request(trial, path, feedback_only)
+
+    def handle_request(trial, path, feedback_only):
         if path.startswith("_trial/operations/") and request.method == "GET":
             return lookup(trial.directory, path.removeprefix("_trial/operations/"))
         stage = None
@@ -324,9 +339,7 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
                             "session_id": sid, "session_epoch": epoch, "pending_reset_id": pending,
                             "pending_reset_version": trial.pending_reset_version,
                             "asr_available": getattr(trial.runtime, "asr_available", True)})
-        if request.method == "POST" and path in {
-            "api/chat", "api/history/load", "api/session/resume", "api/reset", "_trial/session/new",
-        }:
+        if hasattr(g, "browser_generation"):
             g.session_before, epoch, pending = rounds.session_snapshot(trial)
             supplied = request.headers.get("X-Trial-Session-Epoch", str(epoch))
             if not re.fullmatch(r"[0-9]{1,16}", supplied):

@@ -10,6 +10,7 @@ from contextlib import ExitStack
 from src.trial_diagnostics import timestamp as trial_timestamp
 from src.trial_operations import published_order, record_publication
 from src.trial_evidence import REQUEST_ID, TRIAL_REQUEST_HEADER, capture_trial_draft
+from src.trial_runtime import BROWSER_GENERATION, browser_lock
 from src.trial_schedule import TRIAL_END_HEADER, planned_start, trial_schedule_window
 from src.trial_metrics import (
     TrialMetrics, begin_steps, classify_automatic_dispatch, collected_steps, end_steps, measure_stage,
@@ -240,6 +241,30 @@ def _protect_beta_runtime():
         }
     ):
         return jsonify({"code": 403, "msg": "内测环境的全局配置和设备控制已锁定"}), 403
+
+
+@app.before_request
+def _guard_trial_writer():
+    # The upstream connection may time out while a worker is still running.
+    generation = request.headers.get(BROWSER_GENERATION)
+    directory = os.environ.get("SEAGENT_TRIAL_EVIDENCE_DIR")
+    if generation is None or not directory:
+        return
+    g.trial_writer = ExitStack()
+    try:
+        g.trial_writer.enter_context(browser_lock(directory))
+        summary = json.loads((Path(directory) / "trial.json").read_bytes())
+        if str(summary["browser_generation"]) != generation:
+            return jsonify(code=409, error="SessionChanged", msg="试用已在其他浏览器恢复。"), 409
+    except (OSError, ValueError, KeyError, TypeError):
+        return jsonify(code=503, msg="暂时无法核对试用状态，请稍后重试。"), 503
+
+
+@app.teardown_request
+def _release_trial_writer(_error):
+    writer = g.pop("trial_writer", None)
+    if writer is not None:
+        writer.close()
 
 
 @app.before_request
@@ -863,7 +888,8 @@ def _history_unavailable():
 
 def _draft_conflict(data, mgr):
     if "expected_slot_version" not in data:
-        return False
+        # Only the managed browser protocol requires a version for an existing draft.
+        return bool(data.get("session_id")) and "X-Trial-Session-Epoch" in request.headers
     version = data["expected_slot_version"]
     return type(version) is not int or version != mgr.slot_store.version
 
@@ -1094,9 +1120,9 @@ def _process_chat(ticket=None):
 _reset_receipts = OrderedDict()
 
 
-def _reset_result(replacement):
+def _reset_result(replacement, version=None):
     if replacement:
-        return jsonify(ok=True, reset=True, session_id=replacement, can_return=True)
+        return jsonify(ok=True, reset=True, session_id=replacement, can_return=True, slot_version=version)
     return jsonify(ok=True, reset=True)
 
 
@@ -1107,7 +1133,7 @@ def _retry_reset(sid, operation, preserve):
     if receipt and receipt[:2] == (operation, preserve):
         replacement = receipt[2]
         if not replacement or replacement in _sessions_manager:
-            return _reset_result(replacement)
+            return _reset_result(replacement, receipt[3])
     return jsonify(ok=False, code=409, msg="会话已变更，请刷新后核对当前会话。"), 409
 
 
@@ -1150,22 +1176,24 @@ def api_reset():
                 return _retry_reset(sid, operation, preserve)
             previous = getattr(mgr, "_previous_session_id", None)
             replacement_id = None
+            initial_version = None
             if preserve and previous in _sessions_manager:
                 # Rotate the id so cached replies for the discarded child cannot be replayed.
                 replacement_id = str(uuid.uuid4())
                 replacement = DialogueManager(_shared_llm, _shared_kb, session_id=replacement_id)
+                initial_version = replacement.slot_store.version
                 replacement._previous_session_id = previous
                 _sessions_manager[replacement_id] = replacement
             _sessions_manager.pop(sid, None)
             if operation:
-                _reset_receipts[sid] = (operation, preserve, replacement_id)
+                _reset_receipts[sid] = (operation, preserve, replacement_id, initial_version)
                 while len(_reset_receipts) > 256:
                     _reset_receipts.popitem(last=False)
         with _sess_lock:
             _sessions.pop(sid, None)
         mgr.reset()
 
-    return _reset_result(replacement_id)
+    return _reset_result(replacement_id, initial_version)
 
 
 def _can_return(mgr):

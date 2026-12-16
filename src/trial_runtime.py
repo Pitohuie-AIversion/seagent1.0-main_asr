@@ -15,6 +15,20 @@ import time
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
+BROWSER_GENERATION = "X-SEAgent-Browser-Generation"
+
+
+@contextmanager
+def browser_lock(directory, *, transferring=False):
+    """Share a round-local lock across proxy and worker. Never wait for writers on handoff."""
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB if transferring else fcntl.LOCK_SH)
+        yield
+    finally:
+        os.close(fd)
+
+
 @contextmanager
 def lock_trial_root(root: Path):
     root = root.absolute()

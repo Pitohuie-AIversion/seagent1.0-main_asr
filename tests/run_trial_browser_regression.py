@@ -117,6 +117,9 @@ def fixture():
                 mode["epoch"] += 1
                 return jsonify(error="SessionBusy"), 503
             if path == "api/chat":
+                if request.json.get("session_id") == "replacement":
+                    mode["replacement_write"] = request.json
+                    return jsonify(error="DraftVersionChanged"), 409
                 mode["active_session"] = "new-child"
                 return jsonify(code=200, session_id="new-child", can_return=True, reply="新草稿",
                                ui_state={"phase": "collecting", "task_type_key": "pipeline_inspection",
@@ -127,7 +130,7 @@ def fixture():
                 mode["active_session"] = "replacement"
                 if len(mode["resets"]) == 1:
                     return jsonify(code=502), 502
-                return jsonify(ok=True, reset=True, can_return=True, session_id="replacement")
+                return jsonify(ok=True, reset=True, can_return=True, session_id="replacement", slot_version=0)
             if path in {"api/session/state", "api/session/resume"}:
                 if path.endswith("resume"):
                     assert request.json["session_id"] == mode["active_session"]
@@ -442,6 +445,9 @@ async def verify(base, state):
         await client.eval_js("document.getElementById('resetBtn').click()")
         await client.wait_for_condition(welcome + f" && !{back}.hidden && !{send}.disabled")
         assert len(mode["resets"]) == 2 and len(set(mode["resets"])) == 1
+        await client.eval_js("window.sendMessage('核对草稿版本')")
+        await client.wait_for_condition(f"!{send}.disabled && !{back}.hidden")
+        assert mode["replacement_write"]["expected_slot_version"] == 0
         await client.navigate(base + "/")
         await client.wait_for_condition(welcome + f" && !{back}.hidden && !{send}.disabled")
         await client.eval_js(back + ".click()")

@@ -42,6 +42,7 @@
         });
         const data = await response.json();
         if (!response.ok) {
+          retry.hidden = !token || ![409, 503].includes(response.status);
           message.textContent = token ? data.msg : "请打开内测负责人提供的完整试用链接。";
           return;
         }
