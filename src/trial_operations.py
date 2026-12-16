@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import sqlite3
 
+from src.dispatch_journal import DispatchJournal
 from src.trial_diagnostics import identifier, timestamp
 from src.trial_evidence import REQUEST_ID, atomic_bytes
 from src.trial_metrics import api_outcome, response_dimensions, work_order_id
@@ -61,7 +62,7 @@ def recover_operations(directory, limit=50):
                     db.execute("DELETE FROM receipts WHERE rowid=? AND name=? AND data=?", (row_id, key, value))
 
 
-def _read(directory, key):
+def _read(directory, key, *, timeout=0.25):
     primary = Path(directory) / "operations" / (key + ".json")
     pending = Path(directory) / PENDING_DB
     try:
@@ -69,7 +70,7 @@ def _read(directory, key):
     except OSError as error:
         if pending.is_file():
             try:
-                with closing(sqlite3.connect(pending, timeout=0.25)) as db:
+                with closing(sqlite3.connect(pending, timeout=timeout)) as db:
                     row = db.execute("SELECT data FROM receipts WHERE name=?", (key,)).fetchone()
             except sqlite3.Error as exc:
                 raise OSError("Operation receipts temporarily unavailable") from exc
@@ -121,12 +122,50 @@ def record_edit_replay(directory, original, request_id):
         _write(directory, original + "-replay", dict(resolved_by=request_id))
 
 
-def record_publication(directory, request_id, session_id, turn, intent_id, *, review=False):
+def record_dispatch(directory, request_id, journal, intent_id, body):
+    """Bind only a worker-verified archive to its transmission, never a submitted id alone."""
+    state = body.get("dispatch_state")
+    if not REQUEST_ID.fullmatch(request_id or "") or not work_order_id(intent_id) or state not in {
+        "SENT", "CONFIRMED", "UNKNOWN"
+    }:
+        return
+    fields = dict(request_id=request_id, path="api/mcp/dispatch", intent_id=intent_id, state=state,
+                  outcome="unknown" if state == "UNKNOWN" else "ok", committed_at=timestamp())
+    task_id = body.get("task_id")
+    if type(task_id) is int:
+        fields["task_id"] = task_id
+    try:
+        attempt = journal.trial_attempt(intent_id, task_id)
+        if attempt:
+            fields.update(task_id=attempt["task_id"], attempt_started_at=attempt["started_at"])
+    except (OSError, sqlite3.Error):
+        LOGGER.warning("Dispatch attempt temporarily unavailable for %s", request_id)
+    _write(directory, request_id + "-commit", fields)
+
+
+def _latest_dispatch(directory, commit):
+    task_id = commit.get("task_id")
+    if type(task_id) is not int:
+        return
+    journal = DispatchJournal(Path(directory) / "runtime" / "result" / "task")
+    try:
+        attempt = journal.trial_attempt(commit["intent_id"], task_id, commit.get("attempt_started_at"))
+    except (OSError, sqlite3.Error):
+        commit["evidence_unavailable"] = True
+        return
+    if attempt:
+        commit["attempt_started_at"] = attempt["started_at"]
+        commit["latest_state"] = "UNKNOWN" if attempt["state"] == "SENDING" else attempt["state"]
+
+
+def record_publication(directory, request_id, session_id, turn, intent_id, *, review=False, draft_id=None):
     if not REQUEST_ID.fullmatch(request_id or "") or not work_order_id(intent_id):
         return
     fields = dict(request_id=request_id, path="api/chat", operation_id=identifier(turn),
                   session_id=identifier(session_id), intent_id=intent_id, outcome="archived",
                   committed_at=timestamp())
+    if isinstance(draft_id, str) and re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", draft_id):
+        fields["draft_id"] = draft_id
     if review:
         fields.update(outcome="archive_review", state="UNTRACKED")
     _write(directory, request_id + "-commit", fields)
@@ -186,6 +225,16 @@ def record_response(directory, request_id, path, stage, status, body, operation_
     _write(directory, request_id, record)
 
 
+def archive_commit(directory, request_id):
+    """Never wait for the fallback DB once per row in a usage report."""
+    if not REQUEST_ID.fullmatch(request_id or ""):
+        return None
+    proof = _read(directory, request_id + "-commit", timeout=0)
+    if proof and proof.get("path") == "api/chat" and proof.get("outcome") == "archived":
+        return proof
+    return None
+
+
 def operation_result(directory, request_id):
     if not REQUEST_ID.fullmatch(request_id):
         return None
@@ -195,6 +244,8 @@ def operation_result(directory, request_id):
         response = {**{"http_status": None}, **(response or {}), **commit}
         commit = None
     if commit:
+        if commit["path"] == "api/mcp/dispatch":
+            _latest_dispatch(directory, commit)
         if "slot_version" in commit:
             confirmation = _read(directory, request_id + "-replay")
             if confirmation:

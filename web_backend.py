@@ -8,7 +8,9 @@ from collections import OrderedDict
 from contextlib import ExitStack
 
 from src.trial_diagnostics import timestamp as trial_timestamp
-from src.trial_operations import publication_result, record_edit, record_edit_replay, record_publication, record_reset
+from src.trial_operations import (
+    publication_result, record_dispatch, record_edit, record_edit_replay, record_publication, record_reset,
+)
 from src.trial_evidence import REQUEST_ID, TRIAL_REQUEST_HEADER, capture_trial_draft
 from src.trial_runtime import BROWSER_GENERATION, browser_lock
 from src.trial_schedule import TRIAL_END_HEADER, planned_start, trial_schedule_window
@@ -342,6 +344,10 @@ def _log_api_outcome(response):
                 event["error_code"] = body["error"]
             if isinstance(body.get("dispatch_state"), str):
                 event["dispatch_state"] = body["dispatch_state"]
+                directory = os.environ.get("SEAGENT_TRIAL_EVIDENCE_DIR")
+                if directory and getattr(g, "verified_dispatch_id", None):
+                    record_dispatch(directory, request.headers.get(TRIAL_REQUEST_HEADER),
+                                    DispatchJournal(get_task_dir()), g.verified_dispatch_id, body)
     logger.info("api_request %s", json.dumps(event, ensure_ascii=False))
     if getattr(g, "trial_steps_token", None) is not None:
         body = response.get_json(silent=True) if response.is_json else None
@@ -1017,7 +1023,8 @@ def _process_chat(ticket=None):
                 if intent_id and ticket and data.get("session_id"):
                     _chat_turns.published(data["session_id"], turn, intent_id)
                 if intent_id and trial_directory and managed_request:
-                    record_publication(trial_directory, request_id, sid, data.get("client_turn_id"), intent_id)
+                    record_publication(trial_directory, request_id, sid, data.get("client_turn_id"), intent_id,
+                                       draft_id=mgr.final_result.get("internal_id"))
             g.seagent_task_event["phase_to"] = mgr.phase
             if os.environ.get("SEAGENT_LOG_TASK_FIELDS") == "1":
                 print_status(mgr)
@@ -1892,6 +1899,8 @@ def dispatch_mcp_task():
         except (OSError, ValueError, DispatchStateError) as exc:
             return jsonify({"code": 409, "msg": f"无法安全恢复下发: {exc}"}), 409
         state = _dispatch_state(record, intent_to_send)
+        if record and record.get("archive_confirmed"):
+            g.verified_dispatch_id = intent_to_send["intent_id"]
         if state == "UNTRACKED":
             return jsonify({"code": 409, "dispatch_state": state, "msg": "工单缺少可信的归档或下发记录，请人工核查"}), 409
         if state in {"SENT", "CONFIRMED"}:

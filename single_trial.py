@@ -365,8 +365,9 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
         }:
             with ExitStack() as locks:
                 # Returning can orphan an unarchived child. Exclude edits until selection commits.
+                selection = request.get_json(silent=True) if path == "_trial/session/new" else None
                 returning = path == "api/session/resume" or (
-                    path == "_trial/session/new" and request_body().get("expected_session_id") is not None
+                    isinstance(selection, dict) and selection.get("expected_session_id") is not None
                 )
                 try:
                     locks.enter_context(browser_lock(trial.directory, transferring=returning))
@@ -454,6 +455,8 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
         request_id = getattr(g, "trial_request_id", None)
         metrics = TrialMetrics(trial.directory) if stage else None
         started = perf_counter()
+        submitted = request.get_json(silent=True) if stage in {"review", "dispatch", "control", "control_review"} else {}
+        reference = submitted.get("intent_id") if isinstance(submitted, dict) else None
         event_id = metrics.start(request_id, stage) if metrics else None
         try:
             if path.startswith("_trial/feedback"):
@@ -470,12 +473,10 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
             status = exc.status if isinstance(exc, TrialError) else exc.code
             if metrics:
                 metrics.finish(event_id, stage, status, getattr(g, "committed_order", {}),
-                               round((perf_counter() - started) * 1000, 2))
+                               round((perf_counter() - started) * 1000, 2), reference=reference)
             raise
         if metrics:
             result = response.get_json(silent=True) if response.is_json else {}
-            submitted = request.get_json(silent=True) if stage in {"review", "dispatch", "control", "control_review"} else {}
-            reference = submitted.get("intent_id") if isinstance(submitted, dict) else None
             metrics.finish(event_id, stage, response.status_code, result, round((perf_counter() - started) * 1000, 2),
                            reference=reference)
         return response
@@ -558,13 +559,17 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
     return app
 
 
-def watch_rounds(rounds, stop):
-    next_recovery = 0
+def watch_expiry(rounds, stop):
     while not stop.wait(1):
         try:
             rounds.status()
         except (OSError, RuntimeError):
             LOGGER.exception("Could not close an expired trial")
+
+
+def watch_rounds(rounds, stop):
+    next_recovery = 0
+    while not stop.wait(1):
         now = perf_counter()
         if now >= next_recovery:
             next_recovery = now + 5
@@ -628,12 +633,15 @@ def main():
     with lock_trial_root(args.data_root) as root:
         rounds = TrialRounds(root)
         stop = Event()
-        watcher = Thread(target=watch_rounds, args=(rounds, stop), name="trial-expiry", daemon=True)
+        expiry = Thread(target=watch_expiry, args=(rounds, stop), name="trial-expiry", daemon=True)
+        expiry.start()
+        watcher = Thread(target=watch_rounds, args=(rounds, stop), name="trial-recovery", daemon=True)
         watcher.start()
         try:
             create_app(rounds, admin).run(host=args.bind, port=args.port, ssl_context=ssl_context, threaded=True)
         finally:
             stop.set()
+            expiry.join()
             watcher.join()
             rounds.close()
 

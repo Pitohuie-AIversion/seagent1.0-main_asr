@@ -33,7 +33,8 @@ CHECKS = {
 def readiness(summary, dispatch, original_available):
     by_stage = {row["stage"]: row for row in summary["stages"]}
     checks = [
-        {"label": label, "observed": bool(by_stage[key]["outcomes"].get("ok"))}
+        {"label": label, "observed": bool(by_stage[key]["outcomes"].get("ok")
+                                         or (key == "conversation" and summary.get("recovered_archives")))}
         for key, label in CHECKS.items()
     ]
     checks.extend([

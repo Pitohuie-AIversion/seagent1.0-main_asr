@@ -151,3 +151,24 @@ def test_records_input_before_proxy_failure_and_does_not_depend_on_feedback(tria
     assert evidence.get(requests[0])["status"] == 502
     assert requests[0] in url(admin, f"/manage/turns/{trial_id}", headers=headers).get_data(as_text=True)
     assert not (rounds.root / trial_id / "feedback").exists()
+
+
+def test_locked_evidence_spends_only_one_timeout_and_recovers_all(tmp_path, monkeypatch):
+    import sqlite3
+    from contextlib import closing
+    from unittest.mock import patch
+
+    evidence = TrialEvidence(tmp_path)
+    with patch.object(evidence, "_write", side_effect=sqlite3.OperationalError("offline")):
+        for i in range(12):
+            rid = f"req_{i:016x}"
+            evidence.begin(rid, "chat", {"message": "test"})
+            evidence.finish(rid, 200, {"ok": True})
+    with closing(evidence.connect()) as lock, patch.object(evidence, "connect", wraps=evidence.connect) as calls:
+        lock.execute("BEGIN EXCLUSIVE")
+        evidence.recover()
+        assert calls.call_count == 1 and len(evidence.pending_requests()) == 12
+    evidence.recover()
+    assert len(evidence.pending_requests()) == 2
+    evidence.recover()
+    assert not evidence.pending_requests() and len(evidence.page(None)[0]) == 12

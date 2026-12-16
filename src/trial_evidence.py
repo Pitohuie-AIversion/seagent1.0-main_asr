@@ -168,10 +168,10 @@ class TrialEvidence:
 
     def recover(self, limit=10):
         directories = dict.fromkeys(piece.parent for piece in self.pending.glob("req_*/*.json"))
-        repaired = 0
-        for path in sorted(directories, key=lambda item: not (item / "input.json").is_file()):
-            if repaired >= limit:
-                break
+        cursor = _scan_positions.get(self.pending, "")
+        batch = nsmallest(limit, directories, key=lambda path: (path.name <= cursor, path.name))
+        for path in batch:
+            _scan_positions[self.pending] = path.name
             request_id = path.name
             if not REQUEST_ID.fullmatch(request_id):
                 continue
@@ -190,9 +190,10 @@ class TrialEvidence:
                     (path / "audio").unlink(missing_ok=True)
                 for name in recovered:
                     (path / name).unlink(missing_ok=True)
-                if input_data or recovered:
-                    repaired += 1
-            except STORAGE_ERRORS:
+            except sqlite3.OperationalError:
+                # This database is shared by all staged turns. Do not pay a lock timeout per item.
+                break
+            except (*STORAGE_ERRORS, KeyError, AttributeError):
                 # Leave all durable staged pieces available to the operator and retry later.
                 continue
 

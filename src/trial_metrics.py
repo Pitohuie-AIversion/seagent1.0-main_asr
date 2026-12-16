@@ -357,15 +357,34 @@ class TrialMetrics:
             draft_column = "draft_id" if "draft_id" in columns else "NULL AS draft_id"
             return [dict(row) for row in db.execute(sql.format(draft_column=draft_column), args)]
 
+    def _with_commits(self, rows):
+        # Resolve at read time so a late worker proof also repairs reports after restart.
+        # Preserve transport outcome and latency separately from business completion.
+        from src.trial_operations import archive_commit
+
+        for row in rows:
+            if row["stage"] != "conversation" or row["outcome"] not in {"error", "pending", "blocked"}:
+                continue
+            rid = row["request_id"]
+            try:
+                proof = archive_commit(self.path.parent, rid)
+            except (OSError, ValueError):
+                row["evidence_unavailable"] = True
+                continue
+            if proof:
+                row.update(business_outcome="archived", intent_id=proof["intent_id"], phase="done",
+                           draft_id=proof.get("draft_id") or row["draft_id"])
+        return rows
+
     def summary(self):
         totals = defaultdict(Counter)
         timings = defaultdict(list)
         phases = Counter()
         failures = Counter()
         draft_orders, ready_orders, reviewed_orders = set(), set(), set()
-        counts = self._read(
-            "SELECT stage, outcome, reason, elapsed_ms, phase, intent_id, {draft_column} FROM metrics"
-        )
+        counts = self._with_commits(self._read(
+            "SELECT request_id, stage, outcome, reason, elapsed_ms, phase, intent_id, {draft_column} FROM metrics"
+        ))
         for row in counts:
             stage, outcome = row["stage"], row["outcome"]
             totals[stage][outcome] += 1
@@ -375,7 +394,7 @@ class TrialMetrics:
                 phases[row["phase"]] += 1
             order = row["intent_id"]
             draft = row["draft_id"] or order
-            if draft and stage == "conversation" and outcome == "ok":
+            if draft and stage == "conversation" and (outcome == "ok" or row.get("business_outcome") == "archived"):
                 draft_orders.add(draft)
                 if row["phase"] in {"confirming", "done"}:
                     ready_orders.add(draft)
@@ -393,6 +412,7 @@ class TrialMetrics:
             "stages": stages, "phases": dict(phases),
             "draft_orders": len(draft_orders), "ready_orders": len(ready_orders),
             "reviewed_orders": len(reviewed_orders),
+            "recovered_archives": sum(row.get("business_outcome") == "archived" for row in counts),
             "failures": [{"stage": stage, "reason": reason, "count": count}
                          for (stage, reason), count in failures.most_common()],
         }
@@ -406,8 +426,8 @@ class TrialMetrics:
         }
 
     def recent(self, limit=80):
-        return self._read("""
+        return self._with_commits(self._read("""
             SELECT id, request_id, stage, outcome, reason, elapsed_ms, phase, intent_id, feedback_id, {draft_column}, recorded_at
             FROM metrics WHERE stage != 'due_scan' OR outcome = 'error' OR reason = 'reminder_created'
             ORDER BY recorded_at DESC, id DESC LIMIT ?
-        """, (limit,))
+        """, (limit,)))

@@ -343,3 +343,72 @@ def test_existing_selection_rejects_missing_epoch_and_reset_version(trial_setup,
     assert url(tester, entry + "api/reset", method="POST", headers={"X-Trial-Session-Epoch": "0"},
                json=dict(session_id="draft", client_reset_id="a" * 32, preserve_return=True)).status_code == 400
     assert rounds.session_snapshot(trial) == ("draft", 0, None)
+
+
+def test_dispatch_receipt_tracks_only_original_attempt_after_lost_reply(tmp_path):
+    from datetime import datetime, timedelta, timezone
+    from src.dispatch_journal import DispatchJournal
+    from src.trial_operations import record_dispatch, record_response, operation_result
+
+    journal = DispatchJournal(tmp_path / "runtime" / "result" / "task")
+    intent = {"intent_id": "TI202612140001"}
+    iid = intent["intent_id"]
+    rid = "req_" + "7" * 16
+    journal.register_archived(intent)
+    journal.reserve(intent, 3, lambda: 42)
+    journal.begin(iid, "mock")
+    journal.finish(iid, sent=False)
+    record_dispatch(tmp_path, rid, journal, iid, dict(task_id=42, dispatch_state="UNKNOWN"))
+    record_response(tmp_path, rid, "api/mcp/dispatch", "dispatch", 502, {})
+    before = operation_result(tmp_path, rid)
+    assert before["latest_state"] == "UNKNOWN" and before["intent_id"] == iid
+    status = journal.dispatch_review_status(intent)
+    journal.review_dispatch_result(intent, "mock", "not_received", "tester", "isolated evidence",
+                                   status["verification"]["token"])
+    retry = journal.dispatch_review_status(intent)["retry_token"]
+    journal.reserve(intent, 3, lambda: 43, gateway="mock", retry_token=retry)
+    journal.begin(iid, "mock", retry_token=retry)
+    journal.finish(iid, sent=True)
+    second = "req_" + "8" * 16
+    record_dispatch(tmp_path, second, journal, iid, dict(task_id=43, dispatch_state="SENT"))
+    record_response(tmp_path, second, "api/mcp/dispatch", "dispatch", 502, {})
+    journal.reconcile("mock", [(43, 3)], received_at=(datetime.now(timezone.utc) + timedelta(seconds=2)).isoformat())
+    first = operation_result(tmp_path, rid)
+    assert first["latest_state"] == "NOT_RECEIVED" and first["task_id"] == 42
+    assert first["attempt_started_at"] == before["attempt_started_at"] and "isolated evidence" not in str(first)
+    latest = operation_result(tmp_path, second)
+    assert latest["state"] == "SENT" and latest["latest_state"] == "CONFIRMED" and latest["http_status"] == 502
+
+
+def test_late_archive_proof_repairs_usage_and_feedback_without_losing_http_error(trial_setup, monkeypatch):
+    from src.trial_operations import record_publication
+    rounds, app, _ = trial_setup
+    admin, tester = app.test_client(), app.test_client()
+    headers = admin_headers(admin)
+    entry = claim(tester, open_round(admin, headers)["link"]).json["entry"]
+    trial = rounds._latest
+    metrics = TrialMetrics(trial.directory)
+    form = dict(view="workspace", nonce="a" * 32)
+    with patch.object(single_trial, "proxy_to_runtime", side_effect=TrialError("lost", 502)):
+        rid = url(tester, entry + "api/chat", method="POST", json=dict(message="确认发布")).headers["X-Request-ID"]
+    url(tester, entry + "_trial/feedback/context", method="POST", json=form)
+    fb = url(tester, entry + "_trial/feedback", method="POST", data=dict(form, description="丢包")).json["id"]
+    assert metrics.summary()["ready_orders"] == 0
+    rounds.end(trial.id)
+    draft = "01234567-1234-1234-1234-0123456789ab"
+    record_publication(trial.directory, rid, "session", "b" * 32, "TI202612140001", draft_id=draft)
+    for _ in range(2):
+        summary = metrics.summary()
+        assert summary["draft_orders"] == summary["ready_orders"] == 1
+        row = next(row for row in metrics.recent() if row["request_id"] == rid)
+        assert row["business_outcome"] == "archived" and row["reason"] == "HTTP_502"
+        assert row["draft_id"] == draft and row["intent_id"] == "TI202612140001"
+    report = url(admin, f"/manage/usage/{trial.id}/report.json", headers=headers).json
+    assert report["summary"]["recovered_archives"] == 1
+    assert next(check["observed"] for check in report["checks"] if check["label"] == "对话提交")
+    detail = url(admin, f"/manage/feedback/{trial.id}/{fb}", headers=headers).get_data(as_text=True)
+    assert f"/manage/operations/{trial.id}/{rid}" in detail and "archived" in detail
+    other = "req_" + "f" * 16
+    metrics.finish(metrics.start(other, "conversation"), "conversation", 502, {}, 10)
+    record_publication(trial.directory, other, "other", "c" * 32, "TI202612140002", review=True)
+    assert metrics.summary()["ready_orders"] == 1

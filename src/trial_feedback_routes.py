@@ -126,7 +126,7 @@ def register_feedback_admin(app, feedback, csrf):
         outcomes = {}
         for item in report["diagnostic"]["requests"]:
             request_id = item["request_id"]
-            if item.get("outcome") == "pending":
+            if item.get("outcome") == "pending" or item.get("status") in (502, 504):
                 try:
                     receipt = operation_result(feedback.root / trial_id, request_id)
                 except (OSError, ValueError):

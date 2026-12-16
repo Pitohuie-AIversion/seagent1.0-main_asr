@@ -571,6 +571,31 @@ class DispatchJournal:
                 ORDER BY e.event_id LIMIT ?
             """, (after_id, current, current, limit))]
 
+    def trial_attempt(self, intent_id, task_id=None, started_at=None):
+        """Read only evidence for this attempt, even after a reviewed retry."""
+        if not self.path.is_file():
+            return None
+        with closing(sqlite3.connect(self.path.absolute().as_uri() + "?mode=ro", uri=True, timeout=0.15)) as db:
+            db.row_factory = sqlite3.Row
+            row = db.execute("""
+                SELECT d.task_id, s.started_at, d.state
+                FROM dispatch d JOIN dispatch_archives a USING (intent_id, digest)
+                JOIN dispatch_send_attempts s USING (intent_id)
+                WHERE d.intent_id=? AND d.state IN ('SENDING','UNKNOWN','SENT','CONFIRMED')
+            """, (intent_id,)).fetchone()
+            if (row and (task_id is None or row["task_id"] == task_id)
+                    and (started_at is None or row["started_at"] == started_at)):
+                return dict(row)
+            if task_id is not None and started_at:
+                review = db.execute("""
+                    SELECT verdict FROM dispatch_reviews WHERE intent_id=? AND task_id=? AND attempt_started_at=?
+                    ORDER BY review_id DESC LIMIT 1
+                """, (intent_id, task_id, started_at)).fetchone()
+                if review:
+                    state = {"received": "CONFIRMED", "not_received": "NOT_RECEIVED"}.get(review[0], "UNKNOWN")
+                    return dict(task_id=task_id, started_at=started_at, state=state)
+        return None
+
     def trial_outcomes(self, limit: int = 80) -> dict:
         """Read durable trial milestones without consulting live ROS or changing queue state."""
         empty = {"archives": 0, "reminders": 0, "reminded_orders": 0, "attempted_orders": 0,

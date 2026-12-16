@@ -128,7 +128,7 @@
     <details open><summary>相关请求</summary><pre>{{ report.diagnostic.requests | tojson(indent=2) }}</pre></details>
     {% endif %}
     {% if outcomes %}
-    <p>以下请求在打开反馈时仍在处理。当前回执如下。</p>
+    <p>以下请求曾在处理中或未收到正常响应。可点击请求编号核对当前回执。</p>
     <ul>{% for rid, outcome in outcomes.items() %}
       <li><a href="{{ url_for('managed_operation', trial_id=report.trial_id, request_id=rid) }}">{{ rid }}</a> · {{ outcome }}</li>
     {% endfor %}</ul>
