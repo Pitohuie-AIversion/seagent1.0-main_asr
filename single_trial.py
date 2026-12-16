@@ -2,6 +2,7 @@
 
 import argparse
 from collections import Counter
+from contextlib import ExitStack
 import hmac
 from http.client import HTTPConnection, HTTPException as UpstreamHTTPError
 from ipaddress import ip_address
@@ -326,7 +327,14 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
         if request.method == "POST" and path in {
             "api/chat", "api/history/load", "api/session/resume", "api/reset", "_trial/session/new",
         }:
-            with browser_lock(trial.directory):
+            with ExitStack() as locks:
+                # Returning can orphan an unarchived child. Exclude edits until selection commits.
+                returning = path == "api/session/resume"
+                try:
+                    locks.enter_context(browser_lock(trial.directory, transferring=returning))
+                except BlockingIOError:
+                    track(trial.directory, path, REQUEST_STAGES[path])
+                    raise SessionChanged() from None
                 # A handoff may have completed between authorization and taking the lock.
                 trial = rounds.authorize(trial_id, port, lease)
                 g.browser_generation = trial.browser_generation

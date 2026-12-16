@@ -17,6 +17,12 @@ class WarningsChanged(Exception):
 _review = ContextVar("publication_review", default=None)
 
 
+def draft_version(manager):
+    """Expose a monotonic UI revision without rebinding telemetry validation to UI decisions."""
+    decisions = getattr(manager, "_decision_revision", 0)
+    return manager.slot_store.version + (decisions if type(decisions) is int else 0)
+
+
 def publication_token(manager, session_id):
     if isinstance(getattr(manager, "archive_review_id", None), str):
         return None
@@ -26,14 +32,14 @@ def publication_token(manager, session_id):
         if not warnings:
             return None
         return intent_digest({
-            "session": session_id, "mode": manager.mode, "version": manager.slot_store.version,
+            "session": session_id, "mode": manager.mode, "version": draft_version(manager),
             "task": manager.task_state, "warnings": sorted(warnings, key=intent_digest),
         })
     if manager.phase != "confirming":
         return None
     # Sampling timestamps and telemetry versions belong to the final safety checks.
     return intent_digest({
-        "session": session_id, "mode": manager.mode, "version": manager.slot_store.version,
+        "session": session_id, "mode": manager.mode, "version": draft_version(manager),
         "task": manager.task_state, "parameters": manager._last_built_json,
     })
 

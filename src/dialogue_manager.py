@@ -339,6 +339,7 @@ class DialogueManager:
         # Outlive the short reply cache, but never persist message bodies or replay keys in history.
         self._applied_chat_turns: dict[str, tuple[bytes, str | None]] = {}
         self.archive_review_id = None
+        self._decision_revision = 0
         self.history_pending = False
 
         # 内存控制状态（Issue #10 运行期控制请求记录）
@@ -2085,6 +2086,7 @@ class DialogueManager:
         except Exception as exc:
             if isinstance(exc, ArchiveReviewRequired):
                 self.archive_review_id = exc.intent_id
+                self._decision_revision += 1
             # 回滚：包含 reserve, commit_transaction, prepare, create_staging, publish_staging 在内的全流程失败保护
             target_phase = self.phase if self.phase == "blocked_soft" else prev_phase
             target_blocking = copy.deepcopy(self._blocking_violations) if self.phase == "blocked_soft" else prev_blocking_violations
@@ -2155,6 +2157,7 @@ class DialogueManager:
     def _clear_task_draft_preserving_dialogue_audit(self) -> None:
         """清空未发布任务草稿与约束，但保留会话历史与模式流转审计。"""
         task_type_key = self.task_state.get("task_type_key")
+        self._decision_revision += self.slot_store.version + 1
         self.slot_store = SlotStore(self.kb)
         if task_type_key:
             schema = self.builder.get_schema(task_type_key, self.mode)

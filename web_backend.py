@@ -8,7 +8,7 @@ from collections import OrderedDict
 from contextlib import ExitStack
 
 from src.trial_diagnostics import timestamp as trial_timestamp
-from src.trial_operations import published_order, record_edit, record_edit_replay, record_publication
+from src.trial_operations import publication_result, record_edit, record_edit_replay, record_publication
 from src.trial_evidence import REQUEST_ID, TRIAL_REQUEST_HEADER, capture_trial_draft
 from src.trial_runtime import BROWSER_GENERATION, browser_lock
 from src.trial_schedule import TRIAL_END_HEADER, planned_start, trial_schedule_window
@@ -46,7 +46,7 @@ from src.simulated_time import (
     get_current_datetime, get_simulated_time, reset_system_clock, system_clock_scope, use_system_clock,
 )
 from src.chat_turns import ChatTurns, TurnConflict
-from src.publication_review import DraftChanged, WarningsChanged, publication_review, publication_token
+from src.publication_review import DraftChanged, WarningsChanged, draft_version, publication_review, publication_token
 from src.history_manager import save_conversation, list_history, load_history, stage_history
 from src.review_events import scan_due_reviews
 from src.result_paths import get_result_dir, get_task_dir
@@ -252,7 +252,9 @@ def _guard_trial_writer():
         return
     g.trial_writer = ExitStack()
     try:
-        g.trial_writer.enter_context(browser_lock(directory))
+        # The supervisor holds the exclusive lock throughout a return, including reselection.
+        if request.endpoint != "resume_previous_session":
+            g.trial_writer.enter_context(browser_lock(directory))
         summary = json.loads((Path(directory) / "trial.json").read_bytes())
         if str(summary["browser_generation"]) != generation:
             return jsonify(code=409, error="SessionChanged", msg="试用已在其他浏览器恢复。"), 409
@@ -892,9 +894,11 @@ def _history_unavailable():
 def _draft_conflict(data, mgr):
     if "expected_slot_version" not in data:
         # Only the managed browser protocol requires a version for an existing draft.
-        return bool(data.get("session_id")) and "X-Trial-Session-Epoch" in request.headers
+        return bool(data.get("session_id")) and (
+            "X-Trial-Session-Epoch" in request.headers or bool(getattr(mgr, "archive_review_id", None))
+        )
     version = data["expected_slot_version"]
-    return type(version) is not int or version != mgr.slot_store.version
+    return type(version) is not int or version != draft_version(mgr)
 
 
 def _draft_changed():
@@ -952,14 +956,14 @@ def _process_chat(ticket=None):
                     return jsonify(**snapshot, request_id=request_id, replayed=True, reply="",
                                    newly_archived=False, ros2_control=None)
                 version = data.get("retry_slot_version")
-                if version is not None and (type(version) is not int or version != mgr.slot_store.version):
+                if version is not None and (type(version) is not int or version != draft_version(mgr)):
                     return jsonify(code=409, error="RetryDraftChanged", retryable=False,
                                    msg="草稿已变化，请核对最新内容后再决定是否提交。"), 409
-            if _draft_conflict(data, mgr):
-                return _draft_changed()
             review_id = getattr(mgr, "archive_review_id", None)
             if isinstance(review_id, str) and review_id:
                 raise ArchiveReviewRequired(review_id)
+            if _draft_conflict(data, mgr):
+                return _draft_changed()
             if getattr(mgr, "history_pending", False) is True and not _save_session_history(mgr, sid):
                 return _history_unavailable()
             new_draft = getattr(mgr, "starts_separate_urgency_draft", None)
@@ -980,20 +984,26 @@ def _process_chat(ticket=None):
                 trial_directory, request.headers.get(TRIAL_REQUEST_HEADER), mgr, sid,
             ))
             session_locks.enter_context(publication_review(sid, data.get("publication_token")))
-            version_before = mgr.slot_store.version
+            version_before = draft_version(mgr)
             phase_before = mgr.phase
             g.seagent_task_event = {"phase_from": phase_before}
             language = data.get("language")
-            if language in ("en", "zh"):
-                reply = mgr.process(msg, request_id=request_id, language=language)
-            else:
-                reply = mgr.process(msg, request_id=request_id)
-            draft_updated = mgr.phase != "done" and mgr.slot_store.version != version_before
+            try:
+                if language in ("en", "zh"):
+                    reply = mgr.process(msg, request_id=request_id, language=language)
+                else:
+                    reply = mgr.process(msg, request_id=request_id)
+            except ArchiveReviewRequired as exc:
+                if trial_directory and managed_request:
+                    record_publication(trial_directory, request_id, sid, data.get("client_turn_id"),
+                                       exc.intent_id, review=True)
+                raise
+            draft_updated = mgr.phase != "done" and draft_version(mgr) != version_before
             g.edit_request_id = request_id if draft_updated and trial_directory and managed_request else None
             if ticket and data.get("session_id"):
                 source_manager._applied_chat_turns[turn] = (digest, g.edit_request_id)
             if g.edit_request_id:
-                record_edit(trial_directory, request_id, sid, data.get("client_turn_id"), mgr.slot_store.version)
+                record_edit(trial_directory, request_id, sid, data.get("client_turn_id"), draft_version(mgr))
             if phase_before != "done" and mgr.phase == "done":
                 intent_id = (mgr.final_result or {}).get("intent_id")
                 if intent_id and ticket and data.get("session_id"):
@@ -1226,7 +1236,12 @@ def get_session_state():
     if request.args.get("receipt_only") == "1":
         order = _chat_turns.publication(sid, turn_id)
         if not order:
-            order = published_order(os.environ.get("SEAGENT_TRIAL_EVIDENCE_DIR"), sid, turn_id)
+            proof = publication_result(os.environ.get("SEAGENT_TRIAL_EVIDENCE_DIR"), sid, turn_id)
+            if proof and proof["outcome"] == "archive_review":
+                return jsonify(ok=True, intent_id=None, archive_review_id=proof["intent_id"],
+                               request_id=proof["request_id"])
+            if proof and proof["outcome"] == "archived":
+                order = proof["intent_id"]
         return jsonify(ok=True, intent_id=order)
     refresh_constraints = str(request.args.get("refresh_constraints", "")).strip().lower() in {"1", "true", "yes", "on"}
     return _session_snapshot(sid, refresh_constraints, restoring=request.args.get("restore") == "1")
@@ -1234,7 +1249,8 @@ def get_session_state():
 
 @app.post("/api/session/resume")
 def resume_previous_session():
-    sid = (request.get_json() or {}).get("session_id")
+    data = request.get_json() or {}
+    sid = data.get("session_id")
     with _sessions_lock:
         current = _sessions_manager.get(sid) if isinstance(sid, str) else None
         previous = getattr(current, "_previous_session_id", None)
@@ -1245,6 +1261,8 @@ def resume_previous_session():
         with _sessions_lock:
             if _sessions_manager.get(sid) is not current or current._previous_session_id != previous:
                 return _discarded_session()
+        if _draft_conflict(data, current):
+            return _draft_changed()
         if current.history_pending and not _save_session_history(current, sid):
             return _history_unavailable()
     return _session_snapshot(previous)
@@ -1648,6 +1666,9 @@ def api_history_load():
                     return _discarded_session()
             if _draft_conflict(data, mgr):
                 return _draft_changed()
+            if mgr.archive_review_id:
+                return jsonify(code=409, error="ArchiveReviewRequired", archive_review_id=mgr.archive_review_id,
+                               msg="当前工单归档待核查，请另开会话查看历史。"), 409
             if mgr.history_pending and not _save_session_history(mgr, sid):
                 return _history_unavailable()
             previous_version = mgr.slot_store.version

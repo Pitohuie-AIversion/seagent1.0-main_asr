@@ -13,6 +13,7 @@ from contextlib import nullcontext
 import logging
 from typing import TYPE_CHECKING, Any
 from . import coord_parser
+from .publication_review import draft_version
 from .mission_language import EN_CONSTRAINT_MESSAGES
 
 if TYPE_CHECKING:
@@ -579,7 +580,7 @@ def _build_frontend_ui_state_locked(manager: "DialogueManager") -> dict:
         slot_version = 0
         try:
             slot_snapshot = manager.slot_store.get_slot_snapshot()
-            slot_version = int(getattr(manager.slot_store, "version", 0) or 0)
+            slot_version = int(draft_version(manager))
         except Exception as exc:
             logger.warning("build_frontend_ui_state: get_slot_snapshot 失败: %s", exc)
 

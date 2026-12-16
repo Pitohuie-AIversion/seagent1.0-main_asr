@@ -288,3 +288,19 @@ def test_history_recovery_rotates_past_blocked_batch(tmp_path):
     history.recover_history(tmp_path)
     history.recover_history(tmp_path)
     assert not list(pending.glob("*.json")) and len(list(target.glob("*.json"))) == 21
+
+
+def test_return_does_not_race_an_inflight_write(trial_setup, monkeypatch):
+    from src.trial_runtime import browser_lock
+
+    rounds, app, _ = trial_setup
+    admin, tester = app.test_client(), app.test_client()
+    entry = claim(tester, open_round(admin, admin_headers(admin))["link"]).json["entry"]
+    trial = rounds._latest
+    trial.session_id = "child"
+    monkeypatch.setattr(single_trial, "proxy_to_runtime", lambda *a, **k: jsonify(session_id="parent"))
+    with browser_lock(trial.directory):
+        response = url(tester, entry + "api/session/resume", method="POST",
+                       json=dict(session_id="child", expected_slot_version=1))
+    assert response.status_code == 409 and trial.session_id == "child"
+    assert url(tester, entry + "_trial/operations/" + response.headers["X-Request-ID"]).json["outcome"] == "blocked"

@@ -110,22 +110,28 @@ def record_edit_replay(directory, original, request_id):
         _write(directory, original + "-replay", dict(resolved_by=request_id))
 
 
-def record_publication(directory, request_id, session_id, turn, intent_id):
+def record_publication(directory, request_id, session_id, turn, intent_id, *, review=False):
     if not REQUEST_ID.fullmatch(request_id or "") or not work_order_id(intent_id):
         return
     fields = dict(request_id=request_id, path="api/chat", operation_id=identifier(turn),
                   session_id=identifier(session_id), intent_id=intent_id, outcome="archived",
                   committed_at=timestamp())
+    if review:
+        fields.update(outcome="archive_review", state="UNTRACKED")
     _write(directory, request_id + "-commit", fields)
     if session_id and turn:
         _write(directory, _turn_key(session_id, turn), fields)
 
 
-def published_order(directory, session_id, turn):
+def publication_result(directory, session_id, turn):
     if not directory or not session_id or not turn:
         return None
-    record = _read(directory, _turn_key(session_id, turn))
-    return record and record["intent_id"]
+    return _read(directory, _turn_key(session_id, turn))
+
+
+def published_order(directory, session_id, turn):
+    record = publication_result(directory, session_id, turn)
+    return record["intent_id"] if record and record["outcome"] == "archived" else None
 
 
 def record_response(directory, request_id, path, stage, status, body, operation_id=None, *, reset=None):

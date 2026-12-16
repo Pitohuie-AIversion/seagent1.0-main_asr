@@ -2271,6 +2271,7 @@ Please describe your operational requirements directly, or ask the question you 
     async function restoreHistory(historyId) {
       if (isSending || restoringSession || trialEnded) return;
       const ui = lastResponseData?.ui_state;
+      if (!historyId && !confirmLeavingReview()) return;
       const leavingDraft = !historyId && ui && !ui.read_only &&
         (ui.task_type_key || ui.task_id || ui.slots?.some(slot => slot.status !== 'missing'));
       if (leavingDraft || messageInput.value) {
@@ -2290,12 +2291,21 @@ Please describe your operational requirements directly, or ask the question you 
       try {
         const res = await fetch(API_BASE + (historyId ? '/api/history/load' : '/api/session/resume'), {
           method: 'POST', headers: sessionHeaders(),
-          body: JSON.stringify({ history_id: historyId, session_id: sessionId, open_separately: true }),
+          body: JSON.stringify({ history_id: historyId, session_id: sessionId, open_separately: true,
+            expected_slot_version: historyId ? undefined : displayedVersion() }),
           signal: currentAbortController.signal,
         });
         const data = await res.json();
         if (generation !== sessionGeneration) return;
         if (!res.ok || !data.session_id || !data.ui_state) {
+          if (data.error === 'DraftVersionChanged') {
+            if (managedTrial) await reconcileSelection();
+            else await refreshSessionStateAfterReload();
+            if (!trialEnded && !restoringSession) addMessage('bot', currentLang === 'zh'
+              ? '草稿已有更新，未返回原会话。请核对最新内容。'
+              : 'The draft changed. Review the latest details before returning.');
+            return;
+          }
           if (data.error === 'HistorySavePending') {
             showStorageNotice(data);
             return;
@@ -2597,13 +2607,18 @@ Please describe your operational requirements directly, or ask the question you 
       if (res.status === 503 && data.error === 'SessionBusy') return false;
       if (!res.ok || !data.ok) throw new Error('Publication lookup failed');
       publicationLookup.order = data.intent_id;
+      publicationLookup.review = data.archive_review_id;
       return true;
     }
 
     function finishStartup() {
       if (publicationLookup) {
         const order = publicationLookup.order;
-        if (order) {
+        if (publicationLookup.review) {
+          if (lastResponseData?.archive_review_id !== publicationLookup.review) {
+            showStorageNotice({ archive_review_id: publicationLookup.review });
+          }
+        } else if (order) {
           addMessage('bot', currentLang === 'zh'
             ? `本次发布的工单 ${order} 已归档，请勿重复发布。`
             : `Your submitted order ${order} was archived. Do not publish again.`);
@@ -2801,8 +2816,15 @@ Please describe your operational requirements directly, or ask the question you 
       return true;
     }
 
+    function confirmLeavingReview() {
+      const id = lastResponseData?.archive_review_id;
+      return !id || confirm(currentLang === 'zh'
+        ? `工单 ${id} 仍待核查。请记下工单号并联系管理员，勿重复发布。确认离开？`
+        : `Order ${id} needs review. Save its ID and contact an administrator. Leave without republishing?`);
+    }
+
     async function reset() {
-      if (restoringSession || trialEnded || resetBtn.disabled) return false;
+      if (restoringSession || trialEnded || resetBtn.disabled || !confirmLeavingReview()) return false;
       resetBtn.disabled = true;
       window.reset = reset;
       cancelActiveRequest();

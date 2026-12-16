@@ -749,3 +749,48 @@ def test_edit_receipt_survives_lost_response_later_edits_and_cache_expiry(worksp
         assert original["slot_version"] == 1 and original["session_id"] == "current"
         assert original["operation_id"] == turn and "普通模式" not in str(original)
         monkeypatch.setattr(web, "_chat_turns", web.ChatTurns())
+
+
+def test_return_requires_the_child_version_seen_before_discard(workspace):
+    client, child = workspace
+    child._previous_session_id = "parent"
+    web._sessions_manager["parent"] = DialogueManager(child.llm, session_id="parent")
+    child.slot_store.advance_draft_after(0)
+    headers = {"X-Trial-Session-Epoch": "0"}
+
+    def resume(**fields):
+        return client.post("/api/session/resume", headers=headers, json=dict(session_id="current", **fields))
+
+    assert resume().status_code == 409
+    assert resume(expected_slot_version=0).json["error"] == "DraftVersionChanged"
+    assert resume(expected_slot_version=1).json["session_id"] == "parent"
+
+
+def test_archive_review_survives_lost_reply_old_reset_and_worker_exit(publishing, monkeypatch, tmp_path):
+    from src.trial_operations import operation_result, record_response
+
+    client, payload = publishing
+    monkeypatch.setenv("SEAGENT_TRIAL_EVIDENCE_DIR", str(tmp_path))
+    rid = "req_" + "9" * 16
+    version = client.get("/api/session/state?session_id=current").json["ui_state"]["slot_version"]
+    with monkeypatch.context() as fault:
+        fault.setattr(web.DispatchJournal, "register_archived", Mock(side_effect=OSError("offline")))
+        failure = client.post("/api/chat", json=payload, headers={web.TRIAL_REQUEST_HEADER: rid})
+    order = failure.json["archive_review_id"]
+    record_response(tmp_path, rid, "api/chat", "conversation", 502, {}, payload["client_turn_id"])
+    reset = dict(session_id="current", expected_slot_version=version)
+    assert client.post("/api/reset", json=reset).status_code == 409
+    state = client.get("/api/session/state?session_id=current").json
+    assert state["archive_review_id"] == order and state["ui_state"]["slot_version"] > version
+    manager = web._sessions_manager["current"]
+    hid = save_conversation("past", [], {}, {}, "normal", "collecting", slot_store=manager.slot_store)
+    assert client.post("/api/history/load", json=dict(reset, history_id=hid)).status_code == 409
+    assert client.post("/api/reset", json=dict(reset, expected_slot_version=state["ui_state"]["slot_version"])).status_code == 200
+    monkeypatch.setattr(web, "_chat_turns", web.ChatTurns())
+    query = dict(session_id="current", publication_turn_id=payload["client_turn_id"], receipt_only="1")
+    result = client.get("/api/session/state", query_string=query).json
+    assert result["intent_id"] is None and result["archive_review_id"] == order
+    receipt = operation_result(tmp_path, rid)
+    assert receipt["http_status"] == 502 and receipt["outcome"] == "archive_review"
+    assert receipt["intent_id"] == order and receipt["state"] == "UNTRACKED"
+    assert len(list(tmp_path.rglob("task_intent_*.json"))) == 1
