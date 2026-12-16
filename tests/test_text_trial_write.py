@@ -82,3 +82,21 @@ def test_mixed_diagnostics_are_localized_and_deduplicated():
     assert all(x not in reply for x in ("raw_text", "field", "reason", "internal", "equipment_unit_id", "已提取", "水深已记录"))
     for label in ("具体机器人编号", "开始时间", "设备型号需要确认"):
         assert reply.count(label) == 1
+
+
+def test_no_unlabelled_claim_or_diagnostic_after_partial_commit():
+    reply = DialogueManager._ground_write_reply(
+        "已记下300米。请填写equipment_unit_id。",
+        accepted_updates={"task_type": "管缆巡检"}, unresolved_inputs=[
+            {"raw_text": "管缆巡检", "reason": "任务类型已确认，无需重复提取"},
+            "请填写equipment_unit_id", "水深 300 米已提取",
+        ],
+        missing_fields=[{"key": "water_depth"}],
+    )
+    assert "300" not in reply and "equipment_unit_id" not in reply
+    assert "具体机器人编号" in reply and "未识别" not in reply
+
+
+@pytest.mark.parametrize("message", ["水深300米，改成400米", "水深300米，400米", "水深300米，合适吗？"])
+def test_multiple_possible_values_are_not_backfilled(message):
+    assert not extract(message)["slot_candidates"]

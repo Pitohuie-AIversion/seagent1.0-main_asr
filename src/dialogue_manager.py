@@ -146,8 +146,31 @@ def _without_draft_mutation_claims(reply: str) -> str:
     return "".join(sentence for sentence in sentences if not _DRAFT_MUTATION_CLAIM.search(sentence)).strip()
 
 
-_INTERNAL_DETAIL = re.compile(r"\b(?:raw_text|raw_value|canonical_key|normalized_value|[a-z]+_[a-z_]+)\b|[{}]", re.I)
-_DEPTH_TEXT = re.compile(r"水深|\bdepth\b", re.I)
+_INTERNAL_DETAIL = re.compile(r"(?<![a-z0-9_])[a-z]+_[a-z_]+(?![a-z0-9_])|[{}]", re.I)
+_DEPTH_TEXT = re.compile(r"水深|深度|\bdepth\b", re.I)
+_LENGTH_CLAIM = re.compile(r"(?:[0-9]+(?:\.[0-9]+)?|[一二两三四五六七八九十百千零]+)\s*(?:米|m\b|metres?\b|meters?\b)", re.I)
+
+
+def _diagnostic_keys(item, labels, accepted):
+    # TaskPatch requires strings. New structured diagnostics are JSON, but
+    # older snapshots can also contain a Python representation.
+    if isinstance(item, str) and item.startswith("{"):
+        try:
+            item = json.loads(item)
+        except (ValueError, RecursionError):
+            pass
+    if isinstance(item, dict):
+        field = item.get("field") or item.get("canonical_key")
+        if isinstance(field, str) and field in labels:
+            return [field]
+        raw = item.get("raw_text")
+        if raw:
+            for key, value in accepted.items():
+                if raw == value and key in labels:
+                    return [key]
+    text = str(item)
+    keys = [key for key in labels if re.search(rf"(?<![a-z0-9_]){re.escape(key)}(?![a-z0-9_])", text)]
+    return keys or (["water_depth"] if "水深" in text else [])
 
 
 def _visible_diagnostics(items, labels, accepted, missing, english):
@@ -161,13 +184,9 @@ def _visible_diagnostics(items, labels, accepted, missing, english):
         if not text or _RETIRED_VESSEL_FIELD_TEXT.search(text):
             continue
         if isinstance(item, str) and not re.search(r"[{}]|raw_text|raw_value|canonical_key", text):
-            for key, label in labels.items():
-                text = re.sub(rf"\b{key}\b", label, text)
+            text = _INTERNAL_DETAIL.sub(lambda match: labels.get(match[0], match[0]), text)
         if isinstance(item, dict) or _INTERNAL_DETAIL.search(text):
-            # Also handle Python repr strings from sessions created before JSON diagnostics.
-            keys = [key for key in labels if re.search(rf"\b{re.escape(key)}\b", text)]
-            if not keys and "水深" in text:
-                keys = ["water_depth"]
+            keys = _diagnostic_keys(item, labels, accepted)
             if keys:
                 visible.extend(labels[k] for k in keys if k not in accepted and k not in missing)
             else:
@@ -4043,6 +4062,12 @@ class DialogueManager:
             actual_model_reply = "".join(
                 part for part in re.split(r"(?<=[。！？!?；;\n])|(?<=\.)(?=\s)", actual_model_reply)
                 if not _DEPTH_TEXT.search(part) and not _INTERNAL_DETAIL.search(part)
+                and not (_LENGTH_CLAIM.search(part) and (
+                    "water_depth" in accepted_updates or any(
+                        isinstance(field, dict) and field.get("key") == "water_depth"
+                        for field in missing_fields or []
+                    )
+                ))
             ).strip()
         english_reply = self_obj is not None and getattr(self_obj, "_reply_in_english", False)
         field_labels = EN_FIELD_LABELS if english_reply else FIELD_LABELS

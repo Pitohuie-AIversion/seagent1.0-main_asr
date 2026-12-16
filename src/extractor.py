@@ -217,7 +217,10 @@ def explicit_depth_metres(message: str) -> str | None:
         r"[?？“”‘’\"'否不没别勿吗么或]|如果|假设|比如|例如|举例|能否|请问|还是|取消|示例|参考|假如", message
     ):
         return None
-    for clause in re.split(r"[,，;；。！!\n]", message):
+    clauses = re.split(r"[,，;；。！!\n]", message)
+    if any(re.search(_DEPTH_METRES, part) for part in clauses if "水深" not in part):
+        return None
+    for clause in clauses:
         match = _DEPTH_ASSIGNMENT.fullmatch(clause.strip())
         if match:
             value = match["value"]
