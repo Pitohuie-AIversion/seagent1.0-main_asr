@@ -35,6 +35,29 @@ def fixture():
     now = datetime.now(timezone.utc)
     end = now + timedelta(hours=1)
 
+    @app.get("/manage")
+    def manage():
+        return send_from_directory(ROOT / "frontend/trial", "manage.html")
+
+    @app.get("/manage/trial")
+    def current_trial():
+        return jsonify(trial=mode["trial"])
+
+    @app.post("/manage/trial/<trial_id>/<action>")
+    def change_trial(trial_id, action):
+        trial = mode["trial"]
+        assert trial_id == trial["id"]
+        mode.setdefault(action, []).append(request.json)
+        if action == "end":
+            assert request.json["expected_revision"] == trial["revision"]
+            trial["status"] = "ended"
+        elif action == "extend":
+            if len(mode[action]) == 1:
+                trial.update(ends_at=(end + timedelta(minutes=5)).isoformat(), revision=2)
+                return jsonify(msg="lost"), 502
+            assert mode[action][0] == request.json
+        return jsonify(trial=trial)
+
     def archived():
         return {"code": 200, "session_id": "trial-session", "task_type": "pipeline_inspection",
                 "final_json": {"intent_id": INTENT}, "reply": "工单已归档",
@@ -238,13 +261,17 @@ async def verify(base, state):
         box = "document.getElementById('messageInput')"
         send = "document.getElementById('sendBtn')"
         welcome = "document.querySelectorAll('[data-message-kind=welcome]').length === 1"
-        await client.wait_for_condition("typeof window.sendMessage === 'function'")
+        await client.wait_for_condition("typeof window.sendMessage === 'function'", timeout=25)
         await client.eval_js(f"{box}.value = '启动期间保留的文字'")
         assert await client.eval_js(send + ".disabled")
         mode["value"] = "busy"
         status_ready.set()
         await client.wait_for_condition(welcome + f" && !{send}.disabled")
         assert await client.eval_js(box + ".value") == "启动期间保留的文字"
+        await client.eval_js("window.confirm = message => {window.warning = message; return false}; document.getElementById('resetBtn').click()")
+        assert "未发送" in await client.eval_js("window.warning")
+        assert await client.eval_js(box + ".value") == "启动期间保留的文字" and not mode.get("epoch")
+        await client.eval_js("window.confirm = () => true")
         await client.eval_js(send + ".click()")
         await client.wait_for_condition("document.getElementById('messages').textContent.includes('请稍后重试')")
         assert await client.eval_js(box + ".value") == "启动期间保留的文字"
@@ -439,6 +466,10 @@ async def verify(base, state):
         await client.eval_js("window.confirm = () => { window.warned = true; return false; }")
         await client.eval_js(back + ".click()")
         assert await client.eval_js("window.warned") and mode["active_session"] == "new-child"
+        await client.eval_js("window.warned = false; document.getElementById('resetBtn').click()")
+        assert await client.eval_js("window.warned") and not mode.get("resets")
+        assert mode["active_session"] == "new-child"
+        await client.eval_js("window.confirm = () => true")
         await client.eval_js("document.getElementById('resetBtn').click()")
         await client.wait_for_condition("document.getElementById('messages').textContent.includes('未能核对重置结果')")
         assert await client.eval_js(send + ".disabled")
@@ -452,6 +483,7 @@ async def verify(base, state):
         await client.wait_for_condition(welcome + f" && !{back}.hidden && !{send}.disabled")
         await client.eval_js(back + ".click()")
         await client.wait_for_condition(f"{back}.hidden && document.getElementById('messages').textContent.includes('原始草稿')")
+        await client.eval_js("window.confirm = () => true")
         mode.update(stale_reset=True)
         await client.eval_js(box + ".value = '继续编辑'")
         await client.eval_js("document.getElementById('resetBtn').click()")
@@ -564,6 +596,18 @@ async def verify(base, state):
         assert await client.eval_js("!document.getElementById('feedbackForm').hidden && !document.getElementById('feedbackDescription').value")
         print("PASS feedback receipt survives close and reopen until an explicit new report")
         print("PASS feedback locks during submit and keeps edits for explicit resubmission")
+
+        mode["trial"] = dict(id="1" * 16, status="active", revision=1,
+                             ends_at=datetime.now(timezone.utc).isoformat())
+        manage_url = base.split(MOUNT)[0] + "/manage"
+        await client.navigate(manage_url)
+        await client.wait_for_condition("!document.getElementById('end').hidden")
+        await client.eval_js("window.confirm = message => {window.warning = message; return false}; document.getElementById('end').click()")
+        assert "反馈" in await client.eval_js("window.warning") and not mode.get("end")
+        await client.eval_js("window.confirm = () => true; document.getElementById('end').click()")
+        await client.wait_for_condition("document.getElementById('end').hidden")
+        assert len(mode["end"]) == 1
+        print("PASS ending a trial requires consent and retains revision protection")
     finally:
         try:
             await client.send("Browser.close", timeout=3)

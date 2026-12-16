@@ -2270,10 +2270,8 @@ Please describe your operational requirements directly, or ask the question you 
 
     async function restoreHistory(historyId) {
       if (isSending || restoringSession || trialEnded) return;
-      const ui = lastResponseData?.ui_state;
       if (!historyId && !confirmLeavingReview()) return;
-      const leavingDraft = !historyId && ui && !ui.read_only &&
-        (ui.task_type_key || ui.task_id || ui.slots?.some(slot => slot.status !== 'missing'));
+      const leavingDraft = !historyId && hasUnarchivedDraft();
       if (leavingDraft || messageInput.value) {
         const warning = leavingDraft
           ? ['返回后将无法从历史记录找回当前未归档的草稿，未发送的文字也会清空。继续返回？',
@@ -2826,8 +2824,26 @@ Please describe your operational requirements directly, or ask the question you 
         : `Order ${id} needs review. Save its ID and contact an administrator. Leave without republishing?`);
     }
 
+    function hasUnarchivedDraft() {
+      const ui = lastResponseData?.ui_state;
+      return ui && !ui.read_only && ui.phase !== 'done' &&
+        (ui.phase === 'confirming' || ui.task_type_key || ui.task_id ||
+         ui.slots?.some(slot => slot.status !== 'missing'));
+    }
+
+    function confirmRestart() {
+      if (lastResponseData?.archive_review_id) return confirmLeavingReview();
+      const draft = hasUnarchivedDraft();
+      if (!draft && !messageInput.value) return true;
+      const warning = draft
+        ? ['重新开始将清除当前未归档的草稿和未发送的文字，无法从历史记录找回。确认重新开始？',
+           'Restarting discards this unarchived draft and unsent text. They cannot be recovered from history. Restart?']
+        : ['重新开始将清空未发送的文字。确认重新开始？', 'Restart and discard unsent text?'];
+      return confirm(warning[currentLang === 'zh' ? 0 : 1]);
+    }
+
     async function reset() {
-      if (restoringSession || trialEnded || resetBtn.disabled || !confirmLeavingReview()) return false;
+      if (restoringSession || trialEnded || resetBtn.disabled || !confirmRestart()) return false;
       resetBtn.disabled = true;
       window.reset = reset;
       cancelActiveRequest();

@@ -236,7 +236,15 @@
       }
       update(action("extend"), pendingExtension.payload, "已延长试用时长，请核对截止时间。");
     });
-    endButton.addEventListener("click", () => update(action("end"), {}, "已结束场次。"));
+    endButton.addEventListener("click", () => {
+      if (busy || !["waiting", "active"].includes(current?.status)) return;
+      const consequence = current.status === "active"
+        ? "试用者将立即退出，未发送的文字和未提交的反馈会丢失，手动结束没有反馈宽限期。"
+        : "尚未领取的试用链接将立即失效。";
+      if (confirm(consequence + "确认结束当前场次？")) {
+        update(action("end"), {}, "已结束场次。");
+      }
+    });
     refresh();
     setInterval(() => { if (!busy) refresh(); }, 3000);
   </script>
