@@ -772,7 +772,8 @@ def test_partial_commit_reply_is_derived_from_committed_fields_only() -> None:
     assert "支持船" not in reply
     assert "参数已完整" not in reply
     assert "水深：超出允许范围" in reply
-    assert "仍需补充：水深（米）" in reply
+    # The rejection already explains why depth is missing.
+    assert reply.count("水深") == 1 and "已收集完成" not in reply
 
 
 def test_ground_write_reply_suppresses_resolved_end_time_parse_noise() -> None:

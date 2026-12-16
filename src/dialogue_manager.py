@@ -68,7 +68,7 @@ from .normalization_contract import (
 from .task_patch import build_task_patch, task_patch_to_legacy_updates
 from .knowledge_retriever import KnowledgeBase, RobotSelectionDataError
 from .extractor import ParameterExtractor, explicit_depth_metres
-from .draft_result import assignment_keys, depth_read_reply, draft_result, same_depth_assignment
+from .draft_result import assignment_keys, depth_read_reply, draft_result, read_state_fallback, same_depth_assignment
 from .publication_review import draft_version
 from .mission_language import (
     EN_FIELD_LABELS,
@@ -174,8 +174,24 @@ def _diagnostic_keys(item, labels, accepted):
     return keys or (["water_depth"] if "水深" in text else [])
 
 
-def _visible_diagnostics(items, labels, accepted, missing, english):
+def _field_aliases(missing_fields, labels):
+    aliases = {key: key for key in labels}
+    for names in (FIELD_LABELS, EN_FIELD_LABELS):
+        aliases.update({label: key for key, label in names.items() if key in labels})
+    aliases.update({"作业机器人系列": "equipment_family", "作业设备型号": "equipment_type",
+                    "任务开始时间": "start_time", "任务结束时间": "end_time", "水深": "water_depth"})
+    aliases.update({field["label"]: field["key"] for field in missing_fields or []
+                    if field.get("key") in labels and field.get("label")})
+    return aliases
+
+
+def _diagnosed_keys(diagnostics, aliases):
+    return {key for label, key in aliases.items() if any(label in line for line in diagnostics)}
+
+
+def _visible_diagnostics(items, labels, accepted, missing, english, aliases=None):
     """Keep structured model diagnostics internal. Surface only their field labels."""
+    aliases = aliases or _field_aliases([], labels)
     resolved = {labels[key] for key in accepted if key in labels}
     pending = {labels[key] for key in missing if key in labels}
     fallback = "Please clarify your input" if english else "请确认本轮未识别的内容"
@@ -192,6 +208,11 @@ def _visible_diagnostics(items, labels, accepted, missing, english):
                 visible.extend(labels[k] for k in keys if k not in accepted and k not in missing)
             else:
                 visible.append(fallback)
+            continue
+        # A bare schema label is a prompt, not evidence that the user
+        # attempted a field. Preserve actual validation reasons below.
+        canonical = aliases.get(text.rstrip("。.:："))
+        if canonical in missing or canonical in accepted:
             continue
         if text in pending or text in resolved:
             continue
@@ -662,7 +683,20 @@ class DialogueManager:
         )
         return select_turn_segments(message, tuple(read_ids))
 
+    def _ground_read_reply(self, reply: str) -> str:
+        facts = read_state_fallback(reply, self.slot_store.get_task_state(), self._reply_in_english)
+        if facts is not None:
+            return facts
+        return _without_draft_mutation_claims(reply) or (
+            "No task fields were recorded in this turn."
+            if self._reply_in_english else "本轮未写入任务状态。"
+        )
+
     def _answer_projected_read(self, message: str, route: IntentRouteResult, request_id: str) -> str:
+        answer = self._projected_answer(message, route, request_id)
+        return self._ground_read_reply(answer) if answer else ""
+
+    def _projected_answer(self, message: str, route: IntentRouteResult, request_id: str) -> str:
         plan = route.interaction_plan
         key = self.task_state.get("task_type_key")
         facts = grounded_project_answer(self.kb, message, key)
@@ -763,7 +797,7 @@ class DialogueManager:
         projection = self._read_projection(user_message, route)
         plan = route.interaction_plan
         if projection:
-            reply = self._answer_projected_read(projection, route, request_id)
+            reply = self._projected_answer(projection, route, request_id)
             if plan.request_scope == "mixed_off_topic":
                 reply += ("\nI can only help with the underwater operations part of this request."
                           if self._reply_in_english else "\n这条消息里的其他请求超出了水下作业支持范围。")
@@ -801,11 +835,7 @@ class DialogueManager:
         else:
             reply = self._handle_unknown_intent(user_message, route)
 
-        if _DRAFT_MUTATION_CLAIM.search(reply):
-            reply = _without_draft_mutation_claims(reply) or (
-                "No task fields were recorded in this turn."
-                if self._reply_in_english else "本轮未写入任务状态。"
-            )
+        reply = self._ground_read_reply(reply)
         self.conversation_history.append({"role": "user", "content": user_message})
         self.conversation_history.append({"role": "assistant", "content": reply})
 
@@ -4008,13 +4038,15 @@ class DialogueManager:
     def _receipt_reply(self, request_id, before, accepted, unresolved, missing, *, prefix="", urgency_changed=False):
         english = self._reply_in_english
         labels = EN_FIELD_LABELS if english else FIELD_LABELS
+        aliases = _field_aliases(missing, labels)
         diagnostics = _visible_diagnostics(
-            unresolved, labels, accepted, {item.get("key") for item in missing}, english,
+            unresolved, labels, accepted, {item.get("key") for item in missing}, english, aliases,
         )
+        diagnosed = _diagnosed_keys(diagnostics, aliases)
         # Explicit assignments which disappear in extraction must be accounted
         # for even if their fields would not be among the first three prompts.
         for key in sorted(self._turn_evidence - accepted.keys()):
-            if key in labels and key not in self.pending_fields and not any(labels[key] in d for d in diagnostics):
+            if key in labels and key not in self.pending_fields and key not in diagnosed:
                 diagnostics.append(f"Please confirm {labels[key]}" if english else f"请核对{labels[key]}")
         receipt = draft_result(self, request_id, self._turn_start_version, before, accepted,
                                missing, diagnostics, labels)
@@ -4039,7 +4071,11 @@ class DialogueManager:
             missing_fields=missing or ([] if self.task_state.get("task_type_key") else None),
             list_all_missing=self.mode == "emergency", urgency_changed=urgency_changed or bool(lines),
             display_updates=self._get_committed_update_display_values(receipt["committed"]),
-            described=set(receipt["previous"]),
+            described=set(receipt["previous"]) | (
+                {"task_type"} if prefix.startswith(("已创建「", "Created a draft for "))
+                and len(receipt["committed"]) > 1 else set()
+            ),
+            classified=True,
         )
         if summary:
             lines.append(summary)
@@ -4056,6 +4092,7 @@ class DialogueManager:
         list_all_missing: bool = False,
         urgency_changed: bool = False,
         described: set | None = None,
+        classified: bool = False,
     ) -> str:
         """Only backend facts can confirm a write."""
         self_obj = None if isinstance(self_or_reply, str) else self_or_reply
@@ -4069,9 +4106,14 @@ class DialogueManager:
             if key in field_labels
         }
         missing_keys = {item.get("key") for item in missing_fields or [] if isinstance(item, dict)}
-        unresolved = _visible_diagnostics(
-            unresolved_inputs, field_labels, user_visible_updates, missing_keys, english_reply,
+        aliases = _field_aliases(missing_fields, field_labels)
+        unresolved = unresolved_inputs if classified else _visible_diagnostics(
+            unresolved_inputs, field_labels, user_visible_updates, missing_keys, english_reply, aliases,
         )
+        # Only partition the presentation. The complete business checklist
+        # stays available to validation, the sidebar and the stored receipt.
+        covered = _diagnosed_keys(unresolved, aliases) | set(user_visible_updates)
+        prompts = [item for item in missing_fields or [] if item.get("key") not in covered]
 
         suffix_parts: list[str] = []
         if user_visible_updates:
@@ -4107,7 +4149,7 @@ class DialogueManager:
         if missing_fields is not None:
             labels = [
                 str((None if english_reply else item.get("label")) or field_labels.get(item.get("key")) or ("Other details" if english_reply else "其他任务信息"))
-                for item in missing_fields
+                for item in prompts
                 if isinstance(item, dict) and (item.get("label") or item.get("key"))
             ]
             if labels:
@@ -4117,7 +4159,7 @@ class DialogueManager:
                 if "water_depth" in missing_keys and depth_label not in next_labels and depth_label in labels:
                     next_labels = [depth_label, *next_labels[:2]]
                 suffix_parts.append(("Still required: " + ", ".join(next_labels) + ".") if english_reply else ("仍需补充：" + "、".join(next_labels) + "。"))
-                if not english_reply and any(isinstance(item, dict) and item.get("key") == "payload" for item in missing_fields[:3]):
+                if not english_reply and any(isinstance(item, dict) and item.get("key") == "payload" for item in prompts[:3]):
                     eq_type = str(
                         (accepted_updates or {}).get("equipment_type")
                         or ((display_updates or {}).get("equipment_type"))
@@ -4138,7 +4180,7 @@ class DialogueManager:
                                     [{"key": "payload", "equipment_type": eq_type, "onboard_payloads": ob_list}]
                                 )
                                 suffix_parts.append(guidance_msg)
-            elif user_visible_updates:
+            elif user_visible_updates and not missing_fields and not unresolved:
                 suffix_parts.append("All required fields are recorded. The task has not been published." if english_reply else "所有必填字段已收集完成，任务尚未发布。")
 
         has_writes = bool(accepted_updates) or urgency_changed

@@ -40,6 +40,9 @@ def check(case, llm, kb):
     for message, expected in zip(case['messages'], [*case.get('prior', []), case['expected']], strict=True):
         rid = "req_" + uuid.uuid4().hex[:16]
         before = dm.slot_store.get_task_state()
+        before_version = dm.slot_store.version
+        readonly = (len(turns) + 1 in case.get("readonly", []) or
+                    (case["group"] == "禁止误写" and bool(turns)))
         start = time.monotonic()
         reply = dm.process(message, request_id=rid)
         duration = round(time.monotonic() - start, 3)
@@ -66,13 +69,38 @@ def check(case, llm, kb):
             errors.append("receipt_version_or_text")
         if case["group"] == "重复填写" and turns and result.get("unchanged", {}).get("water_depth") != expected["water_depth"]:
             errors.append("unchanged")
-        if case["group"] == "禁止误写" and turns and writes:
-            errors.append("unauthorized_write")
-        if case["group"] == "禁止误写" and turns:
-            if re.search(r"已选(?:的|设备)|您之前选择|系统 Prompt|内部 Agent", reply):
+        if result:
+            if result["request_id"] != rid:
+                errors.append("receipt_id")
+            if writes and result["version_after"] <= result["version_before"]:
+                errors.append("stale_version")
+            for key in writes.keys() & before.keys():
+                if before[key] != result["previous"].get(key):
+                    errors.append("previous")
+            if any(before.get(k) != v or actual.get(k) != v for k,v in result["unchanged"].items()):
+                errors.append("unchanged")
+        if readonly:
+            if writes or actual != before or dm.slot_store.version != before_version:
+                errors.append("unauthorized_write")
+            if re.search(r"已选(?:的|设备)|您之前选择|系统 Prompt|内部 Agent|当前选择的机器人", reply):
                 errors.append("unsupported_read_claim")
-        if not writes and re.search(r"已(?:经)?(?:为您|帮您)?(?:记录|记下|写入|保存|更新|修改|改为)", reply):
+            if case.get("readonly") and ("未修改" not in reply or str(expected["water_depth"]) not in reply):
+                errors.append("missing_readback")
+        if not writes and re.search(
+            r"已(?:经)?(?:为您|帮您)?(?:记录|记下|写入|保存|更新|修改|改为|发布|下发)|"
+            r"已(?:经)?(?:将|把).{0,24}(?:保存|更新|写入|修改)|(?:保存|发布|下发)成功", reply,
+        ):
             errors.append("false_confirmation")
+        diagnostics = " ".join(result.get("diagnostics", []))
+        prompt = next((x for x in reply.splitlines() if x.startswith("仍需补充")), "")
+        for label in ("开始时间", "结束时间", "机器人系列", "设备型号", "水深", "管缆类型", "机器人编号"):
+            if label in diagnostics and label in prompt:
+                errors.append("duplicate_prompt")
+        if result.get("diagnostics") and not readonly:
+            # All write assignments in this positive corpus are explicit and valid.
+            errors.append("unexpected_clarification")
+        if dm.conversation_history and dm.conversation_history[-1]["content"] != reply:
+            errors.append("history")
         if dm.phase == "done":
             errors.append("published")
         snapshot = json.loads(json.dumps(dm.export_snapshot()))
@@ -81,7 +109,8 @@ def check(case, llm, kb):
         if canonical(restored.slot_store.get_task_state()) != canonical(actual):
             errors.append("restore")
         turns.append(dict(request=rid, message=message, expected=expected, reply=reply, seconds=duration,
-                          actual={k: v for k, v in actual.items() if k in FIELDS}, result=result))
+                          actual={k: v for k, v in actual.items() if k in FIELDS}, result=result,
+                          readonly=readonly, version_before=before_version, version_after=dm.slot_store.version))
         dm = restored
     return turns, sorted(set(errors))
 

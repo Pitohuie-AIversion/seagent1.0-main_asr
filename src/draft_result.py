@@ -76,13 +76,33 @@ _DEPTH_FEASIBILITY = re.compile(
 )
 
 
+# Match whole clauses only. Never swallow another field or a separate
+# command in a mixed read/write turn.
+_DEPTH_DEFER = re.compile(
+    rf"(?:(?:请|先|暂时|目前|现在){{0,3}}(?:不用|不要|先别|别|无需|不必|不)(?:再)?(?:把|将)?"
+    rf"(?:改动|更改|修改|调整|设置|改|动)?(?:作业)?水深(?:(?:改为|改成|设为|调整为)?{_DEPTH_VALUE})?"
+    rf"|(?:作业)?水深(?:{_DEPTH_VALUE})?(?:暂时|现在|目前)?(?:先)?(?:不用|不要|别|无需|不必|不)"
+    rf"(?:改动|修改|更改|调整|动|改)(?:成|为)?(?:{_DEPTH_VALUE})?"
+    rf"|(?:请)?(?:先记着|先记下|记住)?(?:作业)?水深(?:是|为)?{_DEPTH_VALUE}"
+    rf"(?:等我确认后再改|先不改|稍后再改|仅供参考|只是参考值|只作参考|仅作参考|先不保存|不要保存)"
+    rf"|(?:作业)?水深(?:约为|大约|大概|约|差不多|接近){_DEPTH_VALUE}(?:左右|上下)?"
+    rf"|(?:作业)?水深{_DEPTH_VALUE}(?:左右|上下|附近)"
+    rf"|(?:作业)?水深(?:介于|在){_DEPTH_VALUE}(?:和|至|到){_DEPTH_VALUE}(?:之间)?)"
+)
+_DEPTH_WHAT_IF = re.compile(
+    rf"(?:假设|假如|如果|要是)(?:把|将)?(?:作业)?(?:水深)?(?:变成|改成|改为|设为|调整为|是|为)"
+    rf"{_DEPTH_VALUE}(?:的话)?(?:会怎么样|会怎样|怎么办|合适吗|可以吗|有什么影响|会有什么影响|呢)?"
+)
+
+
 def depth_read_reply(message, state, english=False):
     """A self-contained hold, range or feasibility question needs no generated write claims."""
     text = re.sub(r"[\s,，]", "", message).rstrip("。？！?!")
-    hold = _DEPTH_HOLD.fullmatch(text)
+    hold = _DEPTH_HOLD.fullmatch(text) or _DEPTH_DEFER.fullmatch(text)
+    hypothetical = _DEPTH_WHAT_IF.fullmatch(text) and ("水深" in text or state.get("water_depth") is not None)
     choice = _DEPTH_CHOICE.fullmatch(text)
     if not hold and not choice:
-        if not _DEPTH_FEASIBILITY.fullmatch(text) or any(
+        if not (hypothetical or _DEPTH_FEASIBILITY.fullmatch(text)) or any(
             state.get(k) for k in ("equipment_family", "equipment_type", "equipment_unit_id")
         ):
             return None
@@ -100,3 +120,47 @@ def depth_read_reply(message, state, english=False):
     if not hold:
         return reply + "目前尚未选择设备。请告诉我计划使用的设备型号，以便核对作业水深是否合适。"
     return reply
+
+
+# A read can explain a capability, but claims about the user's own draft
+# are reconstructed from slots. Never infer a selection from a recommendation.
+_READ_STATE_CLAIM = re.compile(
+    r"(?:已(?:经)?|成功|刚刚)(?:为您|帮您|给您|为你|帮你)?(?:把|将)?[^，,。！？；;\n未]{0,25}"
+    r"(?:保存|记录|记下|选定|选择|锁定|修改|更新|设置|写入|提交|发布|下发|改成|改为)"
+    r"|(?:已选|当前选择|之前选择|之前选定|已指定|您选的|你选的|您选择的|你选择的)"
+    r"|(?:当前|现在|草稿|本次任务|您的任务).{0,12}(?:水深|型号|机器人编号|开始时间|结束时间|管缆类型)"
+    r"(?:[（(]米[）)])?\s*(?:是|为|[:：]|设|[0-9])"
+    r"|(?:水深|任务|草稿|设备|参数).{0,14}(?:保存成功|设置成功|修改成功|发布成功|记录好了|记下了|存好了)"
+    r"|\b(?:selected|chosen|assigned)\s+(?:robot|equipment|device)\b"
+    r"|\b(?:you(?:'ve| have)?\s+(?:selected|chosen)|(?:current|draft|your)\s+(?:water )?depth\s*(?:is\b|:))"
+    r"|\b(?:has been|have been|was|successfully|i have|i've)\s+(?:saved|recorded|selected|submitted|published|dispatched)\b",
+    re.I,
+)
+
+
+def read_state_fallback(reply, state, english):
+    if not _READ_STATE_CLAIM.search(reply):
+        return None
+    fields = (
+        ("task_type", "任务类型", "Task"),
+        ("water_depth", "水深", "Water depth"),
+        ("cable_type", "管缆类型", "Cable type"),
+        ("start_time", "开始时间", "Start time"),
+        ("end_time", "结束时间", "End time"),
+        ("equipment_family", "机器人系列", "Robot family"),
+        ("equipment_type", "设备型号", "Robot model"),
+        ("equipment_unit_id", "机器人编号", "Robot ID"),
+    )
+    parts = []
+    for key, zh, en in fields:
+        if state.get(key) is None:
+            continue
+        value = state[key]
+        if key == "water_depth":
+            value = f"{value} m" if english else f"{value} 米"
+        parts.append(f"{en}: {value}" if english else f"{zh}：{value}")
+    if not state.get("task_type"):
+        return "There is no current draft." if english else "当前没有任务草稿。"
+    if not any(state.get(k) for k in ("equipment_type", "equipment_family", "equipment_unit_id")):
+        parts.append("No equipment selected" if english else "尚未选择设备")
+    return ("Current draft: " + "; ".join(parts) + ".") if english else "当前草稿：" + "；".join(parts) + "。"
