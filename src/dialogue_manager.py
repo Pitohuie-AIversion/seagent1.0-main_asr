@@ -4052,6 +4052,9 @@ class DialogueManager:
         receipt = draft_result(self, request_id, self._turn_start_version, before, accepted,
                                missing, diagnostics, labels)
         self.last_turn_result = receipt
+        creating = prefix.startswith(("已创建「", "Created a draft for "))
+        if creating and set(receipt["committed"]) == {"task_type"}:
+            prefix = "Draft created." if english else "已创建草稿。"
         lines = [prefix] if prefix else []
         for key, previous in receipt["previous"].items():
             new = receipt["committed"][key]
@@ -4073,8 +4076,7 @@ class DialogueManager:
             list_all_missing=self.mode == "emergency", urgency_changed=urgency_changed or bool(lines),
             display_updates=self._get_committed_update_display_values(receipt["committed"]),
             described=set(receipt["previous"]) | (
-                {"task_type"} if prefix.startswith(("已创建「", "Created a draft for "))
-                and len(receipt["committed"]) > 1 else set()
+                {"task_type"} if creating and len(receipt["committed"]) > 1 else set()
             ),
             classified=True,
         )

@@ -71,3 +71,22 @@ def test_read_turn_stays_unchanged_after_snapshot(draft,msg):
     restored.load_snapshot(json.loads(json.dumps(draft.export_snapshot())))
     assert restored.slot_store.get_task_state()["water_depth"]==280
     assert restored.conversation_history[-1]["content"]==answer
+
+
+@pytest.mark.parametrize("claim", [
+    "我已经将水深调整为900米。", "水深已调整为900米。", "任务已创建成功。",
+    "已为您选好设备 FAKE-001。", "当前任务使用的是 FAKE-001。",
+    "刚才为你把水深改到了900米。", "当前草稿的水深：900米。",
+    "我把任务保存好了。", "机器人编号已填写为 FAKE-001。",
+])
+def test_read_cannot_restate_unsupported_changes(draft, claim):
+    answer = draft._ground_read_reply(claim)
+    assert "280" in answer and claim not in answer and "900" not in answer and "FAKE" not in answer
+
+
+def test_task_only_has_one_acknowledgement():
+    dm = DialogueManager(model(extraction_result(mission())), KnowledgeBase())
+    answer = dm.process("创建管缆巡检")
+    assert answer.count("管缆巡检") == 1
+    assert "已记录" in answer and "仍需补充" in answer
+    assert dm.last_turn_result["committed"]["task_type"] == "管缆巡检"
