@@ -584,6 +584,7 @@ class DialogueManager:
     def process(self, user_message: str, request_id: str = "req_default", language: str | None = None) -> str:
         with self._session_lock:
             self.last_turn_result = None
+            self.turn_control_request = None
             self._turn_start_version = draft_version(self)
             self._turn_evidence = set()
             previous_urgency = self._pending_urgency
@@ -2329,7 +2330,9 @@ class DialogueManager:
                 reason="emergency_intervention_requested",
                 source=route.source,
             )
-            reply = f"已识别针对已发布任务的控制指令【{action_cn}】。该控制请求已记录，等待机器人控制适配器对接执行。"
+            # A historical request must never authorize the next turn.
+            self.turn_control_request = req_dict
+            reply = f"已识别{action_cn}请求，尚未确认执行结果。"
             self.conversation_history.append({"role": "user", "content": user_message})
             self.conversation_history.append({"role": "assistant", "content": reply})
             return reply

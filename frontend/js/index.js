@@ -2500,6 +2500,11 @@ Please describe your operational requirements directly, or ask the question you 
           submittedBubble?.remove();
           if (submittedComposer && messageInput.value === msg) messageInput.value = '';
           await reconcileSelection();
+          if (data.ros2_control) {
+            if (!trialEnded && data.reply) addMessage('bot', (currentLang === 'zh'
+              ? '原会话控制回执 · ' : 'Previous conversation · ') + data.reply);
+            return;
+          }
           if (data.draft_updated) {
             if (myGen === sessionGeneration && !trialEnded) addMessage('bot', currentLang === 'zh'
               ? '编辑已在原会话生效。当前会话已切换，请核对最新内容。'
@@ -2531,6 +2536,9 @@ Please describe your operational requirements directly, or ask the question you 
         if (data.replayed && Array.isArray(data.history) && data.history.length) {
           messageContainer.replaceChildren();
           for (const entry of data.history) addMessage(entry.role, entry.content);
+          if (data.ros2_control && data.reply && data.history.at(-1)?.content !== data.reply) {
+            addMessage('bot', (currentLang === 'zh' ? '原请求回执 · ' : 'Original receipt · ') + data.reply);
+          }
         } else if (data.reply) {
           addMessage('bot', data.reply);
         }

@@ -96,7 +96,7 @@
       <tr><td><time datetime="{{ item.recorded_at }}">{{ item.recorded_at }}</time></td>
         <td>{{ labels[item.stage] }}</td><td>{{ outcomes[item.outcome] }}{% if item.reason %} · {{ item.reason }}{% endif %}
           {% if item.business_outcome == 'archived' %} · 工单 {{ item.intent_id }} 已归档
-          {% elif item.business_outcome %} · {{ draft_outcome(item) }}
+          {% elif item.business_outcome or item.control_outcome %} · {{ draft_outcome(item) }}
           {% elif item.evidence_unavailable %} · 暂时无法核对业务结果{% endif %}</td>
         <td>{% if item.has_original %}<a href="{{ url_for('evidence_detail', trial_id=report.trial.id, request_id=item.request_id) }}">{{ item.request_id }}</a>
         {% elif item.feedback_id %}<a href="{{ url_for('feedback_detail', trial_id=report.trial.id, feedback_id=item.feedback_id) }}">{{ item.feedback_id }}</a>

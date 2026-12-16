@@ -22,7 +22,9 @@
       modifyPrompt: '修改任务参数：', waiting: '正在提交…', log: '对话记录', sidebar: '任务与会话', progress: '任务流程',
       changesTitle: '本轮参数变更', unavailable: '状态暂不可用', errorTitle: '任务状态暂不可用', errorBody: '当前返回的任务状态不完整，请恢复会话状态后再核对和发布。',
       dispatchUnavailable: '暂时无法核对工单，正在重试',
-      controls: { pause: '执行已暂停', cancel: '已取消', stop: '已停止', abort: '已终止' },
+      controls: { pause: '待发工单已暂停', cancel: '待发工单已取消', stop: '待发工单已撤销', abort: '待发工单已撤销' },
+      actions: { pause: '暂停', stop: '停止', cancel: '取消', abort: '终止', resume: '恢复' },
+      controlResults: { transmitted: '指令已发送，尚未确认执行', unknown: '结果待核对', confirmed: '已确认生效', not_applied: '经核对未生效' },
       dispatchTitle: '任务发送状态', dispatchOrderLink: '查看工单与回执',
       dispatchStates: { PENDING: '已归档，等待下发', SENT: '已发送，等待回执', CONFIRMED: '已收到回执',
         SCHEDULED: '计划已归档，等待到点', DEFERRED: '到点待复检', BLOCKED: '执行受阻',
@@ -49,7 +51,9 @@
       modifyPrompt: 'Modify task parameters: ', waiting: 'Submitting…', log: 'Conversation history', sidebar: 'Task and session', progress: 'Task workflow',
       changesTitle: 'Changes this turn', unavailable: 'State unavailable', errorTitle: 'Task state unavailable', errorBody: 'The returned task state is incomplete. Recover the session state before reviewing or publishing.',
       dispatchUnavailable: 'Unable to verify order status. Retrying…',
-      controls: { pause: 'Paused', cancel: 'Cancelled', stop: 'Stopped', abort: 'Aborted' },
+      controls: { pause: 'Pending order paused', cancel: 'Pending order cancelled', stop: 'Pending order withdrawn', abort: 'Pending order withdrawn' },
+      actions: { pause: 'Pause', stop: 'Stop', cancel: 'Cancel', abort: 'Abort', resume: 'Resume' },
+      controlResults: { transmitted: 'Sent, execution not confirmed', unknown: 'Verify outcome', confirmed: 'Confirmed', not_applied: 'Not applied' },
       dispatchTitle: 'Dispatch status', dispatchOrderLink: 'Open work order and receipt',
       dispatchStates: { PENDING: 'Archived, awaiting dispatch', SENT: 'Sent, awaiting receipt', CONFIRMED: 'Receipt confirmed',
         SCHEDULED: 'Archived, awaiting scheduled start', DEFERRED: 'Ready for execution review', BLOCKED: 'Execution blocked',
@@ -219,7 +223,10 @@
   function renderDispatch(data) {
     const dispatch = data.ros2_dispatch;
     show('dispatchCard', data.ui_state?.phase === 'done' && Boolean(dispatch?.state));
-    const status = t().controls[dispatch?.control] || t().dispatchStates[dispatch?.state] || dispatch?.state || '';
+    const receipt = dispatch?.control_receipt;
+    const action = t().actions[receipt?.action];
+    const live = action && (action + ' · ' + (t().controlResults[receipt.outcome] || t().controlResults.unknown));
+    const status = t().controls[dispatch?.control] || live || t().dispatchStates[dispatch?.state] || dispatch?.state || '';
     const detail = dispatch?.reason || dispatch?.error || dispatch?.task_id_hex || '';
     const label = dispatch?.unavailable ? t().dispatchUnavailable : status;
     if (byId('dispatchStatus')?.textContent !== label) setText('dispatchStatus', label);
@@ -246,7 +253,7 @@
       if (order.intent_id !== id || !order.dispatch_state) throw new Error('Invalid order status');
       dispatch = {
         intent_id: id, state: order.dispatch_state, control: order.execution_control,
-        reason: order.dispatch_reason, task_id_hex: previous.task_id_hex,
+        control_receipt: order.control_receipt, reason: order.dispatch_reason, task_id_hex: previous.task_id_hex,
         error: previous.state === order.dispatch_state ? previous.error : null,
       };
     } catch {

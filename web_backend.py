@@ -9,7 +9,7 @@ from contextlib import ExitStack
 
 from src.trial_diagnostics import timestamp as trial_timestamp
 from src.trial_operations import (
-    edit_proof, publication_result, record_dispatch, record_edit, record_edit_replay, record_publication, record_reset,
+    control_proof, record_control, edit_proof, publication_result, record_dispatch, record_edit, record_edit_replay, record_publication, record_reset,
 )
 from src.trial_evidence import REQUEST_ID, TRIAL_REQUEST_HEADER, capture_trial_draft
 from src.trial_runtime import BROWSER_GENERATION, browser_lock
@@ -34,7 +34,7 @@ import tempfile
 
 from session import Session
 from src.dialogue_manager import DialogueManager
-from src import draft_journal
+from src import control_receipt, draft_journal
 from src.dispatch_journal import (
     ControlNotSent, DispatchArchiveUnconfirmed, DispatchJournal, DispatchOutcomeUnknown,
     DispatchPreflightBlocked, DispatchStateError,
@@ -174,6 +174,7 @@ def get_or_create_manager(sid: str, *, restore_only=False) -> DialogueManager | 
                 manager._decision_revision = state["decision_revision"]
                 manager._previous_session_id = state["previous"]
                 manager.last_turn_result = state.get("last_turn_result")
+                manager._history_revision = state.get("history_revision", 0)
             _sessions_manager[sid] = manager
         return _sessions_manager[sid]
 
@@ -853,11 +854,13 @@ def api_chat():
             snapshot = _session_snapshot(cached["session_id"]).get_json()
             if not snapshot["exists"]:
                 raise TurnConflict("原会话已经结束，请重新开始。")
-            record_edit_replay(os.environ.get("SEAGENT_TRIAL_EVIDENCE_DIR"), cached.get("edit_request_id"),
+            control = cached.get("ros2_control")
+            original = control["request_id"] if control else cached.get("edit_request_id")
+            record_edit_replay(os.environ.get("SEAGENT_TRIAL_EVIDENCE_DIR"), original,
                                request.headers.get(TRIAL_REQUEST_HEADER))
             return jsonify(**snapshot, request_id=request_id, replayed=True,
                            reply=cached["reply"], turn_result=cached.get("turn_result"),
-                           newly_archived=False, ros2_control=None)
+                           newly_archived=False, ros2_control=control)
     except TurnConflict as exc:
         return jsonify(code=409, error="TurnConflict", msg=str(exc), request_id=request_id,
                        retryable=exc.retryable), 409
@@ -867,7 +870,7 @@ def api_chat():
         if response.status_code == 200:
             result = response.get_json()
             body = {"session_id": result["session_id"], "reply": result["reply"],
-                    "turn_result": result.get("turn_result"),
+                    "turn_result": result.get("turn_result"), "ros2_control": result.get("ros2_control"),
                     "edit_request_id": getattr(g, "edit_request_id", None)}
         return response
     finally:
@@ -978,11 +981,17 @@ def _process_chat(ticket=None):
                 applied = mgr._applied_chat_turns.get(turn)
                 if applied is not None:
                     original_digest, original_edit = applied
+                    previous = getattr(mgr, "_control_replies", {}).get(turn)
                     if original_digest != digest:
                         return jsonify(code=409, error="TurnConflict", retryable=False,
                                        msg="本轮消息内容已变化，请重新提交。"), 409
                     # The original reply aged out. Never execute the edit a second time.
                     snapshot = _session_snapshot(sid).get_json()
+                    if previous:
+                        original = previous["ros2_control"]["request_id"]
+                        record_edit_replay(os.environ.get("SEAGENT_TRIAL_EVIDENCE_DIR"), original, request_id)
+                        return jsonify(**snapshot, request_id=request_id, replayed=True, newly_archived=False,
+                                       reply=previous["reply"], ros2_control=previous["ros2_control"])
                     g.edit_request_id = original_edit
                     record_edit_replay(os.environ.get("SEAGENT_TRIAL_EVIDENCE_DIR"), original_edit,
                                        request.headers.get(TRIAL_REQUEST_HEADER))
@@ -1023,6 +1032,7 @@ def _process_chat(ticket=None):
                                        if phase_before == "blocked_soft" else None)
             g.seagent_task_event = {"phase_from": phase_before}
             language = data.get("language")
+            history_start = len(mgr.conversation_history)
             try:
                 if language in ("en", "zh"):
                     reply = mgr.process(msg, request_id=request_id, language=language)
@@ -1065,6 +1075,18 @@ def _process_chat(ticket=None):
                             record_edit(trial_directory, proof, rolled_back=True)
                         g.draft_rollback = True
                         raise
+            ros2_control = None
+            if phase_before == mgr.phase == "done":
+                ros2_control = _apply_dialogue_control(mgr, msg, request_id, ticket, language)
+                if ros2_control:
+                    reply = control_receipt.control_reply(ros2_control, msg, language)
+                    if len(mgr.conversation_history) > history_start and mgr.conversation_history[-1]["role"] == "assistant":
+                        mgr.conversation_history[-1]["content"] = reply
+                    else:
+                        mgr.conversation_history.extend([dict(role="user", content=msg),
+                                                         dict(role="assistant", content=reply)])
+                    _save_control_receipt(mgr, data, ticket, ros2_control, reply,
+                                          trial_directory if managed_request else None)
             if ticket and data.get("session_id"):
                 source_manager._applied_chat_turns[turn] = (digest, g.edit_request_id)
             if proof:
@@ -1080,10 +1102,7 @@ def _process_chat(ticket=None):
             if os.environ.get("SEAGENT_LOG_TASK_FIELDS") == "1":
                 print_status(mgr)
             ros2_dispatch = None
-            ros2_control = None
             if mgr.phase == "done":
-                if phase_before == "done":
-                    ros2_control = _apply_dialogue_control(mgr, msg)
                 _save_session_history(mgr, sid)
 
                 # 只有首次进入 done 才触发自动下发；重复确认不会再次发布。
@@ -2061,12 +2080,20 @@ def _restored_dispatch(manager):
     try:
         intent, record = _archived_dispatch_record(intent_id)
         state = _dispatch_state(record, intent)
+        journal = DispatchJournal(get_task_dir())
+        pending = journal.execution_record(intent).get("control") if record and record["state"] == "PENDING" else None
+        control = journal.control_record(intent) if record and record["state"] in ("SENT", "CONFIRMED") else None
     except FileNotFoundError:
         return {"state": "UNTRACKED", "intent_id": intent_id}
     except (OSError, ValueError, DispatchStateError):
         logger.warning("Could not restore dispatch status for %s", intent_id, exc_info=True)
         return {"state": "UNKNOWN", "intent_id": intent_id}
     dispatch = {"state": state, "intent_id": intent_id}
+    if pending:
+        dispatch["control"] = pending
+    if control:
+        dispatch["control_receipt"] = dict(action=control["action"],
+                                           outcome="unknown" if control["outcome"] == "sending" else control["outcome"])
     if record and record.get("error") and state in {"PENDING", "UNKNOWN", "BLOCKED"}:
         dispatch["error"] = record["error"]
     if record and type(record.get("task_id")) is int:
@@ -2244,34 +2271,71 @@ def _control_archived_intent(bridge, intent: dict, record: dict | None, action: 
         raise ExecutionReviewRequired("工单下发状态需要人工核对", retry_allowed=False)
     if record["state"] == "PENDING":
         DispatchJournal(get_task_dir()).control_pending(intent, action)
-        return {"action": action, "outcome": "not_sent"}
+        return {"action": action, "outcome": "not_sent", "pending_updated": True}
     if bridge is None or not isinstance(bridge.journal, DispatchJournal):
         raise DispatchStateError("持久化下发桥接暂不可用")
     return bridge.control_archived_task(intent, action)
 
 
-def _apply_dialogue_control(manager, message: str) -> dict | None:
-    """Only explicit, targeted control utterances enter the operator path."""
-    control = getattr(manager, "last_control_request", None)
-    if not control or not getattr(manager, "final_result", None):
+@measure_stage("control", control_receipt.classify)
+def _apply_dialogue_control(manager, message, request_id, ticket, language):
+    """The current turn, exact utterance and published target must all agree."""
+    current = getattr(manager, "turn_control_request", None) or {}
+    explicit = control_receipt.direct_action(message)
+    action = explicit or current.get("action")
+    target = (manager.final_result or {}).get("intent_id")
+    if not target or action not in control_receipt.ACTIONS:
         return None
-    direct = {"暂停当前任务": "pause", "停止当前任务": "stop", "取消当前任务": "cancel", "终止当前任务": "abort",
-              "pause this task": "pause", "stop this task": "stop", "cancel this task": "cancel", "abort this task": "abort"}
-    action = direct.get(message.strip().rstrip("。.!！").lower())
-    if not action or action != control.get("action") or control.get("target_intent_id") != manager.final_result["intent_id"]:
-        return None
+
+    def result(state):
+        return control_receipt.receipt(request_id, target, action, dict(action=action, outcome=state))
+
+    if draft_journal.enabled() and ticket:
+        unknown = result("unknown")
+        draft_journal.reserve_control(ticket, dict(request_id=request_id, ros2_control=unknown,
+                                      reply=control_receipt.control_reply(unknown, message, language)))
+    if not explicit or action != current.get("action") or current.get("target_intent_id") != target:
+        return result("blocked")
     bridge = get_mcp_bridge()
     if not _ros_operator_allowed(bridge):
-        return {"action": action, "outcome": "blocked", "message": "控制需要 ROS 运维凭据"}
+        return result("blocked")
     try:
-        intent, record = _archived_dispatch_record(control["target_intent_id"])
-        return _control_archived_intent(bridge, intent, record, action)
-    except ControlNotSent as exc:
-        return {"action": action, "outcome": "not_sent", "message": str(exc), "retry_allowed": True}
-    except DispatchOutcomeUnknown as exc:
-        return {"action": action, "outcome": "unknown", "message": str(exc)}
-    except (DispatchStateError, ValueError, OSError) as exc:
-        return {"action": action, "outcome": "blocked", "message": str(exc)}
+        intent, record = _archived_dispatch_record(target)
+        raw = _control_archived_intent(bridge, intent, record, action)
+        if raw.get("pending_updated"):
+            return result("pending_updated")
+        return control_receipt.receipt(request_id, target, action, raw)
+    except ControlNotSent:
+        return result("not_sent")
+    except DispatchOutcomeUnknown:
+        return result("unknown")
+    except (DispatchStateError, ValueError, OSError):
+        return result("blocked")
+
+
+def _save_control_receipt(mgr, data, ticket, control, reply, directory):
+    body = dict(request_id=control["request_id"], reply=reply, ros2_control=control)
+    proof = control_proof(control, mgr.session_id, data.get("client_turn_id")) if directory else None
+    if ticket and draft_journal.enabled():
+        try:
+            draft_journal.persist(mgr, {
+                "snapshot": mgr.export_snapshot(), "decision_revision": mgr._decision_revision,
+                "previous": getattr(mgr, "_previous_session_id", None),
+                "history_revision": getattr(mgr, "_history_revision", 0) + 1,
+            }, ticket, body, proof, finish_control=True)
+        except draft_journal.StorageFailure:
+            # The command may already have been issued. Keep the reservation; never retry it.
+            logger.exception("Control checkpoint unavailable for %s", control["request_id"])
+            try:
+                draft_journal.finish_control_only(ticket, body, proof)
+            except draft_journal.StorageFailure:
+                logger.exception("Could not finalize reserved control %s", control["request_id"])
+    elif ticket:
+        if not hasattr(mgr, "_control_replies"):
+            mgr._control_replies = {}
+        mgr._control_replies[data["client_turn_id"]] = body
+    if proof:
+        record_control(directory, proof)
 
 
 @app.post("/api/mcp/execution-control")

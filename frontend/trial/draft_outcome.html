@@ -1,5 +1,10 @@
 {% macro draft_outcome(item) -%}
-  {%- if item.business_outcome == 'committed' -%}草稿已保存 · 版本 {{ item.slot_version }}
+  {%- if item.control_outcome -%}
+    {{ {'pause':'暂停', 'stop':'停止', 'abort':'终止', 'cancel':'取消'}.get(item.action, '控制') }} ·
+    {{ {'pending_updated':'待发工单已更新，任务未下发', 'blocked':'未执行', 'not_sent':'指令未发送',
+        'transmitted':'指令已发送，尚未确认执行', 'confirmed':'已确认生效', 'unknown':'结果待核对',
+        'not_applied':'已核对未生效'}.get(item.control_outcome, '结果待核对') }}
+  {%- elif item.business_outcome == 'committed' -%}草稿已保存 · 版本 {{ item.slot_version }}
   {%- elif item.business_outcome == 'acknowledged' -%}警告已确认 · 版本 {{ item.slot_version }}
   {%- elif item.business_outcome == 'rolled_back' -%}本次修改已回滚，未保存
   {%- else -%}{{ item.outcome }}

@@ -2,6 +2,8 @@ from unittest.mock import patch
 
 from flask import jsonify
 
+import pytest
+
 import single_trial
 from src.trial_feedback import TrialFeedback
 from src.trial_metrics import TrialMetrics
@@ -186,7 +188,8 @@ def test_committed_edit_during_pending_reset_keeps_selection_and_receipt(trial_s
     assert rounds.session_snapshot(trial) == ("draft", 0, None)
 
 
-def test_late_edit_receipt_cannot_reselect_reset_draft(trial_setup, monkeypatch):
+@pytest.mark.parametrize("result", [{"draft_updated": True}, {"ros2_control": {"outcome": "unknown"}}])
+def test_late_edit_receipt_cannot_reselect_reset_draft(trial_setup, monkeypatch, result):
     rounds, app, _ = trial_setup
     admin, tester = app.test_client(), app.test_client()
     entry = claim(tester, open_round(admin, admin_headers(admin))["link"]).json["entry"]
@@ -195,7 +198,7 @@ def test_late_edit_receipt_cannot_reselect_reset_draft(trial_setup, monkeypatch)
 
     def edit(*args, **kwargs):
         rounds.remember_reset(trial, "draft", "replacement", "b" * 32, 0)
-        return jsonify(session_id="draft", draft_updated=True, ui_state={"slot_version": 1})
+        return jsonify(session_id="draft", **result, ui_state={"slot_version": 1})
 
     monkeypatch.setattr(single_trial, "proxy_to_runtime", edit)
     reply = url(tester, entry + "api/chat", method="POST", headers={"X-Trial-Session-Epoch": "0"}, json=dict(session_id="draft", expected_slot_version=0, message="修改"))

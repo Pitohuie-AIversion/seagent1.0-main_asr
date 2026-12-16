@@ -543,7 +543,8 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
                         )
                     except SessionChanged:
                         if path != "api/chat" or not (body.get("newly_archived") is True
-                                                      or body.get("draft_updated") is True):
+                                                      or body.get("draft_updated") is True
+                                                      or isinstance(body.get("ros2_control"), dict)):
                             raise
                         # The worker committed. Deliver the receipt without reselecting the old session.
                         body["selection_changed"] = True

@@ -138,6 +138,22 @@ def record_edit_replay(directory, original, request_id):
         _write(directory, original + "-replay", dict(resolved_by=request_id))
 
 
+def control_proof(item, session_id, turn):
+    state = item["outcome"]
+    outcome = {"pending_updated": "ok", "confirmed": "ok", "blocked": "blocked",
+               "unknown": "unknown"}.get(state, "attention")
+    proof = dict(request_id=item["request_id"], path="api/chat", session_id=identifier(session_id),
+                 operation_id=identifier(turn), intent_id=work_order_id(item["intent_id"]),
+                 action=item["action"], control_outcome=state, outcome=outcome, committed_at=timestamp())
+    if "cmd_task_id" in item:
+        proof["cmd_task_id"] = item["cmd_task_id"]
+    return proof
+
+
+def record_control(directory, proof):
+    _write(directory, proof["request_id"] + "-commit", proof)
+
+
 def record_dispatch(directory, request_id, journal, intent_id, body):
     """Bind only a worker-verified archive to its transmission, never a submitted id alone."""
     state = body.get("dispatch_state")
@@ -286,7 +302,7 @@ def operation_result(directory, request_id):
     if commit:
         if commit["path"] == "api/mcp/dispatch":
             _latest_dispatch(directory, commit)
-        if "slot_version" in commit:
+        if "slot_version" in commit or "control_outcome" in commit:
             try:
                 confirmation = _read(directory, request_id + "-replay")
             except (OSError, ValueError):

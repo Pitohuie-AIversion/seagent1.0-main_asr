@@ -42,7 +42,7 @@ def read(sid):
         return row[0], json.loads(row[1])
 
 
-def persist(manager, snapshot, ticket, receipt, proof=None):
+def persist(manager, snapshot, ticket, receipt, proof=None, *, finish_control=False):
     """Compare and advance the checkpoint and insert its receipt in one transaction."""
     sid = manager.session_id
     seq = getattr(manager, "_journal_seq", 0)
@@ -55,7 +55,9 @@ def persist(manager, snapshot, ticket, receipt, proof=None):
             changed = db.execute("INSERT OR IGNORE INTO drafts VALUES (?,1,?)", (sid, data)).rowcount
         if not changed:
             raise StorageFailure("Concurrent draft change")
-        if receipt:
+        if finish_control:
+            _finish_reserved(db, ticket, receipt)
+        elif receipt:
             (scope, turn), digest = ticket or ((sid, None), None)
             db.execute("INSERT INTO turns VALUES (?,?,?,?,?,?)",
                        (scope or "", turn, digest, sid, receipt["request_id"],
@@ -93,6 +95,33 @@ def operation_proofs(directory, requests):
     return proofs
 
 
+def _finish_reserved(db, ticket, receipt):
+    (sid, turn), digest = ticket
+    changed = db.execute("""UPDATE turns SET receipt=? WHERE scope=? AND turn=?
+                          AND digest=? AND sid=? AND request=? AND receipt IS NOT NULL""",
+                         (json.dumps(receipt), sid, turn, digest, sid, receipt["request_id"])).rowcount
+    if not changed:
+        raise StorageFailure("Control reservation changed")
+
+
+def finish_control_only(ticket, receipt, proof):
+    """If a full session checkpoint failed, preserve the original result without replacing a newer session."""
+    with database() as db:
+        _finish_reserved(db, ticket, receipt)
+        if proof:
+            db.execute("INSERT INTO draft_operations VALUES (?,?)",
+                       (proof["request_id"], json.dumps(proof)))
+
+
+def reserve_control(ticket, fallback):
+    """Before any side effect, make retries read-only even if the process stops mid-call."""
+    (sid, turn), digest = ticket
+    with database() as db:
+        if not db.execute("INSERT OR IGNORE INTO turns VALUES (?,?,?,?,?,?)",
+                          (sid, turn, digest, sid, fallback["request_id"], json.dumps(fallback))).rowcount:
+            raise TurnConflict("本轮控制已有记录，请核对原请求。")
+
+
 def replay(ticket):
     (scope, turn), digest = ticket
     with database() as db:
@@ -105,6 +134,8 @@ def replay(ticket):
         if row[0] != digest:
             raise TurnConflict("本轮消息内容或会话已变化，请核对当前草稿。")
         receipt = json.loads(row[2])
+        if receipt.get("ros2_control"):
+            return {"session_id": row[1], **receipt}
         return {"session_id": row[1], "turn_result": receipt, "reply": receipt["reply"],
                 "edit_request_id": receipt["request_id"]}
 

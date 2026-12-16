@@ -229,7 +229,7 @@ def fixture():
                 if mode.get("order") == "offline":
                     return jsonify(code=503), 503
                 return jsonify(intent_id=INTENT, dispatch_state=mode.get("order", "PENDING"),
-                               execution_control=mode.get("control"))
+                               execution_control=mode.get("control"), control_receipt=mode.get("control_receipt"))
             if mode["value"] == "expired":
                 return jsonify(intent_id=INTENT, dispatch_state="BLOCKED", dispatch_reason="任务时间窗口已经结束")
             return jsonify(intent_id=INTENT, dispatch_state="DEFERRED", confirmation_token="fixture",
@@ -394,7 +394,7 @@ async def verify(base, state):
         await client.wait_for_condition(f"{status} === '到点待复检'", timeout=15)
         assert await client.eval_js("document.body.textContent.includes('待复检工单 1')")
         for order, control, expected in [
-            ("DEFERRED", "pause", "执行已暂停"), ("DEFERRED", "cancel", "已取消"),
+            ("DEFERRED", "pause", "待发工单已暂停"), ("DEFERRED", "cancel", "已取消"),
             ("BLOCKED", None, "执行受阻"), ("offline", None, "正在重试"),
             ("SENT", None, "已发送，等待回执"), ("CONFIRMED", None, "已收到回执"),
         ]:
@@ -402,6 +402,13 @@ async def verify(base, state):
             await client.eval_js("window.dispatchEvent(new Event('focus'))")
             await client.wait_for_condition(f"{status}.includes('{expected}')", timeout=12)
             assert await client.eval_js(box + ".value") == "保留对话输入"
+        for outcome, description in [("transmitted", "尚未确认执行"), ("unknown", "结果待核对"),
+                                     ("confirmed", "已确认生效"), ("not_applied", "经核对未生效")]:
+            mode.update(control_receipt={"action": "pause", "outcome": outcome})
+            await client.eval_js("window.dispatchEvent(new Event('focus'))")
+            await client.wait_for_condition(f"{status}.includes('暂停') && {status}.includes('{description}')", timeout=12)
+        mode.pop("control_receipt")
+        print("PASS task delivery does not override a separate control receipt")
         await client.eval_js("""window.SEAgentWorkspace.refreshDispatch(() => new Promise(resolve => {
             window.finishOldOrder = resolve;
         }))""")

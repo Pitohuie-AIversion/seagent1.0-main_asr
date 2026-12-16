@@ -378,7 +378,10 @@ class TrialMetrics:
             proof = proofs.get(rid)
             if not proof or proof.get("path") != "api/chat":
                 continue
-            if proof.get("outcome") == "archived" and row["outcome"] != "ok":
+            if proof.get("control_outcome"):
+                row.update(control_outcome=proof["control_outcome"], action=proof["action"],
+                           intent_id=proof["intent_id"])
+            elif proof.get("outcome") == "archived" and row["outcome"] != "ok":
                 row.update(business_outcome="archived", intent_id=proof["intent_id"], phase="done",
                            draft_id=proof.get("draft_id") or row["draft_id"])
             elif proof.get("business_outcome") in {"committed", "acknowledged", "rolled_back"}:
@@ -406,7 +409,7 @@ class TrialMetrics:
             draft = row["draft_id"] or order
             business = row.get("business_outcome")
             completed = business in {"archived", "committed", "acknowledged"} if business else outcome == "ok"
-            if draft and stage == "conversation" and completed:
+            if draft and stage == "conversation" and completed and not row.get("control_outcome"):
                 draft_orders.add(draft)
                 if row["phase"] in {"confirming", "done"}:
                     ready_orders.add(draft)

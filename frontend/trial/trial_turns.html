@@ -36,7 +36,7 @@
   </section>
   <section>
     <h2>处理结果</h2>
-    {% if proof and proof.business_outcome %}<p>业务结果 · {{ draft_outcome(proof) }}</p>
+    {% if proof and (proof.business_outcome or proof.control_outcome) %}<p>业务结果 · {{ draft_outcome(proof) }}</p>
     {% elif proof_unavailable %}<p>暂时无法核对业务结果。</p>{% endif %}
     {% if record.result is not none %}<pre>{{ record.result | tojson(indent=2) }}</pre>{% else %}<p>暂无处理结果。</p>{% endif %}
     {% if record.draft_before is not none and record.draft_after is not none %}
