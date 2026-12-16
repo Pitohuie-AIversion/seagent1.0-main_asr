@@ -146,6 +146,43 @@ def _without_draft_mutation_claims(reply: str) -> str:
     return "".join(sentence for sentence in sentences if not _DRAFT_MUTATION_CLAIM.search(sentence)).strip()
 
 
+_INTERNAL_DETAIL = re.compile(r"\b(?:raw_text|raw_value|canonical_key|normalized_value|[a-z]+_[a-z_]+)\b|[{}]", re.I)
+_DEPTH_TEXT = re.compile(r"水深|\bdepth\b", re.I)
+
+
+def _visible_diagnostics(items, labels, accepted, missing, english):
+    """Keep structured model diagnostics internal. Surface only their field labels."""
+    resolved = {labels[key] for key in accepted if key in labels}
+    pending = {labels[key] for key in missing if key in labels}
+    fallback = "Please clarify your input" if english else "请确认本轮未识别的内容"
+    visible = []
+    for item in items:
+        text = str(item).strip()
+        if not text or _RETIRED_VESSEL_FIELD_TEXT.search(text):
+            continue
+        if isinstance(item, str) and not re.search(r"[{}]|raw_text|raw_value|canonical_key", text):
+            for key, label in labels.items():
+                text = re.sub(rf"\b{key}\b", label, text)
+        if isinstance(item, dict) or _INTERNAL_DETAIL.search(text):
+            # Also handle Python repr strings from sessions created before JSON diagnostics.
+            keys = [key for key in labels if re.search(rf"\b{re.escape(key)}\b", text)]
+            if not keys and "水深" in text:
+                keys = ["water_depth"]
+            if keys:
+                visible.extend(labels[k] for k in keys if k not in accepted and k not in missing)
+            else:
+                visible.append(fallback)
+            continue
+        if text in pending or text in resolved:
+            continue
+        if _DEPTH_TEXT.search(text) and re.search(r"已提取|已记录|记录为|已保存|已写入", text):
+            continue
+        if any(label in text for label in resolved) and ("无法解析" in text or "Invalid datetime format" in text):
+            continue
+        visible.append(text)
+    return list(dict.fromkeys(visible))
+
+
 _REALTIME_STATUS_TERMS = (
     "现在",
     "当前",
@@ -4001,6 +4038,12 @@ class DialogueManager:
             actual_model_reply = ""
         if model_generated and actual_model_reply:
             actual_model_reply = _without_draft_mutation_claims(str(actual_model_reply))
+            # Values and missing depth are rendered from the transaction below,
+            # never from model prose, even on a partial commit.
+            actual_model_reply = "".join(
+                part for part in re.split(r"(?<=[。！？!?；;\n])|(?<=\.)(?=\s)", actual_model_reply)
+                if not _DEPTH_TEXT.search(part) and not _INTERNAL_DETAIL.search(part)
+            ).strip()
         english_reply = self_obj is not None and getattr(self_obj, "_reply_in_english", False)
         field_labels = EN_FIELD_LABELS if english_reply else FIELD_LABELS
 
@@ -4010,21 +4053,10 @@ class DialogueManager:
             for key, value in accepted_updates.items()
             if key in field_labels
         }
-        resolved_labels = {
-            field_labels[key]
-            for key in user_visible_updates
-        }
-        unresolved = []
-        for item in unresolved_inputs:
-            text = str(item).strip()
-            if not text or _RETIRED_VESSEL_FIELD_TEXT.search(text):
-                continue
-            if (
-                any(label in text for label in resolved_labels)
-                and ("无法解析" in text or "Invalid datetime format" in text)
-            ):
-                continue
-            unresolved.append(text)
+        missing_keys = {item.get("key") for item in missing_fields or [] if isinstance(item, dict)}
+        unresolved = _visible_diagnostics(
+            unresolved_inputs, field_labels, user_visible_updates, missing_keys, english_reply,
+        )
 
         suffix_parts: list[str] = []
         if user_visible_updates:
@@ -4056,12 +4088,16 @@ class DialogueManager:
 
         if missing_fields is not None:
             labels = [
-                str(field_labels.get(item.get("key"), item.get("key")) if english_reply else item.get("label") or item.get("key"))
+                str((None if english_reply else item.get("label")) or field_labels.get(item.get("key")) or ("Other details" if english_reply else "其他任务信息"))
                 for item in missing_fields
                 if isinstance(item, dict) and (item.get("label") or item.get("key"))
             ]
             if labels:
+                labels = list(dict.fromkeys(labels))
                 next_labels = labels if list_all_missing else labels[:3]
+                depth_label = field_labels["water_depth"]
+                if "water_depth" in missing_keys and depth_label not in next_labels and depth_label in labels:
+                    next_labels = [depth_label, *next_labels[:2]]
                 suffix_parts.append(("Still required: " + ", ".join(next_labels) + ".") if english_reply else ("仍需补充：" + "、".join(next_labels) + "。"))
                 if not english_reply and any(isinstance(item, dict) and item.get("key") == "payload" for item in missing_fields[:3]):
                     eq_type = str(

@@ -202,6 +202,30 @@ def _build_task_type_rules(task_type_map: dict[str, str]) -> str:
     return "\n".join(lines)
 
 
+# Only an explicit, standalone assignment in this WRITE turn can fill an
+# omission. In particular, a distance, an example or a range is not evidence.
+_DEPTH_METRES = r"(?:[0-9]{1,7}(?:\.[0-9]+)?|[一二两三四五六七八九十百千零]{1,12})\s*[米mM]"
+_DEPTH_ASSIGNMENT = re.compile(
+    rf"(?:请)?(?:把|将)?(?:作业)?水深\s*"
+    rf"(?:(?:从\s*{_DEPTH_METRES}\s*)?(?:修改|调整|改|设定|设置|设)[成为]|为|是|[:：])?"
+    rf"\s*(?P<value>{_DEPTH_METRES})"
+)
+
+
+def explicit_depth_metres(message: str) -> str | None:
+    if message.count("水深") != 1 or re.search(
+        r"[?？“”‘’\"'否不没别勿吗么或]|如果|假设|比如|例如|举例|能否|请问|还是|取消|示例|参考|假如", message
+    ):
+        return None
+    for clause in re.split(r"[,，;；。！!\n]", message):
+        match = _DEPTH_ASSIGNMENT.fullmatch(clause.strip())
+        if match:
+            value = match["value"]
+            if not re.search(r"[一二两三四五六七八九]{2}", value):
+                return value
+    return None
+
+
 class ParameterExtractor:
     def __init__(self, llm: LLMClient):
         self.llm = llm
@@ -379,6 +403,27 @@ class ParameterExtractor:
             time_message=time_message,
         )
 
+        if task_type_key and "water_depth" in allowed_keys:
+            literal = explicit_depth_metres(user_message)
+            if literal:
+                verified, _ = self._normalize_candidates(
+                    [{"canonical_key": "water_depth", "raw_value": literal,
+                      "normalized_value": literal, "resolution_method": "rule_parser"}],
+                    allowed_keys, extraction_required, current_state, conversation_history or [],
+                    user_message=user_message,
+                )
+                depth = next((c for c in normalized_candidates if c["canonical_key"] == "water_depth"), None)
+                if verified and depth is None:
+                    normalized_candidates.extend(verified)
+                elif verified and depth is not None:
+                    try:
+                        agrees = float(depth["normalized_value"]) == float(verified[0]["normalized_value"])
+                    except (TypeError, ValueError):
+                        agrees = False
+                    if not agrees:
+                        normalized_candidates.remove(depth)
+                        resolver_unresolved.append("水深与原文不一致，请重新确认水深（米）")
+
         extracted_keys = {candidate["canonical_key"] for candidate in normalized_candidates}
         if "cable_type" not in extracted_keys and not current_state.get("cable_type"):
             cable = self._literal_cable_type(user_message, extraction_required)
@@ -423,7 +468,7 @@ class ParameterExtractor:
         return {
             "slot_candidates": normalized_candidates,
             "unresolved": [
-                str(item).strip()
+                json.dumps(item, ensure_ascii=False) if isinstance(item, (dict, list)) else str(item).strip()
                 for item in all_unresolved
                 if str(item).strip()
             ],
