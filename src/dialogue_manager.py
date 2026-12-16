@@ -2332,7 +2332,7 @@ class DialogueManager:
             )
             # A historical request must never authorize the next turn.
             self.turn_control_request = req_dict
-            reply = f"已识别{action_cn}请求，尚未确认执行结果。"
+            reply = f"已识别针对已发布任务的控制指令【{action_cn}】。尚未确认执行结果。"
             self.conversation_history.append({"role": "user", "content": user_message})
             self.conversation_history.append({"role": "assistant", "content": reply})
             return reply

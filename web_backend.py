@@ -1032,7 +1032,7 @@ def _process_chat(ticket=None):
                                        if phase_before == "blocked_soft" else None)
             g.seagent_task_event = {"phase_from": phase_before}
             language = data.get("language")
-            history_start = len(mgr.conversation_history)
+            history_start = len(mgr.conversation_history) if phase_before == "done" else 0
             try:
                 if language in ("en", "zh"):
                     reply = mgr.process(msg, request_id=request_id, language=language)
