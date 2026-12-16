@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import single_trial
 from src.trial_evidence import TRIAL_REQUEST_HEADER, TrialEvidence
-from tests.test_single_trial import admin_headers, claim, open_round, trial_setup, url
+from tests.test_single_trial import admin_headers, claim, management_version, open_round, trial_setup, url
 
 
 def test_original_text_drafts_and_recording_stay_with_the_round(trial_setup, monkeypatch):
@@ -47,6 +47,7 @@ def test_original_text_drafts_and_recording_stay_with_the_round(trial_setup, mon
 
     mgr.process = process
     session_id = "trial-evidence-test"
+    rounds._latest.session_id = session_id
     monkeypatch.setitem(web_backend._sessions_manager, session_id, mgr)
     monkeypatch.setattr(web_backend, "build_frontend_ui_state", lambda manager: {"phase": manager.phase})
 
@@ -70,7 +71,8 @@ def test_original_text_drafts_and_recording_stay_with_the_round(trial_setup, mon
     assert voice["submission"]["session_id"] == session_id
     assert evidence.audio(voice_id) == audio
     message = "  改成 300 米 <script>原文</script>  "
-    chat = url(tester, entry + "api/chat", method="POST", json={
+    chat = url(tester, entry + "api/chat", method="POST", headers={"X-Trial-Session-Epoch": "0"}, json={
+        "expected_slot_version": 0,
         "session_id": session_id, "message": message, "language": "zh", "source": "voice",
         "asr_request_id": voice_id, "request_id": "client-supplied-id",
     })
@@ -89,7 +91,8 @@ def test_original_text_drafts_and_recording_stay_with_the_round(trial_setup, mon
     assert evidence.path.stat().st_mode & 0o777 == 0o600
 
     failed = url(tester, entry + "api/chat", method="POST",
-                 json={"session_id": session_id, "message": "失败用例", "language": "zh"})
+                 headers={"X-Trial-Session-Epoch": "0"},
+                 json={"session_id": session_id, "expected_slot_version": 1, "message": "失败用例", "language": "zh"})
     assert failed.status_code == 400
     failed_record = evidence.get(failed.headers["X-Request-ID"])
     assert failed_record["submission"]["message"] == "失败用例"
@@ -116,7 +119,7 @@ def test_original_text_drafts_and_recording_stay_with_the_round(trial_setup, mon
     assert download.headers["Content-Disposition"].startswith("attachment")
     assert download.data == audio
 
-    assert url(admin, f"/manage/trial/{trial_id}/end", method="POST", headers=headers, json={}).status_code == 200
+    assert url(admin, f"/manage/trial/{trial_id}/end", method="POST", headers=headers, json=management_version(admin, headers)).status_code == 200
     next_round = open_round(admin, headers)
     next_id = next_round["trial"]["id"]
     assert url(admin, f"/manage/turns/{next_id}/{voice_id}/audio", headers=headers).status_code == 404

@@ -19,6 +19,7 @@ def test_published_result_survives_transport_loss_and_worker_restart(trial_setup
     tid = opened["trial"]["id"]
     entry = claim(tester, opened["link"]).json["entry"]
     directory = rounds._latest.directory
+    rounds._latest.session_id = "session"
     turn = "d" * 32
 
     def lost(runtime, path, request_id, **kwargs):
@@ -26,8 +27,8 @@ def test_published_result_survives_transport_loss_and_worker_restart(trial_setup
         raise TrialError("lost", 502)
 
     monkeypatch.setattr(single_trial, "proxy_to_runtime", lost)
-    response = url(tester, entry + "api/chat", method="POST",
-                   json={"session_id": "session", "client_turn_id": turn, "message": "private text"})
+    response = url(tester, entry + "api/chat", method="POST", headers={"X-Trial-Session-Epoch": "0"},
+                   json={"session_id": "session", "expected_slot_version": 0, "client_turn_id": turn, "message": "private text"})
     rid = response.headers["X-Request-ID"]
     assert response.status_code == 502
     path = f"/manage/operations/{tid}/{rid}"
@@ -54,10 +55,11 @@ def test_new_resume_and_reset_have_independent_receipts(trial_setup, monkeypatch
         return jsonify(session_id="parent") if path.endswith("resume") else jsonify(reset=True)
 
     monkeypatch.setattr(single_trial, "proxy_to_runtime", response)
-    for path, data in (("api/session/resume", dict(session_id="child")),
-                       ("api/reset", dict(session_id="parent", client_reset_id="a" * 32)),
+    for path, data in (("api/session/resume", dict(session_id="child", expected_slot_version=0)),
+                       ("api/reset", dict(session_id="parent", expected_slot_version=0, client_reset_id="a" * 32)),
                        ("_trial/session/new", dict(client_reset_id="b" * 32))):
-        reply = url(tester, entry + path, method="POST", json=data)
+        reply = url(tester, entry + path, method="POST", json=data,
+                    headers={"X-Trial-Session-Epoch": str(rounds._latest.session_epoch)})
         assert reply.status_code == 200
         receipt = url(tester, entry + "_trial/operations/" + reply.headers["X-Request-ID"]).json
         assert receipt["outcome"] == "ok" and receipt["path"] == path
@@ -103,7 +105,7 @@ def test_reset_timeout_links_to_exact_replay_after_end(trial_setup, monkeypatch)
     payload = dict(session_id="child", preserve_return=True, client_reset_id="c" * 32, expected_slot_version=0)
 
     def send():
-        return url(tester, entry + "api/reset", method="POST", json=payload)
+        return url(tester, entry + "api/reset", method="POST", headers={"X-Trial-Session-Epoch": "0"}, json=payload)
 
     def lookup(rid):
         return url(admin, f"/manage/operations/{tid}/{rid}", headers=headers).json
@@ -174,8 +176,8 @@ def test_committed_edit_during_pending_reset_keeps_selection_and_receipt(trial_s
         return jsonify(session_id="draft", ui_state={"slot_version": 1})
 
     monkeypatch.setattr(single_trial, "proxy_to_runtime", edit)
-    reply = url(tester, entry + "api/chat", method="POST",
-                json=dict(session_id="draft", message="修改", client_turn_id="a" * 32))
+    reply = url(tester, entry + "api/chat", method="POST", headers={"X-Trial-Session-Epoch": "0"},
+                json=dict(session_id="draft", expected_slot_version=0, message="修改", client_turn_id="a" * 32))
     assert reply.status_code == 200
     assert rounds.session_snapshot(trial) == ("draft", 0, "b" * 32)
     receipt = url(tester, entry + "_trial/operations/" + reply.headers["X-Request-ID"]).json
@@ -196,7 +198,7 @@ def test_late_edit_receipt_cannot_reselect_reset_draft(trial_setup, monkeypatch)
         return jsonify(session_id="draft", draft_updated=True, ui_state={"slot_version": 1})
 
     monkeypatch.setattr(single_trial, "proxy_to_runtime", edit)
-    reply = url(tester, entry + "api/chat", method="POST", json=dict(session_id="draft", message="修改"))
+    reply = url(tester, entry + "api/chat", method="POST", headers={"X-Trial-Session-Epoch": "0"}, json=dict(session_id="draft", expected_slot_version=0, message="修改"))
     assert reply.status_code == 200 and reply.json["selection_changed"]
     assert rounds.session_snapshot(trial) == ("replacement", 1, None)
     assert TrialMetrics(trial.directory).recent()[0]["outcome"] == "ok"
@@ -304,3 +306,40 @@ def test_return_does_not_race_an_inflight_write(trial_setup, monkeypatch):
                        json=dict(session_id="child", expected_slot_version=1))
     assert response.status_code == 409 and trial.session_id == "child"
     assert url(tester, entry + "_trial/operations/" + response.headers["X-Request-ID"]).json["outcome"] == "blocked"
+
+
+def test_recovery_cannot_detach_an_existing_or_busy_draft(trial_setup, monkeypatch):
+    from src.trial_runtime import browser_lock
+
+    rounds, app, _ = trial_setup
+    admin, tester = app.test_client(), app.test_client()
+    entry = claim(tester, open_round(admin, admin_headers(admin))["link"]).json["entry"]
+    trial = rounds._latest
+    trial.session_id = "draft"
+
+    def clear():
+        return url(tester, entry + "_trial/session/new", method="POST", headers={"X-Trial-Session-Epoch": "0"},
+                   json=dict(expected_session_id="draft", client_reset_id="c" * 32))
+
+    with browser_lock(trial.directory):
+        assert clear().status_code == 409
+    assert clear().status_code == 503  # TestWorker cannot attest that a session is missing.
+    monkeypatch.setattr(single_trial, "missing_session", lambda *_: False)
+    assert clear().status_code == 409 and trial.session_id == "draft"
+    monkeypatch.setattr(single_trial, "missing_session", lambda *_: True)
+    assert clear().status_code == clear().status_code == 200
+    assert rounds.session_snapshot(trial) == (None, 1, None)
+
+
+def test_existing_selection_rejects_missing_epoch_and_reset_version(trial_setup, monkeypatch):
+    rounds, app, _ = trial_setup
+    admin, tester = app.test_client(), app.test_client()
+    entry = claim(tester, open_round(admin, admin_headers(admin))["link"]).json["entry"]
+    trial = rounds._latest
+    trial.session_id = "draft"
+    for action in ("chat", "session/resume", "history/load", "reset"):
+        reply = url(tester, entry + "api/" + action, method="POST", json=dict(session_id="draft", message="old"))
+        assert reply.status_code == 409
+    assert url(tester, entry + "api/reset", method="POST", headers={"X-Trial-Session-Epoch": "0"},
+               json=dict(session_id="draft", client_reset_id="a" * 32, preserve_return=True)).status_code == 400
+    assert rounds.session_snapshot(trial) == ("draft", 0, None)

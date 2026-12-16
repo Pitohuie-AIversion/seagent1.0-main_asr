@@ -95,6 +95,16 @@ def _turn_key(session_id, turn):
     return "turn-" + hashlib.sha256(json.dumps([session_id, turn]).encode()).hexdigest()
 
 
+def record_reset(directory, request_id, data, replacement):
+    """Worker removal is final even if the proxy has not switched its selection."""
+    if REQUEST_ID.fullmatch(request_id or "") and _reset_key(data):
+        _write(directory, request_id + "-commit", dict(
+            request_id=request_id, path="api/reset", operation_id=data["client_reset_id"],
+            previous_session_id=identifier(data["session_id"]), session_id=identifier(replacement),
+            worker_reset=True, committed_at=timestamp(),
+        ))
+
+
 def record_edit(directory, request_id, session_id, turn, version, *, warnings_acknowledged=False):
     """The worker, not the current panel at replay time, attests the original version."""
     if not REQUEST_ID.fullmatch(request_id or "") or type(version) is not int:
@@ -181,6 +191,9 @@ def operation_result(directory, request_id):
         return None
     response = _read(directory, request_id)
     commit = _read(directory, request_id + "-commit")
+    if commit and commit.get("worker_reset"):
+        response = {**{"http_status": None}, **(response or {}), **commit}
+        commit = None
     if commit:
         if "slot_version" in commit:
             confirmation = _read(directory, request_id + "-replay")
@@ -192,4 +205,8 @@ def operation_result(directory, request_id):
             confirmed = _read(directory, key)
             if confirmed:
                 response.update(confirmed)
+    if response and response.get("worker_reset"):
+        response["selection_confirmed"] = "session_epoch" in response and response.get("outcome") == "ok"
+        if not response["selection_confirmed"]:
+            response["outcome"] = "worker_reset"
     return response

@@ -8,7 +8,7 @@ from flask import jsonify, request
 import single_trial
 from src.dispatch_journal import DispatchJournal
 from src.trial_metrics import TrialMetrics, begin_steps, collected_steps, end_steps, measure_stage
-from tests.test_single_trial import admin_headers, claim, open_round, trial_setup, url
+from tests.test_single_trial import admin_headers, claim, management_version, open_round, trial_setup, url
 
 
 def stage(report, name):
@@ -71,7 +71,7 @@ def test_trial_usage_scopes_requests_and_keeps_originals_out_of_export(trial_set
     page = url(admin, f"/manage/usage/{trial_id}", headers=headers)
     assert "上线核查证据" in page.get_data(as_text=True)
     assert f"/manage/turns/{trial_id}/{chat_id}" in page.get_data(as_text=True)
-    assert url(admin, f"/manage/trial/{trial_id}/end", method="POST", headers=headers, json={}).status_code == 200
+    assert url(admin, f"/manage/trial/{trial_id}/end", method="POST", headers=headers, json=management_version(admin, headers)).status_code == 200
     assert url(admin, report_path, headers=headers).status_code == 200
     other = open_round(admin, headers)["trial"]["id"]
     another = url(admin, f"/manage/usage/{other}/report.json", headers=headers).json
@@ -281,7 +281,7 @@ def test_live_and_exported_recovery_state_match_during_rotation_and_expiry(trial
         return current
 
     def recover():
-        return url(admin, f"/manage/trial/{tid}/recover", method="POST", headers=headers, json={}).json["link"]
+        return url(admin, f"/manage/trial/{tid}/recover", method="POST", headers=headers, json=management_version(admin, headers)).json["link"]
 
     extend = dict(operation_id="a" * 32, expected_ends_at=check()["ends_at"], minutes=20)
     url(admin, f"/manage/trial/{tid}/extend", method="POST", headers=headers, json=extend)

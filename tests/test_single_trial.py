@@ -95,6 +95,11 @@ def admin_headers(client):
     return headers
 
 
+def management_version(client, headers):
+    current = url(client, "/manage/trial", headers=headers).json["trial"]
+    return dict(expected_revision=current["revision"], operation_id=secrets.token_hex(16))
+
+
 def open_round(client, headers):
     response = url(client, "/manage/trial", method="POST", headers=headers,
                    json={"claim_minutes": 2, "duration_minutes": 4})
@@ -138,7 +143,7 @@ def test_rotation_never_leaks_previous_round_or_operator_headers(trial_setup):
     headers = admin_headers(admin)
     old = open_round(admin, headers)
     old_id = old["trial"]["id"]
-    reissue = url(admin, f"/manage/trial/{old_id}/reissue", headers=headers, method="POST", json={"claim_minutes": 5})
+    reissue = url(admin, f"/manage/trial/{old_id}/reissue", headers=headers, method="POST", json=dict(management_version(admin, headers), claim_minutes=5))
     assert reissue.status_code == 200
     new_link = reissue.get_json()["link"]
     assert claim(first, old["link"]).status_code == 410
@@ -157,7 +162,7 @@ def test_rotation_never_leaks_previous_round_or_operator_headers(trial_setup):
     })
     assert recovered.json["recovery"] is True and not recovered.json["received_privileged_headers"]
 
-    assert url(admin, f"/manage/trial/{old_id}/end", headers=headers, method="POST", json={}).status_code == 200
+    assert url(admin, f"/manage/trial/{old_id}/end", headers=headers, method="POST", json=management_version(admin, headers)).status_code == 200
     assert url(first, entry + "_trial/status").status_code == 410
     new = open_round(admin, headers)
     new_entry = claim(first, new["link"]).json["entry"]
@@ -253,7 +258,7 @@ def test_recovery_generation_changes_on_reissue_claim_and_expiry(trial_setup):
     trial, token = rounds.create(2, 30)
     claim(app.test_client(), "#" + token)
     def generate():
-        response = url(admin, "/manage/trial/" + trial["id"] + "/recover", method="POST", json={}, headers=headers)
+        response = url(admin, "/manage/trial/" + trial["id"] + "/recover", method="POST", json=management_version(admin, headers), headers=headers)
         return response.json
     def status():
         return url(admin, "/manage/trial", headers=headers).json
@@ -309,7 +314,7 @@ def test_recovery_waits_for_admitted_write_and_keeps_link(trial_setup, monkeypat
     opened = open_round(admin, headers)
     entry = claim(old, opened["link"]).json["entry"]
     tid = opened["trial"]["id"]
-    link = url(admin, f"/manage/trial/{tid}/recover", headers=headers, method="POST", json={}).json["link"]
+    link = url(admin, f"/manage/trial/{tid}/recover", headers=headers, method="POST", json=management_version(admin, headers)).json["link"]
     entered, release = Event(), Event()
 
     def slow(*args, **kwargs):
@@ -392,3 +397,25 @@ def test_management_receipts_across_storage_errors_and_claim_retry(trial_setup, 
     assert action("extend", dict(data, expected_ends_at=deadline, operation_id="c" * 32)).status_code == 200
     rounds.end(tid)
     assert receipt(extended, tid)["ends_at"] == deadline
+
+
+def test_unguarded_actions_cannot_change_a_trial(trial_setup):
+    rounds, app, _ = trial_setup
+    admin, tester = app.test_client(), app.test_client()
+    headers = admin_headers(admin)
+    opened = open_round(admin, headers)
+    path = "/manage/trial/" + opened["trial"]["id"] + "/"
+
+    def rejected(action, **data):
+        before = rounds.status()
+        response = url(admin, path + action, method="POST", headers=headers, json=data)
+        assert response.status_code == 400 and response.headers["X-Request-ID"]
+        assert rounds.status() == before
+
+    rejected("reissue", claim_minutes=2)
+    claim(tester, opened["link"])
+    rejected("extend", minutes=10)
+    rejected("recover")
+    assert url(admin, path + "extend", method="POST", headers=headers,
+               json=dict(minutes=5, expected_ends_at=rounds.status()["ends_at"], operation_id="c" * 32)).status_code == 200
+    rejected("end")

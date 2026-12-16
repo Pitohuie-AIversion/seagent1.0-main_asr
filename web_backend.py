@@ -8,7 +8,7 @@ from collections import OrderedDict
 from contextlib import ExitStack
 
 from src.trial_diagnostics import timestamp as trial_timestamp
-from src.trial_operations import publication_result, record_edit, record_edit_replay, record_publication
+from src.trial_operations import publication_result, record_edit, record_edit_replay, record_publication, record_reset
 from src.trial_evidence import REQUEST_ID, TRIAL_REQUEST_HEADER, capture_trial_draft
 from src.trial_runtime import BROWSER_GENERATION, browser_lock
 from src.trial_schedule import TRIAL_END_HEADER, planned_start, trial_schedule_window
@@ -813,7 +813,10 @@ def api_chat():
     request_id = _api_request_id(data.get("request_id"))
     try:
         replay_only = request.headers.get("X-Trial-Replay-Only") == "1"
-        ticket, cached = _chat_turns.begin(data, replay_only=replay_only)
+        first_scope = None
+        if not data.get("session_id") and os.environ.get("SEAGENT_TRIAL_EVIDENCE_DIR") and request.headers.get(TRIAL_REQUEST_HEADER):
+            first_scope = (request.headers.get(BROWSER_GENERATION), request.headers.get("X-Trial-Session-Epoch"))
+        ticket, cached = _chat_turns.begin(data, replay_only=replay_only, first_scope=first_scope)
         if ticket is None and cached is None:
             return jsonify(ok=False, code=409, error="SessionChanged", retryable=False,
                            msg="首条消息回执已过期，请核对当前会话。"), 409
@@ -838,7 +841,7 @@ def api_chat():
                     "edit_request_id": getattr(g, "edit_request_id", None)}
         return response
     finally:
-        _chat_turns.finish(ticket, body)
+        _chat_turns.finish(ticket, body, managed_first=first_scope is not None)
 
 
 def _draft_start(manager):
@@ -1158,7 +1161,7 @@ def _retry_reset(sid, operation, preserve):
     if not operation:
         return _reset_result(None)
     receipt = _reset_receipts.get(sid)
-    if receipt and receipt[:2] == (operation, preserve):
+    if receipt and receipt[:2] == (operation, preserve) and receipt[4] == request.json.get("expected_slot_version"):
         replacement = receipt[2]
         if not replacement or replacement in _sessions_manager:
             return _reset_result(replacement, receipt[3])
@@ -1214,11 +1217,14 @@ def api_reset():
                 _sessions_manager[replacement_id] = replacement
             _sessions_manager.pop(sid, None)
             if operation:
-                _reset_receipts[sid] = (operation, preserve, replacement_id, initial_version)
+                _reset_receipts[sid] = (operation, preserve, replacement_id, initial_version, data.get("expected_slot_version"))
                 while len(_reset_receipts) > 256:
                     _reset_receipts.popitem(last=False)
         with _sess_lock:
             _sessions.pop(sid, None)
+        directory = os.environ.get("SEAGENT_TRIAL_EVIDENCE_DIR")
+        if directory:
+            record_reset(directory, request.headers.get(TRIAL_REQUEST_HEADER), data, replacement_id)
         mgr.reset()
 
     return _reset_result(replacement_id, initial_version)

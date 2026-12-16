@@ -12,7 +12,7 @@ from src.trial_evidence import TrialEvidence
 from src.simulated_time import evaluate_at
 from src.trial_schedule import plan_beyond_trial, trial_schedule_window
 from src.trial_sessions import TrialRounds
-from tests.test_single_trial import TestWorker, admin_headers, claim, open_round, trial_setup, url
+from tests.test_single_trial import TestWorker, admin_headers, claim, management_version, open_round, trial_setup, url
 
 
 def test_claim_response_can_be_lost_and_admin_recovery_rotates_one_browser(trial_setup, monkeypatch):
@@ -39,7 +39,7 @@ def test_claim_response_can_be_lost_and_admin_recovery_rotates_one_browser(trial
     assert url(first, entry + "api/chat", method="POST", json={"message": "测试草稿"}).status_code == 200
     ends_at = rounds.status()["ends_at"]
     clock["tick"] = 60
-    recovered = url(admin, f"/manage/trial/{trial_id}/recover", headers=headers, method="POST", json={})
+    recovered = url(admin, f"/manage/trial/{trial_id}/recover", headers=headers, method="POST", json=management_version(admin, headers))
     assert url(first, entry + "_trial/status").status_code == 200
     assert recovered.json["link"] != opened["link"]
     resumed = claim(stranger, recovered.json["link"])
@@ -56,8 +56,12 @@ def test_trial_remembers_replacement_session_after_history_reset(trial_setup, mo
     entry = claim(tester, open_round(admin, admin_headers(admin))["link"]).json["entry"]
     result = {"ok": True, "reset": True, "session_id": "replacement", "can_return": True}
     monkeypatch.setattr(single_trial, "proxy_to_runtime", lambda *a, **kw: jsonify(result))
-    for expected in ("replacement", None):
-        assert url(tester, entry + "api/reset", method="POST", json={"session_id": "old"}).status_code == 200
+    trial_setup[0]._latest.session_id = "old"
+    for epoch, expected in enumerate(("replacement", None)):
+        payload = dict(session_id="old" if not epoch else "replacement", expected_slot_version=0,
+                       client_reset_id=str(epoch) * 32)
+        assert url(tester, entry + "api/reset", method="POST", headers={"X-Trial-Session-Epoch": str(epoch)},
+                   json=payload).status_code == 200
         assert url(tester, entry + "_trial/status").json["session_id"] == expected
         result.pop("session_id", None)
 
@@ -69,15 +73,16 @@ def test_replayed_reset_cannot_displace_a_newer_trial_session(trial_setup, monke
     result = {"session_id": "child"}
     monkeypatch.setattr(single_trial, "proxy_to_runtime", lambda *a, **kw: jsonify(result))
     url(tester, entry + "api/chat", method="POST", json={"message": "draft"})
-    payload = {"client_reset_id": "a" * 32, "session_id": "child", "preserve_return": True}
+    payload = {"client_reset_id": "a" * 32, "session_id": "child", "preserve_return": True, "expected_slot_version": 0}
     result.update(reset=True, ok=True, session_id="replacement", can_return=True)
     for _ in range(2):
-        assert url(tester, entry + "api/reset", method="POST", json=payload).status_code == 200
+        assert url(tester, entry + "api/reset", method="POST", headers={"X-Trial-Session-Epoch": "0"}, json=payload).status_code == 200
         assert url(tester, entry + "_trial/status").json["session_id"] == "replacement"
     result["session_id"] = "newer"
-    url(tester, entry + "api/chat", method="POST", json={"message": "new"})
+    url(tester, entry + "api/chat", method="POST", headers={"X-Trial-Session-Epoch": "1"},
+        json={"session_id": "replacement", "message": "new", "expected_slot_version": 0})
     result["session_id"] = "replacement"
-    assert url(tester, entry + "api/reset", method="POST", json=payload).status_code == 409
+    assert url(tester, entry + "api/reset", method="POST", headers={"X-Trial-Session-Epoch": "0"}, json=payload).status_code == 409
     assert url(tester, entry + "_trial/status").json["session_id"] == "newer"
 
 
@@ -126,6 +131,7 @@ def test_clear_first_turn_invalidates_late_results_and_survives_reload(trial_set
                 json={"session_id": None, "client_reset_id": "c" * 32})
     assert stale.status_code == 409 and stale.json["error"] == "SessionChanged"
     assert url(tester, status).json["session_id"] == "new-draft"
+    monkeypatch.setattr(single_trial, "missing_session", lambda *_: True)
     for _ in range(2):
         explicit = url(tester, clear, method="POST", headers=current,
                        json={"expected_session_id": "new-draft", "client_reset_id": "d" * 32})
@@ -338,7 +344,9 @@ def test_trial_reports_latest_start_and_updates_after_extension(trial_setup):
 
     before = latest()
     response = url(admin, "/manage/trial/" + opened["trial"]["id"] + "/extend",
-                   method="POST", json={"minutes": 5}, headers=headers)
+                   method="POST", json={"minutes": 5, "operation_id": "c" * 32,
+                                        "expected_ends_at": url(tester, entry + "_trial/status").json["ends_at"]},
+                   headers=headers)
     assert response.status_code == 200
     assert (latest() - before).total_seconds() == 300
 
@@ -369,11 +377,11 @@ def test_late_chat_cannot_reselect_parent_after_history_switch(trial_setup, monk
     headers = {"X-Trial-Session-Epoch": str(epoch)}
     with ThreadPoolExecutor(max_workers=1) as pool:
         future = pool.submit(url, other, entry + "api/chat", method="POST", headers=headers,
-                             json={"session_id": "A", "message": "slow"})
+                             json={"session_id": "A", "message": "slow", "expected_slot_version": 0})
         try:
             assert entered.wait(5)
             switched = url(tester, entry + "api/history/load", method="POST", headers=headers,
-                           json={"session_id": "A", "history_id": "old.json"})
+                           json={"session_id": "A", "history_id": "old.json", "open_separately": True})
         finally:
             release.set()
         result = future.result()
@@ -392,7 +400,7 @@ def test_late_chat_cannot_reselect_parent_after_history_switch(trial_setup, monk
     assert url(other, entry + "api/chat", method="POST", headers=headers,
                json={"session_id": "A", "message": "stale"}).status_code == 409
     resumed = url(tester, entry + "api/session/resume", method="POST",
-                  headers={"X-Trial-Session-Epoch": str(epoch + 1)}, json={"session_id": "B"})
+                  headers={"X-Trial-Session-Epoch": str(epoch + 1)}, json={"session_id": "B", "expected_slot_version": 0})
     assert resumed.json["session_id"] == "A" and resumed.json["session_epoch"] == epoch + 2
 
 
@@ -435,11 +443,11 @@ def test_reset_lost_before_proxy_commit_recovers_on_reload(trial_setup, monkeypa
 
     monkeypatch.setattr(single_trial, "proxy_to_runtime", proxy)
     url(tester, entry + "api/chat", method="POST", json={"message": "first"})
-    payload = {"session_id": "child", "preserve_return": True, "client_reset_id": "a" * 32}
-    assert url(tester, entry + "api/reset", method="POST", json=payload).status_code == 502
+    payload = {"session_id": "child", "preserve_return": True, "expected_slot_version": 0, "client_reset_id": "a" * 32}
+    assert url(tester, entry + "api/reset", method="POST", headers={"X-Trial-Session-Epoch": "0"}, json=payload).status_code == 502
     status = url(tester, entry + "_trial/status").json
     assert status["pending_reset_id"] == payload["client_reset_id"]
-    assert url(tester, entry + "api/reset", method="POST", json=payload).json["can_return"]
+    assert url(tester, entry + "api/reset", method="POST", headers={"X-Trial-Session-Epoch": "0"}, json=payload).json["can_return"]
     assert attempts == [payload, payload]
     status = url(tester, entry + "_trial/status").json
     assert status["session_id"] == "replacement" and not status.get("pending_reset_id")
@@ -483,8 +491,8 @@ def test_history_save_rejection_releases_only_its_pending_reset(trial_setup, mon
     rounds._latest.session_id = "draft"
     monkeypatch.setattr(single_trial, "proxy_to_runtime", lambda *a, **kw:
                         single_trial.make_response(jsonify(error="HistorySavePending"), 503))
-    payload = {"session_id": "draft", "preserve_return": True, "client_reset_id": "c" * 32}
-    assert url(tester, entry + "api/reset", method="POST", json=payload).status_code == 503
+    payload = {"session_id": "draft", "preserve_return": True, "expected_slot_version": 0, "client_reset_id": "c" * 32}
+    assert url(tester, entry + "api/reset", method="POST", headers={"X-Trial-Session-Epoch": "0"}, json=payload).status_code == 503
     status = url(tester, entry + "_trial/status").json
     assert status["session_id"] == "draft" and status["pending_reset_id"] is None
 
@@ -496,6 +504,7 @@ def test_failed_end_summary_remains_visible_and_preserves_operator_reason(trial_
     headers = admin_headers(admin)
     entry = claim(tester, open_round(admin, headers)["link"]).json["entry"]
     trial = rounds._latest
+    body = management_version(admin, headers)
     path = f"/manage/trial/{trial.id}/end"
     report = f"/manage/usage/{trial.id}/report.json"
 
@@ -504,7 +513,7 @@ def test_failed_end_summary_remains_visible_and_preserves_operator_reason(trial_
 
     with monkeypatch.context() as fault:
         fault.setattr(rounds, "_persist", unavailable)
-        result = url(admin, path, headers=headers, method="POST", json={})
+        result = url(admin, path, headers=headers, method="POST", json=body)
         assert result.status_code == 200 and result.json["trial"]["summary_pending"]
         assert not trial.runtime.is_running()
         assert url(tester, entry + "_trial/status").status_code == 410
@@ -515,7 +524,7 @@ def test_failed_end_summary_remains_visible_and_preserves_operator_reason(trial_
     if restart:
         TrialRounds(rounds.root, runtime_factory=TestWorker).close()
     else:
-        assert url(admin, path, headers=headers, method="POST", json={}).status_code == 200
+        assert url(admin, path, headers=headers, method="POST", json=body).status_code == 200
         open_round(admin, headers)
     stored = json.loads((trial.directory / "trial.json").read_text())
     assert stored["ended_at"] == summary["ended_at"] and stored["reason"] == "operator_ended"

@@ -823,3 +823,44 @@ def test_confirmed_warning_advances_business_version_and_keeps_proof(workspace, 
         assert receipt["http_status"] == 502 and receipt["resolved_by"] == retry_id
         assert receipt["slot_version"] == first.json["ui_state"]["slot_version"]
         monkeypatch.setattr(web, "_chat_turns", web.ChatTurns())
+
+
+@pytest.mark.parametrize("eviction", ["time", "capacity"])
+def test_unselected_first_turn_keeps_identity_after_lost_reply(workspace, monkeypatch, tmp_path, eviction):
+    client, _ = workspace
+    monkeypatch.setenv("SEAGENT_TRIAL_EVIDENCE_DIR", str(tmp_path))
+    monkeypatch.setattr(web, "_chat_turns", web.ChatTurns(limit=1, ttl=0 if eviction == "time" else 900))
+    process = Mock(return_value="收到")
+    monkeypatch.setattr(DialogueManager, "process", process)
+    payload = dict(message="新草稿", client_turn_id="a" * 32)
+    headers = {web.TRIAL_REQUEST_HEADER: "req_" + "a" * 16, "X-Trial-Session-Epoch": "0"}
+    original = client.post("/api/chat", json=payload, headers=headers).json["session_id"]
+    if eviction == "capacity":
+        client.post("/api/chat", json=dict(message="其他", client_turn_id="b" * 32))
+    count = process.call_count
+    reply = client.post("/api/chat", json=payload, headers=headers)
+    assert reply.json["replayed"] and reply.json["session_id"] == original
+    assert client.post("/api/chat", json=dict(payload, message="不同"), headers=headers).status_code == 409
+    headers["X-Trial-Session-Epoch"] = "1"
+    assert client.post("/api/chat", json=payload, headers=headers).status_code == 409
+    assert process.call_count == count
+
+
+def test_worker_reset_survives_loss_before_selection(workspace, monkeypatch, tmp_path):
+    from src.trial_operations import operation_result, record_response
+    client, manager = workspace
+    monkeypatch.setenv("SEAGENT_TRIAL_EVIDENCE_DIR", str(tmp_path))
+    web._sessions_manager["parent"] = DialogueManager(manager.llm, manager.kb, session_id="parent")
+    manager._previous_session_id = "parent"
+    rid = "req_" + "d" * 16
+    data = dict(session_id="current", expected_slot_version=0, client_reset_id="f" * 32, preserve_return=True)
+    response = client.post("/api/reset", json=data, headers={web.TRIAL_REQUEST_HEADER: rid})
+    assert response.status_code == 200 and response.json["can_return"]
+    record_response(tmp_path, rid, "api/reset", "reset", 502, {}, reset=data)
+    proof = operation_result(tmp_path, rid)
+    assert proof["worker_reset"] and not proof["selection_confirmed"] and proof["outcome"] == "worker_reset"
+    assert proof["previous_session_id"] == "current" and proof["session_id"] == response.json["session_id"]
+    assert client.post("/api/reset", json=dict(data, expected_slot_version=1)).status_code == 409
+    record_response(tmp_path, "req_" + "e" * 16, "api/reset", "reset", 200, dict(response.json, session_epoch=1), reset=data)
+    proof = operation_result(tmp_path, rid)
+    assert proof["selection_confirmed"] and proof["outcome"] == "ok" and proof["http_status"] == 502

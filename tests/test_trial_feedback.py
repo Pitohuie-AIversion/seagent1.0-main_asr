@@ -5,7 +5,7 @@ from flask import Response
 from PIL import Image, PngImagePlugin
 
 from src.trial_diagnostics import TrialDiagnostics
-from tests.test_single_trial import admin_headers, claim, open_round, trial_setup, url
+from tests.test_single_trial import admin_headers, claim, management_version, open_round, trial_setup, url
 
 
 def png():
@@ -162,7 +162,7 @@ def test_feedback_text_image_dedup_status_and_cross_round_access(trial_setup):
 
     assert url(tester, entry + "_trial/feedback", method="POST",
                data={**body, "nonce": "c" * 32}).status_code == 201
-    assert url(admin, f"/manage/trial/{trial_id}/end", headers=headers, method="POST", json={}).status_code == 200
+    assert url(admin, f"/manage/trial/{trial_id}/end", headers=headers, method="POST", json=management_version(admin, headers)).status_code == 200
     assert url(tester, entry + "_trial/feedback", method="POST", data=body).status_code == 410
     next_trial = open_round(admin, headers)
     next_entry = claim(tester, next_trial["link"]).json["entry"]

@@ -20,6 +20,9 @@ class ChatTurns:
         self._lock = Lock()
         self._completed = OrderedDict()
         self._running = set()
+        # The trial owns its worker for one round. Keep only the identity of
+        # first turns after reply eviction, for as long as drafts can exist.
+        self._first = {}
         self._publications = OrderedDict()
 
     def published(self, session_id, turn_id, intent_id):
@@ -37,9 +40,11 @@ class ChatTurns:
         with self._lock:
             return (session_id, turn_id) in self._running
 
-    def begin(self, data, *, replay_only=False):
+    def begin(self, data, *, replay_only=False, first_scope=None):
         key = (data.get("session_id") or None, data["client_turn_id"])
         fields = {k: data.get(k) for k in ("message", "language", "source", "asr_request_id")}
+        if key[0] is None and first_scope is not None:
+            fields["scope"] = first_scope
         digest = sha256(json.dumps(fields, sort_keys=True).encode()).digest()
         with self._lock:
             now = monotonic()
@@ -52,16 +57,23 @@ class ChatTurns:
                 if digest != original:
                     raise TurnConflict("本轮消息内容已变化，请重新提交。")
                 return None, body
+            if key in self._first:
+                original, sid, edit = self._first[key]
+                if original != digest:
+                    raise TurnConflict("首条消息或会话已变化，请核对当前草稿。")
+                return None, dict(session_id=sid, edit_request_id=edit, reply="")
             if replay_only:
                 return None, None
             self._running.add(key)
             return (key, digest), None
 
-    def finish(self, ticket, body):
+    def finish(self, ticket, body, *, managed_first=False):
         key, digest = ticket
         with self._lock:
             self._running.remove(key)
             if body is not None:
+                if managed_first and key[0] is None:
+                    self._first[key] = (digest, body["session_id"], body.get("edit_request_id"))
                 self._completed[key] = (monotonic() + self._ttl, digest, body)
                 while len(self._completed) > self._limit:
                     self._completed.popitem(last=False)

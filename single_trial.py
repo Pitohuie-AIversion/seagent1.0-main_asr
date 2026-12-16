@@ -4,6 +4,7 @@ import argparse
 from collections import Counter
 from contextlib import ExitStack
 import hmac
+import json
 from http.client import HTTPConnection, HTTPException as UpstreamHTTPError
 from ipaddress import ip_address
 import logging
@@ -53,6 +54,23 @@ def request_body():
     return body
 
 
+def missing_session(runtime, session_id):
+    """Under the exclusive selection lock, only a confirmed absence permits detaching."""
+    connection = HTTPConnection("127.0.0.1", runtime.port, timeout=4)
+    try:
+        connection.request("GET", "/api/session/state?restore=1&session_id=" + quote(session_id, safe=""))
+        response = connection.getresponse()
+        if response.status == 200:
+            body = json.loads(response.read())
+            if isinstance(body, dict) and body.get("ok") is True and type(body.get("exists")) is bool:
+                return not body["exists"]
+    except (OSError, UpstreamHTTPError, ValueError):
+        pass
+    finally:
+        connection.close()
+    raise TrialError("暂时无法核对原会话，已保留草稿，请重试恢复。", 503)
+
+
 def proxy_to_runtime(runtime, path, request_id=None, *, capture=False):
     forwarded = {}
     for name in ("Content-Type", "X-Request-ID"):
@@ -60,8 +78,7 @@ def proxy_to_runtime(runtime, path, request_id=None, *, capture=False):
             forwarded[name] = request.headers[name]
     if hasattr(g, "browser_generation"):
         forwarded[BROWSER_GENERATION] = str(g.browser_generation)
-        if "X-Trial-Session-Epoch" in request.headers:
-            forwarded["X-Trial-Session-Epoch"] = str(g.session_epoch)
+        forwarded["X-Trial-Session-Epoch"] = str(g.session_epoch)
     if request_id:
         forwarded["X-Request-ID"] = request_id
         if capture:
@@ -316,6 +333,8 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
         if getattr(g, "operation", None):
             g.operation = (*g.operation[:3], body.get("operation_id"))
         try:
+            if action in {"extend", "reissue", "recover", "end"} and not body.get("operation_id"):
+                raise TrialError("管理操作需要操作编号和所见版本，请刷新后重试。", 400)
             if action == "extend":
                 extended = rounds.extend(trial_id, body.get("minutes"), body.get("operation_id"),
                                          body.get("expected_ends_at"))
@@ -346,7 +365,9 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
         }:
             with ExitStack() as locks:
                 # Returning can orphan an unarchived child. Exclude edits until selection commits.
-                returning = path == "api/session/resume"
+                returning = path == "api/session/resume" or (
+                    path == "_trial/session/new" and request_body().get("expected_session_id") is not None
+                )
                 try:
                     locks.enter_context(browser_lock(trial.directory, transferring=returning))
                 except BlockingIOError:
@@ -379,7 +400,13 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
                             "asr_available": getattr(trial.runtime, "asr_available", True)})
         if hasattr(g, "browser_generation"):
             g.session_before, epoch, pending = rounds.session_snapshot(trial)
-            supplied = request.headers.get("X-Trial-Session-Epoch", str(epoch))
+            payload = request_body()
+            supplied = request.headers.get("X-Trial-Session-Epoch")
+            if supplied is None:
+                # Permit legacy initial submissions only before any selection or rotation.
+                if path != "api/chat" or epoch or g.session_before or payload.get("session_id") is not None:
+                    raise SessionChanged()
+                supplied = "0"
             if not re.fullmatch(r"[0-9]{1,16}", supplied):
                 raise TrialError("会话版本无效。", 400)
             g.session_epoch = int(supplied)
@@ -390,23 +417,31 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
                 expected = request_body().get("expected_session_id")
                 if expected is not None and (not isinstance(expected, str) or not expected.strip()):
                     raise TrialError("无效的会话标识。", 400)
+                if expected is not None and expected == g.session_before:
+                    if pending or g.session_epoch != epoch or not missing_session(trial.runtime, expected):
+                        raise SessionChanged()
                 epoch = rounds.remember_reset(trial, expected, None, operation, g.session_epoch)
                 return jsonify(ok=True, reset=True, session_epoch=epoch)
             if path == "api/reset":
-                payload = request_body()
+                if not isinstance(payload.get("client_reset_id"), str) or not re.fullmatch(
+                    r"[a-f0-9]{32}", payload["client_reset_id"]
+                ) or type(payload.get("expected_slot_version")) is not int:
+                    raise TrialError("重置需要操作编号及所见草稿版本，请刷新核对。", 400)
                 rounds.check_reset(trial, payload.get("session_id"), payload.get("client_reset_id"),
                                    g.session_epoch, payload.get("preserve_return") is True,
                                    payload.get("expected_slot_version"))
             elif g.session_epoch != epoch or pending:
                 raise SessionChanged()
-            elif "X-Trial-Session-Epoch" in request.headers or (path == "api/chat" and trial.first_turn_id):
-                payload = request_body()
+            else:
                 source = payload.get("session_id")
                 first_retry = (path == "api/chat" and source is None and trial.first_turn_id
                                and payload.get("client_turn_id") == trial.first_turn_id)
                 g.replay_only = bool(first_retry and g.session_before)
-                if "X-Trial-Session-Epoch" in request.headers and source != g.session_before and not first_retry:
+                if source != g.session_before and not first_retry:
                     raise SessionChanged()
+                separate = path == "api/history/load" and payload.get("open_separately") is True
+                if source and not separate and type(payload.get("expected_slot_version")) is not int:
+                    raise TrialError("操作缺少草稿版本，请刷新核对。", 400)
         if path == "_trial/usage":
             if request.method != "POST":
                 raise TrialError("请使用试用页面上报使用情况。", 405)

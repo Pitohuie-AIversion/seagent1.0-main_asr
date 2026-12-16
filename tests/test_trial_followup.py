@@ -1,7 +1,7 @@
 import json
 from urllib.parse import urlsplit
 
-from tests.test_single_trial import admin_headers, claim, open_round, trial_setup, url
+from tests.test_single_trial import admin_headers, claim, management_version, open_round, trial_setup, url
 
 
 def post_case(tester, entry, purpose="synthetic private description"):
@@ -69,7 +69,7 @@ def test_trial_feedback_reaches_regression_and_public_reply_after_the_round(tria
                   note="passed with mock ROS").json["stage"] == "verified"
     assert public().json["reply"] is None
 
-    assert url(admin, f"/manage/trial/{trial_id}/end", method="POST", headers=headers, json={}).status_code == 200
+    assert url(admin, f"/manage/trial/{trial_id}/end", method="POST", headers=headers, json=management_version(admin, headers)).status_code == 200
     second = open_round(admin, headers)
     other_entry = claim(tester, second["link"]).json["entry"]
     other_feedback = post_case(tester, other_entry)

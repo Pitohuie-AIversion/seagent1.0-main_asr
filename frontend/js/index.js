@@ -2683,11 +2683,11 @@ Please describe your operational requirements directly, or ask the question you 
         startEmptySession();
       } catch (error) {
         if (error.name === 'SessionChanged') return reconcileSelection();
-        if (!trialEnded) offerSessionRecovery();
+        if (!trialEnded) offerSessionRecovery(true);
       }
     }
 
-    function offerSessionRecovery() {
+    function offerSessionRecovery(unverified = false) {
       const zh = currentLang === 'zh';
       const panel = document.createElement('section');
       panel.setAttribute('role', 'alert');
@@ -2695,6 +2695,9 @@ Please describe your operational requirements directly, or ask the question you 
       message.textContent = zh
         ? '暂时无法恢复上次会话。已保留输入内容，请重试或选择新会话后再发送。'
         : 'Unable to restore your session. Your input is preserved. Retry or start a new session before sending.';
+      if (unverified) message.textContent = zh
+        ? '暂时无法核对原会话，未切换。请先重试恢复，核对草稿后可重新开始。'
+        : 'The original session could not be verified. Retry restore and review your draft before restarting.';
       panel.append(message);
       for (const [id, label, action] of [
         ['retryRestore', zh ? '重新恢复' : 'Retry restore', restoreSessionFromStorage],
