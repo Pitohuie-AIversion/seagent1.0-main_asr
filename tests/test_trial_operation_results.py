@@ -232,3 +232,59 @@ def test_feedback_followup_failure_and_conflict_have_private_receipts(trial_setu
     assert check(200)["revision"] == 1
     assert check(409)["outcome"] == "blocked"
     assert TrialFeedback(rounds.root).get(tid, fid)["workflow"]["revision"] == 1
+
+
+def test_blocked_receipt_rotates_without_losing_other_results(tmp_path):
+    from src import trial_operations as ops
+
+    ids = ["req_" + char * 16 for char in "abc"]
+    with patch.object(ops, "atomic_bytes", side_effect=OSError("offline")):
+        for rid in ids:
+            ops.record_response(tmp_path, rid, "_trial/feedback", "feedback", 201, {})
+    persist = ops.atomic_bytes
+
+    def blocked(path, value, **kwargs):
+        if path.stem == ids[0]:
+            raise OSError("one blocked receipt")
+        return persist(path, value, **kwargs)
+
+    with patch.object(ops, "atomic_bytes", blocked):
+        for _ in range(2):
+            ops.recover_operations(tmp_path, limit=2)
+        assert all(ops.operation_result(tmp_path, rid)["outcome"] == "ok" for rid in ids)
+        assert {path.stem for path in (tmp_path / "operations").glob("*.json")} == set(ids[1:])
+    ops.record_response(tmp_path, ids[0], "_trial/feedback", "feedback", 200, {})
+    for _ in range(2):
+        ops.recover_operations(tmp_path)
+    assert ops.operation_result(tmp_path, ids[0])["outcome"] == "duplicate"
+
+
+def test_history_recovery_rotates_past_blocked_batch(tmp_path):
+    import json
+    from src import history_manager as history
+
+    for i in range(21):
+        history.stage_history(tmp_path, dict(
+            session_id=f"s{i}", intent_id=f"TI20261216{i:02d}", history_revision=1,
+            conversation_history=[], task_state={}, built_json={}, mode="normal", phase="done", slot_store={},
+        ))
+    pending = tmp_path / "history_pending"
+    target = tmp_path / "runtime/result/history"
+    first_batch = set()
+    persist = history.save_conversation
+
+    def block_first_batch(**data):
+        if len(first_batch) < 20:
+            first_batch.add(data["intent_id"])
+        if data["intent_id"] in first_batch:
+            raise OSError("persistent")
+        return persist(**data)
+
+    with patch.object(history, "save_conversation", block_first_batch):
+        history.recover_history(tmp_path)
+        history.recover_history(tmp_path)
+        assert {json.loads(p.read_bytes())["intent_id"] for p in pending.glob("*.json")} == first_batch
+        assert len(list(target.glob("*.json"))) == 1
+    history.recover_history(tmp_path)
+    history.recover_history(tmp_path)
+    assert not list(pending.glob("*.json")) and len(list(target.glob("*.json"))) == 21

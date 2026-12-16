@@ -409,5 +409,5 @@ class TrialMetrics:
         return self._read("""
             SELECT id, request_id, stage, outcome, reason, elapsed_ms, phase, intent_id, feedback_id, {draft_column}, recorded_at
             FROM metrics WHERE stage != 'due_scan' OR outcome = 'error' OR reason = 'reminder_created'
-            ORDER BY id DESC LIMIT ?
+            ORDER BY recorded_at DESC, id DESC LIMIT ?
         """, (limit,))

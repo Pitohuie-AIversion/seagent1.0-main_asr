@@ -22,7 +22,7 @@ DRAFT_COLUMNS = {"before": "draft_before", "after": "draft_after"}
 PATCH_FIELDS = {"finished_at", "status", "result", *DRAFT_COLUMNS.values()}
 
 
-def atomic_bytes(path, value):
+def atomic_bytes(path, value, *, replace=True):
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with NamedTemporaryFile(dir=path.parent, delete=False) as file:
         temporary = Path(file.name)
@@ -30,7 +30,11 @@ def atomic_bytes(path, value):
             file.write(value)
             file.flush()
             os.fsync(file.fileno())
-            os.replace(temporary, path)
+            if replace:
+                os.replace(temporary, path)
+            else:
+                # Publish only if no concurrent writer has already supplied the receipt.
+                os.link(temporary, path)
             fd = os.open(path.parent, os.O_DIRECTORY)
             try:
                 os.fsync(fd)

@@ -4,6 +4,7 @@ history_manager.py — 对话历史快照的保存与加载
 
 import copy
 import fcntl
+from heapq import nsmallest
 import json
 import logging
 import os
@@ -177,12 +178,21 @@ def stage_history(directory, values):
     atomic_bytes(pending, json.dumps(data, ensure_ascii=False).encode())
 
 
+# Process-local scan positions only. The immutable retry files remain authoritative.
+_history_cursors: dict[Path, str] = {}
+
+
 def recover_history(directory, limit=20):
     directory = Path(directory)
     target = directory / "runtime" / "result" / "history"
-    for index, path in enumerate((directory / "history_pending").glob("*.json")):
-        if index >= limit:
-            break
+    pending = directory / "history_pending"
+    cursor = _history_cursors.get(pending, "")
+    batch = nsmallest(limit, pending.glob("*.json"), key=lambda path: (path.name <= cursor, path.name))
+    if len(batch) == limit and batch:
+        _history_cursors[pending] = batch[-1].name
+    else:
+        _history_cursors.pop(pending, None)
+    for path in batch:
         try:
             values = json.loads(path.read_bytes())
             if not isinstance(values, dict) or not values.get("intent_id") or not values.get("history_revision"):

@@ -300,3 +300,22 @@ def test_live_and_exported_recovery_state_match_during_rotation_and_expiry(trial
     assert not check()["recovery_id"]
     rounds.end(tid)
     assert check()["status"] == "ended"
+
+
+def test_recent_keeps_latest_event_across_multiple_backfill_batches(tmp_path, monkeypatch):
+    import json
+
+    metrics = TrialMetrics(tmp_path)
+    metrics.pending.mkdir()
+    batch = dict(request_id=None, intent_id=None,
+                 steps=[["workspace_open", "ok", None, None, "2025-01-01T00:00:00.000+00:00"]])
+    for i in range(80):
+        (metrics.pending / f"steps-{i:032x}.json").write_text(json.dumps(batch))
+    monkeypatch.setattr("src.trial_metrics.timestamp", lambda: "2026-01-01T00:00:00.000+00:00")
+    for rid in ("req_" + "1" * 16, "req_" + "2" * 16):
+        metrics.finish(metrics.start(rid, "feedback"), "feedback", 201, {}, 1)
+    metrics.recover()
+    metrics.recover()
+    recent = metrics.recent()
+    assert len(recent) == 80 and len(metrics.recent(100)) == 82
+    assert [row["request_id"] for row in recent[:2]] == ["req_" + "2" * 16, "req_" + "1" * 16]

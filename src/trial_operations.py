@@ -37,16 +37,28 @@ def recover_operations(directory, limit=50):
     pending = Path(directory) / PENDING_DB
     if not pending.is_file():
         return
-    with closing(sqlite3.connect(pending, timeout=0.25)) as db, db:
-        rows = db.execute("SELECT name, data FROM receipts LIMIT ?", (limit,)).fetchall()
-        for key, value in rows:
-            if not _RECEIPT_KEY.fullmatch(key):
-                continue
-            target = pending.parent / "operations" / (key + ".json")
-            # Never overwrite a newer successful replay. Delete only the copy we read.
-            if not target.exists():
-                atomic_bytes(target, value)
-            db.execute("DELETE FROM receipts WHERE name=? AND data=?", (key, value))
+    with closing(sqlite3.connect(pending, timeout=0.25)) as db:
+        rows = db.execute("SELECT rowid, name, data FROM receipts ORDER BY rowid LIMIT ?", (limit,)).fetchall()
+        for row_id, key, value in rows:
+            try:
+                if not isinstance(key, str) or not _RECEIPT_KEY.fullmatch(key) or not isinstance(value, bytes):
+                    raise ValueError("Invalid receipt")
+                target = pending.parent / "operations" / (key + ".json")
+                try:
+                    atomic_bytes(target, value, replace=False)
+                except FileExistsError:
+                    if not target.is_file() or target.is_symlink():
+                        raise
+            except (OSError, ValueError):
+                LOGGER.warning("Could not restore pending operation receipt %s", key)
+                # Move only the unchanged copy to the back of the queue.
+                with db:
+                    db.execute("""INSERT OR REPLACE INTO receipts (name, data)
+                                  SELECT name, data FROM receipts WHERE rowid=? AND name=? AND data=?""",
+                               (row_id, key, value))
+            else:
+                with db:
+                    db.execute("DELETE FROM receipts WHERE rowid=? AND name=? AND data=?", (row_id, key, value))
 
 
 def _read(directory, key):
