@@ -28,7 +28,7 @@ from src.trial_feedback_routes import (
 )
 from src.trial_metrics import BROWSER_EVENTS, REQUEST_STAGES, TrialMetrics
 from src.trial_metrics_routes import register_usage_admin
-from src.trial_operations import operation_result, record_response
+from src.trial_operations import PENDING_DB, operation_result, record_response, recover_operations
 from src.trial_runtime import BROWSER_GENERATION, browser_lock, lock_trial_root
 from src.trial_schedule import REVIEW_WINDOW, TRIAL_END_HEADER
 from src.trial_sessions import TOKEN, SessionChanged, TrialError, TrialRounds
@@ -195,7 +195,8 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
                 data = data["trial"]
             if getattr(g, "committed_order", None):
                 data = g.committed_order
-            record_response(directory, g.trial_request_id, path, stage, response.status_code, data, operation)
+            record_response(directory, g.trial_request_id, path, stage, response.status_code, data, operation,
+                            reset=request.get_json(silent=True) if path == "api/reset" and request.is_json else None)
         response.headers["Cache-Control"] = "no-store"
         response.headers["Referrer-Policy"] = "no-referrer"
         return response
@@ -493,6 +494,13 @@ def watch_rounds(rounds, stop):
         now = perf_counter()
         if now >= next_recovery:
             next_recovery = now + 5
+            for pending in rounds.root.glob("*/" + PENDING_DB):
+                if stop.is_set():
+                    return
+                try:
+                    recover_operations(pending.parent)
+                except STORAGE_ERRORS:
+                    LOGGER.warning("Operation receipt recovery deferred for %s", pending.parent.name)
             for pending in rounds.root.glob("*/turns_pending"):
                 if stop.is_set():
                     return

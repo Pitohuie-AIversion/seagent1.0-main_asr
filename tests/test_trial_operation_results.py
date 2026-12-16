@@ -90,3 +90,73 @@ def test_feedback_write_error_retry_and_receipt_after_reload(trial_setup):
         assert receipt["outcome"] == outcome and "receipt_url" not in receipt
     rows = TrialMetrics(rounds._latest.directory).recent()
     assert [row["outcome"] for row in rows] == ["duplicate", "ok", "error"]
+
+
+def test_reset_timeout_links_to_exact_replay_after_end(trial_setup, monkeypatch):
+    rounds, app, _ = trial_setup
+    admin, tester = app.test_client(), app.test_client()
+    headers = admin_headers(admin)
+    opened = open_round(admin, headers)
+    entry = claim(tester, opened["link"]).json["entry"]
+    tid = opened["trial"]["id"]
+    rounds._latest.session_id = "child"
+    payload = dict(session_id="child", preserve_return=True, client_reset_id="c" * 32, expected_slot_version=0)
+
+    def send():
+        return url(tester, entry + "api/reset", method="POST", json=payload)
+
+    def lookup(rid):
+        return url(admin, f"/manage/operations/{tid}/{rid}", headers=headers).json
+
+    with patch.object(single_trial, "proxy_to_runtime", side_effect=TrialError("lost", 504)):
+        first = send().headers["X-Request-ID"]
+    assert lookup(first)["outcome"] == "unknown"
+    monkeypatch.setattr(single_trial, "proxy_to_runtime", lambda *a, **kw: jsonify(reset=True, session_id="new"))
+    replay = send()
+    assert replay.status_code == 200
+    rounds.end(tid)
+    result = lookup(first)
+    assert result["outcome"] == "ok" and result["http_status"] == 504
+    assert result["request_id"] == first and result["resolved_by"] == replay.headers["X-Request-ID"]
+    assert result["session_id"] == "new" and result["session_epoch"] == 1
+
+
+def test_reset_receipt_never_links_another_operation(tmp_path):
+    from src.trial_operations import operation_result, record_response
+
+    data = dict(session_id="child", preserve_return=True, expected_slot_version=0, client_reset_id="a" * 32)
+    rid = "req_" + "1" * 16
+    record_response(tmp_path, rid, "api/reset", "reset", 502, {}, data["client_reset_id"], reset=data)
+    for i, changes in enumerate([dict(session_id="other"), dict(expected_slot_version=1),
+                                 dict(preserve_return=False), dict(client_reset_id="b" * 32)]):
+        other = dict(data, **changes)
+        record_response(tmp_path, "req_" + str(i + 2) * 16, "api/reset", "reset", 200,
+                        dict(reset=True, session_epoch=1), other["client_reset_id"], reset=other)
+    assert operation_result(tmp_path, rid)["outcome"] == "unknown"
+
+
+def test_receipt_storage_outage_preserves_feedback_and_worker_proof(trial_setup):
+    from src import trial_operations as ops
+
+    rounds, app, _ = trial_setup
+    admin, tester = app.test_client(), app.test_client()
+    headers = admin_headers(admin)
+    opened = open_round(admin, headers)
+    entry = claim(tester, opened["link"]).json["entry"]
+    directory = rounds._latest.directory
+    rid, turn = "req_" + "d" * 16, "b" * 32
+    with patch.object(ops, "atomic_bytes", side_effect=OSError("operations unavailable")):
+        reply = url(tester, entry + "_trial/feedback", method="POST",
+                    data=dict(view="workspace", nonce="3" * 32, description="private input"))
+        ops.record_publication(directory, rid, "session", turn, "TI2026063001")
+        assert reply.status_code == 201
+        assert ops.published_order(directory, "session", turn) == "TI2026063001"
+    ops.record_response(directory, rid, "api/chat", "conversation", 502, {}, turn)
+    rounds.end(opened["trial"]["id"])
+    for _ in range(2):
+        result = ops.operation_result(directory, rid)
+        assert result["outcome"] == "archived" and result["http_status"] == 502
+        feedback = ops.operation_result(directory, reply.headers["X-Request-ID"])
+        assert feedback["feedback_id"] == reply.json["id"] and "private input" not in str(feedback)
+        ops.recover_operations(directory)
+    assert (directory / "operations" / (rid + "-commit.json")).exists()

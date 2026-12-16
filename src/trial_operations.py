@@ -1,10 +1,12 @@
 """Per-round, redacted receipts. Worker commits and proxy responses have independent writers."""
 
+from contextlib import closing
 import hashlib
 import json
 import logging
 from pathlib import Path
 import re
+import sqlite3
 
 from src.trial_diagnostics import identifier, timestamp
 from src.trial_evidence import REQUEST_ID, atomic_bytes
@@ -13,19 +15,68 @@ from src.trial_metrics import api_outcome, response_dimensions, work_order_id
 LOGGER = logging.getLogger(__name__)
 
 
+PENDING_DB = "operations_pending.sqlite3"
+_RECEIPT_KEY = re.compile(r"(?:req_[a-f0-9]{16}(?:-commit)?|(?:turn|reset)-[a-f0-9]{64})")
+
+
 def _write(directory, key, fields):
+    value = json.dumps(fields).encode()
     try:
-        atomic_bytes(Path(directory) / "operations" / (key + ".json"), json.dumps(fields).encode())
+        atomic_bytes(Path(directory) / "operations" / (key + ".json"), value)
     except OSError:
-        # Do not turn a committed action into a failed response.
-        LOGGER.exception("Could not persist operation receipt %s", key)
+        # A separate store keeps the redacted receipt queryable during a file outage.
+        try:
+            with closing(sqlite3.connect(Path(directory) / PENDING_DB, timeout=0.25)) as db, db:
+                db.execute("CREATE TABLE IF NOT EXISTS receipts (name TEXT PRIMARY KEY, data BLOB NOT NULL)")
+                db.execute("INSERT OR REPLACE INTO receipts VALUES (?, ?)", (key, value))
+        except sqlite3.Error:
+            LOGGER.exception("Could not persist or stage operation receipt %s", key)
+
+
+def recover_operations(directory, limit=50):
+    pending = Path(directory) / PENDING_DB
+    if not pending.is_file():
+        return
+    with closing(sqlite3.connect(pending, timeout=0.25)) as db, db:
+        rows = db.execute("SELECT name, data FROM receipts LIMIT ?", (limit,)).fetchall()
+        for key, value in rows:
+            if not _RECEIPT_KEY.fullmatch(key):
+                continue
+            target = pending.parent / "operations" / (key + ".json")
+            # Never overwrite a newer successful replay. Delete only the copy we read.
+            if not target.exists():
+                atomic_bytes(target, value)
+            db.execute("DELETE FROM receipts WHERE name=? AND data=?", (key, value))
 
 
 def _read(directory, key):
+    primary = Path(directory) / "operations" / (key + ".json")
+    pending = Path(directory) / PENDING_DB
     try:
-        return json.loads((Path(directory) / "operations" / (key + ".json")).read_bytes())
-    except FileNotFoundError:
+        return json.loads(primary.read_bytes())
+    except OSError as error:
+        if pending.is_file():
+            try:
+                with closing(sqlite3.connect(pending, timeout=0.25)) as db:
+                    row = db.execute("SELECT data FROM receipts WHERE name=?", (key,)).fetchone()
+            except sqlite3.Error as exc:
+                raise OSError("Operation receipts temporarily unavailable") from exc
+            if row:
+                return json.loads(row[0])
+            # A concurrent recovery may have moved the receipt between reads.
+            if primary.is_file():
+                return json.loads(primary.read_bytes())
+        if not isinstance(error, FileNotFoundError):
+            raise
         return None
+
+
+def _reset_key(data):
+    op, sid = data.get("client_reset_id"), data.get("session_id")
+    if not isinstance(op, str) or not re.fullmatch(r"[a-f0-9]{32}", op) or not isinstance(sid, str) or not sid:
+        return None
+    identity = [op, sid, data.get("preserve_return") is True, data.get("expected_slot_version")]
+    return "reset-" + hashlib.sha256(json.dumps(identity).encode()).hexdigest()
 
 
 def _turn_key(session_id, turn):
@@ -50,7 +101,7 @@ def published_order(directory, session_id, turn):
     return record and record["intent_id"]
 
 
-def record_response(directory, request_id, path, stage, status, body, operation_id=None):
+def record_response(directory, request_id, path, stage, status, body, operation_id=None, *, reset=None):
     if not REQUEST_ID.fullmatch(request_id):
         return
     body = body if isinstance(body, dict) else {}
@@ -72,6 +123,13 @@ def record_response(directory, request_id, path, stage, status, body, operation_
     for key in ("session_epoch", "revision"):
         if type(body.get(key)) is int:
             record[key] = body[key]
+    if path == "api/reset" and isinstance(reset, dict):
+        key = _reset_key(reset)
+        if key and outcome == "unknown":
+            record["reset_key"] = key
+        if key and outcome == "ok" and body.get("reset") is True and "session_epoch" in record:
+            _write(directory, key, dict(resolved_by=request_id, session_id=record["session_id"],
+                                        session_epoch=record["session_epoch"], outcome="ok"))
     _write(directory, request_id, record)
 
 
@@ -82,4 +140,9 @@ def operation_result(directory, request_id):
     commit = _read(directory, request_id + "-commit")
     if commit:
         return {**(response or {"http_status": None}), **commit}
+    if response and (key := response.pop("reset_key", None)):
+        if re.fullmatch(r"reset-[a-f0-9]{64}", key):
+            confirmed = _read(directory, key)
+            if confirmed:
+                response.update(confirmed)
     return response
