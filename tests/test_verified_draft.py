@@ -154,3 +154,22 @@ def test_failed_persist_never_leaks_success(draft_client, monkeypatch):
     retried = client.post("/api/chat", json=data)
     assert retried.status_code == 200, (retried.json, data, restored["ui_state"]["slot_version"])
     assert retried.json["collected"]["water_depth"] == 260
+
+
+def test_dropped_explicit_time_not_silently_lost():
+    dm = DialogueManager(model(mission()), KnowledgeBase())
+    reply = dm.process("创建管缆巡检，水深300米，开始时间明天上午九点")
+    assert dm.last_turn_result["committed"]["water_depth"] == 300
+    assert dm.last_turn_result["outcome"] == "partial"
+    assert "请核对开始时间" in reply
+
+
+@pytest.mark.parametrize("value", [0, -5])
+def test_invalid_depth_must_not_be_confirmed(value):
+    dm = DialogueManager(model(mission()), KnowledgeBase())
+    dm.process("创建管缆巡检，水深300米")
+    dm.llm.queue_extraction(dict(extraction_result(slot_candidate("water_depth", value)), time_relation={}))
+    reply = dm.process(f"把水深改为{value}米")
+    assert "water_depth" not in dm.last_turn_result["committed"]
+    assert "已记录" not in reply and "大于 0" in reply
+    assert dm.slot_store.slots["water_depth"].value == 300

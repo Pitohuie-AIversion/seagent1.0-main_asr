@@ -62,7 +62,13 @@ def check(case, llm, kb):
         depth = writes.get("water_depth")
         if depth is not None and str(float(depth)).removesuffix(".0") not in reply:
             errors.append("missing_confirmation")
-        if result and not writes and "✅ 已记录" in reply:
+        if result and (result["version_after"] != ui["slot_version"] or result["reply"] != reply):
+            errors.append("receipt_version_or_text")
+        if case["group"] == "重复填写" and turns and result.get("unchanged", {}).get("water_depth") != expected["water_depth"]:
+            errors.append("unchanged")
+        if case["group"] == "禁止误写" and turns and writes:
+            errors.append("unauthorized_write")
+        if not writes and "✅ 已记录" in reply:
             errors.append("false_confirmation")
         if dm.phase == "done":
             errors.append("published")

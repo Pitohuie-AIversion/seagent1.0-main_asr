@@ -68,7 +68,7 @@ from .normalization_contract import (
 from .task_patch import build_task_patch, task_patch_to_legacy_updates
 from .knowledge_retriever import KnowledgeBase, RobotSelectionDataError
 from .extractor import ParameterExtractor, explicit_depth_metres
-from .draft_result import draft_result
+from .draft_result import assignment_keys, draft_result, same_depth_assignment
 from .publication_review import draft_version
 from .mission_language import (
     EN_FIELD_LABELS,
@@ -563,6 +563,7 @@ class DialogueManager:
         with self._session_lock:
             self.last_turn_result = None
             self._turn_start_version = draft_version(self)
+            self._turn_evidence = set()
             previous_urgency = self._pending_urgency
             previous_version = self.slot_store.version
             # State refreshes belong to telemetry updates and task transitions.
@@ -572,6 +573,16 @@ class DialogueManager:
                 history_start = len(self.conversation_history)
                 before_mode = self.mode
                 reply = self._process_internal(user_message, request_id)
+                # A repeated explicit value can be classified as a status query.
+                # Still acknowledge that exact value without claiming a new write.
+                depth = self.slot_store.get_task_state().get("water_depth")
+                if (self.last_turn_result is None and depth is not None
+                        and self.phase not in {"done", "rejected"}
+                        and self._turn_start_version == draft_version(self)
+                        and same_depth_assignment(user_message, depth)):
+                    reply = self._receipt_reply(
+                        request_id, self.task_state, {"water_depth": depth}, [], self._last_missing,
+                    )
                 if urgency.related and before_mode == self.mode and urgency_claim(reply) and (
                     self.mode == "normal" or self.dialogue_mode != "task_collection"
                 ):
@@ -2823,6 +2834,7 @@ class DialogueManager:
         norm_v2_active = is_normalization_contract_v2_enabled()
         validate_normalization_runtime_flags(task_patch_v2_active, norm_v2_active)
 
+        self._turn_evidence = assignment_keys(user_message)
         new_slots, _previous_unresolved, expected_version = self.slot_store.snapshot()
         defer_robot_unit = self._user_deferred_robot_unit(user_message)
         if defer_robot_unit:
@@ -3995,6 +4007,11 @@ class DialogueManager:
         diagnostics = _visible_diagnostics(
             unresolved, labels, accepted, {item.get("key") for item in missing}, english,
         )
+        # Explicit assignments which disappear in extraction must be accounted
+        # for even if their fields would not be among the first three prompts.
+        for key in sorted(self._turn_evidence - accepted.keys()):
+            if key in labels and key not in self.pending_fields and not any(labels[key] in d for d in diagnostics):
+                diagnostics.append(f"Please confirm {labels[key]}" if english else f"请核对{labels[key]}")
         receipt = draft_result(self, request_id, self._turn_start_version, before, accepted,
                                missing, diagnostics, labels)
         self.last_turn_result = receipt
@@ -4019,7 +4036,6 @@ class DialogueManager:
             list_all_missing=self.mode == "emergency", urgency_changed=urgency_changed or bool(lines),
             display_updates=self._get_committed_update_display_values(receipt["committed"]),
             described=set(receipt["previous"]),
-            model_generated=False,
         )
         if summary:
             lines.append(summary)
@@ -4036,14 +4052,13 @@ class DialogueManager:
         list_all_missing: bool = False,
         urgency_changed: bool = False,
         described: set | None = None,
-        model_generated: bool = True,
     ) -> str:
         """Only backend facts can confirm a write."""
         self_obj = None if isinstance(self_or_reply, str) else self_or_reply
         english_reply = self_obj is not None and getattr(self_obj, "_reply_in_english", False)
         field_labels = EN_FIELD_LABELS if english_reply else FIELD_LABELS
 
-        # 只展示 FIELD_LABELS 中有中文标签的用户可见字段
+        # Only the schema label allowlist can enter the receipt.
         user_visible_updates = {
             key: value
             for key, value in accepted_updates.items()
@@ -7738,11 +7753,6 @@ class DialogueManager:
                 return "\n\n".join([reply.rstrip(), "\n".join(details)])
         if getattr(self, "_reply_in_english", False) and self.phase == "confirming":
             return reply.rstrip() + "\n\nReview the draft, then say 'Confirm and publish'."
-        if context_type.startswith("soft") and self.phase == "blocked_soft":
-            details = [v.message for v in constraint_context.get("violations", [])
-                       if v.severity == "soft" and v.message and v.message not in reply]
-            if details:
-                return "\n".join([reply, *details, "请修改相关参数，或确认接受风险后继续检查。"])
         if not context_type.startswith("hard"):
             return reply
 
