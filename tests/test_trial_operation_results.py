@@ -160,3 +160,43 @@ def test_receipt_storage_outage_preserves_feedback_and_worker_proof(trial_setup)
         assert feedback["feedback_id"] == reply.json["id"] and "private input" not in str(feedback)
         ops.recover_operations(directory)
     assert (directory / "operations" / (rid + "-commit.json")).exists()
+
+
+def test_committed_edit_during_pending_reset_keeps_selection_and_receipt(trial_setup, monkeypatch):
+    rounds, app, _ = trial_setup
+    admin, tester = app.test_client(), app.test_client()
+    entry = claim(tester, open_round(admin, admin_headers(admin))["link"]).json["entry"]
+    trial = rounds._latest
+    trial.session_id = "draft"
+
+    def edit(*args, **kwargs):
+        rounds.check_reset(trial, "draft", "b" * 32, 0, True, 0)
+        return jsonify(session_id="draft", ui_state={"slot_version": 1})
+
+    monkeypatch.setattr(single_trial, "proxy_to_runtime", edit)
+    reply = url(tester, entry + "api/chat", method="POST",
+                json=dict(session_id="draft", message="修改", client_turn_id="a" * 32))
+    assert reply.status_code == 200
+    assert rounds.session_snapshot(trial) == ("draft", 0, "b" * 32)
+    receipt = url(tester, entry + "_trial/operations/" + reply.headers["X-Request-ID"]).json
+    assert receipt["outcome"] == "ok"
+    rounds.reject_reset(trial, "b" * 32, 0)
+    assert rounds.session_snapshot(trial) == ("draft", 0, None)
+
+
+def test_late_edit_receipt_cannot_reselect_reset_draft(trial_setup, monkeypatch):
+    rounds, app, _ = trial_setup
+    admin, tester = app.test_client(), app.test_client()
+    entry = claim(tester, open_round(admin, admin_headers(admin))["link"]).json["entry"]
+    trial = rounds._latest
+    trial.session_id = "draft"
+
+    def edit(*args, **kwargs):
+        rounds.remember_reset(trial, "draft", "replacement", "b" * 32, 0)
+        return jsonify(session_id="draft", draft_updated=True, ui_state={"slot_version": 1})
+
+    monkeypatch.setattr(single_trial, "proxy_to_runtime", edit)
+    reply = url(tester, entry + "api/chat", method="POST", json=dict(session_id="draft", message="修改"))
+    assert reply.status_code == 200 and reply.json["selection_changed"]
+    assert rounds.session_snapshot(trial) == ("replacement", 1, None)
+    assert TrialMetrics(trial.directory).recent()[0]["outcome"] == "ok"

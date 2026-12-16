@@ -676,3 +676,46 @@ def test_worker_rejects_old_browser_generation_after_upstream_timeout(workspace,
     assert result.status_code == 409 and result.json["error"] == "SessionChanged"
     assert web._sessions_manager["current"] is manager
     assert client.post("/api/reset", json=data, headers={web.BROWSER_GENERATION: "1"}).status_code == 200
+
+
+@pytest.mark.parametrize("first,second,urgent", [
+    ("按普通模式处理", "请加急处理", True),
+    ("请加急处理", "按普通模式处理", False),
+])
+def test_pending_urgency_protects_later_choice(workspace, first, second, urgent):
+    client, manager = workspace
+
+    def send(message, turn, version):
+        return client.post("/api/chat", json=dict(session_id="current", message=message,
+                           client_turn_id=turn * 32, expected_slot_version=version))
+
+    manager.llm.queue_plan(make_plan("WRITE"))
+    manager.llm.queue_plan(make_plan("WRITE"))
+    assert send(first, "a", 0).json["ui_state"]["slot_version"] == 1
+    assert send(second, "b", 1).json["ui_state"]["slot_version"] == 2
+    assert send(second, "b", 1).json["replayed"]
+    assert send(first, "c", 1).json["error"] == "DraftVersionChanged"
+    assert manager._pending_urgency is urgent
+    state = client.get("/api/session/state?session_id=current").json
+    assert state["ui_state"]["slot_version"] == 2
+
+
+def test_in_place_history_requires_current_draft_and_preserves_pending(workspace, monkeypatch):
+    client, manager = workspace
+    hid = save_conversation("past", [], {}, {}, "normal", "collecting", slot_store=manager.slot_store)
+    manager.slot_store.version = 1
+    manager._pending_urgency = True
+    load = dict(history_id=hid, session_id="current", expected_slot_version=0)
+    assert client.post("/api/history/load", json=load).status_code == 409
+    load["expected_slot_version"] = 1
+    manager.history_pending = True
+    with monkeypatch.context() as patcher:
+        patcher.setattr(web, "_save_session_history", Mock(return_value=False))
+        assert client.post("/api/history/load", json=load).status_code == 503
+    assert manager._pending_urgency and manager.slot_store.version == 1
+    manager.history_pending = False
+    restored = client.post("/api/history/load", json=load)
+    assert restored.json["ui_state"]["slot_version"] == 2
+    assert manager._pending_urgency is None
+    assert client.post("/api/history/load", json=load).status_code == 409
+    assert client.post("/api/reset", json=load).status_code == 409

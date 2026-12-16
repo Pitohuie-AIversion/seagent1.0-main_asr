@@ -469,7 +469,8 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
                             request_body().get("client_turn_id") if path == "api/chat" else None,
                         )
                     except SessionChanged:
-                        if path != "api/chat" or body.get("newly_archived") is not True:
+                        if path != "api/chat" or not (body.get("newly_archived") is True
+                                                      or body.get("draft_updated") is True):
                             raise
                         # The worker committed. Deliver the receipt without reselecting the old session.
                         body["selection_changed"] = True

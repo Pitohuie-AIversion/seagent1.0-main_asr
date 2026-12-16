@@ -459,8 +459,9 @@ class TrialRounds:
         with self._lock:
             current = self._require_current(trial.id)
             if (current.session_epoch != epoch or current.session_id != previous
-                    or current.pending_reset_id):
+                    or (current.pending_reset_id and previous != session_id)):
                 raise SessionChanged()
+            # A pending reset blocks reselection, not the receipt of an existing draft.
             if previous != session_id:
                 # The first turn can be retried before the browser learns its session id.
                 if previous is not None:

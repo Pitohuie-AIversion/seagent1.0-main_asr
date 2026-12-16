@@ -502,6 +502,8 @@ class DialogueManager:
 
     def process(self, user_message: str, request_id: str = "req_default", language: str | None = None) -> str:
         with self._session_lock:
+            previous_urgency = self._pending_urgency
+            previous_version = self.slot_store.version
             # State refreshes belong to telemetry updates and task transitions.
             self._reply_in_english = wants_english_reply(user_message, language)
             try:
@@ -522,6 +524,8 @@ class DialogueManager:
                         self.conversation_history[-1]["content"] = reply
             finally:
                 self._reply_in_english = False
+                if self._pending_urgency is not previous_urgency:
+                    self.slot_store.advance_draft_after(previous_version)
             self._run_session_state_shadow_check(checkpoint="process", request_id=request_id)
             return reply
 

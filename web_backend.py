@@ -973,6 +973,7 @@ def _process_chat(ticket=None):
                 trial_directory, request.headers.get(TRIAL_REQUEST_HEADER), mgr, sid,
             ))
             session_locks.enter_context(publication_review(sid, data.get("publication_token")))
+            version_before = mgr.slot_store.version
             phase_before = mgr.phase
             g.seagent_task_event = {"phase_from": phase_before}
             language = data.get("language")
@@ -1043,6 +1044,7 @@ def _process_chat(ticket=None):
                 "planned_start_at": _draft_start(mgr),
                 "history_pending": getattr(mgr, "history_pending", False) is True,
                 "newly_archived": phase_before != "done" and mgr.phase == "done",
+                "draft_updated": mgr.phase != "done" and mgr.slot_store.version != version_before,
                 "ros2_dispatch": ros2_dispatch,
                 "ros2_control": ros2_control,
             }
@@ -1629,8 +1631,20 @@ def api_history_load():
         if mgr is None:
             return _discarded_session()
     with mgr._session_lock:
+        if not separate:
+            with _sessions_lock:
+                if _sessions_manager.get(sid) is not mgr:
+                    return _discarded_session()
+            if _draft_conflict(data, mgr):
+                return _draft_changed()
+            if mgr.history_pending and not _save_session_history(mgr, sid):
+                return _history_unavailable()
+            previous_version = mgr.slot_store.version
         try:
             mgr.load_snapshot(snapshot)
+            if not separate:
+                mgr.slot_store.advance_draft_after(previous_version)
+                mgr._pending_urgency = None
             # A continuation owns a separate snapshot, even when its work order is shared.
             mgr._history_branch = uuid.uuid4().hex if mgr.phase == "done" else None
         except (TypeError, ValueError) as exc:

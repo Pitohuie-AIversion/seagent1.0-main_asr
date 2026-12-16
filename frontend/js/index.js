@@ -2488,10 +2488,16 @@ Please describe your operational requirements directly, or ask the question you 
         }
 
         if (Number.isSafeInteger(data.session_epoch)) trialEpoch = data.session_epoch;
-        if (managedTrial && data.selection_changed && data.newly_archived) {
+        if (managedTrial && data.selection_changed) {
           submittedBubble?.remove();
           if (submittedComposer && messageInput.value === msg) messageInput.value = '';
           await reconcileSelection();
+          if (data.draft_updated) {
+            if (myGen === sessionGeneration && !trialEnded) addMessage('bot', currentLang === 'zh'
+              ? '编辑已在原会话生效。当前会话已切换，请核对最新内容。'
+              : 'Your edit took effect in the previous conversation. Check the current conversation.');
+            return;
+          }
           if (!trialEnded && data.history_pending) showStorageNotice(data);
           const order = data.final_json?.intent_id || data.ros2_dispatch?.intent_id || data.task_id || '';
           const state = data.ros2_dispatch?.state || 'UNKNOWN';

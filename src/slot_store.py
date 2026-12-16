@@ -727,6 +727,11 @@ class SlotStore:
         self.validation_acknowledgements: List[Dict[str, Any]] = []
         self._initialize_base_slots()
 
+    def advance_draft_after(self, previous_version: int) -> None:
+        """Invalidate stale draft requests even when no individual slot changed."""
+        with self._lock:
+            self.version = max(self.version, previous_version + 1)
+
     def _initialize_base_slots(self, slots_dict: Optional[Dict[str, Slot]] = None):
         target_slots = self.slots if slots_dict is None else slots_dict
         for key, vtype in {**BASE_SLOT_TYPES, **INTERNAL_SLOT_TYPES}.items():
