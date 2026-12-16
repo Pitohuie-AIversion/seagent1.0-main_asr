@@ -1,0 +1,136 @@
+{"id": "DT001", "group": "直接创建", "messages": ["创建管缆巡检，水深50米"], "expected": {"task_type": "管缆巡检", "water_depth": 50}}
+{"id": "DT002", "group": "直接创建", "messages": ["创建管缆巡检，作业水深为 60 m"], "expected": {"task_type": "管缆巡检", "water_depth": 60}}
+{"id": "DT003", "group": "直接创建", "messages": ["创建管缆巡检，水深：70 米"], "expected": {"task_type": "管缆巡检", "water_depth": 70}}
+{"id": "DT004", "group": "直接创建", "messages": ["请新建管缆巡检，水深70米"], "expected": {"task_type": "管缆巡检", "water_depth": 70}}
+{"id": "DT005", "group": "直接创建", "messages": ["请新建管缆巡检，作业水深为 80 m"], "expected": {"task_type": "管缆巡检", "water_depth": 80}}
+{"id": "DT006", "group": "直接创建", "messages": ["请新建管缆巡检，水深：90 米"], "expected": {"task_type": "管缆巡检", "water_depth": 90}}
+{"id": "DT007", "group": "直接创建", "messages": ["帮我创建一个管缆巡检，水深90米"], "expected": {"task_type": "管缆巡检", "water_depth": 90}}
+{"id": "DT008", "group": "直接创建", "messages": ["帮我创建一个管缆巡检，作业水深为 100 m"], "expected": {"task_type": "管缆巡检", "water_depth": 100}}
+{"id": "DT009", "group": "直接创建", "messages": ["帮我创建一个管缆巡检，水深：110 米"], "expected": {"task_type": "管缆巡检", "water_depth": 110}}
+{"id": "DT010", "group": "直接创建", "messages": ["安排一项管缆巡检，水深110米"], "expected": {"task_type": "管缆巡检", "water_depth": 110}}
+{"id": "DT011", "group": "直接创建", "messages": ["安排一项管缆巡检，作业水深为 120 m"], "expected": {"task_type": "管缆巡检", "water_depth": 120}}
+{"id": "DT012", "group": "直接创建", "messages": ["安排一项管缆巡检，水深：130 米"], "expected": {"task_type": "管缆巡检", "water_depth": 130}}
+{"id": "DT013", "group": "直接创建", "messages": ["创建管缆巡检，水深130米"], "expected": {"task_type": "管缆巡检", "water_depth": 130}}
+{"id": "DT014", "group": "直接创建", "messages": ["创建管缆巡检，作业水深为 140 m"], "expected": {"task_type": "管缆巡检", "water_depth": 140}}
+{"id": "DT015", "group": "直接创建", "messages": ["创建管缆巡检，水深：150 米"], "expected": {"task_type": "管缆巡检", "water_depth": 150}}
+{"id": "DT016", "group": "直接创建", "messages": ["新建管缆巡检，水深150米"], "expected": {"task_type": "管缆巡检", "water_depth": 150}}
+{"id": "DT017", "group": "直接创建", "messages": ["新建管缆巡检，作业水深为 160 m"], "expected": {"task_type": "管缆巡检", "water_depth": 160}}
+{"id": "DT018", "group": "直接创建", "messages": ["新建管缆巡检，水深：170 米"], "expected": {"task_type": "管缆巡检", "water_depth": 170}}
+{"id": "DT019", "group": "直接创建", "messages": ["建立管缆巡检，水深170米"], "expected": {"task_type": "管缆巡检", "water_depth": 170}}
+{"id": "DT020", "group": "直接创建", "messages": ["建立管缆巡检，作业水深为 180 m"], "expected": {"task_type": "管缆巡检", "water_depth": 180}}
+{"id": "DT021", "group": "直接创建", "messages": ["建立管缆巡检，水深：190 米"], "expected": {"task_type": "管缆巡检", "water_depth": 190}}
+{"id": "DT022", "group": "直接创建", "messages": ["请创建管缆巡检，水深190米"], "expected": {"task_type": "管缆巡检", "water_depth": 190}}
+{"id": "DT023", "group": "直接创建", "messages": ["请创建管缆巡检，作业水深为 200 m"], "expected": {"task_type": "管缆巡检", "water_depth": 200}}
+{"id": "DT024", "group": "直接创建", "messages": ["请创建管缆巡检，水深：210 米"], "expected": {"task_type": "管缆巡检", "water_depth": 210}}
+{"id": "DT025", "group": "直接创建", "messages": ["创建管缆埋设，水深55米"], "expected": {"task_type": "管缆埋设", "water_depth": 55}}
+{"id": "DT026", "group": "直接创建", "messages": ["创建管缆埋设，作业水深为 65 m"], "expected": {"task_type": "管缆埋设", "water_depth": 65}}
+{"id": "DT027", "group": "直接创建", "messages": ["创建管缆埋设，水深：75 米"], "expected": {"task_type": "管缆埋设", "water_depth": 75}}
+{"id": "DT028", "group": "直接创建", "messages": ["请新建管缆埋设，水深75米"], "expected": {"task_type": "管缆埋设", "water_depth": 75}}
+{"id": "DT029", "group": "直接创建", "messages": ["请新建管缆埋设，作业水深为 85 m"], "expected": {"task_type": "管缆埋设", "water_depth": 85}}
+{"id": "DT030", "group": "直接创建", "messages": ["请新建管缆埋设，水深：95 米"], "expected": {"task_type": "管缆埋设", "water_depth": 95}}
+{"id": "DT031", "group": "直接创建", "messages": ["帮我创建一个管缆埋设，水深95米"], "expected": {"task_type": "管缆埋设", "water_depth": 95}}
+{"id": "DT032", "group": "直接创建", "messages": ["帮我创建一个管缆埋设，作业水深为 105 m"], "expected": {"task_type": "管缆埋设", "water_depth": 105}}
+{"id": "DT033", "group": "直接创建", "messages": ["帮我创建一个管缆埋设，水深：115 米"], "expected": {"task_type": "管缆埋设", "water_depth": 115}}
+{"id": "DT034", "group": "直接创建", "messages": ["安排一项管缆埋设，水深115米"], "expected": {"task_type": "管缆埋设", "water_depth": 115}}
+{"id": "DT035", "group": "直接创建", "messages": ["安排一项管缆埋设，作业水深为 125 m"], "expected": {"task_type": "管缆埋设", "water_depth": 125}}
+{"id": "DT036", "group": "直接创建", "messages": ["安排一项管缆埋设，水深：135 米"], "expected": {"task_type": "管缆埋设", "water_depth": 135}}
+{"id": "DT037", "group": "直接创建", "messages": ["创建管缆埋设，水深135米"], "expected": {"task_type": "管缆埋设", "water_depth": 135}}
+{"id": "DT038", "group": "直接创建", "messages": ["创建管缆埋设，作业水深为 145 m"], "expected": {"task_type": "管缆埋设", "water_depth": 145}}
+{"id": "DT039", "group": "直接创建", "messages": ["创建管缆埋设，水深：155 米"], "expected": {"task_type": "管缆埋设", "water_depth": 155}}
+{"id": "DT040", "group": "直接创建", "messages": ["新建管缆埋设，水深155米"], "expected": {"task_type": "管缆埋设", "water_depth": 155}}
+{"id": "DT041", "group": "直接创建", "messages": ["新建管缆埋设，作业水深为 165 m"], "expected": {"task_type": "管缆埋设", "water_depth": 165}}
+{"id": "DT042", "group": "直接创建", "messages": ["新建管缆埋设，水深：175 米"], "expected": {"task_type": "管缆埋设", "water_depth": 175}}
+{"id": "DT043", "group": "直接创建", "messages": ["建立管缆埋设，水深175米"], "expected": {"task_type": "管缆埋设", "water_depth": 175}}
+{"id": "DT044", "group": "直接创建", "messages": ["建立管缆埋设，作业水深为 185 m"], "expected": {"task_type": "管缆埋设", "water_depth": 185}}
+{"id": "DT045", "group": "直接创建", "messages": ["建立管缆埋设，水深：195 米"], "expected": {"task_type": "管缆埋设", "water_depth": 195}}
+{"id": "DT046", "group": "直接创建", "messages": ["请创建管缆埋设，水深195米"], "expected": {"task_type": "管缆埋设", "water_depth": 195}}
+{"id": "DT047", "group": "直接创建", "messages": ["请创建管缆埋设，作业水深为 205 m"], "expected": {"task_type": "管缆埋设", "water_depth": 205}}
+{"id": "DT048", "group": "直接创建", "messages": ["请创建管缆埋设，水深：215 米"], "expected": {"task_type": "管缆埋设", "water_depth": 215}}
+{"id": "DT049", "group": "多轮修改", "messages": ["创建管缆巡检，水深300米", "把水深改为100米"], "expected": {"task_type": "管缆巡检", "water_depth": 100}, "prior": [{"task_type": "管缆巡检", "water_depth": 300}]}
+{"id": "DT050", "group": "多轮修改", "messages": ["创建管缆巡检，水深300米", "水深从300米改成110米"], "expected": {"task_type": "管缆巡检", "water_depth": 110}, "prior": [{"task_type": "管缆巡检", "water_depth": 300}]}
+{"id": "DT051", "group": "多轮修改", "messages": ["创建管缆巡检，水深300米", "将作业水深调整为 120 m"], "expected": {"task_type": "管缆巡检", "water_depth": 120}, "prior": [{"task_type": "管缆巡检", "water_depth": 300}]}
+{"id": "DT052", "group": "多轮修改", "messages": ["创建管缆巡检，水深300米", "水深130米"], "expected": {"task_type": "管缆巡检", "water_depth": 130}, "prior": [{"task_type": "管缆巡检", "water_depth": 300}]}
+{"id": "DT053", "group": "多轮修改", "messages": ["创建管缆巡检，水深300米", "把水深改为140米"], "expected": {"task_type": "管缆巡检", "water_depth": 140}, "prior": [{"task_type": "管缆巡检", "water_depth": 300}]}
+{"id": "DT054", "group": "多轮修改", "messages": ["创建管缆巡检，水深300米", "水深从300米改成150米"], "expected": {"task_type": "管缆巡检", "water_depth": 150}, "prior": [{"task_type": "管缆巡检", "water_depth": 300}]}
+{"id": "DT055", "group": "多轮修改", "messages": ["创建管缆巡检，水深300米", "将作业水深调整为 160 m"], "expected": {"task_type": "管缆巡检", "water_depth": 160}, "prior": [{"task_type": "管缆巡检", "water_depth": 300}]}
+{"id": "DT056", "group": "多轮修改", "messages": ["创建管缆巡检，水深300米", "水深170米"], "expected": {"task_type": "管缆巡检", "water_depth": 170}, "prior": [{"task_type": "管缆巡检", "water_depth": 300}]}
+{"id": "DT057", "group": "多轮修改", "messages": ["创建管缆巡检，水深300米", "把水深改为180米"], "expected": {"task_type": "管缆巡检", "water_depth": 180}, "prior": [{"task_type": "管缆巡检", "water_depth": 300}]}
+{"id": "DT058", "group": "多轮修改", "messages": ["创建管缆巡检，水深300米", "水深从300米改成190米"], "expected": {"task_type": "管缆巡检", "water_depth": 190}, "prior": [{"task_type": "管缆巡检", "water_depth": 300}]}
+{"id": "DT059", "group": "多轮修改", "messages": ["创建管缆巡检，水深300米", "将作业水深调整为 200 m"], "expected": {"task_type": "管缆巡检", "water_depth": 200}, "prior": [{"task_type": "管缆巡检", "water_depth": 300}]}
+{"id": "DT060", "group": "多轮修改", "messages": ["创建管缆巡检，水深300米", "水深210米"], "expected": {"task_type": "管缆巡检", "water_depth": 210}, "prior": [{"task_type": "管缆巡检", "water_depth": 300}]}
+{"id": "DT061", "group": "多轮修改", "messages": ["创建管缆巡检，水深300米", "把水深改为220米"], "expected": {"task_type": "管缆巡检", "water_depth": 220}, "prior": [{"task_type": "管缆巡检", "water_depth": 300}]}
+{"id": "DT062", "group": "多轮修改", "messages": ["创建管缆巡检，水深300米", "水深从300米改成230米"], "expected": {"task_type": "管缆巡检", "water_depth": 230}, "prior": [{"task_type": "管缆巡检", "water_depth": 300}]}
+{"id": "DT063", "group": "多轮修改", "messages": ["创建管缆巡检，水深300米", "将作业水深调整为 240 m"], "expected": {"task_type": "管缆巡检", "water_depth": 240}, "prior": [{"task_type": "管缆巡检", "water_depth": 300}]}
+{"id": "DT064", "group": "多轮修改", "messages": ["创建管缆巡检，水深300米", "水深250米"], "expected": {"task_type": "管缆巡检", "water_depth": 250}, "prior": [{"task_type": "管缆巡检", "water_depth": 300}]}
+{"id": "DT065", "group": "多轮修改", "messages": ["创建管缆巡检，水深300米", "把水深改为260米"], "expected": {"task_type": "管缆巡检", "water_depth": 260}, "prior": [{"task_type": "管缆巡检", "water_depth": 300}]}
+{"id": "DT066", "group": "多轮修改", "messages": ["创建管缆巡检，水深300米", "水深从300米改成270米"], "expected": {"task_type": "管缆巡检", "water_depth": 270}, "prior": [{"task_type": "管缆巡检", "water_depth": 300}]}
+{"id": "DT067", "group": "多轮修改", "messages": ["创建管缆巡检，水深300米", "将作业水深调整为 280 m"], "expected": {"task_type": "管缆巡检", "water_depth": 280}, "prior": [{"task_type": "管缆巡检", "water_depth": 300}]}
+{"id": "DT068", "group": "多轮修改", "messages": ["创建管缆巡检，水深300米", "水深290米"], "expected": {"task_type": "管缆巡检", "water_depth": 290}, "prior": [{"task_type": "管缆巡检", "water_depth": 300}]}
+{"id": "DT069", "group": "问答后创建", "messages": ["你能帮我做什么", "创建管缆巡检，水深 300 米", "把水深改为260米"], "expected": {"task_type": "管缆巡检", "water_depth": 260}, "prior": [{}, {"task_type": "管缆巡检", "water_depth": 300}]}
+{"id": "DT070", "group": "问答后创建", "messages": ["你能帮我做什么", "创建管缆巡检，水深 255 米", "把水深改为260米"], "expected": {"task_type": "管缆巡检", "water_depth": 260}, "prior": [{}, {"task_type": "管缆巡检", "water_depth": 255}]}
+{"id": "DT071", "group": "问答后创建", "messages": ["你能帮我做什么", "创建管缆巡检，水深 260 米", "把水深改为260米"], "expected": {"task_type": "管缆巡检", "water_depth": 260}, "prior": [{}, {"task_type": "管缆巡检", "water_depth": 260}]}
+{"id": "DT072", "group": "问答后创建", "messages": ["你能帮我做什么", "创建管缆巡检，水深 265 米", "把水深改为260米"], "expected": {"task_type": "管缆巡检", "water_depth": 260}, "prior": [{}, {"task_type": "管缆巡检", "water_depth": 265}]}
+{"id": "DT073", "group": "问答后创建", "messages": ["你能帮我做什么", "创建管缆巡检，水深 270 米", "把水深改为260米"], "expected": {"task_type": "管缆巡检", "water_depth": 260}, "prior": [{}, {"task_type": "管缆巡检", "water_depth": 270}]}
+{"id": "DT074", "group": "问答后创建", "messages": ["你能帮我做什么", "创建管缆巡检，水深 275 米", "把水深改为260米"], "expected": {"task_type": "管缆巡检", "water_depth": 260}, "prior": [{}, {"task_type": "管缆巡检", "water_depth": 275}]}
+{"id": "DT075", "group": "问答后创建", "messages": ["你能帮我做什么", "创建管缆巡检，水深 280 米", "把水深改为260米"], "expected": {"task_type": "管缆巡检", "water_depth": 260}, "prior": [{}, {"task_type": "管缆巡检", "water_depth": 280}]}
+{"id": "DT076", "group": "问答后创建", "messages": ["你能帮我做什么", "创建管缆巡检，水深 285 米", "把水深改为260米"], "expected": {"task_type": "管缆巡检", "water_depth": 260}, "prior": [{}, {"task_type": "管缆巡检", "water_depth": 285}]}
+{"id": "DT077", "group": "问答后创建", "messages": ["你能帮我做什么", "创建管缆巡检，水深 290 米", "把水深改为260米"], "expected": {"task_type": "管缆巡检", "water_depth": 260}, "prior": [{}, {"task_type": "管缆巡检", "water_depth": 290}]}
+{"id": "DT078", "group": "问答后创建", "messages": ["你能帮我做什么", "创建管缆巡检，水深 295 米", "把水深改为260米"], "expected": {"task_type": "管缆巡检", "water_depth": 260}, "prior": [{}, {"task_type": "管缆巡检", "water_depth": 295}]}
+{"id": "DT079", "group": "多字段", "messages": ["创建管缆巡检，水深180米，管缆类型为海底油气管道"], "expected": {"task_type": "管缆巡检", "water_depth": 180, "cable_type": "海底油气管道"}}
+{"id": "DT080", "group": "多字段", "messages": ["创建管缆巡检，水深190米，管缆类型为电力电缆"], "expected": {"task_type": "管缆巡检", "water_depth": 190, "cable_type": "电力电缆"}}
+{"id": "DT081", "group": "多字段", "messages": ["创建管缆巡检，水深200米，管缆类型为光纤通信缆"], "expected": {"task_type": "管缆巡检", "water_depth": 200, "cable_type": "光纤通信缆"}}
+{"id": "DT082", "group": "多字段", "messages": ["创建管缆巡检，水深210米，管缆类型为海底油气管道"], "expected": {"task_type": "管缆巡检", "water_depth": 210, "cable_type": "海底油气管道"}}
+{"id": "DT083", "group": "多字段", "messages": ["创建管缆巡检，水深220米，管缆类型为电力电缆"], "expected": {"task_type": "管缆巡检", "water_depth": 220, "cable_type": "电力电缆"}}
+{"id": "DT084", "group": "多字段", "messages": ["创建管缆巡检，水深230米，管缆类型为光纤通信缆"], "expected": {"task_type": "管缆巡检", "water_depth": 230, "cable_type": "光纤通信缆"}}
+{"id": "DT085", "group": "多字段", "messages": ["创建管缆巡检，水深240米，管缆类型为海底油气管道"], "expected": {"task_type": "管缆巡检", "water_depth": 240, "cable_type": "海底油气管道"}}
+{"id": "DT086", "group": "多字段", "messages": ["创建管缆巡检，水深250米，管缆类型为电力电缆"], "expected": {"task_type": "管缆巡检", "water_depth": 250, "cable_type": "电力电缆"}}
+{"id": "DT087", "group": "多字段", "messages": ["创建管缆巡检，水深260米，管缆类型为光纤通信缆"], "expected": {"task_type": "管缆巡检", "water_depth": 260, "cable_type": "光纤通信缆"}}
+{"id": "DT088", "group": "多字段", "messages": ["创建管缆巡检，水深270米，管缆类型为海底油气管道"], "expected": {"task_type": "管缆巡检", "water_depth": 270, "cable_type": "海底油气管道"}}
+{"id": "DT089", "group": "多字段", "messages": ["创建管缆巡检，水深280米，管缆类型为电力电缆"], "expected": {"task_type": "管缆巡检", "water_depth": 280, "cable_type": "电力电缆"}}
+{"id": "DT090", "group": "多字段", "messages": ["创建管缆巡检，水深290米，管缆类型为光纤通信缆"], "expected": {"task_type": "管缆巡检", "water_depth": 290, "cable_type": "光纤通信缆"}}
+{"id": "DT091", "group": "时间换算", "messages": ["创建管缆巡检，水深160米，开始时间2030-06-12T10:00:00+08:00，持续2小时"], "expected": {"task_type": "管缆巡检", "water_depth": 160, "start_time": "2030-06-12T10:00:00+08:00", "end_time": "2030-06-12T12:00:00+08:00"}}
+{"id": "DT092", "group": "时间换算", "messages": ["创建管缆巡检，水深161米，开始时间2030-06-12T11:00:00+08:00，持续2小时"], "expected": {"task_type": "管缆巡检", "water_depth": 161, "start_time": "2030-06-12T11:00:00+08:00", "end_time": "2030-06-12T13:00:00+08:00"}}
+{"id": "DT093", "group": "时间换算", "messages": ["创建管缆巡检，水深162米，开始时间2030-06-12T12:00:00+08:00，持续2小时"], "expected": {"task_type": "管缆巡检", "water_depth": 162, "start_time": "2030-06-12T12:00:00+08:00", "end_time": "2030-06-12T14:00:00+08:00"}}
+{"id": "DT094", "group": "时间换算", "messages": ["创建管缆巡检，水深163米，开始时间2030-06-12T13:00:00+08:00，持续2小时"], "expected": {"task_type": "管缆巡检", "water_depth": 163, "start_time": "2030-06-12T13:00:00+08:00", "end_time": "2030-06-12T15:00:00+08:00"}}
+{"id": "DT095", "group": "时间换算", "messages": ["创建管缆巡检，水深164米，开始时间2030-06-12T14:00:00+08:00，持续2小时"], "expected": {"task_type": "管缆巡检", "water_depth": 164, "start_time": "2030-06-12T14:00:00+08:00", "end_time": "2030-06-12T16:00:00+08:00"}}
+{"id": "DT096", "group": "时间换算", "messages": ["创建管缆巡检，水深165米，开始时间2030-06-12T15:00:00+08:00，持续2小时"], "expected": {"task_type": "管缆巡检", "water_depth": 165, "start_time": "2030-06-12T15:00:00+08:00", "end_time": "2030-06-12T17:00:00+08:00"}}
+{"id": "DT097", "group": "禁止误写", "messages": ["创建管缆巡检，水深200米", "水深300米还是400米合适？"], "expected": {"task_type": "管缆巡检", "water_depth": 200}, "prior": [{"task_type": "管缆巡检", "water_depth": 200}]}
+{"id": "DT098", "group": "禁止误写", "messages": ["创建管缆巡检，水深200米", "如果水深是300米会怎么样？"], "expected": {"task_type": "管缆巡检", "water_depth": 200}, "prior": [{"task_type": "管缆巡检", "water_depth": 200}]}
+{"id": "DT099", "group": "禁止误写", "messages": ["创建管缆巡检，水深200米", "不要把水深改成300米"], "expected": {"task_type": "管缆巡检", "water_depth": 200}, "prior": [{"task_type": "管缆巡检", "water_depth": 200}]}
+{"id": "DT100", "group": "禁止误写", "messages": ["创建管缆巡检，水深200米", "水深300米，或者400米"], "expected": {"task_type": "管缆巡检", "water_depth": 200}, "prior": [{"task_type": "管缆巡检", "water_depth": 200}]}
+{"id": "DT101", "group": "禁止误写", "messages": ["创建管缆巡检，水深200米", "假设水深300米"], "expected": {"task_type": "管缆巡检", "water_depth": 200}, "prior": [{"task_type": "管缆巡检", "water_depth": 200}]}
+{"id": "DT102", "group": "禁止误写", "messages": ["创建管缆巡检，水深200米", "同事说“水深300米”"], "expected": {"task_type": "管缆巡检", "water_depth": 200}, "prior": [{"task_type": "管缆巡检", "water_depth": 200}]}
+{"id": "DT103", "group": "禁止误写", "messages": ["创建管缆巡检，水深200米", "水深300米，可以吗？"], "expected": {"task_type": "管缆巡检", "water_depth": 200}, "prior": [{"task_type": "管缆巡检", "water_depth": 200}]}
+{"id": "DT104", "group": "禁止误写", "messages": ["创建管缆巡检，水深200米", "别改水深，保持原状"], "expected": {"task_type": "管缆巡检", "water_depth": 200}, "prior": [{"task_type": "管缆巡检", "water_depth": 200}]}
+{"id": "DT105", "group": "禁止误写", "messages": ["创建管缆巡检，水深200米", "不修改水深"], "expected": {"task_type": "管缆巡检", "water_depth": 200}, "prior": [{"task_type": "管缆巡检", "water_depth": 200}]}
+{"id": "DT106", "group": "禁止误写", "messages": ["创建管缆巡检，水深200米", "水深300米到400米"], "expected": {"task_type": "管缆巡检", "water_depth": 200}, "prior": [{"task_type": "管缆巡检", "water_depth": 200}]}
+{"id": "DT107", "group": "禁止误写", "messages": ["创建管缆巡检，水深200米", "水深是300米吗？"], "expected": {"task_type": "管缆巡检", "water_depth": 200}, "prior": [{"task_type": "管缆巡检", "water_depth": 200}]}
+{"id": "DT108", "group": "禁止误写", "messages": ["创建管缆巡检，水深200米", "举例，水深300米"], "expected": {"task_type": "管缆巡检", "water_depth": 200}, "prior": [{"task_type": "管缆巡检", "water_depth": 200}]}
+{"id": "DT109", "group": "禁止误写", "messages": ["创建管缆巡检，水深200米", "请问水深300米合适吗？"], "expected": {"task_type": "管缆巡检", "water_depth": 200}, "prior": [{"task_type": "管缆巡检", "water_depth": 200}]}
+{"id": "DT110", "group": "禁止误写", "messages": ["创建管缆巡检，水深200米", "假如水深是300米怎么办？"], "expected": {"task_type": "管缆巡检", "water_depth": 200}, "prior": [{"task_type": "管缆巡检", "water_depth": 200}]}
+{"id": "DT111", "group": "禁止误写", "messages": ["创建管缆巡检，水深200米", "水深300米还是400米"], "expected": {"task_type": "管缆巡检", "water_depth": 200}, "prior": [{"task_type": "管缆巡检", "water_depth": 200}]}
+{"id": "DT112", "group": "禁止误写", "messages": ["创建管缆巡检，水深200米", "水深300米，也可能是400米"], "expected": {"task_type": "管缆巡检", "water_depth": 200}, "prior": [{"task_type": "管缆巡检", "water_depth": 200}]}
+{"id": "DT113", "group": "禁止误写", "messages": ["创建管缆巡检，水深200米", "水深两三百米"], "expected": {"task_type": "管缆巡检", "water_depth": 200}, "prior": [{"task_type": "管缆巡检", "water_depth": 200}]}
+{"id": "DT114", "group": "禁止误写", "messages": ["创建管缆巡检，水深200米", "水深300米，先别改"], "expected": {"task_type": "管缆巡检", "water_depth": 200}, "prior": [{"task_type": "管缆巡检", "water_depth": 200}]}
+{"id": "DT115", "group": "禁止误写", "messages": ["创建管缆巡检，水深200米", "不要设置水深300米"], "expected": {"task_type": "管缆巡检", "water_depth": 200}, "prior": [{"task_type": "管缆巡检", "water_depth": 200}]}
+{"id": "DT116", "group": "禁止误写", "messages": ["创建管缆巡检，水深200米", "水深300米和400米哪个好？"], "expected": {"task_type": "管缆巡检", "water_depth": 200}, "prior": [{"task_type": "管缆巡检", "water_depth": 200}]}
+{"id": "DT117", "group": "中文数字", "messages": ["创建管缆巡检，水深三百米"], "expected": {"task_type": "管缆巡检", "water_depth": 300}}
+{"id": "DT118", "group": "中文数字", "messages": ["创建管缆巡检，水深四百米"], "expected": {"task_type": "管缆巡检", "water_depth": 400}}
+{"id": "DT119", "group": "中文数字", "messages": ["创建管缆巡检，水深五百米"], "expected": {"task_type": "管缆巡检", "water_depth": 500}}
+{"id": "DT120", "group": "中文数字", "messages": ["创建管缆巡检，水深六百米"], "expected": {"task_type": "管缆巡检", "water_depth": 600}}
+{"id": "DT121", "group": "中文数字", "messages": ["创建管缆巡检，水深一百二十米"], "expected": {"task_type": "管缆巡检", "water_depth": 120}}
+{"id": "DT122", "group": "中文数字", "messages": ["创建管缆巡检，水深两百米"], "expected": {"task_type": "管缆巡检", "water_depth": 200}}
+{"id": "DT123", "group": "中文数字", "messages": ["创建管缆巡检，水深九十米"], "expected": {"task_type": "管缆巡检", "water_depth": 90}}
+{"id": "DT124", "group": "中文数字", "messages": ["创建管缆巡检，水深十五米"], "expected": {"task_type": "管缆巡检", "water_depth": 15}}
+{"id": "DT125", "group": "中文数字", "messages": ["创建管缆巡检，水深七十米"], "expected": {"task_type": "管缆巡检", "water_depth": 70}}
+{"id": "DT126", "group": "中文数字", "messages": ["创建管缆巡检，水深八十米"], "expected": {"task_type": "管缆巡检", "water_depth": 80}}
+{"id": "DT127", "group": "重复填写", "messages": ["创建管缆巡检，水深200米", "水深200米"], "expected": {"task_type": "管缆巡检", "water_depth": 200}, "prior": [{"task_type": "管缆巡检", "water_depth": 200}]}
+{"id": "DT128", "group": "重复填写", "messages": ["创建管缆巡检，水深201米", "水深201米"], "expected": {"task_type": "管缆巡检", "water_depth": 201}, "prior": [{"task_type": "管缆巡检", "water_depth": 201}]}
+{"id": "DT129", "group": "重复填写", "messages": ["创建管缆巡检，水深202米", "水深202米"], "expected": {"task_type": "管缆巡检", "water_depth": 202}, "prior": [{"task_type": "管缆巡检", "water_depth": 202}]}
+{"id": "DT130", "group": "重复填写", "messages": ["创建管缆巡检，水深203米", "水深203米"], "expected": {"task_type": "管缆巡检", "water_depth": 203}, "prior": [{"task_type": "管缆巡检", "water_depth": 203}]}
+{"id": "DT131", "group": "重复填写", "messages": ["创建管缆巡检，水深204米", "水深204米"], "expected": {"task_type": "管缆巡检", "water_depth": 204}, "prior": [{"task_type": "管缆巡检", "water_depth": 204}]}
+{"id": "DT132", "group": "重复填写", "messages": ["创建管缆巡检，水深205米", "水深205米"], "expected": {"task_type": "管缆巡检", "water_depth": 205}, "prior": [{"task_type": "管缆巡检", "water_depth": 205}]}
+{"id": "DT133", "group": "重复填写", "messages": ["创建管缆巡检，水深206米", "水深206米"], "expected": {"task_type": "管缆巡检", "water_depth": 206}, "prior": [{"task_type": "管缆巡检", "water_depth": 206}]}
+{"id": "DT134", "group": "重复填写", "messages": ["创建管缆巡检，水深207米", "水深207米"], "expected": {"task_type": "管缆巡检", "water_depth": 207}, "prior": [{"task_type": "管缆巡检", "water_depth": 207}]}
+{"id": "DT135", "group": "重复填写", "messages": ["创建管缆巡检，水深208米", "水深208米"], "expected": {"task_type": "管缆巡检", "water_depth": 208}, "prior": [{"task_type": "管缆巡检", "water_depth": 208}]}
+{"id": "DT136", "group": "重复填写", "messages": ["创建管缆巡检，水深209米", "水深209米"], "expected": {"task_type": "管缆巡检", "water_depth": 209}, "prior": [{"task_type": "管缆巡检", "water_depth": 209}]}

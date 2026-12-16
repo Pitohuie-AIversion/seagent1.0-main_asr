@@ -229,6 +229,20 @@ def explicit_depth_metres(message: str) -> str | None:
     return None
 
 
+def uncertain_depth(message: str) -> bool:
+    """Avoid turning alternatives, negative instructions and ranges into a chosen depth."""
+    if "水深" not in message:
+        return False
+    if re.search(r"(?:请勿|不要|不用|无需|别|不修改|禁止|先不)[^，。；]{0,12}水深|"
+                 r"水深.{0,24}(?:先别改|不修改|可能|或者|还是|也许|合适吗|[？?])|"
+                 r"(?:例如|举例|假如|假设|如果|同事说).{0,30}水深", message):
+        return True
+    return bool(re.search(
+        rf"水深\s*(?:为|是)?\s*(?:[一二两三四五六七八九]{{2}}[百千]米|"
+        rf"{_DEPTH_METRES}\s*(?:到|至|或|和|、|[-~～]|[，,]\s*)\s*{_DEPTH_METRES})", message
+    ))
+
+
 class ParameterExtractor:
     def __init__(self, llm: LLMClient):
         self.llm = llm
@@ -324,27 +338,24 @@ class ParameterExtractor:
                     max_tokens=FULL_TURN_EXTRACTION_MAX_TOKENS,
                 )
 
+        # A single candidate is not a map of fields named raw_key, normalized_value, etc.
+        if isinstance(result, list):
+            result = {"slot_candidates": result}
         if not isinstance(result, dict):
             result = {}
-
-        allowed_keys = self._allowed_candidate_keys(
-            task_type_key,
-            extraction_required,
-        )
+        allowed_keys = self._allowed_candidate_keys(task_type_key, extraction_required)
         raw_candidates = result.get("slot_candidates")
-        if not isinstance(raw_candidates, list):
-            # 兼容模型偶尔返回的扁平 JSON，但仍执行字段白名单检查。
-            raw_candidates = [
-                {
-                    "raw_key": key,
-                    "canonical_key": key,
-                    "raw_value": value,
-                    "normalized_value": value,
-                    "confidence": 1.0,
-                }
-                for key, value in result.items()
-                if key not in ("intent", "unresolved", "slot_candidates")
-            ]
+        if isinstance(raw_candidates, dict):
+            raw_candidates = [raw_candidates]
+        elif not isinstance(raw_candidates, list):
+            if "canonical_key" in result and "normalized_value" in result:
+                raw_candidates = [result]
+            else:
+                raw_candidates = [
+                    {"raw_key": key, "canonical_key": key, "raw_value": value,
+                     "normalized_value": value, "confidence": 1.0}
+                    for key, value in result.items() if key in allowed_keys
+                ]
 
         if restrict_to_message:
             raw_candidates = [
@@ -407,7 +418,12 @@ class ParameterExtractor:
         )
 
         if task_type_key and "water_depth" in allowed_keys:
-            literal = explicit_depth_metres(user_message)
+            if uncertain_depth(user_message):
+                normalized_candidates = [c for c in normalized_candidates if c["canonical_key"] != "water_depth"]
+                resolver_unresolved.append("水深未修改，请明确指定一个作业水深")
+                literal = None
+            else:
+                literal = explicit_depth_metres(user_message)
             if literal:
                 verified, _ = self._normalize_candidates(
                     [{"canonical_key": "water_depth", "raw_value": literal,

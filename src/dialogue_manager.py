@@ -67,7 +67,9 @@ from .normalization_contract import (
 )
 from .task_patch import build_task_patch, task_patch_to_legacy_updates
 from .knowledge_retriever import KnowledgeBase, RobotSelectionDataError
-from .extractor import ParameterExtractor
+from .extractor import ParameterExtractor, explicit_depth_metres
+from .draft_result import draft_result
+from .publication_review import draft_version
 from .mission_language import (
     EN_FIELD_LABELS,
     EN_MISSION_VALUES,
@@ -355,6 +357,8 @@ class DialogueManager:
         self.llm = llm
         self.kb = kb
         self.session_id = session_id
+        self.last_turn_result = None
+        self.pending_fields = {}
         self.extractor = ParameterExtractor(llm)
         # LHL 归一化器采用确定性规则，不依赖 LLM 猜测合法字段值。
         self.normalizer = FieldNormalizer()
@@ -559,6 +563,8 @@ class DialogueManager:
 
     def process(self, user_message: str, request_id: str = "req_default", language: str | None = None) -> str:
         with self._session_lock:
+            self.last_turn_result = None
+            self._turn_start_version = draft_version(self)
             previous_urgency = self._pending_urgency
             previous_version = self.slot_store.version
             # State refreshes belong to telemetry updates and task transitions.
@@ -583,6 +589,9 @@ class DialogueManager:
                 self._reply_in_english = False
                 if self._pending_urgency is not previous_urgency:
                     self.slot_store.advance_draft_after(previous_version)
+            if self.last_turn_result is not None:
+                self.last_turn_result["version_after"] = draft_version(self)
+                self.last_turn_result["reply"] = reply
             self._run_session_state_shadow_check(checkpoint="process", request_id=request_id)
             return reply
 
@@ -2854,7 +2863,7 @@ class DialogueManager:
                     new_unresolved.append(item)
 
         def reply_write_without_candidates() -> str:
-            """依据事务结果回复，优先通过 LLM 依据处理事实向用户解释原因并引导。"""
+            """No usable proposal. Never ask a responder to invent a result."""
             if has_acknowledge_action:
                 self._switch_dialogue_mode(
                     "task_collection",
@@ -2884,43 +2893,7 @@ class DialogueManager:
                     task_type_key, self.mode, self.slot_store.get_task_state(),
                 )
                 missing = self.slot_store.get_missing_slots(required)
-            knowledge_context = self.kb.get_context_for_state(self.task_state)
-            constraint_context = self._run_constraint_check(set(), purpose="interactive")
-
-            messages = build_responder_messages(
-                task_state=self.task_state,
-                built_json=self._last_built_json,
-                missing_fields=missing,
-                mode=self.mode,
-                phase=self.phase,
-                knowledge_context=knowledge_context,
-                constraint_context=constraint_context,
-                conversation_history=self.conversation_history,
-                latest_user_message=user_message,
-                ROV2type=self.kb.ROV2type,
-                support_task=self.kb.get_supported_task(),
-                slot_snapshot=self.slot_store.get_slot_snapshot(),
-                accepted_updates={},
-                unresolved_inputs=unresolved,
-                english=getattr(self, "_reply_in_english", False),
-            )
-            model_reply = self._safe_llm_chat(
-                messages,
-                temperature=0.7,
-                max_tokens=1500,
-                role=ModelRole.TASK_RESPONDER,
-            )
-            model_reply = self._safe_llm_filter_reply(model_reply, role=ModelRole.FILTER_REPLY)
-            if not self.task_state.get("task_type_key") and _DRAFT_WRITE_CLAIM.search(str(model_reply or "")):
-                model_reply = ""
-
-            reply = self._ground_write_reply(
-                model_reply,
-                accepted_updates={},
-                unresolved_inputs=unresolved,
-                missing_fields=missing if missing else None,
-                list_all_missing=self.mode == "emergency",
-            )
+            reply = self._receipt_reply(request_id, state_before_turn, {}, unresolved, missing)
             if task_type_key is None:
                 supported = self.kb.get_all_task_type_values()
                 if (
@@ -2980,7 +2953,7 @@ class DialogueManager:
                             ("task_type_key", catalog_key),
                         )
                     ],
-                    "unresolved": [],
+                    "unresolved": [], "list_mutations": [],
                 }
             if is_task_patch_v2_enabled():
                 allowed_stage1 = {"task_type", "task_type_key"}
@@ -3921,6 +3894,11 @@ class DialogueManager:
             if urgency_mode is not None:
                 pending_oilfield_reply = self._urgency_transition_reply(mode_before) + "\n" + pending_oilfield_reply
             self._transition_phase("collecting", reason="oilfield_clarification_needed")
+            pending_oilfield_reply = self._receipt_reply(
+                request_id, state_before_turn,
+                self._get_committed_turn_updates(merged_updates, state_before_turn),
+                turn_unresolved, missing, prefix=pending_oilfield_reply,
+            )
             self.conversation_history.append({"role": "user", "content": user_message})
             self.conversation_history.append({"role": "assistant", "content": pending_oilfield_reply})
             return pending_oilfield_reply
@@ -3953,8 +3931,6 @@ class DialogueManager:
                 reason="constraints_resolved_and_required_slots_complete",
             )
 
-        # 知识上下文
-        knowledge_context = self.kb.get_context_for_state(self.task_state)
         accepted_updates = self._get_committed_turn_updates(
             merged_updates,
             state_before_turn,
@@ -3971,37 +3947,10 @@ class DialogueManager:
         elif urgency.scoped:
             reply = self._current_urgency_summary()
         else:
-            # 生成回复
-            messages = build_responder_messages(
-                task_state=self.task_state,
-                built_json=built,
-                missing_fields=missing,
-                mode=self.mode,
-                phase=self.phase,
-                knowledge_context=knowledge_context,
-                constraint_context=constraint_context,
-                conversation_history=self.conversation_history,
-                latest_user_message=user_message,
-                ROV2type=self.kb.ROV2type,
-                support_task=self.kb.get_supported_task(),
-                slot_snapshot=self.slot_store.get_slot_snapshot(),
-                accepted_updates=accepted_updates,
-                unresolved_inputs=turn_unresolved,
-                english=getattr(self, "_reply_in_english", False),
-            )
-            reply = self._safe_llm_chat(messages, temperature=0.7, max_tokens=1500, role=ModelRole.TASK_RESPONDER)
-            reply = self._safe_llm_filter_reply(reply, role=ModelRole.FILTER_REPLY)
-        reply = self._ground_write_reply(
-            reply,
-            accepted_updates=accepted_updates,
-            unresolved_inputs=turn_unresolved,
-            missing_fields=missing,
-            list_all_missing=self.mode == "emergency",
-            urgency_changed=self.mode != mode_before,
-            model_generated=urgency_mode is None and not ordinary_draft_task and not urgency.scoped,
-            display_updates=self._get_committed_update_display_values(
-                accepted_updates
-            ),
+            reply = ""
+        reply = self._receipt_reply(
+            request_id, state_before_turn, accepted_updates, turn_unresolved, missing,
+            prefix=reply, urgency_changed=self.mode != mode_before,
         )
         reply = self._ensure_constraint_details(reply, constraint_context)
 
@@ -4027,6 +3976,38 @@ class DialogueManager:
     # --------------------------------------------------------------------------
     # 参数更新与规范化
     # --------------------------------------------------------------------------
+    def _receipt_reply(self, request_id, before, accepted, unresolved, missing, *, prefix="", urgency_changed=False):
+        english = self._reply_in_english
+        labels = EN_FIELD_LABELS if english else FIELD_LABELS
+        diagnostics = _visible_diagnostics(
+            unresolved, labels, accepted, {item.get("key") for item in missing}, english,
+        )
+        receipt = draft_result(self, request_id, self._turn_start_version, before, accepted,
+                               missing, diagnostics, labels)
+        self.last_turn_result = receipt
+        lines = [prefix] if prefix else []
+        for key, old in receipt["previous"].items():
+            new = receipt["committed"][key]
+            if key == "water_depth":
+                lines.append(f"Water depth changed from {old} m to {new} m." if english
+                             else f"水深已从 {old} 米改为 {new} 米。")
+        for key, value in receipt["unchanged"].items():
+            rendered = coord_parser.format_slot_display_value(key, value)
+            lines.append(f"{labels[key]} unchanged: {value}." if english
+                         else f"{labels[key]}未变化，仍为{rendered}。")
+        for key in receipt["removed"]:
+            lines.append(f"Cleared: {labels[key]}." if english else f"已清除：{labels[key]}。")
+        summary = self._ground_write_reply(
+            "", accepted_updates=receipt["committed"], unresolved_inputs=diagnostics,
+            missing_fields=missing or ([] if self.task_state.get("task_type_key") else None),
+            list_all_missing=self.mode == "emergency", urgency_changed=urgency_changed or bool(lines),
+            display_updates=self._get_committed_update_display_values(receipt["committed"]),
+            model_generated=False,
+        )
+        if summary:
+            lines.append(summary)
+        return "\n".join(lines)
+
     def _ground_write_reply(
         self_or_reply: object,
         model_reply: str = "",
@@ -4039,36 +4020,9 @@ class DialogueManager:
         urgency_changed: bool = False,
         model_generated: bool = True,
     ) -> str:
-        """在 LLM 自然语言回复后追加事实锚点摘要，防止回复内容与实际写入状态不一致。
-
-        设计原则：
-        - 以 ``model_reply`` 作为主体。涉及已停用的船号字段时，直接使用事实摘要。
-        - 仅将 FIELD_LABELS 中有中文标签的用户可见字段写入摘要，内部元数据字段不得出现。
-        - 当 ``accepted_updates`` 非空时，在回复末尾追加一行简明的字段确认摘要。
-        - 当 LLM 回复为空时，退化为纯摘要模式（兜底）。
-        """
-        if isinstance(self_or_reply, str):
-            self_obj = None
-            actual_model_reply = self_or_reply
-        else:
-            self_obj = self_or_reply
-            actual_model_reply = model_reply
-        if _RETIRED_VESSEL_FIELD_TEXT.search(str(actual_model_reply or "")):
-            actual_model_reply = ""
-        if model_generated and actual_model_reply:
-            actual_model_reply = _without_draft_mutation_claims(str(actual_model_reply))
-            # Values and missing depth are rendered from the transaction below,
-            # never from model prose, even on a partial commit.
-            actual_model_reply = "".join(
-                part for part in re.split(r"(?<=[。！？!?；;\n])|(?<=\.)(?=\s)", actual_model_reply)
-                if not _DEPTH_TEXT.search(part) and not _INTERNAL_DETAIL.search(part)
-                and not (_LENGTH_CLAIM.search(part) and (
-                    "water_depth" in accepted_updates or any(
-                        isinstance(field, dict) and field.get("key") == "water_depth"
-                        for field in missing_fields or []
-                    )
-                ))
-            ).strip()
+        """Only backend facts can confirm a write."""
+        self_obj = None if isinstance(self_or_reply, str) else self_or_reply
+        actual_model_reply = "" if model_generated else model_reply
         english_reply = self_obj is not None and getattr(self_obj, "_reply_in_english", False)
         field_labels = EN_FIELD_LABELS if english_reply else FIELD_LABELS
 
@@ -4163,60 +4117,9 @@ class DialogueManager:
 
         suffix = "\n".join(suffix_parts)
 
-        # 区分有提交和无提交的响应安全规则：
-        # 1. 若 LLM 回复为空，退化为纯摘要模式（兜底）。
-        if not actual_model_reply or not str(actual_model_reply).strip():
-            if not has_writes:
-                reply = "本轮没有任务字段通过验证，因此未写入任务状态。"
-                if suffix:
-                    reply = f"{reply}\n{suffix}"
-                return reply
-            return suffix if suffix else "已写入本轮通过验证的字段。"
-
-        # 2. 若有 LLM 回复，以 LLM 自然语言回复为主体，末尾追加规则生成的客观校验/记录摘要。
-        model_reply_str = str(actual_model_reply)
         if not has_writes:
-            for false_claim in ("已创建", "指令已下发", "已经设置"):
-                if false_claim in model_reply_str:
-                    model_reply_str = model_reply_str.replace(false_claim, "未写入任务状态")
-            if "未写入" not in model_reply_str and not any("未写入" in p for p in suffix_parts):
-                suffix_parts.insert(0, "⚠️ 本轮未写入任务状态。")
-
-        def _normalize(text: object) -> str:
-            if not isinstance(text, str):
-                text = str(text)
-            return re.sub(r"[\s\W_]+", "", text, flags=re.UNICODE)
-
-        norm_reply = _normalize(model_reply_str)
-        deduped_parts = []
-        for part in suffix_parts:
-            norm_part = _normalize(part)
-            # 检查整段是否已存在（严格或去空）
-            if part in model_reply_str or (norm_part and norm_part in norm_reply):
-                continue
-            # 检查特定模式
-            if part.startswith("✅ 已记录：") and ("✅ 已记录：" in model_reply_str or "✅已记录：" in model_reply_str):
-                labels_in_reply = all(
-                    FIELD_LABELS[k] in model_reply_str
-                    for k in user_visible_updates
-                )
-                if labels_in_reply:
-                    continue
-            if not list_all_missing and part.startswith("仍需补充：") and "仍需补充" in model_reply_str:
-                continue
-            if part.startswith("⚠️ 未写入或仍需确认：") and ("⚠️ 未写入或仍需确认：" in model_reply_str or "未写入或仍需确认" in model_reply_str):
-                continue
-            if part.startswith("【提示】") or "已搭载" in part:
-                if any(kw in model_reply_str for kw in ("已搭载", "自带载荷", "已具备", "【提示】", "替换、增加或减少")):
-                    continue
-            deduped_parts.append(part)
-
-        deduped_suffix = "\n".join(deduped_parts)
-        if deduped_suffix:
-            if isinstance(actual_model_reply, str):
-                return f"{model_reply_str.rstrip()}\n\n{deduped_suffix}".rstrip()
-            return f"{model_reply_str}\n\n{deduped_suffix}"
-        return model_reply_str.strip() if isinstance(actual_model_reply, str) else model_reply_str
+            suffix = "本轮没有任务字段通过验证，因此未写入任务状态。" + ("\n" + suffix if suffix else "")
+        return suffix
 
     @staticmethod
     def _filter_robot_selection_unresolved(

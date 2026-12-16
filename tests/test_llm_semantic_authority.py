@@ -2145,8 +2145,8 @@ def test_incremental_duration_add_sub() -> None:
         get_simulated_time().reset()
 
 
-def test_no_candidates_invokes_llm_model_for_natural_response() -> None:
-    """无有效任务候选时，系统应通过 LLM 模型生成自然语言回复告诉用户，而不是直接输出硬编码静态字符串。"""
+def test_no_candidates_uses_verified_receipt_without_responder() -> None:
+    """无有效任务候选时，回复由后端根据提交结果生成。"""
     llm = ScriptedLLM(
         plans=[make_plan("WRITE")],
         extractions=[empty_extraction()],
@@ -2155,6 +2155,6 @@ def test_no_candidates_invokes_llm_model_for_natural_response() -> None:
     dm = DialogueManager(llm, KnowledgeBase())
     reply = dm.process("随便看看")
 
-    assert "抱歉，我没有识别到具体的任务类型候选" in reply
-    assert not reply.startswith("本轮没有任务字段通过验证，因此未写入任务状态。")
+    assert not llm.chat_calls
+    assert "未写入任务状态" in reply and "管缆巡检" in reply
 

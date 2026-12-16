@@ -123,9 +123,15 @@ def explicit_draft_task(text: str, supported_task_types: Iterable[str]) -> str |
     if _DRAFT_CONTEXT_BLOCK.search(actionable):
         return None
     clauses = re.split(r"[，,。！!；;\n]", actionable)
-    if not any(_DRAFT_ACTION.fullmatch(clause.strip()) for clause in clauses):
+    names = tuple(supported_task_types)
+    direct = any(
+        re.fullmatch(r"(?:请|现在|先|帮我|给我|麻烦|想|我想)*\s*(?:创建|新建|建立|安排)(?:一个|一项)?\s*"
+                     + re.escape(name) + r"(?:任务|作业)?", clause.strip())
+        for clause in clauses for name in names
+    )
+    if not direct and not any(_DRAFT_ACTION.fullmatch(clause.strip()) for clause in clauses):
         return None
-    tasks = analyze_task_request(actionable, supported_task_types).detected_task_types
+    tasks = analyze_task_request(actionable, names).detected_task_types
     return tasks[0] if len(tasks) == 1 else None
 
 
