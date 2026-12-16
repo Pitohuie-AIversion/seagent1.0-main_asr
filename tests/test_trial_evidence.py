@@ -9,6 +9,8 @@ from tests.test_single_trial import admin_headers, claim, open_round, trial_setu
 
 def test_original_text_drafts_and_recording_stay_with_the_round(trial_setup, monkeypatch):
     import web_backend
+    from src.slot_store import SlotStore
+    from src.trial_operations import operation_result
 
     rounds, app, _ = trial_setup
     admin, tester = app.test_client(), app.test_client()
@@ -31,7 +33,7 @@ def test_original_text_drafts_and_recording_stay_with_the_round(trial_setup, mon
         "corrected_text": "巡检 修正", "normalization_changed": True, "replacements": [], "warnings": [],
     })
     mgr = SimpleNamespace(
-        _session_lock=RLock(), task_state={"water_depth": 100}, phase="collecting", mode="normal",
+        _session_lock=RLock(), slot_store=SlotStore(), task_state={"water_depth": 100}, phase="collecting", mode="normal",
         _last_built_json=None, _last_missing=[], task_id_preview=None,
     )
 
@@ -40,6 +42,7 @@ def test_original_text_drafts_and_recording_stay_with_the_round(trial_setup, mon
         if message == "失败用例":
             raise ValueError("synthetic failure")
         mgr.task_state["water_depth"] = 300
+        mgr.slot_store.advance_draft_after(mgr.slot_store.version)
         return "已更新水深至 300 米"
 
     mgr.process = process
@@ -74,6 +77,9 @@ def test_original_text_drafts_and_recording_stay_with_the_round(trial_setup, mon
     assert chat.status_code == 200
     chat_id = chat.headers["X-Request-ID"]
     assert chat_id == chat.json["request_id"] != "client-supplied-id"
+    receipt = operation_result(directory, chat_id)
+    assert receipt["session_id"] == session_id and receipt["slot_version"] == 1
+    assert receipt["outcome"] == "ok" and message not in str(receipt)
     record = evidence.get(chat_id)
     assert record["submission"]["message"] == message
     assert record["submission"]["asr_request_id"] == voice_id
