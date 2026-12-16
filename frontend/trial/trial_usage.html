@@ -25,6 +25,10 @@
     <a href="{{ url_for('usage_export', trial_id=report.trial.id) }}">导出 JSON</a> ·
     <a href="{{ url_for('evidence_list', trial_id=report.trial.id) }}">查看原始记录</a>
   </nav>
+  <form action="{{ url_for('find_operation', trial_id=report.trial.id) }}" method="get">
+    <label>按请求编号核对结果 <input name="request_id" pattern="req_[0-9a-f]{16}" required></label>
+    <button type="submit">查询</button>
+  </form>
   {% if report.usage_pending %}<p role="alert">有 {{ report.usage_pending }} 条请求结果待补写，当前统计尚不完整。</p>{% endif %}
   {% if not report.usage_available %}<p class="note">本场暂无阶段 3 使用数据。</p>{% endif %}
   <section>
@@ -90,7 +94,8 @@
         <td>{{ labels[item.stage] }}</td><td>{{ outcomes[item.outcome] }}{% if item.reason %} · {{ item.reason }}{% endif %}</td>
         <td>{% if item.has_original %}<a href="{{ url_for('evidence_detail', trial_id=report.trial.id, request_id=item.request_id) }}">{{ item.request_id }}</a>
         {% elif item.feedback_id %}<a href="{{ url_for('feedback_detail', trial_id=report.trial.id, feedback_id=item.feedback_id) }}">{{ item.feedback_id }}</a>
-        {% else %}{{ item.request_id or '—' }}{% endif %}</td></tr>
+        {% else %}{{ item.request_id or '—' }}{% endif %}
+        {% if item.request_id %}<a href="{{ url_for('managed_operation', trial_id=report.trial.id, request_id=item.request_id) }}">核对结果</a>{% endif %}</td></tr>
       {% endfor %}
       </tbody>
     </table></div>

@@ -8,6 +8,7 @@ from collections import OrderedDict
 from contextlib import ExitStack
 
 from src.trial_diagnostics import timestamp as trial_timestamp
+from src.trial_operations import published_order, record_publication
 from src.trial_evidence import REQUEST_ID, TRIAL_REQUEST_HEADER, capture_trial_draft
 from src.trial_schedule import TRIAL_END_HEADER, planned_start, trial_schedule_window
 from src.trial_metrics import (
@@ -945,10 +946,12 @@ def _process_chat(ticket=None):
                 reply = mgr.process(msg, request_id=request_id)
             if ticket and data.get("session_id"):
                 source_manager._applied_chat_turns[turn] = digest
-                if phase_before != "done" and mgr.phase == "done":
-                    intent_id = (mgr.final_result or {}).get("intent_id")
-                    if intent_id:
-                        _chat_turns.published(data["session_id"], turn, intent_id)
+            if phase_before != "done" and mgr.phase == "done":
+                intent_id = (mgr.final_result or {}).get("intent_id")
+                if intent_id and ticket and data.get("session_id"):
+                    _chat_turns.published(data["session_id"], turn, intent_id)
+                if intent_id and trial_directory and managed_request:
+                    record_publication(trial_directory, request_id, sid, data.get("client_turn_id"), intent_id)
             g.seagent_task_event["phase_to"] = mgr.phase
             if os.environ.get("SEAGENT_LOG_TASK_FIELDS") == "1":
                 print_status(mgr)
@@ -1170,7 +1173,10 @@ def get_session_state():
     if turn_id and _chat_turns.is_running(sid, turn_id):
         return jsonify(ok=False, code=503, error="SessionBusy", retryable=True), 503
     if request.args.get("receipt_only") == "1":
-        return jsonify(ok=True, intent_id=_chat_turns.publication(sid, turn_id))
+        order = _chat_turns.publication(sid, turn_id)
+        if not order:
+            order = published_order(os.environ.get("SEAGENT_TRIAL_EVIDENCE_DIR"), sid, turn_id)
+        return jsonify(ok=True, intent_id=order)
     refresh_constraints = str(request.args.get("refresh_constraints", "")).strip().lower() in {"1", "true", "yes", "on"}
     return _session_snapshot(sid, refresh_constraints, restoring=request.args.get("restore") == "1")
 

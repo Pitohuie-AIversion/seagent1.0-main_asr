@@ -27,6 +27,7 @@ from src.trial_feedback_routes import (
 )
 from src.trial_metrics import BROWSER_EVENTS, REQUEST_STAGES, TrialMetrics
 from src.trial_metrics_routes import register_usage_admin
+from src.trial_operations import operation_result, record_response
 from src.trial_runtime import lock_trial_root
 from src.trial_schedule import REVIEW_WINDOW, TRIAL_END_HEADER
 from src.trial_sessions import TOKEN, SessionChanged, TrialError, TrialRounds
@@ -153,8 +154,43 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
             if origin and origin not in allowed:
                 raise TrialError("请在试用入口中操作。", 403)
 
+    def track(directory, path, stage, operation=None):
+        g.trial_request_id = "req_" + secrets.token_hex(8)
+        g.operation = (directory, path, stage, operation)
+
+    def lookup(directory, request_id, *, admin=False):
+        try:
+            item = operation_result(directory, request_id)
+        except (OSError, ValueError):
+            raise TrialError("暂时无法核对操作结果。", 503) from None
+        if not item or (not admin and item["path"].startswith("manage/")):
+            raise TrialError("未找到该操作结果。", 404)
+        return jsonify(item)
+
+    @app.get("/manage/operations/<trial_id>/<request_id>")
+    def managed_operation(trial_id, request_id):
+        if not re.fullmatch(r"[a-f0-9]{16}", trial_id):
+            raise TrialError("未找到该场次。", 404)
+        return lookup(rounds.root / trial_id, request_id, admin=True)
+
+    @app.get("/manage/operations/<trial_id>")
+    def find_operation(trial_id):
+        return managed_operation(trial_id, request.args.get("request_id", ""))
+
     @app.after_request
     def disable_caching(response):
+        if (request.method == "POST" and request.endpoint in {"feedback_followup", "feedback_status"}
+                and response.status_code < 400):
+            track(rounds.root / request.view_args["trial_id"], "manage/" + request.endpoint, request.endpoint)
+        if getattr(g, "operation", None):
+            directory, path, stage, operation = g.operation
+            response.headers["X-Request-ID"] = g.trial_request_id
+            data = response.get_json(silent=True) if response.is_json else None
+            if isinstance(data, dict) and isinstance(data.get("trial"), dict):
+                data = data["trial"]
+            if getattr(g, "committed_order", None):
+                data = g.committed_order
+            record_response(directory, g.trial_request_id, path, stage, response.status_code, data, operation)
         response.headers["Cache-Control"] = "no-store"
         response.headers["Referrer-Policy"] = "no-referrer"
         return response
@@ -237,11 +273,15 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
         except (OSError, RuntimeError) as error:
             LOGGER.warning("Trial startup failed: %s", error)
             raise TrialError("开启试用失败，请检查已运行的模型服务和试用进程日志。", 503)
+        track(rounds.root / result[0]["id"], "manage/create", "create")
         return jsonify(with_link(result)), 201
 
     @app.post("/manage/trial/<trial_id>/<action>")
     def manage_action(trial_id, action):
         body = request_body()
+        if (action in {"extend", "reissue", "recover", "end"} and re.fullmatch(r"[a-f0-9]{16}", trial_id)
+                and (rounds.root / trial_id / "trial.json").is_file()):
+            track(rounds.root / trial_id, "manage/" + action, action, body.get("operation_id"))
         if action == "extend":
             extended = rounds.extend(trial_id, body.get("minutes"), body.get("operation_id"),
                                      body.get("expected_ends_at"))
@@ -265,6 +305,17 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
                 return render_template("join.html", join=False), 410
             else:
                 raise
+        if path.startswith("_trial/operations/") and request.method == "GET":
+            return lookup(trial.directory, path.removeprefix("_trial/operations/"))
+        stage = None
+        if request.method == "POST":
+            stage = "feedback" if path == "_trial/feedback" else REQUEST_STAGES.get(path)
+            if stage:
+                track(trial.directory, path, stage)
+                body = request.get_json(silent=True) if request.is_json else None
+                if isinstance(body, dict):
+                    operation = body.get("client_turn_id") or body.get("client_reset_id") or body.get("operation_id")
+                    g.operation = (trial.directory, path, stage, operation)
         if path == "_trial/status":
             sid, epoch, pending = rounds.session_snapshot(trial)
             return jsonify({"ends_at": trial.ends_at.isoformat(), "server_now": rounds.wall_clock().isoformat(),
@@ -312,17 +363,19 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
                 raise TrialError("不支持的使用事件。", 400)
             TrialMetrics(trial.directory).browser(event)
             return Response(status=204)
-        stage = None
-        if request.method == "POST":
-            stage = "feedback" if path == "_trial/feedback" else REQUEST_STAGES.get(path)
-        request_id = "req_" + secrets.token_hex(8) if stage else None
-        g.trial_request_id = request_id
+        request_id = getattr(g, "trial_request_id", None)
         metrics = TrialMetrics(trial.directory) if stage else None
         started = perf_counter()
         event_id = metrics.start(request_id, stage) if metrics else None
         try:
             if path.startswith("_trial/feedback"):
-                response = make_response(handle_trial_feedback(path, trial, feedback, diagnostics, grace=feedback_only))
+                if stage == "feedback":
+                    g.operation = (trial.directory, path, stage, request.form.get("nonce"))
+                try:
+                    response = make_response(handle_trial_feedback(path, trial, feedback, diagnostics, grace=feedback_only))
+                except OSError:
+                    LOGGER.exception("Trial feedback storage unavailable")
+                    raise TrialError("暂时无法保存或读取反馈，已保留操作编号，请重试。", 503) from None
             else:
                 response = forward_trial(trial, path, request_id)
         except (TrialError, HTTPException) as exc:

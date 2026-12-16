@@ -34,11 +34,14 @@ def feedback_permission(trial, nonce, view):
 def handle_trial_feedback(path, trial, feedback, diagnostics, *, grace=False):
     if request.method != "POST":
         raise TrialError("请通过反馈表单提交。", 405)
-    if path == "_trial/feedback/context":
+    if path in {"_trial/feedback/context", "_trial/feedback/receipt"}:
         body = request.get_json(silent=True)
         if not isinstance(body, dict):
             raise TrialError("反馈上下文无效。", 400)
         nonce, view = feedback_context(body)
+        if path == "_trial/feedback/receipt":
+            report = feedback.get(trial.id, feedback.feedback_id(trial.id, nonce))
+            return jsonify(id=report["id"], status=report["status"], receipt_url=receipt_url(report))
         try:
             diagnostics.capture(trial.id, nonce, view)
         except Exception:

@@ -99,8 +99,12 @@ class TrialFeedback:
     def _write(path, report):
         path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
+    @staticmethod
+    def feedback_id(trial_id, nonce):
+        return "FB-" + hashlib.sha256(f"{trial_id}:{nonce}".encode()).hexdigest()[:16].upper()
+
     def submit(self, trial_id, nonce, description, images, diagnostic):
-        feedback_id = "FB-" + hashlib.sha256(f"{trial_id}:{nonce}".encode()).hexdigest()[:16].upper()
+        feedback_id = self.feedback_id(trial_id, nonce)
         destination = self._directory(trial_id, feedback_id)
         text = description.strip()
         if not text or len(text) > MAX_DESCRIPTION:

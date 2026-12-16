@@ -72,7 +72,21 @@ export function installFeedback(mount) {
   const receipt = dialog.querySelector("#feedbackReceipt");
   const reference = dialog.querySelector("#feedbackReference");
   const progress = dialog.querySelector("#feedbackProgress");
+  const receiptKey = "seagent:feedback:" + mount + ":" + view;
   let nonce = null;
+  let savedNonce = null;
+  try {
+    const stored = sessionStorage.getItem(receiptKey);
+    if (/^[a-f0-9]{32}$/.test(stored)) savedNonce = stored;
+  } catch {}
+
+  function remember(value) {
+    savedNonce = value;
+    try {
+      if (value) sessionStorage.setItem(receiptKey, value);
+      else sessionStorage.removeItem(receiptKey);
+    } catch {}
+  }
   let submitToken = null;
   let pendingCapture = Promise.resolve();
 
@@ -90,8 +104,7 @@ export function installFeedback(mount) {
     if (submit.disabled) submit.textContent = language.sending;
   }
 
-  function captureContext() {
-    const captureNonce = makeNonce();
+  function captureContext(captureNonce = makeNonce()) {
     nonce = captureNonce;
     submitNew.hidden = true;
     submitToken = null;
@@ -124,13 +137,50 @@ export function installFeedback(mount) {
 
   another.addEventListener("click", () => {
     if (another.hidden || receipt.hidden || submit.disabled) return;
+    remember(null);
     newReport();
     description.focus();
   });
+  function showReceipt(result) {
+    reference.textContent = `${copy().success} ${result.id}`;
+    progress.hidden = !result.receipt_url;
+    if (result.receipt_url) progress.href = result.receipt_url;
+    receipt.hidden = false;
+    form.hidden = true;
+    form.reset();
+    if (dialog.open) receipt.focus();
+  }
+
+  async function restoreReceipt() {
+    const previous = savedNonce;
+    submit.disabled = description.disabled = pictures.disabled = true;
+    try {
+      const response = await fetch(endpoint + "/receipt", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ nonce: previous, view }), signal: AbortSignal.timeout(5000),
+      });
+      if (response.ok) {
+        showReceipt(await response.json());
+        return;
+      }
+      if (response.status !== 404) throw new Error();
+      showError(copy().failed);
+    } catch {
+      showError(copy().failed);
+    } finally {
+      // An in-flight submission may still commit after a lookup miss.
+      if (receipt.hidden) captureContext(previous);
+      submit.disabled = description.disabled = pictures.disabled = false;
+    }
+  }
+
   trigger.addEventListener("click", () => {
     updateLabels();
     // A response can arrive after the dialog closes. Keep it until the user starts another report.
-    if (receipt.hidden && !description.value.trim() && !pictures.files.length && !submit.disabled) newReport();
+    if (receipt.hidden && !description.value.trim() && !pictures.files.length && !submit.disabled) {
+      if (savedNonce) restoreReceipt();
+      else newReport();
+    }
     dialog.showModal();
     if (!receipt.hidden) receipt.focus();
   });
@@ -164,6 +214,7 @@ export function installFeedback(mount) {
 
     const payload = new FormData(form);
     payload.set("nonce", nonce);
+    remember(nonce);
     payload.set("view", view);
     submit.disabled = description.disabled = pictures.disabled = true;
     submitNew.hidden = true;
@@ -183,13 +234,7 @@ export function installFeedback(mount) {
         showError(result.msg || copy().failed);
         return;
       }
-      reference.textContent = `${copy().success} ${result.id}`;
-      progress.hidden = !result.receipt_url;
-      if (result.receipt_url) progress.href = result.receipt_url;
-      receipt.hidden = false;
-      form.hidden = true;
-      form.reset();
-      if (dialog.open) receipt.focus();
+      showReceipt(result);
     } catch {
       showError(copy().failed);
     } finally {
