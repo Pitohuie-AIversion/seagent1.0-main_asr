@@ -436,8 +436,17 @@ class ParameterExtractor:
                     normalized_candidates.extend(verified)
                 elif verified and depth is not None:
                     try:
-                        agrees = float(depth["normalized_value"]) == float(verified[0]["normalized_value"])
-                    except (TypeError, ValueError):
+                        metres = float(verified[0]["normalized_value"])
+                        # Unit parsing may replace a JSON number with a value parsed from
+                        # raw_value. Check the original proposal too, just as for "79".
+                        proposed = next((
+                            c.get("normalized_value") for c in reversed(raw_candidates)
+                            if isinstance(c, dict) and c.get("canonical_key") == "water_depth"
+                        ), None)
+                        agrees = float(depth["normalized_value"]) == metres
+                        if isinstance(proposed, (int, float)):
+                            agrees = agrees and not isinstance(proposed, bool) and float(proposed) == metres
+                    except (TypeError, ValueError, OverflowError):
                         agrees = False
                     if not agrees:
                         normalized_candidates.remove(depth)

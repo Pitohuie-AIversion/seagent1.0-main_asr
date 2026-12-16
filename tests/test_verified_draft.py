@@ -173,3 +173,14 @@ def test_invalid_depth_must_not_be_confirmed(value):
     assert "water_depth" not in dm.last_turn_result["committed"]
     assert "已记录" not in reply and "大于 0" in reply
     assert dm.slot_store.slots["water_depth"].value == 300
+
+
+@pytest.mark.parametrize("proposed", [79, 79.0, "79", "79米"])
+def test_conflicting_depth_requires_confirmation_for_any_model_number_format(proposed):
+    proposal = slot_candidate("water_depth", proposed, raw_key="水深", raw_value="72米")
+    llm = model(extraction_result(mission()), dict(extraction_result(proposal), time_relation={}))
+    dm = DialogueManager(llm, KnowledgeBase())
+    reply = dm.process("创建管缆巡检，水深 72 米")
+    assert dm.slot_store.get_task_state().get("water_depth") is None
+    assert "water_depth" not in dm.last_turn_result["committed"]
+    assert "重新确认水深" in reply and "79" not in reply
