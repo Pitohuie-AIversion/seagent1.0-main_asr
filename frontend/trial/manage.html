@@ -107,7 +107,7 @@
       if (data.capture_alerts) {
         lines.push(`原始记录写入故障 · 输入 ${data.capture_alerts.input} 次，结果 ${data.capture_alerts.outcome} 次。请查看本场统计。`);
       }
-      if (current?.summary_pending) lines.push("场次已结束，结束记录待补写。系统会自动重试。");
+      if (current?.summary_pending) lines.push("场次状态待补写。系统会自动重试。");
       document.getElementById("status").textContent = lines.join("\n");
     }
 

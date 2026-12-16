@@ -20,7 +20,7 @@
 {% if report is defined %}
   <a href="{{ url_for('usage_rounds') }}">返回场次列表</a>
   <h1>试用统计 · {{ report.trial.id }}</h1>
-  {% if report.trial.summary_pending %}<p role="alert">场次已结束，结束记录待补写。</p>{% endif %}
+  {% if report.trial.summary_pending %}<p role="alert">场次状态待补写。</p>{% endif %}
   <nav>
     <a href="{{ url_for('usage_export', trial_id=report.trial.id) }}">导出 JSON</a> ·
     <a href="{{ url_for('evidence_list', trial_id=report.trial.id) }}">查看原始记录</a>
@@ -109,7 +109,7 @@
     <h2>试用场次</h2>
     {% if trials %}
     <ul>{% for trial in trials %}<li><a href="{{ url_for('usage_report', trial_id=trial.id) }}">{{ trial.id }}</a>
-      · <time datetime="{{ trial.created_at }}">{{ trial.created_at }}</time>{% if trial.summary_pending %} · 已结束，记录待补写{% endif %}</li>{% endfor %}</ul>
+      · <time datetime="{{ trial.created_at }}">{{ trial.created_at }}</time>{% if trial.summary_pending %} · 场次状态待补写{% endif %}</li>{% endfor %}</ul>
     {% else %}<p>暂无场次。</p>{% endif %}
   </section>
 {% endif %}

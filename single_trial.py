@@ -376,7 +376,8 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
             event = request_body().get("event")
             if not isinstance(event, str) or event not in BROWSER_EVENTS:
                 raise TrialError("不支持的使用事件。", 400)
-            TrialMetrics(trial.directory).browser(event)
+            if not TrialMetrics(trial.directory).browser(event):
+                raise TrialError("使用事件暂时无法保存。", 503)
             return Response(status=204)
         request_id = getattr(g, "trial_request_id", None)
         metrics = TrialMetrics(trial.directory) if stage else None

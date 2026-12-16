@@ -225,3 +225,78 @@ def test_step_batches_recover_once_and_keep_repeated_measurements(tmp_path):
         assert [row["stage"] for row in rows].count("model_call") == 2
         assert [row["stage"] for row in rows].count("archive") == 1
         assert [row["stage"] for row in rows].count("confirmation") == 1
+
+
+def test_browser_error_is_durable_under_write_lock_and_recoverable_once(trial_setup, monkeypatch):
+    rounds, app, _ = trial_setup
+    admin, tester = app.test_client(), app.test_client()
+    headers = admin_headers(admin)
+    opened = open_round(admin, headers)
+    entry = claim(tester, opened["link"]).json["entry"]
+    metrics = TrialMetrics(rounds._latest.directory)
+    event = "conversation_network_error"
+
+    def notify():
+        return url(tester, entry + "_trial/usage", method="POST", json={"event": event})
+
+    assert notify().status_code == 204
+    with sqlite3.connect(metrics.path) as db:
+        db.execute("BEGIN IMMEDIATE")
+        assert notify().status_code == 204
+        pending, = metrics.pending.glob("*.json")
+        saved = pending.read_bytes()
+        with monkeypatch.context() as fault:
+            def unavailable(*args):
+                raise OSError("full")
+            fault.setattr("src.trial_metrics.atomic_bytes", unavailable)
+            assert notify().status_code == 503
+    metrics.recover()
+    assert not pending.exists()
+    pending.write_bytes(saved)
+    rounds.end(opened["trial"]["id"])
+    report = url(admin, f"/manage/usage/{opened['trial']['id']}/report.json", headers=headers).json
+    assert stage(report, event)["count"] == 2 and report["usage_pending"] == 0
+    assert stage(report, event)["outcomes"] == {"error": 2}
+
+
+def test_live_and_exported_recovery_state_match_during_rotation_and_expiry(trial_setup, monkeypatch):
+    import json
+
+    rounds, app, clock = trial_setup
+    admin, tester = app.test_client(), app.test_client()
+    headers = admin_headers(admin)
+    opened = open_round(admin, headers)
+    tid = opened["trial"]["id"]
+    claim(tester, opened["link"])
+    directory = rounds._latest.directory
+
+    def check(pending=False):
+        current = url(admin, "/manage/trial", headers=headers).json["trial"]
+        report = url(admin, f"/manage/usage/{tid}/report.json", headers=headers).json["trial"]
+        assert current == report
+        if pending:
+            assert current["summary_pending"]
+        else:
+            assert json.loads((directory / "trial.json").read_text()) == current
+        return current
+
+    def recover():
+        return url(admin, f"/manage/trial/{tid}/recover", method="POST", headers=headers, json={}).json["link"]
+
+    extend = dict(operation_id="a" * 32, expected_ends_at=check()["ends_at"], minutes=20)
+    url(admin, f"/manage/trial/{tid}/extend", method="POST", headers=headers, json=extend)
+    link = recover()
+    assert check()["recovery_id"]
+    assert claim(app.test_client(), link).status_code == 200
+    assert not check()["recovery_id"]
+    recover()
+    assert check()["recovery_id"]
+    with monkeypatch.context() as fault:
+        def fail(*args):
+            raise OSError("disk unavailable")
+        fault.setattr(rounds, "_persist", fail)
+        clock["tick"] += 601
+        assert not check(pending=True)["recovery_id"]
+    assert not check()["recovery_id"]
+    rounds.end(tid)
+    assert check()["status"] == "ended"

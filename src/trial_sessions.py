@@ -68,6 +68,7 @@ class TrialRound:
     session_id: str | None = None
     session_epoch: int = 0
     browser_generation: int = 0
+    summary_pending: bool = False
     pending_reset_id: str | None = None
     pending_reset_version: int | None = None
     revision: int = 0
@@ -149,12 +150,15 @@ class TrialRounds:
 
     def _summary(self, trial):
         summary = trial.summary()
-        if trial.id in self._pending_ends:
+        if trial.id in self._pending_ends or trial.summary_pending:
             summary["summary_pending"] = True
         return summary
 
     def report_summary(self, trial_id):
         with self._lock:
+            if self._latest and self._latest.id == trial_id:
+                self._current()
+                return self._summary(self._latest)
             if trial_id in self._pending_ends:
                 return dict(self._pending_ends[trial_id], summary_pending=True)
             return json.loads((self.root / trial_id / "trial.json").read_text(encoding="utf-8"))
@@ -178,7 +182,8 @@ class TrialRounds:
                             or saved.get("status") not in {"ended", "expired"} or not saved.get("ended_at")):
                         raise ValueError("invalid end marker")
                 except FileNotFoundError:
-                    summary.update(status="ended", reason="supervisor_restarted", ended_at=self.wall_clock().isoformat())
+                    summary.update(status="ended", reason="supervisor_restarted", recovery_id=None,
+                                   ended_at=self.wall_clock().isoformat())
                 except (OSError, ValueError):
                     LOGGER.exception("Cannot verify trial end marker for %s", path.parent.name)
                     continue
@@ -191,6 +196,16 @@ class TrialRounds:
         if type(value) is not int or not 1 <= value <= MAX_MINUTES:
             raise TrialError("请输入 1 至 1440 分钟的整数。", 400)
         return value
+
+    def _save_live(self, trial):
+        try:
+            self._persist(trial.directory, trial.summary())
+        except OSError:
+            if not trial.summary_pending:
+                LOGGER.warning("Trial recovery metadata write pending for %s", trial.id)
+            trial.summary_pending = True
+        else:
+            trial.summary_pending = False
 
     def _current(self):
         now = self.clock()
@@ -207,6 +222,9 @@ class TrialRounds:
         if trial.recovery_deadline is not None and now >= trial.recovery_deadline:
             trial.revision += 1
             trial.recovery_id = trial.recovery_token = trial.recovery_deadline = None
+            self._save_live(trial)
+        elif trial.summary_pending:
+            self._save_live(trial)
         if not trial.runtime.is_running():
             self._end(trial, "ended", "runtime_unavailable")
             return None
@@ -225,6 +243,7 @@ class TrialRounds:
                 trial.ends_at + timedelta(seconds=FEEDBACK_GRACE_SECONDS),
             )
         trial.revision += 1
+        trial.summary_pending = False
         trial.status = status
         trial.reason = reason
         trial.ended_at = self.wall_clock()
@@ -333,7 +352,8 @@ class TrialRounds:
             trial.recovery_id = secrets.token_hex(12)
             trial.recovery_token = secrets.token_urlsafe(32)
             trial.recovery_deadline = min(trial.deadline, self.clock() + RECOVERY_MINUTES * 60)
-            return trial.summary(), trial.recovery_token
+            self._save_live(trial)
+            return self._summary(trial), trial.recovery_token
 
     def claim(self, token, browser):
         with self._lock:
@@ -358,7 +378,7 @@ class TrialRounds:
                         with browser_lock(trial.directory, transferring=True):
                             updated = replace(
                                 trial, revision=trial.revision + 1, session_epoch=trial.session_epoch + 1,
-                                browser_generation=trial.browser_generation + 1, first_turn_id=None,
+                                browser_generation=trial.browser_generation + 1, first_turn_id=None, summary_pending=False,
                                 last_reset=None, browser=browser, lease=secrets.token_urlsafe(32),
                                 accepted_token=token, recovery_id=None, recovery_token=None, recovery_deadline=None,
                             )
@@ -469,7 +489,8 @@ class TrialRounds:
                         (trial.last_extension and trial.last_extension[0] == operation_id)):
                     raise TrialError("截止时间或延长参数已有变化，请核对最新场次状态。", 409)
             trial = replace(trial, revision=trial.revision + 1, deadline=trial.deadline + minutes * 60,
-                            ends_at=trial.ends_at + timedelta(minutes=minutes), last_extension=operation)
+                            ends_at=trial.ends_at + timedelta(minutes=minutes), last_extension=operation,
+                            summary_pending=False)
             self._persist(trial.directory, trial.summary())
             self._latest = trial
             return trial.summary()

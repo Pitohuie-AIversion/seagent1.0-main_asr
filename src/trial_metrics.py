@@ -318,11 +318,14 @@ class TrialMetrics:
             self._store_steps(batch_id, result)
         except (TypeError, ValueError):
             LOGGER.warning("Invalid trial measurements")
+            return False
         except (OSError, sqlite3.Error):
             try:
                 atomic_bytes(self.pending / (batch_id + ".json"), json.dumps(result).encode())
             except (OSError, TypeError, ValueError):
                 LOGGER.warning("Trial step measurements unavailable")
+                return False
+        return True
 
     def _store_steps(self, batch_id, result):
         # Batch identity makes reprocessing idempotent without collapsing repeated model calls.
@@ -343,12 +346,7 @@ class TrialMetrics:
 
     def browser(self, stage):
         outcome = "error" if stage not in {"workspace_open", "monitor_open"} else "ok"
-        try:
-            with self._write() as db:
-                db.execute("INSERT INTO metrics (stage, outcome, recorded_at) VALUES (?, ?, ?)",
-                           (stage, outcome, timestamp()))
-        except (OSError, sqlite3.Error):
-            LOGGER.warning("Trial browser measurement unavailable")
+        return self.steps(None, [(stage, outcome, None, None, timestamp())])
 
     def _read(self, sql, args=()):
         if not self.path.is_file():
