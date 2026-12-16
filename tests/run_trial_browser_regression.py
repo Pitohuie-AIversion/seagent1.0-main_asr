@@ -285,11 +285,19 @@ async def verify(base, state):
         mode["value"] = "lost"
         await client.eval_js(send + ".click()")
         await client.wait_for_condition("document.getElementById('messages').textContent.includes('未收到结果')")
+        # A user may replace the restored text with exactly the same message.
+        await client.eval_js(f"{box}.value = ''; {box}.dispatchEvent(new Event('input'))")
+        await client.eval_js(f"{box}.value = '启动期间保留的文字'; {box}.dispatchEvent(new Event('input'))")
+        await client.eval_js(send + ".click()")
+        await client.wait_for_condition(f"!{send}.disabled && {box}.value === '启动期间保留的文字'")
+        assert len(mode["turn_ids"]) == 3 and mode["turn_ids"][0] and len(set(mode["turn_ids"])) == 1
+        print("PASS same turn identifier after busy, lost response and identical re-entry")
         mode["value"] = "pending"
+        await client.eval_js(f"{box}.value = '真正修改了内容'; {box}.dispatchEvent(new Event('input'))")
         await client.eval_js(send + ".click()")
         assert await asyncio.to_thread(chat_received.wait, 5)
-        assert mode["turn_ids"][0] and len(set(mode["turn_ids"])) == 1
-        print("PASS same turn identifier after busy and lost responses")
+        assert mode["turn_ids"][-1] and mode["turn_ids"][-1] != mode["turn_ids"][0]
+        print("PASS changed retry message receives a new identifier")
         await client.eval_js("document.getElementById('resetBtn').click()")
         await client.wait_for_condition(welcome + f" && !{send}.disabled")
         assert mode["epoch"] == 1

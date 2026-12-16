@@ -2936,7 +2936,7 @@ Please describe your operational requirements directly, or ask the question you 
       }
     });
     messageInput.addEventListener('input', () => {
-      retryTurn = null;
+      // Decide on submit using the final payload and session generation. Re-entry can be identical.
       composerRevision++;
       if (!messageInput.value) composerAsrRequest = null;
     });
