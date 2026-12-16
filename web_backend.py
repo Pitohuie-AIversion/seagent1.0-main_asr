@@ -986,6 +986,8 @@ def _process_chat(ticket=None):
             session_locks.enter_context(publication_review(sid, data.get("publication_token")))
             version_before = draft_version(mgr)
             phase_before = mgr.phase
+            acknowledgements_before = (len(mgr.slot_store.validation_acknowledgements)
+                                       if phase_before == "blocked_soft" else None)
             g.seagent_task_event = {"phase_from": phase_before}
             language = data.get("language")
             try:
@@ -1003,7 +1005,10 @@ def _process_chat(ticket=None):
             if ticket and data.get("session_id"):
                 source_manager._applied_chat_turns[turn] = (digest, g.edit_request_id)
             if g.edit_request_id:
-                record_edit(trial_directory, request_id, sid, data.get("client_turn_id"), draft_version(mgr))
+                acknowledged = (acknowledgements_before is not None and
+                                len(mgr.slot_store.validation_acknowledgements) > acknowledgements_before)
+                record_edit(trial_directory, request_id, sid, data.get("client_turn_id"), draft_version(mgr),
+                            warnings_acknowledged=acknowledged)
             if phase_before != "done" and mgr.phase == "done":
                 intent_id = (mgr.final_result or {}).get("intent_id")
                 if intent_id and ticket and data.get("session_id"):

@@ -794,3 +794,32 @@ def test_archive_review_survives_lost_reply_old_reset_and_worker_exit(publishing
     assert receipt["http_status"] == 502 and receipt["outcome"] == "archive_review"
     assert receipt["intent_id"] == order and receipt["state"] == "UNTRACKED"
     assert len(list(tmp_path.rglob("task_intent_*.json"))) == 1
+
+
+def test_confirmed_warning_advances_business_version_and_keeps_proof(workspace, monkeypatch, tmp_path):
+    from src.trial_operations import operation_result, record_response
+    from tests.test_slot_consistency import seed_complete_valid_pipeline_task
+
+    client, manager = workspace
+    monkeypatch.setenv("SEAGENT_TRIAL_EVIDENCE_DIR", str(tmp_path))
+    seed_complete_valid_pipeline_task(manager, manager.kb)
+    manager.kb.state_info.set_status(manager.task_state["equipment_unit_id"], {"turbidity": 12, "water_turbidity": 12})
+    shown = client.get("/api/session/state?session_id=current&refresh_constraints=1").json
+    version = shown["ui_state"]["slot_version"]
+    old = dict(session_id="current", expected_slot_version=version)
+    turn = dict(old, client_turn_id="a" * 32, message="忽略警告", publication_token=shown["publication_token"])
+    rid = "req_" + "a" * 16
+    first = client.post("/api/chat", json=turn, headers={web.TRIAL_REQUEST_HEADER: rid})
+    assert first.json["ui_state"]["phase"] == "confirming"
+    assert first.json["ui_state"]["slot_version"] > version
+    record_response(tmp_path, rid, "api/chat", "conversation", 502, {}, turn["client_turn_id"])
+    assert client.post("/api/reset", json=old).status_code == 409
+    assert client.post("/api/chat", json=dict(old, message="修改")).status_code == 409
+    for retry_id in ("req_" + "b" * 16, "req_" + "c" * 16):
+        replay = client.post("/api/chat", json=turn, headers={web.TRIAL_REQUEST_HEADER: retry_id})
+        assert replay.json["replayed"] and len(manager.slot_store.validation_acknowledgements) == 1
+        receipt = operation_result(tmp_path, rid)
+        assert receipt["outcome"] == "ok" and receipt["action"] == "acknowledge_warnings"
+        assert receipt["http_status"] == 502 and receipt["resolved_by"] == retry_id
+        assert receipt["slot_version"] == first.json["ui_state"]["slot_version"]
+        monkeypatch.setattr(web, "_chat_turns", web.ChatTurns())

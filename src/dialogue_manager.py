@@ -1816,6 +1816,8 @@ class DialogueManager:
         state_ver = res.state_snapshot.get("state_version") if res.state_snapshot else None
 
         if self._blocking_violations:
+            # Bind the decision to the browser revision, not the validation task version.
+            self._decision_revision += 1
             for v in self._blocking_violations:
                 if is_telemetry_readiness(v):
                     continue

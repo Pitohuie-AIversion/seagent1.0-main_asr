@@ -95,13 +95,14 @@ def _turn_key(session_id, turn):
     return "turn-" + hashlib.sha256(json.dumps([session_id, turn]).encode()).hexdigest()
 
 
-def record_edit(directory, request_id, session_id, turn, version):
+def record_edit(directory, request_id, session_id, turn, version, *, warnings_acknowledged=False):
     """The worker, not the current panel at replay time, attests the original version."""
     if not REQUEST_ID.fullmatch(request_id or "") or type(version) is not int:
         return
     _write(directory, request_id + "-commit", dict(
         request_id=request_id, path="api/chat", operation_id=identifier(turn),
         session_id=identifier(session_id), slot_version=version, outcome="ok", committed_at=timestamp(),
+        action="acknowledge_warnings" if warnings_acknowledged else "edit",
     ))
 
 
