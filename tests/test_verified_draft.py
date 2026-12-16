@@ -184,3 +184,26 @@ def test_conflicting_depth_requires_confirmation_for_any_model_number_format(pro
     assert dm.slot_store.get_task_state().get("water_depth") is None
     assert "water_depth" not in dm.last_turn_result["committed"]
     assert "重新确认水深" in reply and "79" not in reply
+
+
+@pytest.mark.parametrize("question", [
+    "水深300米，先别改", "不用把水深改为260米", "水深300米到400米",
+    "水深两三百米", "水深300米，可以吗？", "如果水深是300米会怎么样？",
+])
+def test_read_only_depth_never_implies_a_write_or_equipment_choice(question):
+    llm = model(extraction_result(mission()))
+    dm = DialogueManager(llm, KnowledgeBase())
+    dm.process("创建管缆巡检，水深200米")
+    version = dm.slot_store.version
+    reply = dm.process(question)
+    assert dm.slot_store.version == version
+    assert dm.slot_store.get_task_state()["water_depth"] == 200
+    assert "200" in reply and "未修改" in reply
+    assert not any(x in reply for x in ("已记录", "已保存", "999", "已选设备"))
+    assert dm.conversation_history[-1]["content"] == reply
+
+
+def test_read_filter_suppresses_free_form_confirmations():
+    from src.dialogue_manager import _without_draft_mutation_claims
+    for claim in ("好的，已记录您提到的水深 300 米。", "已为您保存水深。", "已记下新水深。"):
+        assert _without_draft_mutation_claims(claim+"水深未修改。") == "水深未修改。"

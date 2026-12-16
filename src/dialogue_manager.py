@@ -68,7 +68,7 @@ from .normalization_contract import (
 from .task_patch import build_task_patch, task_patch_to_legacy_updates
 from .knowledge_retriever import KnowledgeBase, RobotSelectionDataError
 from .extractor import ParameterExtractor, explicit_depth_metres
-from .draft_result import assignment_keys, draft_result, same_depth_assignment
+from .draft_result import assignment_keys, depth_read_reply, draft_result, same_depth_assignment
 from .publication_review import draft_version
 from .mission_language import (
     EN_FIELD_LABELS,
@@ -134,7 +134,7 @@ _DRAFT_WRITE_CLAIM = re.compile(
 
 _DRAFT_MUTATION_CLAIM = re.compile(
     r"(?:已(?:经)?|成功)(?:为[您你]|帮[您你]|替[您你]|给[您你])?\s*"
-    r"(?:修改|更新|改成|改为|设(?:置)?为|切换|建好|(?:创|新)建.{0,18}草稿|记录[:：])"
+    r"(?:修改|更新|改成|改为|设(?:置)?为|切换|建好|(?:创|新)建.{0,18}草稿|记录|记下|保存|写入)"
     r"|(?:已(?:经)?|成功)(?:把|将)[^。！？；;\n]{0,50}(?:修改|更新|改[为成]|设为|切换|加急)"
     r"|\b(?:I(?:'ve| have)?|we(?:'ve| have)?)\s+(?:updated|changed|edited|created|saved|switched)\b"
     r"|\b(?:draft|depth|priority|mode)\b[^.!?\n]{0,28}\b(?:has been|was|is now)\s+"
@@ -2426,6 +2426,10 @@ class DialogueManager:
                 user_message = f"创建{answer}，水深{self.pending_fields['water_depth']}"
             self.pending_fields = {}
             self._decision_revision += 1
+        if has_draft and self.phase not in {"done", "rejected"}:
+            read_reply = depth_read_reply(user_message, self.slot_store.get_task_state(), self._reply_in_english)
+            if read_reply:
+                return self._record_urgency_reply(user_message, read_reply)
         conditional = select_current_draft_condition(user_message, has_draft)
         if conditional is not None:
             if not conditional:

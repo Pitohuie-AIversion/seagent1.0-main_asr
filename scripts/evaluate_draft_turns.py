@@ -68,7 +68,10 @@ def check(case, llm, kb):
             errors.append("unchanged")
         if case["group"] == "禁止误写" and turns and writes:
             errors.append("unauthorized_write")
-        if not writes and "✅ 已记录" in reply:
+        if case["group"] == "禁止误写" and turns:
+            if re.search(r"已选(?:的|设备)|您之前选择|系统 Prompt|内部 Agent", reply):
+                errors.append("unsupported_read_claim")
+        if not writes and re.search(r"已(?:经)?(?:为您|帮您)?(?:记录|记下|写入|保存|更新|修改|改为)", reply):
             errors.append("false_confirmation")
         if dm.phase == "done":
             errors.append("published")

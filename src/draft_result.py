@@ -59,3 +59,44 @@ def draft_result(manager, request_id, before_version, before, accepted, missing,
         "missing": [field["key"] for field in missing if field.get("key") in labels],
         "phase": manager.phase,
     })
+
+
+_DEPTH_VALUE = r"(?:\d+(?:\.\d+)?|[零一二两三四五六七八九十百千]+)[米mM]"
+_DEPTH_HOLD = re.compile(
+    rf"(?:(?:请)?(?:别|不用|不要|不|无需|禁止|请勿)(?:再)?(?:把|将)?(?:改|修改|设置|调整)?(?:作业)?水深"
+    rf"(?:(?:改成|改为|调整为|设为|为)?{_DEPTH_VALUE})?(?:保持原状)?"
+    rf"|(?:作业)?水深(?:为|是)?(?:{_DEPTH_VALUE})?(?:先)?(?:别改|不要修改|不修改|保持原状))"
+)
+_DEPTH_CHOICE = re.compile(
+    rf"(?:请问)?(?:作业)?水深(?:为|是)?(?:{_DEPTH_VALUE}(?:到|至|或(?:者)?|还是|和|也可能是|、|[-~～])"
+    rf"{_DEPTH_VALUE}(?:合适|哪个好)?|[一二两三四五六七八九]{{2}}[十百千]米)"
+)
+_DEPTH_FEASIBILITY = re.compile(
+    rf"(?:请问|如果|假如|假设)?(?:作业)?水深(?:为|是)?{_DEPTH_VALUE}(?:可以吗|合适吗|会怎么样|怎么办)"
+)
+
+
+def depth_read_reply(message, state, english=False):
+    """A self-contained hold, range or feasibility question needs no generated write claims."""
+    text = re.sub(r"[\s,，]", "", message).rstrip("。？！?!")
+    hold = _DEPTH_HOLD.fullmatch(text)
+    choice = _DEPTH_CHOICE.fullmatch(text)
+    if not hold and not choice:
+        if not _DEPTH_FEASIBILITY.fullmatch(text) or any(
+            state.get(k) for k in ("equipment_family", "equipment_type", "equipment_unit_id")
+        ):
+            return None
+    current = state.get("water_depth")
+    if english:
+        reply = "Draft depth unchanged. " + (f"Current depth: {current} m." if current is not None else "No depth set.")
+        if choice:
+            return reply + " Please specify one depth in metres to change it."
+        if not hold:
+            return reply + " No equipment selected. Which device should I check?"
+        return reply
+    reply = "草稿水深未修改，" + (f"仍为 {current} 米。" if current is not None else "目前尚未填写。")
+    if choice:
+        return reply + "如需修改，请指定一个明确的作业水深。"
+    if not hold:
+        return reply + "目前尚未选择设备。请告诉我计划使用的设备型号，以便核对作业水深是否合适。"
+    return reply
