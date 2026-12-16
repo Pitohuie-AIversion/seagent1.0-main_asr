@@ -268,3 +268,31 @@ def test_recovery_generation_changes_on_reissue_claim_and_expiry(trial_setup):
     clock["tick"] += 601
     assert not status()["trial"]["recovery_id"]
     assert claim(app.test_client(), third["link"]).status_code == 410
+
+
+def test_management_actions_match_displayed_revision_and_retry_link(trial_setup):
+    rounds, app, _ = trial_setup
+    admin, tester = app.test_client(), app.test_client()
+    headers = admin_headers(admin)
+    opened = open_round(admin, headers)
+    tid = opened["trial"]["id"]
+
+    def action(name, version, key):
+        return url(admin, f"/manage/trial/{tid}/{name}", headers=headers, method="POST",
+                   json=dict(expected_revision=version, operation_id=key * 32, claim_minutes=5))
+
+    first = opened["trial"]["revision"]
+    invite = action("reissue", first, "a").json
+    assert action("reissue", first, "a").json == invite
+    assert action("reissue", first, "b").status_code == 409
+    assert claim(tester, invite["link"]).status_code == 200
+    assert action("end", invite["trial"]["revision"], "c").status_code == 409
+    active = rounds.status()["revision"]
+    recovery = action("recover", active, "d").json
+    assert recovery["link"] and action("recover", active, "d").json == recovery
+    assert action("recover", active, "e").status_code == 409
+    assert claim(app.test_client(), recovery["link"]).status_code == 200
+    assert action("recover", active, "d").status_code == 409
+    version = rounds.status()["revision"]
+    assert action("end", version, "f").status_code == 200
+    assert action("end", version, "f").status_code == 200

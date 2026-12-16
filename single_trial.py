@@ -242,17 +242,11 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
     @app.post("/manage/trial/<trial_id>/<action>")
     def manage_action(trial_id, action):
         body = request_body()
-        if action == "reissue":
-            return jsonify(with_link(rounds.reissue(trial_id, body.get("claim_minutes"))))
-        if action == "recover":
-            return jsonify(with_link(rounds.recovery_link(trial_id)))
         if action == "extend":
             extended = rounds.extend(trial_id, body.get("minutes"), body.get("operation_id"),
                                      body.get("expected_ends_at"))
             return jsonify(with_link((extended, None)))
-        if action == "end":
-            return jsonify(with_link((rounds.end(trial_id), None)))
-        raise TrialError("未知的场次操作。", 404)
+        return jsonify(with_link(rounds.manage(trial_id, action, body)))
 
     @app.route("/trial/<trial_id>/proxy/<int:port>/", defaults={"path": ""}, methods=["GET", "POST"])
     @app.route("/trial/<trial_id>/proxy/<int:port>/<path:path>", methods=["GET", "POST"])
@@ -276,6 +270,7 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
             return jsonify({"ends_at": trial.ends_at.isoformat(), "server_now": rounds.wall_clock().isoformat(),
                             "latest_start_at": (trial.ends_at - REVIEW_WINDOW).isoformat(),
                             "session_id": sid, "session_epoch": epoch, "pending_reset_id": pending,
+                            "pending_reset_version": trial.pending_reset_version,
                             "asr_available": getattr(trial.runtime, "asr_available", True)})
         if request.method == "POST" and path in {
             "api/chat", "api/history/load", "api/session/resume", "api/reset", "_trial/session/new",
@@ -297,7 +292,8 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
             if path == "api/reset":
                 payload = request_body()
                 rounds.check_reset(trial, payload.get("session_id"), payload.get("client_reset_id"),
-                                   g.session_epoch, payload.get("preserve_return") is True)
+                                   g.session_epoch, payload.get("preserve_return") is True,
+                                   payload.get("expected_slot_version"))
             elif g.session_epoch != epoch or pending:
                 raise SessionChanged()
             elif "X-Trial-Session-Epoch" in request.headers or (path == "api/chat" and trial.first_turn_id):
@@ -369,8 +365,8 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
                     "code": error.status, "msg": str(error), "request_id": request_id,
                 })
             raise
-        if (path == "api/reset" and response.status_code == 503 and response.is_json
-                and response.get_json().get("error") == "HistorySavePending"):
+        if (path == "api/reset" and response.status_code in (409, 503) and response.is_json
+                and response.get_json().get("error") in {"HistorySavePending", "DraftVersionChanged"}):
             rounds.reject_reset(trial, request_body().get("client_reset_id"), g.session_epoch)
         record_outcome(trace, response.status_code, response)
         if path == "api/mcp/execution-review-events" and response.status_code == 200 and response.is_json:

@@ -602,3 +602,21 @@ def test_return_flushes_pending_history_branch_without_overwriting_original(publ
     assert len(records) == 2
     assert "查询设备型号" not in [m["content"] for m in records.pop(original["id"])]
     assert "查询设备型号" in [m["content"] for m in next(iter(records.values()))]
+
+
+@pytest.mark.parametrize("action", ["chat", "reset"])
+def test_stale_first_write_cannot_change_current_draft(workspace, monkeypatch, action):
+    client, manager = workspace
+    process = Mock(return_value="已处理")
+    monkeypatch.setattr(manager, "process", process)
+    version = manager.slot_store.version
+    data = dict(session_id="current", expected_slot_version=version + 1, message="修改",
+                client_turn_id="b" * 32, client_reset_id="c" * 32, preserve_return=True)
+    stale = client.post("/api/" + action, json=data)
+    assert stale.status_code == 409 and stale.json["error"] == "DraftVersionChanged"
+    process.assert_not_called()
+    assert web._sessions_manager["current"] is manager
+    data["expected_slot_version"] = version
+    assert client.post("/api/" + action, json=data).status_code == 200
+    assert client.post("/api/" + action, json=data).status_code == 200
+    assert process.call_count == int(action == "chat")

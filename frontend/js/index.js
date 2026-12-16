@@ -2364,7 +2364,7 @@ Please describe your operational requirements directly, or ask the question you 
       const retry = retryTurn?.signature === signature && retryTurn.generation === sessionGeneration;
       if (retry && retryTurn.token) payload.publication_token = retryTurn.token;
       const sentVersion = retry ? retryTurn.version : lastResponseData?.ui_state?.slot_version;
-      if (retry && sessionId && Number.isSafeInteger(sentVersion)) payload.retry_slot_version = sentVersion;
+      if (sessionId && Number.isSafeInteger(sentVersion)) payload.expected_slot_version = sentVersion;
       payload.client_turn_id = retry ? retryTurn.id : newOperationId();
       retryTurn = null;
       composerRevision++;
@@ -2455,12 +2455,12 @@ Please describe your operational requirements directly, or ask the question you 
               : 'No warning was acknowledged. Review the latest risks and try again. Reload if needed.');
             return;
           }
-          if (data.error === 'RetryDraftChanged') {
+          if (data.error === 'RetryDraftChanged' || data.error === 'DraftVersionChanged') {
             submittedBubble?.remove();
             await refreshSessionStateAfterReload();
             if (myGen === sessionGeneration) addMessage('bot', currentLang === 'zh'
-              ? '草稿已变化，本次重试未执行。请核对最新参数后再决定是否发送。'
-              : 'The draft changed. This retry was skipped. Review the latest details before sending.');
+              ? '草稿已变化，本次操作未执行。请核对最新参数后再决定是否发送。'
+              : 'The draft changed. This operation was skipped. Review the latest details before sending.');
             return;
           }
           if (data.error === 'DraftChanged') {
@@ -2618,16 +2618,21 @@ Please describe your operational requirements directly, or ask the question you 
       finishStartup();
     }
 
-    async function requestReset(id, expected = null) {
+    async function requestReset(id, expected = null, version = lastResponseData?.ui_state?.slot_version) {
       pendingReset ??= newOperationId();
       const res = await fetch(API_BASE + (id ? '/api/reset' : '/_trial/session/new'), {
         method: 'POST', headers: sessionHeaders(), signal: AbortSignal.timeout(15000),
-        body: JSON.stringify({ session_id: id, expected_session_id: expected, preserve_return: true, client_reset_id: pendingReset }),
+        body: JSON.stringify({ session_id: id, expected_session_id: expected, preserve_return: true,
+          expected_slot_version: id && Number.isSafeInteger(version) ? version : undefined, client_reset_id: pendingReset }),
       });
       const data = await res.json();
       if (data.error === 'HistorySavePending') {
         pendingReset = null;
         throw new DOMException(data.msg, 'HistorySavePending');
+      }
+      if (data.error === 'DraftVersionChanged') {
+        pendingReset = null;
+        throw new DOMException(data.msg, 'DraftVersionChanged');
       }
       if (managedTrial && res.status === 409 && data.error === 'SessionChanged') {
         pendingReset = null;
@@ -2731,7 +2736,13 @@ Please describe your operational requirements directly, or ask the question you 
         if (savedSid !== null && (typeof savedSid !== 'string' || !savedSid.trim())) throw new Error('Invalid trial session');
         if (typeof trial.asr_available === 'boolean') trialAsrAvailable = trial.asr_available;
         recoverySessionId = savedSid;
-        if (pendingReset && savedSid) savedSid = await requestReset(savedSid);
+        if (pendingReset && savedSid) {
+          try { savedSid = await requestReset(savedSid, null, trial.pending_reset_version ?? null); }
+          catch (error) {
+            if (error.name !== 'DraftVersionChanged') throw error;
+            return false;
+          }
+        }
       } else {
         try { savedSid = localStorage.getItem(sessionStorageKey); } catch {}
       }
@@ -2798,6 +2809,14 @@ Please describe your operational requirements directly, or ask the question you 
           if (err.name === 'SessionChanged') {
             isSending = false;
             await reconcileSelection();
+            return false;
+          }
+          if (err.name === 'DraftVersionChanged') {
+            isSending = false;
+            await reconcileSelection();
+            if (!trialEnded && !restoringSession) addMessage('bot', currentLang === 'zh'
+              ? '草稿已有更新，未清除。请核对最新内容后再决定是否重新开始。'
+              : 'The draft changed. Nothing was cleared. Review the changes before restarting.');
             return false;
           }
           if (err.name === 'HistorySavePending') {

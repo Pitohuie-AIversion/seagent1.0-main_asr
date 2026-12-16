@@ -136,24 +136,37 @@
 
     async function update(path, payload, success) {
       if (busy) return;
+      const guarded = current && /\/(reissue|recover|end)$/.test(path);
+      if (guarded) {
+        payload = { ...payload, expected_revision: current.revision,
+          operation_id: Array.from(crypto.getRandomValues(new Uint8Array(16)),
+            byte => byte.toString(16).padStart(2, "0")).join("") };
+      }
       busy = true;
       viewVersion++;
       message.textContent = "正在处理…";
       try {
-        const result = await requestTrial(path, payload);
-        if (payload.operation_id) clearExtension();
+        let result;
+        try {
+          result = await requestTrial(path, payload);
+        } catch (error) {
+          if (!guarded || error.status) throw error;
+          result = await requestTrial(path, payload);
+        }
+        if (!guarded && payload.operation_id) clearExtension();
         render(result);
         message.textContent = success;
       } catch (error) {
-        if (payload.operation_id && (!error.status || error.status >= 500)) {
+        if (!guarded && payload.operation_id && (!error.status || error.status >= 500)) {
           message.textContent = "延长结果未核实，请点击核对上次延长，不会重复增加时间。";
           extendForm.querySelector("button").textContent = "核对上次延长";
         } else {
-          if (payload.operation_id) clearExtension();
+          if (!guarded && payload.operation_id) clearExtension();
           message.textContent = error.message;
         }
       } finally {
         busy = false;
+        if (guarded) refresh();
       }
     }
 
@@ -168,15 +181,15 @@
     document.getElementById("copy").addEventListener("click", async () => {
       if (busy) return;
       const displayed = link.value;
-      if (recoveryLink) {
+      if (recoveryLink || current?.status === "waiting") {
         const version = ++viewVersion;
         try {
           const latest = await requestTrial("/manage/trial");
           if (version !== viewVersion || busy) return;
           render(latest);
-          if (!recoveryLink || link.value !== displayed) return;
+          if (!displayed || link.value !== displayed) return;
         } catch {
-          message.textContent = "无法核对恢复链接，请稍后重试。";
+          message.textContent = "无法核对当前链接，请稍后重试。";
           return;
         }
       }

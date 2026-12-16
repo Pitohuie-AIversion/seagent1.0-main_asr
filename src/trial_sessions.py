@@ -67,6 +67,9 @@ class TrialRound:
     session_id: str | None = None
     session_epoch: int = 0
     pending_reset_id: str | None = None
+    pending_reset_version: int | None = None
+    revision: int = 0
+    last_management: tuple | None = None
     first_turn_id: str | None = None
     last_reset: tuple[str, str | None, str | None] | None = None
     feedback_key: bytes = field(default_factory=lambda: secrets.token_bytes(32))
@@ -81,6 +84,7 @@ class TrialRound:
 
         return {
             "id": self.id,
+            "revision": self.revision,
             "status": self.status,
             "duration_minutes": self.duration_minutes,
             "recovery_id": self.recovery_id,
@@ -198,6 +202,7 @@ class TrialRounds:
             self._end(trial, "expired", "time_limit")
             return None
         if trial.recovery_deadline is not None and now >= trial.recovery_deadline:
+            trial.revision += 1
             trial.recovery_id = trial.recovery_token = trial.recovery_deadline = None
         if not trial.runtime.is_running():
             self._end(trial, "ended", "runtime_unavailable")
@@ -216,6 +221,7 @@ class TrialRounds:
                 trial, trial.lease, trial.deadline + FEEDBACK_GRACE_SECONDS,
                 trial.ends_at + timedelta(seconds=FEEDBACK_GRACE_SECONDS),
             )
+        trial.revision += 1
         trial.status = status
         trial.reason = reason
         trial.ended_at = self.wall_clock()
@@ -266,6 +272,37 @@ class TrialRounds:
             self._latest = trial
             return trial.summary(), trial.claim_token
 
+    def manage(self, trial_id, action, data):
+        """Check the displayed revision and rotate a link or end the round under one lock."""
+        revision = data.get("expected_revision")
+        op = data.get("operation_id")
+        guarded = "expected_revision" in data or "operation_id" in data
+        if guarded and (type(revision) is not int or not isinstance(op, str)
+                        or not re.fullmatch(r"[a-f0-9]{32}", op)):
+            raise TrialError("管理操作缺少有效版本或操作编号。", 400)
+        key = (op, action, revision, data.get("claim_minutes"))
+        with self._lock:
+            self._current()
+            trial = self._latest
+            if not trial or trial.id != trial_id:
+                raise TrialError("本场试用已结束或已切换。", 410)
+            if guarded and trial.last_management == key and trial.revision == revision + 1:
+                token = trial.recovery_token if action == "recover" else trial.claim_token
+                return self._summary(trial), token
+            if guarded and (revision != trial.revision or
+                            (trial.last_management and trial.last_management[0] == op)):
+                raise TrialError("场次已更新，请核对最新状态后再操作。", 409)
+            if action == "reissue":
+                result = self.reissue(trial_id, data.get("claim_minutes"))
+            elif action == "recover":
+                result = self.recovery_link(trial_id)
+            elif action == "end":
+                result = self.end(trial_id), None
+            else:
+                raise TrialError("未知的场次操作。", 404)
+            self._latest.last_management = key if guarded else None
+            return result
+
     def reissue(self, trial_id, claim_minutes):
         claim_minutes = self._minutes(claim_minutes)
         with self._lock:
@@ -273,7 +310,7 @@ class TrialRounds:
             if trial.status != "waiting":
                 raise TrialError("链接已领取，可延长或结束当前场次。", 409)
             trial = replace(
-                trial, claim_token=secrets.token_urlsafe(32), claim_deadline=self.clock() + claim_minutes * 60,
+                trial, revision=trial.revision + 1, claim_token=secrets.token_urlsafe(32), claim_deadline=self.clock() + claim_minutes * 60,
                 claim_expires_at=self.wall_clock() + timedelta(minutes=claim_minutes),
             )
             self._persist(trial.directory, trial.summary())
@@ -285,6 +322,7 @@ class TrialRounds:
             trial = self._require_current(trial_id)
             if trial.status != "active":
                 raise TrialError("仅试用中的场次可补发恢复链接。", 409)
+            trial.revision += 1
             trial.recovery_id = secrets.token_hex(12)
             trial.recovery_token = secrets.token_urlsafe(32)
             trial.recovery_deadline = min(trial.deadline, self.clock() + RECOVERY_MINUTES * 60)
@@ -296,7 +334,7 @@ class TrialRounds:
             if trial and trial.status == "waiting" and token_matches(token, trial.claim_token):
                 claimed_at = self.wall_clock()
                 trial = replace(
-                    trial, status="active", claim_token=None, lease=secrets.token_urlsafe(32),
+                    trial, revision=trial.revision + 1, status="active", claim_token=None, lease=secrets.token_urlsafe(32),
                     browser=browser, accepted_token=token,
                     claimed_at=claimed_at, deadline=self.clock() + trial.duration_minutes * 60,
                     ends_at=claimed_at + timedelta(minutes=trial.duration_minutes),
@@ -309,6 +347,7 @@ class TrialRounds:
                     return trial
                 if (token_matches(token, trial.recovery_token)
                         and self.clock() < trial.recovery_deadline):
+                    trial.revision += 1
                     trial.session_epoch += 1
                     trial.first_turn_id = None
                     trial.last_reset = None
@@ -339,7 +378,7 @@ class TrialRounds:
             current = self._require_current(trial.id)
             return current.session_id, current.session_epoch, current.pending_reset_id
 
-    def check_reset(self, trial, previous, operation, epoch, preserve_return):
+    def check_reset(self, trial, previous, operation, epoch, preserve_return, version=None):
         """Reject stale resets before forwarding a destructive request to the worker."""
         with self._lock:
             current = self._require_current(trial.id)
@@ -348,11 +387,13 @@ class TrialRounds:
                 return
             if epoch != current.session_epoch or (operation and current.session_id != previous):
                 raise SessionChanged()
-            if current.pending_reset_id and current.pending_reset_id != operation:
+            if current.pending_reset_id and (current.pending_reset_id != operation
+                                             or current.pending_reset_version != version):
                 raise SessionChanged()
             if previous and preserve_return and isinstance(operation, str) and re.fullmatch(r"[a-f0-9]{32}", operation):
                 # Retain the operation across a lost worker response and browser reload.
                 current.pending_reset_id = operation
+                current.pending_reset_version = version
 
     def reject_reset(self, trial, operation, epoch):
         """Release only a reset known to have failed before any session was removed."""
@@ -360,6 +401,7 @@ class TrialRounds:
             current = self._require_current(trial.id)
             if current.session_epoch == epoch and current.pending_reset_id == operation:
                 current.pending_reset_id = None
+                current.pending_reset_version = None
 
     def remember_reset(self, trial, previous, replacement, operation, epoch):
         with self._lock:
@@ -374,6 +416,7 @@ class TrialRounds:
                 raise SessionChanged()
             current.session_id = replacement
             current.pending_reset_id = None
+            current.pending_reset_version = None
             current.first_turn_id = None
             current.session_epoch += 1
             current.last_reset = (operation, previous, replacement) if operation else None
@@ -412,7 +455,7 @@ class TrialRounds:
                 if (trial.ends_at.isoformat() != expected_ends_at or
                         (trial.last_extension and trial.last_extension[0] == operation_id)):
                     raise TrialError("截止时间或延长参数已有变化，请核对最新场次状态。", 409)
-            trial = replace(trial, deadline=trial.deadline + minutes * 60,
+            trial = replace(trial, revision=trial.revision + 1, deadline=trial.deadline + minutes * 60,
                             ends_at=trial.ends_at + timedelta(minutes=minutes), last_extension=operation)
             self._persist(trial.directory, trial.summary())
             self._latest = trial

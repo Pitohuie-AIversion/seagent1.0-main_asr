@@ -850,6 +850,18 @@ def _history_unavailable():
                    msg="工单已归档，对话历史尚未保存。已保留当前会话，请稍后重试。", retryable=True), 503
 
 
+def _draft_conflict(data, mgr):
+    if "expected_slot_version" not in data:
+        return False
+    version = data["expected_slot_version"]
+    return type(version) is not int or version != mgr.slot_store.version
+
+
+def _draft_changed():
+    return jsonify(ok=False, code=409, error="DraftVersionChanged", retryable=False,
+                   msg="草稿已更新，操作未执行。请核对最新内容。"), 409
+
+
 def _process_chat(ticket=None):
     request_id = _api_request_id()
     try:
@@ -899,6 +911,8 @@ def _process_chat(ticket=None):
                 if version is not None and (type(version) is not int or version != mgr.slot_store.version):
                     return jsonify(code=409, error="RetryDraftChanged", retryable=False,
                                    msg="草稿已变化，请核对最新内容后再决定是否提交。"), 409
+            if _draft_conflict(data, mgr):
+                return _draft_changed()
             review_id = getattr(mgr, "archive_review_id", None)
             if isinstance(review_id, str) and review_id:
                 raise ArchiveReviewRequired(review_id)
@@ -1111,6 +1125,11 @@ def api_reset():
             return _retry_reset(sid, operation, preserve)
 
     with mgr._session_lock:
+        with _sessions_lock:
+            if _sessions_manager.get(sid) is not mgr:
+                return _retry_reset(sid, operation, preserve)
+        if _draft_conflict(data, mgr):
+            return _draft_changed()
         if getattr(mgr, "history_pending", False) is True and not _save_session_history(mgr, sid):
             return _history_unavailable()
         with _sessions_lock:
