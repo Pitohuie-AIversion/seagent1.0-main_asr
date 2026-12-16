@@ -820,6 +820,7 @@ def test_confirmed_warning_advances_business_version_and_keeps_proof(workspace, 
         assert replay.json["replayed"] and len(manager.slot_store.validation_acknowledgements) == 1
         receipt = operation_result(tmp_path, rid)
         assert receipt["outcome"] == "ok" and receipt["action"] == "acknowledge_warnings"
+        assert receipt["business_outcome"] == "acknowledged" and receipt["phase"] == "confirming"
         assert receipt["http_status"] == 502 and receipt["resolved_by"] == retry_id
         assert receipt["slot_version"] == first.json["ui_state"]["slot_version"]
         monkeypatch.setattr(web, "_chat_turns", web.ChatTurns())

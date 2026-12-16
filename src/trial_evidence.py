@@ -10,6 +10,7 @@ import re
 import sqlite3
 from tempfile import NamedTemporaryFile
 
+from src.draft_journal import StorageFailure
 from src.trial_diagnostics import timestamp
 
 
@@ -144,9 +145,12 @@ class TrialEvidence:
             "session_id": session_id, "phase": manager.phase, "mode": manager.mode,
             "state": dict(manager.task_state), "collected": manager._last_built_json,
         }
-        self._write_patch(request_id, f"{column}.json", {
-            DRAFT_COLUMNS[column]: json.dumps(snapshot, ensure_ascii=False, default=str),
-        })
+        encoded = json.dumps(snapshot, ensure_ascii=False, default=str)
+        self.write_draft(request_id, column, encoded)
+        return encoded
+
+    def write_draft(self, request_id, column, encoded):
+        self._write_patch(request_id, f"{column}.json", {DRAFT_COLUMNS[column]: encoded})
 
     @staticmethod
     def decode(row):
@@ -305,14 +309,23 @@ def capture_trial_draft(directory, request_id, manager, session_id):
         return
     evidence = TrialEvidence(directory)
 
-    def capture(phase):
+    def capture(phase, *, rolled_back=False):
         try:
-            evidence.capture_draft(request_id, phase, manager, session_id)
+            if rolled_back:
+                # Never reconstruct from the discarded, already-mutated manager.
+                if before is not None:
+                    evidence.write_draft(request_id, phase, before)
+                return
+            return evidence.capture_draft(request_id, phase, manager, session_id)
         except STORAGE_ERRORS:
             LOGGER.error("Trial draft evidence missing (%s) for %s", phase, request_id)
 
-    capture("before")
+    before = capture("before")
+    rolled_back = False
     try:
         yield
+    except StorageFailure:
+        rolled_back = True
+        raise
     finally:
-        capture("after")
+        capture("after", rolled_back=rolled_back)

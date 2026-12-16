@@ -1,4 +1,5 @@
 <!doctype html>
+{% from 'draft_outcome.html' import draft_outcome %}
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
@@ -37,6 +38,7 @@
     <p>关联草稿 {{ report.summary.draft_orders }} · 到达确认 {{ report.summary.ready_orders }} ·
       正式归档 {{ report.dispatch.archives }} · 提交下发 {{ report.dispatch.attempted_orders }} ·
       收到模拟回执 {{ report.dispatch.states.get('CONFIRMED', 0) }}</p>
+    {% if report.summary.recovered_edits %}<p>有 {{ report.summary.recovered_edits }} 次草稿操作未收到正常响应，已按回执核实成功。</p>{% endif %}
     <p>生成提醒 {{ report.dispatch.reminders }} 条，涉及 {{ report.dispatch.reminded_orders }} 个计划工单 ·
       完成复检 {{ report.summary.reviewed_orders }} 个工单</p>
     <p class="note">草稿按草稿编号去重，归档后按正式工单编号去重。提醒与回执以持久记录为准。</p>
@@ -93,7 +95,9 @@
       {% for item in report.recent %}
       <tr><td><time datetime="{{ item.recorded_at }}">{{ item.recorded_at }}</time></td>
         <td>{{ labels[item.stage] }}</td><td>{{ outcomes[item.outcome] }}{% if item.reason %} · {{ item.reason }}{% endif %}
-          {% if item.business_outcome == 'archived' %} · 工单 {{ item.intent_id }} 已归档{% endif %}</td>
+          {% if item.business_outcome == 'archived' %} · 工单 {{ item.intent_id }} 已归档
+          {% elif item.business_outcome %} · {{ draft_outcome(item) }}
+          {% elif item.evidence_unavailable %} · 暂时无法核对业务结果{% endif %}</td>
         <td>{% if item.has_original %}<a href="{{ url_for('evidence_detail', trial_id=report.trial.id, request_id=item.request_id) }}">{{ item.request_id }}</a>
         {% elif item.feedback_id %}<a href="{{ url_for('feedback_detail', trial_id=report.trial.id, feedback_id=item.feedback_id) }}">{{ item.feedback_id }}</a>
         {% else %}{{ item.request_id or '—' }}{% endif %}

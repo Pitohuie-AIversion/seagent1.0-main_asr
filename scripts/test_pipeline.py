@@ -29,6 +29,7 @@ MAINTAINED = (
     "tests/test_trial_feedback.py",
     "tests/test_trial_evidence.py",
     "tests/test_trial_operation_results.py",
+    "tests/test_trial_draft_outcomes.py",
     "tests/test_trial_usage.py",
     "tests/test_trial_followup.py",
     "tests/test_leadership_trial_readiness.py",

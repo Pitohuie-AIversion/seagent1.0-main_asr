@@ -9,7 +9,7 @@ from contextlib import ExitStack
 
 from src.trial_diagnostics import timestamp as trial_timestamp
 from src.trial_operations import (
-    publication_result, record_dispatch, record_edit, record_edit_replay, record_publication, record_reset,
+    edit_proof, publication_result, record_dispatch, record_edit, record_edit_replay, record_publication, record_reset,
 )
 from src.trial_evidence import REQUEST_ID, TRIAL_REQUEST_HEADER, capture_trial_draft
 from src.trial_runtime import BROWSER_GENERATION, browser_lock
@@ -364,7 +364,8 @@ def _log_api_outcome(response):
         body = response.get_json(silent=True) if response.is_json else None
         final = (body.get("final_json") or body.get("collected")) if isinstance(body, dict) else None
         intent_id = final.get("intent_id") if isinstance(final, dict) else None
-        TrialMetrics(os.environ["SEAGENT_TRIAL_EVIDENCE_DIR"]).steps(request_id, collected_steps(), intent_id)
+        steps = collected_steps(rolled_back=getattr(g, "draft_rollback", False))
+        TrialMetrics(os.environ["SEAGENT_TRIAL_EVIDENCE_DIR"]).steps(request_id, steps, intent_id)
     return response
 
 
@@ -1037,6 +1038,13 @@ def _process_chat(ticket=None):
             result = getattr(mgr, "last_turn_result", None)
             if not isinstance(result, dict):
                 result = None
+            proof = None
+            if g.edit_request_id:
+                acknowledged = (acknowledgements_before is not None and
+                                len(mgr.slot_store.validation_acknowledgements) > acknowledgements_before)
+                proof = edit_proof(request_id, sid, data.get("client_turn_id"), draft_version(mgr),
+                                   phase=mgr.phase, task_type=mgr.task_state.get("task_type_key"),
+                                   collected=mgr._last_built_json, warnings_acknowledged=acknowledged)
             if draft_journal.enabled() and phase_before != "done":
                 try:
                     draft_journal.persist(mgr, {
@@ -1044,7 +1052,7 @@ def _process_chat(ticket=None):
                         "decision_revision": mgr._decision_revision,
                         "previous": getattr(mgr, "_previous_session_id", None),
                         "last_turn_result": result,
-                    }, ticket, result)
+                    }, ticket, result, proof)
                 except draft_journal.StorageFailure:
                     if mgr.phase == "done":
                         # The archive owns a completed publication. Never report it as a retryable edit.
@@ -1053,14 +1061,14 @@ def _process_chat(ticket=None):
                         with _sessions_lock:
                             if _sessions_manager.get(sid) is mgr:
                                 _sessions_manager.pop(sid)
+                        if proof:
+                            record_edit(trial_directory, proof, rolled_back=True)
+                        g.draft_rollback = True
                         raise
             if ticket and data.get("session_id"):
                 source_manager._applied_chat_turns[turn] = (digest, g.edit_request_id)
-            if g.edit_request_id:
-                acknowledged = (acknowledgements_before is not None and
-                                len(mgr.slot_store.validation_acknowledgements) > acknowledgements_before)
-                record_edit(trial_directory, request_id, sid, data.get("client_turn_id"), draft_version(mgr),
-                            warnings_acknowledged=acknowledged)
+            if proof:
+                record_edit(trial_directory, proof)
             if phase_before != "done" and mgr.phase == "done":
                 intent_id = (mgr.final_result or {}).get("intent_id")
                 if intent_id and ticket and data.get("session_id"):

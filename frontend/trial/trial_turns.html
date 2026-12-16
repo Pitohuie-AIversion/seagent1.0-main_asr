@@ -1,4 +1,5 @@
 <!doctype html>
+{% from 'draft_outcome.html' import draft_outcome %}
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
@@ -35,6 +36,8 @@
   </section>
   <section>
     <h2>处理结果</h2>
+    {% if proof and proof.business_outcome %}<p>业务结果 · {{ draft_outcome(proof) }}</p>
+    {% elif proof_unavailable %}<p>暂时无法核对业务结果。</p>{% endif %}
     {% if record.result is not none %}<pre>{{ record.result | tojson(indent=2) }}</pre>{% else %}<p>暂无处理结果。</p>{% endif %}
     {% if record.draft_before is not none and record.draft_after is not none %}
     <p>草稿字段变化 · {{ changed_fields | join('、') if changed_fields else "无" }}</p>

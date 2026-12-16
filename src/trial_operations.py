@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import sqlite3
 
+from src.draft_journal import operation_proofs
 from src.dispatch_journal import DispatchJournal
 from src.trial_diagnostics import identifier, timestamp
 from src.trial_evidence import REQUEST_ID, atomic_bytes
@@ -106,15 +107,30 @@ def record_reset(directory, request_id, data, replacement):
         ))
 
 
-def record_edit(directory, request_id, session_id, turn, version, *, warnings_acknowledged=False):
-    """The worker, not the current panel at replay time, attests the original version."""
+def edit_proof(request_id, session_id, turn, version, *, phase, collected, task_type,
+               warnings_acknowledged=False):
+    """Build only whitelisted dimensions from the worker's verified state."""
     if not REQUEST_ID.fullmatch(request_id or "") or type(version) is not int:
-        return
-    _write(directory, request_id + "-commit", dict(
+        return None
+    phase, _, draft_id = response_dimensions(dict(
+        ui_state={"phase": phase}, collected=collected, task_type=task_type,
+    ))
+    return dict(
         request_id=request_id, path="api/chat", operation_id=identifier(turn),
         session_id=identifier(session_id), slot_version=version, outcome="ok", committed_at=timestamp(),
         action="acknowledge_warnings" if warnings_acknowledged else "edit",
-    ))
+        business_outcome="acknowledged" if warnings_acknowledged else "committed",
+        phase=phase, draft_id=draft_id,
+    )
+
+
+def record_edit(directory, proof, *, rolled_back=False):
+    if rolled_back:
+        # Never expose the candidate version or its fields as committed.
+        proof = dict(request_id=proof["request_id"], path="api/chat", operation_id=proof["operation_id"],
+                     session_id=proof["session_id"], action=proof["action"], outcome="error",
+                     business_outcome="rolled_back", reason="draft_rollback")
+    _write(directory, proof["request_id"] + "-commit", proof)
 
 
 def record_edit_replay(directory, original, request_id):
@@ -225,21 +241,45 @@ def record_response(directory, request_id, path, stage, status, body, operation_
     _write(directory, request_id, record)
 
 
-def archive_commit(directory, request_id):
-    """Never wait for the fallback DB once per row in a usage report."""
-    if not REQUEST_ID.fullmatch(request_id or ""):
-        return None
-    proof = _read(directory, request_id + "-commit", timeout=0)
-    if proof and proof.get("path") == "api/chat" and proof.get("outcome") == "archived":
-        return proof
-    return None
+def operation_commits(directory, request_ids):
+    """Resolve late and missing mirrors without waiting per row on either database."""
+    ids = {rid for rid in request_ids if REQUEST_ID.fullmatch(rid or "")}
+    unavailable = set()
+    try:
+        proofs = operation_proofs(directory, ids)
+    except (OSError, ValueError):
+        proofs = {}
+        unavailable.update(ids)
+    for rid in ids - proofs.keys():
+        try:
+            proof = _read(directory, rid + "-commit", timeout=0)
+        except (OSError, ValueError):
+            unavailable.add(rid)
+            continue
+        if proof:
+            proofs[rid] = proof
+            unavailable.discard(rid)
+    return proofs, unavailable
 
 
 def operation_result(directory, request_id):
     if not REQUEST_ID.fullmatch(request_id):
         return None
-    response = _read(directory, request_id)
-    commit = _read(directory, request_id + "-commit")
+    try:
+        response = _read(directory, request_id)
+    except (OSError, ValueError):
+        # A locked proxy fallback must not hide an independently confirmed edit.
+        proof = operation_proofs(directory, [request_id]).get(request_id)
+        if not proof:
+            raise
+        return dict(proof, http_status=None, evidence_unavailable=True)
+    if not response or response.get("path") == "api/chat":
+        proofs, unavailable = operation_commits(directory, [request_id])
+        if unavailable:
+            raise OSError("Operation receipts temporarily unavailable")
+        commit = proofs.get(request_id)
+    else:
+        commit = _read(directory, request_id + "-commit")
     if commit and commit.get("worker_reset"):
         response = {**{"http_status": None}, **(response or {}), **commit}
         commit = None
@@ -247,7 +287,11 @@ def operation_result(directory, request_id):
         if commit["path"] == "api/mcp/dispatch":
             _latest_dispatch(directory, commit)
         if "slot_version" in commit:
-            confirmation = _read(directory, request_id + "-replay")
+            try:
+                confirmation = _read(directory, request_id + "-replay")
+            except (OSError, ValueError):
+                confirmation = None
+                commit["evidence_unavailable"] = True
             if confirmation:
                 commit["resolved_by"] = confirmation["resolved_by"]
         return {**(response or {"http_status": None}), **commit}

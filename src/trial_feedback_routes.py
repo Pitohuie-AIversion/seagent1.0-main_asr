@@ -13,7 +13,7 @@ from flask import jsonify, render_template, request, send_file, url_for
 from src.trial_evidence import TrialEvidence
 from src.trial_feedback import FeedbackChanged, TRIAL_ID, feedback_context
 from src.trial_followup import ACTIONS, ACTION_FIELDS, AVAILABLE, FIELDS, PRIORITIES, STAGES, regression_candidate, workflow
-from src.trial_operations import operation_result
+from src.trial_operations import operation_commits, operation_result
 from src.trial_sessions import TrialError
 
 
@@ -124,15 +124,23 @@ def register_feedback_admin(app, feedback, csrf):
         linked = []
         evidence_unavailable = False
         outcomes = {}
-        for item in report["diagnostic"]["requests"]:
+        requests = report["diagnostic"]["requests"]
+        proofs, unavailable = operation_commits(feedback.root / trial_id, [
+            item["request_id"] for item in requests if item["path"] == "/api/chat"
+        ])
+        for item in requests:
             request_id = item["request_id"]
-            if item.get("outcome") == "pending" or item.get("status") in (502, 504):
+            if request_id in proofs and "/" + proofs[request_id]["path"] == item["path"]:
+                outcomes[request_id] = proofs[request_id]
+            elif request_id in unavailable:
+                outcomes[request_id] = {"outcome": "暂时无法核对"}
+            elif item.get("outcome") == "pending" or item.get("status") in (502, 504):
                 try:
                     receipt = operation_result(feedback.root / trial_id, request_id)
                 except (OSError, ValueError):
                     receipt = None
                 if receipt and "/" + receipt["path"] == item["path"]:
-                    outcomes[request_id] = receipt["outcome"]
+                    outcomes[request_id] = receipt
             if not evidence_unavailable and item["path"] in {"/api/chat", "/api/asr"}:
                 try:
                     if evidence.contains(request_id):
@@ -239,7 +247,9 @@ def register_evidence_admin(app, root):
                 field for field in sorted(previous.keys() | current.keys())
                 if field not in previous or field not in current or previous[field] != current[field]
             ]
+        proofs, unavailable = operation_commits(root / trial_id, [request_id])
         return render_template("trial_turns.html", trial_id=trial_id, record=record, changed_fields=changed_fields,
+                               proof=proofs.get(request_id), proof_unavailable=bool(unavailable),
                                voice=voice if voice and voice["kind"] == "asr" else None)
 
     @app.get("/manage/turns/<trial_id>/<request_id>/audio")

@@ -412,3 +412,32 @@ def test_late_archive_proof_repairs_usage_and_feedback_without_losing_http_error
     metrics.finish(metrics.start(other, "conversation"), "conversation", 502, {}, 10)
     record_publication(trial.directory, other, "other", "c" * 32, "TI202612140002", review=True)
     assert metrics.summary()["ready_orders"] == 1
+
+
+def test_late_edit_proof_repairs_all_operator_views_after_feedback(trial_setup):
+    from src.trial_operations import edit_proof, record_edit
+
+    rounds, app, _ = trial_setup
+    admin, tester = app.test_client(), app.test_client()
+    headers = admin_headers(admin)
+    entry = claim(tester, open_round(admin, headers)["link"]).json["entry"]
+    trial = rounds._latest
+    metrics = TrialMetrics(trial.directory)
+    with patch.object(single_trial, "proxy_to_runtime", side_effect=TrialError("lost", 502)):
+        rid = url(tester, entry + "api/chat", method="POST", json=dict(message="修改")).headers["X-Request-ID"]
+    form = dict(view="workspace", nonce="a" * 32)
+    url(tester, entry + "_trial/feedback/context", method="POST", json=form)
+    fb = url(tester, entry + "_trial/feedback", method="POST", data=dict(form, description="丢包")).json["id"]
+    assert metrics.summary()["draft_orders"] == 0
+    rounds.end(trial.id)
+    proof = edit_proof(rid, "session", "b" * 32, 7, phase="confirming", task_type="pipeline_inspection",
+                       collected={"internal_id": "01234567-1234-1234-1234-0123456789ab"})
+    record_edit(trial.directory, proof)
+    for _ in range(2):
+        report = url(admin, f"/manage/usage/{trial.id}/report.json", headers=headers).json
+        assert report["summary"]["recovered_edits"] == 1
+        assert report["summary"]["draft_orders"] == report["summary"]["ready_orders"] == 1
+        assert next(check["observed"] for check in report["checks"] if check["label"] == "对话提交")
+    for route in (f"feedback/{trial.id}/{fb}", f"turns/{trial.id}/{rid}", f"usage/{trial.id}"):
+        page = url(admin, "/manage/" + route, headers=headers).get_data(as_text=True)
+        assert "草稿已保存 · 版本 7" in page

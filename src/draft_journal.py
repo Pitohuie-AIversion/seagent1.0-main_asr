@@ -25,6 +25,8 @@ def database():
             db.execute("""CREATE TABLE IF NOT EXISTS turns (
                 scope TEXT, turn TEXT, digest BLOB, sid TEXT, request TEXT, receipt TEXT,
                 PRIMARY KEY(scope, turn), UNIQUE(sid, request))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS draft_operations (
+                request TEXT PRIMARY KEY, proof TEXT NOT NULL)""")
             yield db
     except (sqlite3.Error, OSError, ValueError, TypeError) as exc:
         raise StorageFailure("Draft storage unavailable") from exc
@@ -40,7 +42,7 @@ def read(sid):
         return row[0], json.loads(row[1])
 
 
-def persist(manager, snapshot, ticket, receipt):
+def persist(manager, snapshot, ticket, receipt, proof=None):
     """Compare and advance the checkpoint and insert its receipt in one transaction."""
     sid = manager.session_id
     seq = getattr(manager, "_journal_seq", 0)
@@ -58,7 +60,37 @@ def persist(manager, snapshot, ticket, receipt):
             db.execute("INSERT INTO turns VALUES (?,?,?,?,?,?)",
                        (scope or "", turn, digest, sid, receipt["request_id"],
                         json.dumps(receipt, ensure_ascii=False, allow_nan=False)))
+        # Unlike the replay payload, a redacted operation must survive session reset.
+        if proof:
+            db.execute("INSERT INTO draft_operations VALUES (?,?)",
+                       (proof["request_id"], json.dumps(proof, allow_nan=False)))
     manager._journal_seq = seq + 1
+
+
+def operation_proofs(directory, requests):
+    """Read only this trial's redacted proofs, including after a worker restart."""
+    path = Path(directory) / "runtime" / "drafts.sqlite3"
+    if not requests or not path.is_file():
+        return {}
+    proofs = {}
+    try:
+        with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True, timeout=0)) as db:
+            if not db.execute("PRAGMA table_info(draft_operations)").fetchone():
+                return {}  # Trials predating durable edit proofs.
+            ids = list(requests)
+            for i in range(0, len(ids), 500):
+                batch = ids[i:i + 500]
+                marks = ",".join("?" for _ in batch)
+                for rid, data in db.execute(
+                    f"SELECT request,proof FROM draft_operations WHERE request IN ({marks})", batch
+                ):
+                    proof = json.loads(data)
+                    if not isinstance(proof, dict) or proof.get("request_id") != rid:
+                        raise ValueError("Invalid draft operation")
+                    proofs[rid] = proof
+    except sqlite3.Error as exc:
+        raise OSError("Draft operations temporarily unavailable") from exc
+    return proofs
 
 
 def replay(ticket):

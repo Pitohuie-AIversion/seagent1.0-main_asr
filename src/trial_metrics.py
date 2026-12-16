@@ -79,8 +79,15 @@ def end_steps(token):
     _STEPS.reset(token)
 
 
-def collected_steps():
-    return _STEPS.get() or []
+def collected_steps(*, rolled_back=False):
+    steps = _STEPS.get() or []
+    if not rolled_back:
+        return steps
+    return [
+        (stage, "error", "draft_rollback", elapsed, at)
+        if stage == "field_commit" and outcome == "ok" else (stage, outcome, reason, elapsed, at)
+        for stage, outcome, reason, elapsed, at in steps
+    ]
 
 
 def dispatch_outcome(state):
@@ -360,20 +367,23 @@ class TrialMetrics:
     def _with_commits(self, rows):
         # Resolve at read time so a late worker proof also repairs reports after restart.
         # Preserve transport outcome and latency separately from business completion.
-        from src.trial_operations import archive_commit
+        from src.trial_operations import operation_commits
 
-        for row in rows:
-            if row["stage"] != "conversation" or row["outcome"] not in {"error", "pending", "blocked"}:
-                continue
+        conversations = [row for row in rows if row["stage"] == "conversation"]
+        proofs, unavailable = operation_commits(self.path.parent, [row["request_id"] for row in conversations])
+        for row in conversations:
             rid = row["request_id"]
-            try:
-                proof = archive_commit(self.path.parent, rid)
-            except (OSError, ValueError):
+            if rid in unavailable:
                 row["evidence_unavailable"] = True
+            proof = proofs.get(rid)
+            if not proof or proof.get("path") != "api/chat":
                 continue
-            if proof:
+            if proof.get("outcome") == "archived" and row["outcome"] != "ok":
                 row.update(business_outcome="archived", intent_id=proof["intent_id"], phase="done",
                            draft_id=proof.get("draft_id") or row["draft_id"])
+            elif proof.get("business_outcome") in {"committed", "acknowledged", "rolled_back"}:
+                row.update(business_outcome=proof["business_outcome"], phase=proof.get("phase"),
+                           draft_id=proof.get("draft_id"), slot_version=proof.get("slot_version"))
         return rows
 
     def summary(self):
@@ -394,7 +404,9 @@ class TrialMetrics:
                 phases[row["phase"]] += 1
             order = row["intent_id"]
             draft = row["draft_id"] or order
-            if draft and stage == "conversation" and (outcome == "ok" or row.get("business_outcome") == "archived"):
+            business = row.get("business_outcome")
+            completed = business in {"archived", "committed", "acknowledged"} if business else outcome == "ok"
+            if draft and stage == "conversation" and completed:
                 draft_orders.add(draft)
                 if row["phase"] in {"confirming", "done"}:
                     ready_orders.add(draft)
@@ -412,6 +424,8 @@ class TrialMetrics:
             "stages": stages, "phases": dict(phases),
             "draft_orders": len(draft_orders), "ready_orders": len(ready_orders),
             "reviewed_orders": len(reviewed_orders),
+            "recovered_edits": sum(row.get("business_outcome") in {"committed", "acknowledged"}
+                                   and row["outcome"] != "ok" for row in counts),
             "recovered_archives": sum(row.get("business_outcome") == "archived" for row in counts),
             "failures": [{"stage": stage, "reason": reason, "count": count}
                          for (stage, reason), count in failures.most_common()],
