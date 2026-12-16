@@ -124,6 +124,12 @@
     {% if report.diagnostic.requests %}
     <details open><summary>相关请求</summary><pre>{{ report.diagnostic.requests | tojson(indent=2) }}</pre></details>
     {% endif %}
+    {% if outcomes %}
+    <p>以下请求在打开反馈时仍在处理。当前回执如下。</p>
+    <ul>{% for rid, outcome in outcomes.items() %}
+      <li><a href="{{ url_for('managed_operation', trial_id=report.trial_id, request_id=rid) }}">{{ rid }}</a> · {{ outcome }}</li>
+    {% endfor %}</ul>
+    {% endif %}
     {% if report.diagnostic.backend_logs %}
     <details open><summary>脱敏运行日志</summary><pre>{{ report.diagnostic.backend_logs | tojson(indent=2) }}</pre></details>
     {% endif %}
@@ -149,9 +155,9 @@
           return;
         }
         const result = await response.json();
-        message.textContent = result.msg;
+        message.textContent = result.request_id ? result.msg + " 请求编号 " + result.request_id : result.msg;
       } catch {
-        message.textContent = "暂时无法保存，请重试。";
+        message.textContent = "未收到保存结果，请刷新核对后再决定是否重试。";
       } finally {
         submit.disabled = false;
       }

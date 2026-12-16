@@ -22,7 +22,8 @@ from werkzeug.exceptions import HTTPException
 from src.history_manager import recover_history
 from src.trial_diagnostics import TrialDiagnostics
 from src.trial_evidence import ROUTES as EVIDENCE_ROUTES, STORAGE_ERRORS, TRIAL_REQUEST_HEADER, TrialEvidence
-from src.trial_feedback import TrialFeedback
+from src.trial_feedback import FEEDBACK_ID, TRIAL_ID, TrialFeedback
+from src.trial_followup import ACTIONS
 from src.trial_feedback_routes import (
     handle_trial_feedback, register_evidence_admin, register_feedback_admin, register_feedback_receipt,
 )
@@ -159,6 +160,11 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
             if origin and origin not in allowed:
                 raise TrialError("请在试用入口中操作。", 403)
 
+            if request.endpoint in {"feedback_followup", "feedback_status"}:
+                tid, fid = request.view_args["trial_id"], request.view_args["feedback_id"]
+                if TRIAL_ID.fullmatch(tid) and FEEDBACK_ID.fullmatch(fid) and (rounds.root / tid / "trial.json").is_file():
+                    track(rounds.root / tid, "manage/" + request.endpoint, request.endpoint)
+
     def track(directory, path, stage, operation=None):
         g.trial_request_id = "req_" + secrets.token_hex(8)
         g.operation = (directory, path, stage, operation)
@@ -184,15 +190,21 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
 
     @app.after_request
     def disable_caching(response):
-        if (request.method == "POST" and request.endpoint in {"feedback_followup", "feedback_status"}
-                and response.status_code < 400):
-            track(rounds.root / request.view_args["trial_id"], "manage/" + request.endpoint, request.endpoint)
         if getattr(g, "operation", None):
             directory, path, stage, operation = g.operation
             response.headers["X-Request-ID"] = g.trial_request_id
             data = response.get_json(silent=True) if response.is_json else None
             if isinstance(data, dict) and isinstance(data.get("trial"), dict):
                 data = data["trial"]
+            if stage in {"feedback_followup", "feedback_status"}:
+                data = {**(data or {}), "id": request.view_args["feedback_id"]}
+                submitted = request.get_json(silent=True)
+                if isinstance(submitted, dict):
+                    action = submitted.get("action")
+                    if isinstance(action, str) and action in ACTIONS:
+                        data["action"] = action
+                    if type(submitted.get("revision")) is int:
+                        data["expected_revision"] = submitted["revision"]
             if getattr(g, "committed_order", None):
                 data = g.committed_order
             record_response(directory, g.trial_request_id, path, stage, response.status_code, data, operation,

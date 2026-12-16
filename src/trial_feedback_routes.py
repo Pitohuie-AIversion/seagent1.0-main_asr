@@ -13,6 +13,7 @@ from flask import jsonify, render_template, request, send_file, url_for
 from src.trial_evidence import TrialEvidence
 from src.trial_feedback import FeedbackChanged, TRIAL_ID, feedback_context
 from src.trial_followup import ACTIONS, ACTION_FIELDS, AVAILABLE, FIELDS, PRIORITIES, STAGES, regression_candidate, workflow
+from src.trial_operations import operation_result
 from src.trial_sessions import TrialError
 
 
@@ -121,15 +122,23 @@ def register_feedback_admin(app, feedback, csrf):
             raise TrialError("该反馈暂时无法读取。", 503) from exc
         evidence = TrialEvidence(feedback.root / trial_id)
         linked = []
+        outcomes = {}
         for item in report["diagnostic"]["requests"]:
             request_id = item["request_id"]
+            if item.get("outcome") == "pending":
+                try:
+                    receipt = operation_result(feedback.root / trial_id, request_id)
+                except (OSError, ValueError):
+                    receipt = None
+                if receipt and "/" + receipt["path"] == item["path"]:
+                    outcomes[request_id] = receipt["outcome"]
             if item["path"] in {"/api/chat", "/api/asr"} and evidence.contains(request_id):
                 linked.append(request_id)
         current = workflow(report)
         return render_template("feedback_admin.html", report=report, followup=current, stages=STAGES, actions=ACTIONS,
                                action_fields=ACTION_FIELDS, available=AVAILABLE[current["stage"]], fields=FIELDS,
                                csrf=csrf, progress_url=receipt_url(report),
-                               evidence_available=evidence.path.is_file(), linked=linked)
+                               evidence_available=evidence.path.is_file(), linked=linked, outcomes=outcomes)
 
     @app.get("/manage/feedback/<trial_id>/<feedback_id>/attachments/<int:index>")
     def feedback_attachment(trial_id, feedback_id, index):
@@ -143,7 +152,10 @@ def register_feedback_admin(app, feedback, csrf):
         data = request.get_json(silent=True)
         if not isinstance(data, dict):
             raise TrialError("请提交有效的处理记录。", 400)
-        updated = feedback.update_followup(trial_id, feedback_id, data)
+        try:
+            updated = feedback.update_followup(trial_id, feedback_id, data)
+        except OSError as exc:
+            raise TrialError("反馈暂时无法保存，请核对最新处理状态后重试。", 503) from exc
         current = updated["workflow"]
         return jsonify({"id": updated["id"], "stage": current["stage"], "revision": current["revision"]})
 
@@ -161,7 +173,10 @@ def register_feedback_admin(app, feedback, csrf):
         data = request.get_json(silent=True)
         if not isinstance(data, dict):
             raise TrialError("请提交有效的反馈状态。", 400)
-        report = feedback.set_status(trial_id, feedback_id, data.get("status"))
+        try:
+            report = feedback.set_status(trial_id, feedback_id, data.get("status"))
+        except OSError as exc:
+            raise TrialError("反馈暂时无法保存，请核对最新处理状态后重试。", 503) from exc
         return jsonify({"id": report["id"], "status": report["status"]})
 
 

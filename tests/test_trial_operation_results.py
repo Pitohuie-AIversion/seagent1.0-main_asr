@@ -200,3 +200,35 @@ def test_late_edit_receipt_cannot_reselect_reset_draft(trial_setup, monkeypatch)
     assert reply.status_code == 200 and reply.json["selection_changed"]
     assert rounds.session_snapshot(trial) == ("replacement", 1, None)
     assert TrialMetrics(trial.directory).recent()[0]["outcome"] == "ok"
+
+
+def test_feedback_followup_failure_and_conflict_have_private_receipts(trial_setup):
+    from tests.test_trial_followup import post_case
+
+    rounds, app, _ = trial_setup
+    admin, tester = app.test_client(), app.test_client()
+    headers = admin_headers(admin)
+    entry = claim(tester, open_round(admin, headers)["link"]).json["entry"]
+    tid, fid = rounds._latest.id, post_case(tester, entry)["id"]
+    path = f"/manage/feedback/{tid}/{fid}/followup"
+    payload = dict(action="triage", category="defect", priority="normal", revision=0, note="private text")
+
+    def check(status):
+        result = url(admin, path, method="POST", headers=headers, json=payload)
+        assert result.status_code == status and result.is_json
+        rid = result.headers["X-Request-ID"]
+        if status != 200:
+            assert result.json["request_id"] == rid
+        receipt = url(admin, f"/manage/operations/{tid}/{rid}", headers=headers).json
+        assert receipt["feedback_id"] == fid and receipt["http_status"] == status
+        assert receipt["action"] == "triage" and receipt["expected_revision"] == 0
+        assert "private text" not in str(receipt)
+        assert url(tester, entry + "_trial/operations/" + rid).status_code == 404
+        return receipt
+
+    for method in ("_write", "_replace"):
+        with patch.object(TrialFeedback, method, side_effect=OSError("private text")):
+            assert check(503)["outcome"] == "error"
+    assert check(200)["revision"] == 1
+    assert check(409)["outcome"] == "blocked"
+    assert TrialFeedback(rounds.root).get(tid, fid)["workflow"]["revision"] == 1

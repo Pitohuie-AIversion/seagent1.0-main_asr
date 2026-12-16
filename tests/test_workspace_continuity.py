@@ -719,3 +719,33 @@ def test_in_place_history_requires_current_draft_and_preserves_pending(workspace
     assert manager._pending_urgency is None
     assert client.post("/api/history/load", json=load).status_code == 409
     assert client.post("/api/reset", json=load).status_code == 409
+
+
+def test_edit_receipt_survives_lost_response_later_edits_and_cache_expiry(workspace, tmp_path, monkeypatch):
+    from src.trial_operations import operation_result, record_response
+
+    client, manager = workspace
+    monkeypatch.setenv("SEAGENT_TRIAL_EVIDENCE_DIR", str(tmp_path))
+    first = "req_" + "1" * 16
+    turn = "a" * 32
+
+    def submit(rid, text, tid=turn):
+        return client.post("/api/chat", headers={web.TRIAL_REQUEST_HEADER: rid},
+                           json=dict(session_id="current", message=text, client_turn_id=tid))
+
+    for _ in range(2):
+        manager.llm.queue_plan(make_plan("WRITE"))
+    assert submit(first, "按普通模式处理").status_code == 200
+    record_response(tmp_path, first, "api/chat", "conversation", 502, {}, turn)
+    assert operation_result(tmp_path, first)["outcome"] == "ok"
+    assert submit("req_" + "2" * 16, "请加急处理", "b" * 32).status_code == 200
+    assert submit("req_" + "3" * 16, "请加急处理").status_code == 409
+    assert "resolved_by" not in operation_result(tmp_path, first)
+    for rid in ("req_" + "4" * 16, "req_" + "5" * 16):
+        replay = submit(rid, "按普通模式处理")
+        assert replay.json["replayed"] and replay.json["ui_state"]["slot_version"] == 2
+        original = operation_result(tmp_path, first)
+        assert original["resolved_by"] == rid and original["http_status"] == 502
+        assert original["slot_version"] == 1 and original["session_id"] == "current"
+        assert original["operation_id"] == turn and "普通模式" not in str(original)
+        monkeypatch.setattr(web, "_chat_turns", web.ChatTurns())

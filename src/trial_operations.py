@@ -16,7 +16,7 @@ LOGGER = logging.getLogger(__name__)
 
 
 PENDING_DB = "operations_pending.sqlite3"
-_RECEIPT_KEY = re.compile(r"(?:req_[a-f0-9]{16}(?:-commit)?|(?:turn|reset)-[a-f0-9]{64})")
+_RECEIPT_KEY = re.compile(r"(?:req_[a-f0-9]{16}(?:-commit|-replay)?|(?:turn|reset)-[a-f0-9]{64})")
 
 
 def _write(directory, key, fields):
@@ -83,6 +83,21 @@ def _turn_key(session_id, turn):
     return "turn-" + hashlib.sha256(json.dumps([session_id, turn]).encode()).hexdigest()
 
 
+def record_edit(directory, request_id, session_id, turn, version):
+    """The worker, not the current panel at replay time, attests the original version."""
+    if not REQUEST_ID.fullmatch(request_id or "") or type(version) is not int:
+        return
+    _write(directory, request_id + "-commit", dict(
+        request_id=request_id, path="api/chat", operation_id=identifier(turn),
+        session_id=identifier(session_id), slot_version=version, outcome="ok", committed_at=timestamp(),
+    ))
+
+
+def record_edit_replay(directory, original, request_id):
+    if directory and REQUEST_ID.fullmatch(original or "") and REQUEST_ID.fullmatch(request_id or ""):
+        _write(directory, original + "-replay", dict(resolved_by=request_id))
+
+
 def record_publication(directory, request_id, session_id, turn, intent_id):
     if not REQUEST_ID.fullmatch(request_id or "") or not work_order_id(intent_id):
         return
@@ -118,6 +133,10 @@ def record_response(directory, request_id, path, stage, status, body, operation_
                   feedback_id=feedback if feedback and re.fullmatch(r"FB-[0-9A-F]{16}", feedback) else None)
     if path.startswith("manage/"):
         record["status"] = identifier(body.get("stage") or body.get("status"))
+    if stage in {"feedback_followup", "feedback_status"}:
+        for key in ("action", "expected_revision"):
+            if key in body:
+                record[key] = body[key]
     if stage in {"dispatch", "control", "review", "control_review"}:
         record["state"] = identifier(body.get("dispatch_state") or body.get("outcome"))
     for key in ("session_epoch", "revision"):
@@ -139,6 +158,10 @@ def operation_result(directory, request_id):
     response = _read(directory, request_id)
     commit = _read(directory, request_id + "-commit")
     if commit:
+        if "slot_version" in commit:
+            confirmation = _read(directory, request_id + "-replay")
+            if confirmation:
+                commit["resolved_by"] = confirmation["resolved_by"]
         return {**(response or {"http_status": None}), **commit}
     if response and (key := response.pop("reset_key", None)):
         if re.fullmatch(r"reset-[a-f0-9]{64}", key):

@@ -8,7 +8,7 @@ from collections import OrderedDict
 from contextlib import ExitStack
 
 from src.trial_diagnostics import timestamp as trial_timestamp
-from src.trial_operations import published_order, record_publication
+from src.trial_operations import published_order, record_edit, record_edit_replay, record_publication
 from src.trial_evidence import REQUEST_ID, TRIAL_REQUEST_HEADER, capture_trial_draft
 from src.trial_runtime import BROWSER_GENERATION, browser_lock
 from src.trial_schedule import TRIAL_END_HEADER, planned_start, trial_schedule_window
@@ -820,6 +820,8 @@ def api_chat():
             snapshot = _session_snapshot(cached["session_id"]).get_json()
             if not snapshot["exists"]:
                 raise TurnConflict("原会话已经结束，请重新开始。")
+            record_edit_replay(os.environ.get("SEAGENT_TRIAL_EVIDENCE_DIR"), cached.get("edit_request_id"),
+                               request.headers.get(TRIAL_REQUEST_HEADER))
             return jsonify(**snapshot, request_id=request_id, replayed=True,
                            reply=cached["reply"], newly_archived=False, ros2_control=None)
     except TurnConflict as exc:
@@ -830,7 +832,8 @@ def api_chat():
         response = app.make_response(_process_chat(ticket))
         if response.status_code == 200:
             result = response.get_json()
-            body = {"session_id": result["session_id"], "reply": result["reply"]}
+            body = {"session_id": result["session_id"], "reply": result["reply"],
+                    "edit_request_id": getattr(g, "edit_request_id", None)}
         return response
     finally:
         _chat_turns.finish(ticket, body)
@@ -937,11 +940,15 @@ def _process_chat(ticket=None):
                 (_, turn), digest = ticket
                 applied = mgr._applied_chat_turns.get(turn)
                 if applied is not None:
-                    if applied != digest:
+                    original_digest, original_edit = applied
+                    if original_digest != digest:
                         return jsonify(code=409, error="TurnConflict", retryable=False,
                                        msg="本轮消息内容已变化，请重新提交。"), 409
                     # The original reply aged out. Never execute the edit a second time.
                     snapshot = _session_snapshot(sid).get_json()
+                    g.edit_request_id = original_edit
+                    record_edit_replay(os.environ.get("SEAGENT_TRIAL_EVIDENCE_DIR"), original_edit,
+                                       request.headers.get(TRIAL_REQUEST_HEADER))
                     return jsonify(**snapshot, request_id=request_id, replayed=True, reply="",
                                    newly_archived=False, ros2_control=None)
                 version = data.get("retry_slot_version")
@@ -981,8 +988,12 @@ def _process_chat(ticket=None):
                 reply = mgr.process(msg, request_id=request_id, language=language)
             else:
                 reply = mgr.process(msg, request_id=request_id)
+            draft_updated = mgr.phase != "done" and mgr.slot_store.version != version_before
+            g.edit_request_id = request_id if draft_updated and trial_directory and managed_request else None
             if ticket and data.get("session_id"):
-                source_manager._applied_chat_turns[turn] = digest
+                source_manager._applied_chat_turns[turn] = (digest, g.edit_request_id)
+            if g.edit_request_id:
+                record_edit(trial_directory, request_id, sid, data.get("client_turn_id"), mgr.slot_store.version)
             if phase_before != "done" and mgr.phase == "done":
                 intent_id = (mgr.final_result or {}).get("intent_id")
                 if intent_id and ticket and data.get("session_id"):
@@ -1044,7 +1055,7 @@ def _process_chat(ticket=None):
                 "planned_start_at": _draft_start(mgr),
                 "history_pending": getattr(mgr, "history_pending", False) is True,
                 "newly_archived": phase_before != "done" and mgr.phase == "done",
-                "draft_updated": mgr.phase != "done" and mgr.slot_store.version != version_before,
+                "draft_updated": draft_updated,
                 "ros2_dispatch": ros2_dispatch,
                 "ros2_control": ros2_control,
             }
