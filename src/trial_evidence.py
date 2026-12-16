@@ -1,6 +1,7 @@
 """Keep original submissions and outcomes in the private trial directory."""
 
 from contextlib import closing, contextmanager
+from heapq import nsmallest
 import json
 import logging
 import os
@@ -20,6 +21,20 @@ LOGGER = logging.getLogger(__name__)
 STORAGE_ERRORS = (OSError, sqlite3.Error, TypeError, ValueError)
 DRAFT_COLUMNS = {"before": "draft_before", "after": "draft_after"}
 PATCH_FIELDS = {"finished_at", "status", "result", *DRAFT_COLUMNS.values()}
+
+
+# Cursors are advisory. Recovery is safe to repeat after a concurrent scan or restart.
+_scan_positions: dict[Path, str] = {}
+
+
+def pending_batch(directory, limit):
+    cursor = _scan_positions.get(directory, "")
+    batch = nsmallest(limit, directory.glob("*.json"), key=lambda path: (path.name <= cursor, path.name))
+    if batch and len(batch) == limit:
+        _scan_positions[directory] = batch[-1].name
+    else:
+        _scan_positions.pop(directory, None)
+    return batch
 
 
 def atomic_bytes(path, value, *, replace=True):

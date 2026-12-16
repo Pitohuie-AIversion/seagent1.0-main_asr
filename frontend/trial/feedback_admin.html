@@ -105,6 +105,9 @@
   </section>
   <section>
     <h2>自动诊断</h2>
+    {% if evidence_unavailable %}
+    <p role="status">关联原始记录暂时无法读取。可以继续处理反馈，请稍后刷新核对原始记录。</p>
+    {% endif %}
     {% if evidence_available %}
     <p><a href="{{ url_for('evidence_list', trial_id=report.trial_id) }}">查看本场次全部原始记录</a></p>
     {% if linked %}

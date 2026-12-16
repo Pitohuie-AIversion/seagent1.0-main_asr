@@ -16,7 +16,7 @@ from typing import NamedTuple
 from uuid import uuid4
 
 from src.id_sequence import validate_intent_id
-from src.trial_evidence import REQUEST_ID, atomic_bytes
+from src.trial_evidence import REQUEST_ID, atomic_bytes, pending_batch
 from src.trial_diagnostics import identifier, timestamp
 
 
@@ -286,9 +286,7 @@ class TrialMetrics:
                 """, result)
 
     def recover(self, limit=50):
-        for index, path in enumerate(self.pending.glob("*.json")):
-            if index >= limit:
-                break
+        for path in pending_batch(self.pending, limit):
             try:
                 result = json.loads(path.read_bytes())
                 if re.fullmatch(r"steps-[a-f0-9]{32}", path.stem):
@@ -305,7 +303,9 @@ class TrialMetrics:
                 continue
             except (ValueError, KeyError, TypeError, sqlite3.ProgrammingError):
                 LOGGER.warning("Invalid staged trial usage result in %s", path.name)
-            except (OSError, sqlite3.Error):
+            except OSError:
+                LOGGER.warning("Could not read or remove staged usage file %s", path.name)
+            except sqlite3.Error:
                 # Bound the delay of a report request when the database is still locked.
                 break
 

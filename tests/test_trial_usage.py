@@ -319,3 +319,30 @@ def test_recent_keeps_latest_event_across_multiple_backfill_batches(tmp_path, mo
     recent = metrics.recent()
     assert len(recent) == 80 and len(metrics.recent(100)) == 82
     assert [row["request_id"] for row in recent[:2]] == ["req_" + "2" * 16, "req_" + "1" * 16]
+
+
+def test_usage_recovery_skips_one_failed_cleanup_and_rotates(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    metrics = TrialMetrics(tmp_path)
+    with sqlite3.connect(metrics.path) as db:
+        db.execute("BEGIN IMMEDIATE")
+        for i in range(3):
+            event = metrics.start(f"req_{i:016x}", "feedback")
+            metrics.finish(event, "feedback", 201, {}, 1)
+    blocked = min(metrics.pending.glob("*.json"))
+    unlink = Path.unlink
+
+    def fail_one(path, *args, **kwargs):
+        if path == blocked:
+            raise PermissionError("one file busy")
+        return unlink(path, *args, **kwargs)
+
+    with monkeypatch.context() as patcher:
+        patcher.setattr(Path, "unlink", fail_one)
+        for _ in range(3):
+            metrics.recover(limit=1)
+        assert list(metrics.pending.glob("*.json")) == [blocked]
+        assert len(metrics.recent()) == 3
+    metrics.recover()
+    assert not list(metrics.pending.glob("*.json")) and len(metrics.recent()) == 3

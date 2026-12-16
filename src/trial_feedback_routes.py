@@ -122,6 +122,7 @@ def register_feedback_admin(app, feedback, csrf):
             raise TrialError("该反馈暂时无法读取。", 503) from exc
         evidence = TrialEvidence(feedback.root / trial_id)
         linked = []
+        evidence_unavailable = False
         outcomes = {}
         for item in report["diagnostic"]["requests"]:
             request_id = item["request_id"]
@@ -132,13 +133,19 @@ def register_feedback_admin(app, feedback, csrf):
                     receipt = None
                 if receipt and "/" + receipt["path"] == item["path"]:
                     outcomes[request_id] = receipt["outcome"]
-            if item["path"] in {"/api/chat", "/api/asr"} and evidence.contains(request_id):
-                linked.append(request_id)
+            if not evidence_unavailable and item["path"] in {"/api/chat", "/api/asr"}:
+                try:
+                    if evidence.contains(request_id):
+                        linked.append(request_id)
+                except (OSError, sqlite3.Error):
+                    evidence_unavailable = True
+                    LOGGER.warning("Original records unavailable for feedback %s", feedback_id)
         current = workflow(report)
         return render_template("feedback_admin.html", report=report, followup=current, stages=STAGES, actions=ACTIONS,
                                action_fields=ACTION_FIELDS, available=AVAILABLE[current["stage"]], fields=FIELDS,
                                csrf=csrf, progress_url=receipt_url(report),
-                               evidence_available=evidence.path.is_file(), linked=linked, outcomes=outcomes)
+                               evidence_available=bool(linked) or (not evidence_unavailable and evidence.path.is_file()),
+                               evidence_unavailable=evidence_unavailable, linked=linked, outcomes=outcomes)
 
     @app.get("/manage/feedback/<trial_id>/<feedback_id>/attachments/<int:index>")
     def feedback_attachment(trial_id, feedback_id, index):

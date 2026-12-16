@@ -332,3 +332,63 @@ def test_recovery_waits_for_admitted_write_and_keeps_link(trial_setup, monkeypat
     rid = result.headers["X-Request-ID"]
     assert url(new, entry + "_trial/operations/" + rid).json["outcome"] == "ok"
     assert url(old, entry + "api/chat", method="POST", json={"message": "late"}).status_code == 403
+
+
+def test_management_receipts_across_storage_errors_and_claim_retry(trial_setup, monkeypatch):
+    rounds, app, _ = trial_setup
+    admin, tester = app.test_client(), app.test_client()
+    headers = admin_headers(admin)
+
+    def receipt(reply, tid=None):
+        rid = reply.headers["X-Request-ID"]
+        path = f"/manage/operations/{tid}/{rid}" if tid else f"/manage/operations?request_id={rid}"
+        assert url(tester, path).status_code == 401
+        item = url(admin, path, headers=headers)
+        assert item.status_code == 200 and item.json["http_status"] == reply.status_code
+        if reply.status_code >= 400:
+            assert reply.is_json and reply.json["request_id"] == rid
+        return item.json
+
+    def create():
+        return url(admin, "/manage/trial", headers=headers, method="POST",
+                   json=dict(claim_minutes=2, duration_minutes=4))
+
+    def unavailable(*args):
+        raise OSError("private path")
+
+    with monkeypatch.context() as fault:
+        fault.setattr(rounds, "_persist", unavailable)
+        assert receipt(create())["outcome"] == "error"
+    opened = create()
+    tid = opened.json["trial"]["id"]
+    assert receipt(opened, tid)["claim_expires_at"] == opened.json["trial"]["claim_expires_at"]
+    assert receipt(create())["outcome"] == "blocked"
+
+    def action(name, payload):
+        return url(admin, f"/manage/trial/{tid}/{name}", method="POST", headers=headers, json=payload)
+
+    reissue = dict(expected_revision=0, operation_id="a" * 32, claim_minutes=5)
+    with monkeypatch.context() as fault:
+        fault.setattr(rounds, "_persist", unavailable)
+        failed = action("reissue", reissue)
+        assert failed.status_code == 503 and receipt(failed, tid)["outcome"] == "error"
+    link = action("reissue", reissue).json["link"]
+    with monkeypatch.context() as fault:
+        fault.setattr(rounds, "_persist", unavailable)
+        rejected = claim(tester, link)
+        assert rejected.status_code == 503 and receipt(rejected, tid)["outcome"] == "error"
+    accepted = claim(tester, link)
+    proof = receipt(accepted, tid)
+    assert proof["status"] == "active" and link.split("#")[1] not in str(proof)
+    assert url(tester, accepted.json["entry"] + "_trial/operations/" + proof["request_id"]).status_code == 404
+    data = dict(expected_ends_at=rounds.status()["ends_at"], operation_id="b" * 32, minutes=10)
+    with monkeypatch.context() as fault:
+        fault.setattr(rounds, "_persist", unavailable)
+        failed = action("extend", data)
+        assert failed.status_code == 503 and receipt(failed, tid)["outcome"] == "error"
+    extended = action("extend", data)
+    deadline = extended.json["trial"]["ends_at"]
+    assert action("extend", data).json["trial"]["ends_at"] == deadline
+    assert action("extend", dict(data, expected_ends_at=deadline, operation_id="c" * 32)).status_code == 200
+    rounds.end(tid)
+    assert receipt(extended, tid)["ends_at"] == deadline

@@ -179,6 +179,10 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
             raise TrialError("未找到该操作结果。", 404)
         return jsonify(item)
 
+    @app.get("/manage/operations")
+    def creation_failure():
+        return lookup(rounds.root / "_management", request.args.get("request_id", ""), admin=True)
+
     @app.get("/manage/operations/<trial_id>/<request_id>")
     def managed_operation(trial_id, request_id):
         if not re.fullmatch(r"[a-f0-9]{16}", trial_id):
@@ -197,6 +201,8 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
             data = response.get_json(silent=True) if response.is_json else None
             if isinstance(data, dict) and isinstance(data.get("trial"), dict):
                 data = data["trial"]
+            if stage == "claim" and response.status_code < 400:
+                data = g.claim_summary
             if stage in {"feedback_followup", "feedback_status"}:
                 data = {**(data or {}), "id": request.view_args["feedback_id"]}
                 submitted = request.get_json(silent=True)
@@ -257,7 +263,12 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
         browser = request.cookies.get(JOIN_COOKIE, "")
         if not TOKEN.fullmatch(browser):
             browser = secrets.token_urlsafe(32)
-        trial = rounds.claim(request_body().get("token"), browser)
+        try:
+            trial = rounds.claim(request_body().get("token"), browser,
+                                 on_attempt=lambda directory: track(directory, "manage/claim", "claim"))
+        except OSError as exc:
+            raise TrialError("暂时无法保存领取状态，请在当前浏览器重试。", 503) from exc
+        g.claim_summary = trial.summary()
         response = jsonify({"entry": trial.entry, "session_id": trial.session_id})
         response.set_cookie(COOKIE, trial.lease, path=trial.entry, secure=secure_cookies,
                             httponly=True, samesite="Strict", max_age=TRIAL_COOKIE_MAX_AGE)
@@ -286,26 +297,32 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
     def manage_trial():
         if request.method == "GET":
             return jsonify(with_link(rounds.management_state()))
+        track(rounds.root / "_management", "manage/create", "create")
         body = request_body()
         try:
             result = rounds.create(body.get("claim_minutes"), body.get("duration_minutes"))
         except (OSError, RuntimeError) as error:
             LOGGER.warning("Trial startup failed: %s", error)
             raise TrialError("开启试用失败，请检查已运行的模型服务和试用进程日志。", 503)
-        track(rounds.root / result[0]["id"], "manage/create", "create")
+        g.operation = (rounds.root / result[0]["id"], "manage/create", "create", None)
         return jsonify(with_link(result)), 201
 
     @app.post("/manage/trial/<trial_id>/<action>")
     def manage_action(trial_id, action):
-        body = request_body()
-        if (action in {"extend", "reissue", "recover", "end"} and re.fullmatch(r"[a-f0-9]{16}", trial_id)
+        if (action in {"extend", "reissue", "recover", "end"} and TRIAL_ID.fullmatch(trial_id)
                 and (rounds.root / trial_id / "trial.json").is_file()):
-            track(rounds.root / trial_id, "manage/" + action, action, body.get("operation_id"))
-        if action == "extend":
-            extended = rounds.extend(trial_id, body.get("minutes"), body.get("operation_id"),
-                                     body.get("expected_ends_at"))
-            return jsonify(with_link((extended, None)))
-        return jsonify(with_link(rounds.manage(trial_id, action, body)))
+            track(rounds.root / trial_id, "manage/" + action, action)
+        body = request_body()
+        if getattr(g, "operation", None):
+            g.operation = (*g.operation[:3], body.get("operation_id"))
+        try:
+            if action == "extend":
+                extended = rounds.extend(trial_id, body.get("minutes"), body.get("operation_id"),
+                                         body.get("expected_ends_at"))
+                return jsonify(with_link((extended, None)))
+            return jsonify(with_link(rounds.manage(trial_id, action, body)))
+        except OSError as exc:
+            raise TrialError("场次状态暂时无法保存，请核对最新状态后重试。", 503) from exc
 
     @app.route("/trial/<trial_id>/proxy/<int:port>/", defaults={"path": ""}, methods=["GET", "POST"])
     @app.route("/trial/<trial_id>/proxy/<int:port>/<path:path>", methods=["GET", "POST"])

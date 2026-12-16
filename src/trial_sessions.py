@@ -355,9 +355,15 @@ class TrialRounds:
             self._save_live(trial)
             return self._summary(trial), trial.recovery_token
 
-    def claim(self, token, browser):
+    def claim(self, token, browser, *, on_attempt=None):
         with self._lock:
             trial = self._current()
+            # Only associate a request with a round after matching its link or browser.
+            if trial and on_attempt and (
+                token_matches(token, trial.claim_token) or token_matches(token, trial.accepted_token)
+                or token_matches(token, trial.recovery_token) or token_matches(browser, trial.browser)
+            ):
+                on_attempt(trial.directory)
             if trial and trial.status == "waiting" and token_matches(token, trial.claim_token):
                 claimed_at = self.wall_clock()
                 trial = replace(

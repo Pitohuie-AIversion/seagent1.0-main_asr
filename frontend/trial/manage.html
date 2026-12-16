@@ -58,6 +58,13 @@
       <button id="end" type="button" hidden>结束场次</button>
     </section>
     <p id="message" role="status"></p>
+    <details>
+      <summary>核对未成功创建的场次</summary>
+      <form action="{{ url_for('creation_failure') }}" method="get">
+        <label>请求编号<input name="request_id" pattern="req_[0-9a-f]{16}" required></label>
+        <button type="submit">查询</button>
+      </form>
+    </details>
   </main>
   <script>
     const createForm = document.getElementById("create");
@@ -120,7 +127,10 @@
       options.signal = AbortSignal.timeout(payload ? 90000 : 5000);
       const response = await fetch(path, options);
       const data = await response.json();
-      if (!response.ok) throw Object.assign(new Error(data.msg), { status: response.status });
+      if (!response.ok) {
+        const reason = data.request_id ? data.msg + " 请求编号 " + data.request_id : data.msg;
+        throw Object.assign(new Error(reason), { status: response.status, requestId: data.request_id });
+      }
       return data;
     }
 
@@ -159,6 +169,7 @@
       } catch (error) {
         if (!guarded && payload.operation_id && (!error.status || error.status >= 500)) {
           message.textContent = "延长结果未核实，请点击核对上次延长，不会重复增加时间。";
+          if (error.requestId) message.textContent += " 请求编号 " + error.requestId;
           extendForm.querySelector("button").textContent = "核对上次延长";
         } else {
           if (!guarded && payload.operation_id) clearExtension();

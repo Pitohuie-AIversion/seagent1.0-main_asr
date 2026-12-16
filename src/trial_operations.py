@@ -152,6 +152,11 @@ def record_response(directory, request_id, path, stage, status, body, operation_
                   feedback_id=feedback if feedback and re.fullmatch(r"FB-[0-9A-F]{16}", feedback) else None)
     if path.startswith("manage/"):
         record["status"] = identifier(body.get("stage") or body.get("status"))
+        if stage in {"create", "claim", "extend", "reissue", "recover", "end"}:
+            record["trial_id"] = identifier(body.get("id"))
+            for key in ("claim_expires_at", "ends_at", "ended_at"):
+                if isinstance(body.get(key), str):
+                    record[key] = body[key]
     if stage in {"feedback_followup", "feedback_status"}:
         for key in ("action", "expected_revision"):
             if key in body:

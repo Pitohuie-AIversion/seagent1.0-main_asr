@@ -44,6 +44,7 @@
         if (!response.ok) {
           retry.hidden = !token || ![409, 503].includes(response.status);
           message.textContent = token ? data.msg : "请打开内测负责人提供的完整试用链接。";
+          if (data.request_id) message.textContent += " 请求编号 " + data.request_id;
           return;
         }
         if (data.session_id) {

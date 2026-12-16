@@ -116,3 +116,30 @@ def test_legacy_cases_keep_history_and_use_close_without_inventing_a_fix(trial_s
         "action": "close_without_fix", "revision": 2, "resolution": "answered", "reply": "已说明使用步骤。",
     }).json["stage"] == "closed"
     assert url(admin, detail + "/regression", headers=headers).status_code == 409
+
+
+def test_evidence_lock_preserves_feedback_detail_and_triage(trial_setup):
+    import sqlite3
+    from src.trial_evidence import TrialEvidence
+
+    rounds, app, _ = trial_setup
+    admin, tester = app.test_client(), app.test_client()
+    headers = admin_headers(admin)
+    entry = claim(tester, open_round(admin, headers)["link"]).json["entry"]
+    trial = rounds._latest
+    rid = url(tester, entry + "api/chat", method="POST", json={"message": "test"}).headers["X-Request-ID"]
+    assert url(tester, entry + "_trial/feedback/context", method="POST",
+               json=dict(nonce="a" * 32, view="workspace")).status_code == 200
+    feedback = post_case(tester, entry, "feedback remains available")
+    path = f"/manage/feedback/{trial.id}/{feedback['id']}"
+    with sqlite3.connect(TrialEvidence(trial.directory).path) as db:
+        db.execute("BEGIN EXCLUSIVE")
+        page = url(admin, path, headers=headers)
+        assert page.status_code == 200 and "feedback remains available" in page.text
+        assert "关联原始记录暂时无法读取" in page.text
+        result = url(admin, path + "/followup", method="POST", headers=headers,
+                     json=dict(action="triage", revision=0, priority="normal", category="defect", note="test"))
+        assert result.json["revision"] == 1
+    restored = url(admin, path, headers=headers)
+    assert f"/manage/turns/{trial.id}/{rid}" in restored.text and "关联原始记录暂时无法读取" not in restored.text
+    assert url(tester, path).status_code == 401
