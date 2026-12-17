@@ -198,7 +198,7 @@ class BlockerPriorityTransitionsTest(unittest.TestCase):
         dm = DialogueManager(self.llm, self.kb)
         with tempfile.TemporaryDirectory() as folder:
             self.kb.state_info.state_file = Path(folder) / "state.yaml"
-            self.kb.state_info.set_status("WROV-250-001", {"overall_status": "available"})
+            self.kb.state_info.set_status("WROV-250-001", {"overall_status": "available", "current_velocity": 0.3, "turbidity": 3})
             self._assert_real_oilfield_preview_block(dm)
 
     def _assert_real_oilfield_preview_block(self, dm):

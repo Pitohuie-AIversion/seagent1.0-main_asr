@@ -133,7 +133,7 @@ def build_burial_task(
         f"我想做管缆埋设，{task_window()}，"
         f"水深{water_depth}，管缆类型为海底油气管道，起始点{start}，结束点{end}，"
         f"设备型号为{equipment_model}，具体机器人编号为{unit_id}，"
-        "携带工具为高压水射流喷冲埋设模块，优先级 7"
+        "携带工具为TSS管缆跟踪系统，优先级 7"
     )
 
 
@@ -216,7 +216,7 @@ def verify_complete_pipeline_extraction(step, response):
         "task_type_key": "pipeline_inspection",
         "equipment_family": "观察级深海机器人",
         "equipment_type": "观察级深海机器人 75HP",
-        "equipment_name": "观察级深海机器人 75HP-001",
+        "equipment_name": "观察级深海机器人75HP-001",
         "cable_type": "海底油气管道",
         "start_point": {"lat": 17.6, "lon": 111.0},
         "end_point": {"lat": 17.7, "lon": 111.1},
@@ -705,7 +705,7 @@ def _run_tests():
             "TS-13", "语义补全完成后，海床质地不匹配，应拒绝",
             "CRAWLER-1600-001", normal_params_work,
             [
-                f"我想做管缆埋设，{task_window()}，水深300米，管缆类型为海底油气管道，起始点{LINGSHUI_COORDINATES}，结束点(17.53,110.18)，设备型号为履带式海底重载作业机器人 1600HP，具体机器人编号为CRAWLER-1600-001，携带工具为高压水射流喷冲埋设模块，优先级 7",
+                f"我想做管缆埋设，{task_window()}，水深300米，管缆类型为海底油气管道，起始点{LINGSHUI_COORDINATES}，结束点(17.53,110.18)，设备型号为履带式海底重载作业机器人 1600HP，具体机器人编号为CRAWLER-1600-001，携带工具为TSS管缆跟踪系统，优先级 7",
                 f"将位置修改为：起始点{SAFE_PIPELINE_START}，结束点{SAFE_PIPELINE_END}"
             ],
             [

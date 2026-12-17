@@ -105,7 +105,7 @@ class Issue12RuntimeAvailabilityGateTest(unittest.TestCase):
     def _set_raw_state(self, unit_id: str, state_dict: dict):
         with self.kb.state_info._snapshot_lock(exclusive=True):
             snap = self.kb.state_info._load_state_unlocked()
-            snap["robots"][unit_id] = state_dict
+            snap["robots"][unit_id] = {"current_velocity": 0.3, "turbidity": 3, **state_dict}
             self.kb.state_info._save_state_unlocked(snap)
 
     def test_1_online_idle_fresh_state_allows_publish(self):

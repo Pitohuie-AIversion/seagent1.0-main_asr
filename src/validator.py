@@ -1124,7 +1124,7 @@ class TaskValidator:
         context = None
         if task_type == "tree_valve_operation" and task_state.get("oilfield_entity_id"):
             context = OilfieldEntityLinker(self.kb.environment, rules).evaluate_context(
-                entity_id=task_state["oilfield_entity_id"], coordinates=task_state.get("oilfield_coordinates"),
+                entity_id=task_state["oilfield_entity_id"], coordinates=task_state.get("oilfield_coordinates") or task_state.get("start_point"),
                 water_depth=water_depth)
         for c in rules:
             check = c["check_type"]
