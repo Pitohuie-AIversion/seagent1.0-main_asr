@@ -118,7 +118,9 @@ def test_scheduled_execution_requires_fresh_observation_and_recovers(kb):
     from src.ros_execution import ExecutionReviewRequired, review_scheduled
 
     start, end = NOW.isoformat(), (NOW + timedelta(hours=1)).isoformat()
-    task = {"task_type_key": "pipeline_inspection", "equipment_unit_id": UNIT, "start_time": start, "end_time": end}
+    task = {"task_type_key": "pipeline_inspection", "equipment_unit_id": UNIT, "start_time": start, "end_time": end,
+            "water_depth": 300, "start_point": {"lat": 17.6, "lon": 111.0}, "end_point": {"lat": 17.7, "lon": 111.1},
+            "cable_type": "海底油气管道", "payload": ["多波束声呐系统"]}
     intent = {"intent_id": "TI2026121001", "task_type": "pipeline_inspection", "time": {"start": start, "end": end},
               "conditions": {"runtime_validation": {"required": True, "task_state": task}}}
     earlier = NOW - timedelta(seconds=1801)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run CPU verification in disposable source copies and preserve the evidence."""
+"""Run CPU and isolated real-model verification in disposable source copies and preserve the evidence."""
 
 import argparse
 from hashlib import sha256
@@ -16,7 +16,10 @@ import time
 
 
 ROOT = Path(__file__).resolve().parents[1]
+QUICK = ("tests/test_safety_admission_contract.py", "tests/test_accumulation_fixtures.py",
+         "tests/test_issue_14_publish_state_version_race.py", "tests/test_telemetry_observations.py")
 MAINTAINED = (
+    "tests/test_safety_admission_contract.py",
     "regression/seagent1",
     "tests/test_runtime_config.py",
     "tests/test_core_correctness.py",
@@ -189,7 +192,7 @@ def report_to(output, report):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--suite", choices=("gate", "full"), default="gate")
+    parser.add_argument("--suite", choices=("gate", "full", "quick", "browser", "real-model", "release"), default="gate")
     parser.add_argument("--output", type=Path, help="new, empty run directory outside the checkout")
     parser.add_argument("--timeout", type=int, help="per-stage timeout in seconds")
     args = parser.parse_args()
@@ -206,6 +209,9 @@ def main():
         except FileExistsError:
             parser.error("--output must be a new directory")
 
+    if args.suite in {"browser", "real-model", "release"}:
+        from trial_verification import run
+        return run(args.suite, output, args.timeout or 7200, report_to)
     timeout = args.timeout or (2400 if args.suite == "full" else 480)
     path = str(Path(sys.executable).parent) + os.pathsep + os.defpath + os.pathsep + os.environ.get("PATH", "")
     print(f"CPU verification evidence: {output}", flush=True)
@@ -227,7 +233,7 @@ def main():
             print("\n".join(report["preflight"]["errors"]), file=sys.stderr)
             return 2
 
-        stages = ("compile", "maintained", "reload", "ros", "admission") if args.suite == "gate" else ("full",)
+        stages = ("compile", "maintained", "reload", "ros", "admission") if args.suite == "gate" else (args.suite,)
         for name in stages:
             directory = scratch / name
             cwd = directory / "project"
@@ -242,7 +248,7 @@ def main():
                 command = ["regression/seagent1/run_suite.py", "--suite", "full", "--layer", "admission",
                            "--output", str(evidence / "admission.json")]
             else:
-                cases = {"maintained": MAINTAINED, "reload": RELOAD, "ros": ROS, "full": ()}[name]
+                cases = {"quick": QUICK, "maintained": MAINTAINED, "reload": RELOAD, "ros": ROS, "full": ()}[name]
                 command = pytest_command(evidence, directory, cases)
             report["stages"][name] = run_stage(name, command, cwd, env, evidence, timeout)
             report_to(output, report)

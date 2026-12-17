@@ -35,6 +35,8 @@ def ensure_backend_running():
         except Exception:
             time.sleep(1)
 
+    if os.getenv("SEAGENT_REQUIRE_RUNNING_BACKEND") == "1":
+        raise RuntimeError("isolated service failed, refusing mock fallback")
     print(f"🚀 Starting backend server on port {PORT}...")
     env = os.environ.copy()
     env["OFFLINE_MOCK"] = "1"
@@ -62,7 +64,7 @@ def start_headless_chrome(user_data_dir: str):
     print(f"🌐 Launching Headless Chrome on CDP port {CDP_PORT} (user_data_dir: {user_data_dir})...")
 
     cmd = [
-        "/usr/bin/google-chrome",
+        os.getenv("CHROME_BIN", "/usr/bin/google-chrome"),
         "--headless=new",
         "--no-sandbox",
         "--disable-gpu",

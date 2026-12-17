@@ -61,3 +61,56 @@ def test_future_defers_current_but_execution_must_check(case):
             result = validator.validate_task(task, purpose="runtime_execution")
             assert result.checks["C017"] == status
             assert ValidationResult.from_dict(result.to_dict()).checks == result.checks
+
+
+@pytest.mark.parametrize("purpose", ["publish", "runtime_execution"])
+@pytest.mark.parametrize("field", ["water_depth", "end_time", "start_time", "end_point", "start_point"])
+def test_incomplete_input_is_not_an_approval(case, purpose, field):
+    kb, task = case
+    task.pop(field)
+    snap = kb.get_unit_state_snapshot(task["equipment_unit_id"])
+    snap["state"].update(update_timestamp=get_current_datetime().isoformat(), water_current_velocity=0.3,
+                         current_velocity=0.3, water_turbidity=3, turbidity=3)
+    with patch.object(kb, "get_unit_state_snapshot", return_value=snap):
+        result = TaskValidator(kb).validate_task(task, purpose=purpose, require_complete=True)
+    assert result.overall_status == "validation_error" and "必要安全检查" in result.error["message"]
+
+
+def test_missing_or_conflicting_measurements_cannot_clear_strong_current(case):
+    kb, task = case
+    snap = kb.get_unit_state_snapshot(task["equipment_unit_id"])
+    snap["state"].update(water_current_velocity=1.5, current_velocity=0.3)
+    with patch.object(kb, "get_unit_state_snapshot", return_value=snap):
+        validator = TaskValidator(kb)
+        assert validator.validate_task(task, purpose="publish").overall_status == "validation_error"
+        for k in ("water_current_velocity", "current_velocity"):
+            snap["state"].pop(k)
+        assert validator.validate_task(task, purpose="runtime_execution").overall_status == "validation_error"
+
+
+def test_rule_checks_cannot_return_an_empty_success(case):
+    kb, task = case
+    validator = TaskValidator(kb)
+    with patch.object(validator, "_run_checks", return_value=[]):
+        result = validator.validate_task(task, purpose="publish", require_complete=True)
+    assert result.overall_status == "validation_error" and "C017" in result.error["message"]
+
+
+def test_positive_baselines_match_active_catalog_and_stale_fixtures_fail():
+    from regression.seagent1.safety_preflight import baseline, verify
+
+    assert verify() == {"tasks": 14, "cases": 200}
+    kb = KnowledgeBase()
+    for unit, tool in [("TOWED-1500-001", "TSS管缆跟踪系统"), ("CRAWLER-1600-001", "高压水射流喷冲埋设模块")]:
+        with pytest.raises(ValueError):
+            baseline(kb, "管缆埋设", unit, tool, get_current_datetime())
+
+
+def test_safety_dataset_unique_and_expected_split():
+    from regression.seagent1.safety_cases import generate
+
+    rows = list(generate())
+    for prefix in ("S", "X"):
+        group = [c for c in rows if c["id"].startswith(prefix)]
+        assert len(group) == 100 and sum(c["holdout"] for c in group) == 20
+        assert len({(r["unit"], r["name"], r["depth"], r["category"]) for r in group}) == 100

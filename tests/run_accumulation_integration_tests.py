@@ -480,7 +480,8 @@ def _run_tests():
                 build_pipeline_task(include_priority=False),
                 build_pipeline_task(),
             ],
-            [expect_stage("ready"), expect_stage("ready")]
+            [lambda step, res: (not res["done"] and res["task_type"] == "pipeline_inspection",
+                                    "Expected an unpublished inspection draft"), expect_stage("ready")]
         ),
         
         # TS-02

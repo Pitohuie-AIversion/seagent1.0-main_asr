@@ -100,7 +100,7 @@ class TestPublishStateVersionRace(unittest.TestCase):
             if call_count[0] >= 2:
                 snap["state_version"] = snap["state_version"] + 10
                 snap["state"] = dict(snap["state"])
-                snap["state"]["current_velocity"] = 5.0
+                snap["state"]["water_current_velocity"] = snap["state"]["current_velocity"] = 5.0
             return snap
 
         kb.state_info.get_unit_state_snapshot = mock_changed_snapshot
@@ -167,7 +167,7 @@ class TestPublishStateVersionRace(unittest.TestCase):
             if call_count[0] >= 2:
                 snap["state_version"] = snap["state_version"] + 1
                 snap["state"] = dict(snap["state"])
-                snap["state"]["turbidity"] = 15  # 触发 C014 软警告
+                snap["state"]["water_turbidity"] = snap["state"]["turbidity"] = 15  # 触发 C014 软警告
             return snap
 
         kb.state_info.get_unit_state_snapshot = mock_soft_changed_snapshot
