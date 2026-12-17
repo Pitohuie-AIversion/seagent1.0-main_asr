@@ -1202,14 +1202,12 @@ class TestRuntimeV2Integration(unittest.TestCase):
                     "src.dialogue_manager.is_normalization_contract_v2_enabled",
                     return_value=normalization_flag,
                 ):
-                    dm.process("改用AUV-324cc-001并携带TSS管缆跟踪传感器")
+                    reply = dm.process("改用AUV-324cc-001并携带TSS管缆跟踪传感器")
 
-                self.assertEqual(
-                    dm.task_state.get("equipment_unit_id"),
-                    "AUV-324cc-001",
-                )
-                self.assertNotEqual(dm.slot_store.slots["payload"].status, "valid")
-                self.assertNotIn("payload", dm.task_state)
+                # The unit and its requested tool form a single transaction.
+                self.assertIn("操作失败", reply)
+                self.assertNotIn("equipment_unit_id", dm.slot_store.get_task_state())
+                self.assertNotIn("payload", dm.slot_store.get_task_state())
 
     def test_same_turn_parent_robot_selector_collapses_before_payload_validation(self):
         """Class/Family 唯一下级须先在沙箱收敛，再校验依赖 Variant 的载荷。"""
@@ -1343,20 +1341,15 @@ class TestRuntimeV2Integration(unittest.TestCase):
                         "src.dialogue_manager.is_normalization_contract_v2_enabled",
                         return_value=normalization_flag,
                     ):
-                        dm.process(f"改用AUV-324cc-001并添加{payload_name}")
+                        reply = dm.process(f"改用AUV-324cc-001并添加{payload_name}")
 
-                    self.assertEqual(
-                        dm.task_state.get("equipment_unit_id"),
-                        "AUV-324cc-001",
-                    )
                     if should_succeed:
+                        self.assertEqual(dm.task_state.get("equipment_unit_id"), "AUV-324cc-001")
                         self.assertEqual(dm.task_state.get("payload"), ["侧扫声呐系统"])
                     else:
-                        self.assertNotEqual(
-                            dm.slot_store.slots["payload"].status,
-                            "valid",
-                        )
-                        self.assertNotIn("payload", dm.task_state)
+                        self.assertIn("操作失败", reply)
+                        self.assertNotIn("equipment_unit_id", dm.slot_store.get_task_state())
+                        self.assertNotIn("payload", dm.slot_store.get_task_state())
 
     def test_confirmed_payload_alias_is_accepted_as_a_direct_slot_value(self):
         for enabled in (False, True):

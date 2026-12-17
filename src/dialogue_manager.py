@@ -293,6 +293,7 @@ from .draft_turn import (
 from .business_queries import (
     device_depth_answer, grounded_project_answer, is_read_depth_context, task_key_for_query, task_status_question,
 )
+from . import payload_editor
 from .turn_decisions import (
     JobChoice, apply_device_evidence, choose, compatible_units, device_intent, separate_requests,
 )
@@ -2684,6 +2685,26 @@ class DialogueManager:
         named = mentioned_tasks(route_text, self.kb.get_task_type_map())
         target = next(iter(named)) if len(named) == 1 else None
         target_key = named.get(target) if target else draft_key
+        catalog = self.kb.assets.get("payload_catalog", {})
+        tools = payload_editor.parse_request(route_text, catalog)
+        saved_tools = list(self.slot_store.get_task_state().get("payload") or [])
+        tool_result = None
+        tools_only = not (target or device.unit or device.family or urgency.change or re.search(
+            r"水深|开始时间|结束时间|更换机器人|换机|指定机器人|改用|切换设备", route_text,
+        ))
+        if (has_draft and tools.read and not tools.edits and tools_only
+                and not execution_control_requested and self.phase not in {"done", "rejected"}):
+            reply = "当前携带工具：" + payload_editor.describe(saved_tools) + "。"
+            if tools.read == "recommend":
+                options = self.builder.get_required(draft_key, self.mode, self.task_state)
+                field = next((f for f in options if f["key"] == "payload"), {})
+                reply += "可供选择的工具：" + payload_editor.describe(field.get("allowed_values")) + "。请明确选择，未修改清单。"
+            elif tools.read == "hold":
+                reply += "工具可稍后选择，清单未修改。"
+            elif tools.read == "keep":
+                reply += "清单未修改。"
+            return self._record_urgency_reply(user_message, reply)
+        tool_order = bool(tools.edits and (draft_key or target) and not execution_control_requested)
         device_order = (deferred or device.unit or device.recommend or device.family or device.authorize) and (
             draft_key or (target and re.search(r"准备做|创建|新建|安排|先建|做个", route_text))
         ) and not re.search(r"只查|只想了解|不要创建|能否|是否|[?？]", route_text)
@@ -2719,7 +2740,7 @@ class DialogueManager:
         plan = route.interaction_plan
         # Explicit constraints belong to the user, even if planning omitted them.
         pending_answer = pending_urgency is not None and answers_task_question(route_text, named)
-        force_write = bool(chosen or urgency.change is not None or urgency.conflict or device_order or pending_answer)
+        force_write = bool(tool_order or chosen or urgency.change is not None or urgency.conflict or device_order or pending_answer)
         if force_write and not urgency.read_only and not execution_control_requested:
             if not plan or plan.operation != "WRITE" or plan.request_scope in {"off_topic", "reported"}:
                 route = IntentRouteResult("WRITE", 1.0, "explicit_draft_instruction")
@@ -3041,7 +3062,7 @@ class DialogueManager:
             self.conversation_history.append({"role": "assistant", "content": reply})
             return reply
 
-        if device_order and not draft_key and target:
+        if (device_order or tool_order) and not draft_key and target:
             ordinary_draft_task = target
         known_task_name = chosen
         if urgency_mode is not None and len(named_tasks) == 1:
@@ -3443,7 +3464,20 @@ class DialogueManager:
             if mention_guidance:
                 extraction_res.setdefault("unresolved", []).append(mention_guidance)
 
-            self._normalize_payload_list_mutations(extraction_res, user_message, new_slots)
+            if "payload" in effective_schema_keys and (tools.edits or tools.read):
+                # Explicit requests are resolved once against the projected device.
+                # Reject malformed model patches above, but never let a guessed
+                # replacement override an evidenced add, removal or read.
+                extraction_res["slot_candidates"] = [
+                    c for c in extraction_res["slot_candidates"]
+                    if c.get("canonical_key") != "payload"
+                    and not (tools_only and c.get("canonical_key", "").startswith("equipment_"))
+                ]
+                extraction_res["list_mutations"] = [
+                    m for m in extraction_res.get("list_mutations", []) if m.get("field") != "payload"
+                ]
+            else:
+                self._normalize_payload_list_mutations(extraction_res, user_message, new_slots)
 
             filtered_mutations = []
             for mutation in extraction_res.get("list_mutations", []):
@@ -3487,10 +3521,26 @@ class DialogueManager:
                 working_mode,
                 effective_state,
             )
-            self._restore_explicit_payload_addition(
-                extraction_res, user_message, required_field_defs, effective_state,
-            )
             payload_field = next((field for field in required_field_defs if field["key"] == "payload"), None)
+            projected_change = any(
+                effective_state.get(k) != self.task_state.get(k)
+                for k in ROBOT_CASCADE_FIELDS
+            )
+            prior_tools = [] if transition_state_active else saved_tools
+            if "payload" in effective_schema_keys and (
+                tools.edits or (projected_change and prior_tools and not extraction_res.get("list_mutations"))
+            ):
+                try:
+                    if payload_field is None:
+                        raise payload_editor.InvalidEdit("该任务不支持选配工具")
+                    if device.unit and effective_state.get("equipment_unit_id") != device.unit:
+                        raise payload_editor.InvalidEdit("设备编号未确认，请先核对机号")
+                    tool_result = payload_editor.evaluate(tools.edits, prior_tools, payload_field, catalog)
+                except payload_editor.InvalidEdit as exc:
+                    return self._record_urgency_reply(
+                        user_message, f"操作失败：{exc}。设备和工具均未修改。当前携带工具："
+                        + payload_editor.describe(saved_tools) + "。",
+                    )
             if payload_field is not None:
                 for candidate in extraction_res.get("slot_candidates", []):
                     if candidate.get("canonical_key") == "payload":
@@ -3660,6 +3710,16 @@ class DialogueManager:
                             "error": f"不支持的列表字段 '{m_field}'",
                         }
                         break
+
+            if tool_result is not None:
+                info = {"value": tool_result, "raw_value": user_message,
+                        "source": "rule_parser", "confidence": 1.0}
+                stage2_updates["payload"] = merged_updates_meta["payload"] = info
+                merged_updates["payload"] = tool_result
+            if payload_mutation_failed and (len(list_mutations) > 1 or projected_change and saved_tools):
+                return self._record_urgency_reply(
+                    user_message, "操作失败：" + mutation_failure_result["error"] + "。原设备和工具清单未修改。",
+                )
 
             raw_stage2 = self._merge_coordinate_updates(user_message, {k: v.get("value") if isinstance(v, dict) else v for k, v in stage2_updates.items()}, required_field_defs)
             for k, v in raw_stage2.items():
@@ -3919,6 +3979,17 @@ class DialogueManager:
 
         curr_task_type_key = new_slots.get("task_type_key").value if (new_slots.get("task_type_key") and new_slots.get("task_type_key").status == "valid") else None
 
+        if tool_result is not None:
+            final_tools = new_slots.get("payload")
+            final_value = final_tools.value if final_tools and final_tools.status == "valid" else []
+            final_unit = new_slots.get("equipment_unit_id")
+            if (final_value != tool_result or device.unit and (
+                    not final_unit or final_unit.status != "valid" or final_unit.value != device.unit)):
+                return self._record_urgency_reply(
+                    user_message, "操作失败：设备和携带工具未通过最终校验，原清单未修改。当前携带工具："
+                    + payload_editor.describe(saved_tools) + "。",
+                )
+
         # Auto-generate internal_id (UUIDv4) and task_id inside new_slots BEFORE commit
         if curr_task_type_key:
             internal_id_slot = new_slots.get("internal_id")
@@ -4121,6 +4192,9 @@ class DialogueManager:
             asks_missing=asks_missing,
         )
         reply = self._ensure_constraint_details(reply, constraint_context)
+
+        if tool_result is not None and tools.edits:
+            reply += "\n" + payload_editor.receipt(saved_tools, self.task_state.get("payload") or [])
 
         if payload_mutation_failed and mutation_failure_result:
             err_msg = mutation_failure_result.get("error") or "载荷修改操作失败。"
