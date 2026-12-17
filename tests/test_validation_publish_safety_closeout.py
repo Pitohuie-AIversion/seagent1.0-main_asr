@@ -46,6 +46,7 @@ class TestValidationPublishSafetyCloseout(unittest.TestCase):
             "status_ref": "WROV-250-001",
             "state_version": 1,
             "state": {
+                "current_velocity": 0.3, "turbidity": 3,
                 "overall_status": "available",
                 "update_timestamp": now_str,
                 "confidence": 0.95,
@@ -137,7 +138,7 @@ class TestValidationPublishSafetyCloseout(unittest.TestCase):
             "unit_id": "WROV-250-001",
             "status_ref": "REF-001",
             "state_version": 1,
-            "state": {"overall_status": "available"},
+            "state": {"overall_status": "available", "current_velocity": 0.3, "turbidity": 3},
         }
         mock_kb.robot_matches_task.return_value = True
         mock_kb.validate_robot_selection_from_task_state.return_value = {
@@ -172,7 +173,7 @@ class TestValidationPublishSafetyCloseout(unittest.TestCase):
             "unit_id": "WROV-250-001",
             "status_ref": "REF-001",
             "state_version": 1,
-            "state": {"overall_status": "available", "current_velocity": 0.6, "update_timestamp": now_str},
+            "state": {"overall_status": "available", "turbidity": 3, "current_velocity": 0.6, "update_timestamp": now_str},
         }
 
         # Hard violation (C017: current_velocity 1.5 m/s)
@@ -180,7 +181,7 @@ class TestValidationPublishSafetyCloseout(unittest.TestCase):
             "unit_id": "WROV-250-001",
             "status_ref": "REF-001",
             "state_version": 1,
-            "state": {"overall_status": "available", "current_velocity": 1.5, "update_timestamp": now_str},
+            "state": {"overall_status": "available", "turbidity": 3, "current_velocity": 1.5, "update_timestamp": now_str},
         }
 
         mock_kb = MagicMock(spec=KnowledgeBase)

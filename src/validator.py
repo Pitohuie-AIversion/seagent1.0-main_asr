@@ -25,6 +25,8 @@ from .knowledge_retriever import (
     RobotSelectionDataError,
     robot_selection_result_contract_error,
 )
+from .safety_checks import missing_inputs, required_rules
+from .oilfield_linker import OilfieldEntityLinker
 from .simulated_time import get_current_datetime, uses_system_clock
 from .state_info import TELEMETRY_MAX_FUTURE_SKEW_SECONDS
 from .task_time import BEIJING_TZ, task_instant
@@ -108,10 +110,20 @@ class ValidationResult:
     state_snapshot: dict | None
     violations: list[Violation] = field(default_factory=list)
     error: dict | None = None
+    purpose: str = ""
+    checks: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def admission_status(self):
+        if self.purpose == "interactive" and self.overall_status in ("valid", "pending_runtime_validation"):
+            return "missing"
+        return self.overall_status
 
     def to_dict(self) -> dict:
         return {
             "overall_status": self.overall_status,
+            "purpose": self.purpose,
+            "checks": self.checks.copy(),
             "validated_at": self.validated_at,
             "task_version": self.task_version,
             "validation_version": self.validation_version,
@@ -132,7 +144,9 @@ class ValidationResult:
             if isinstance(v, (dict, Violation))
         ]
         return cls(
-            overall_status=str(data.get("overall_status", "valid")),
+            overall_status=str(data.get("overall_status", "validation_error")),
+            purpose=str(data.get("purpose", "")),
+            checks=dict(data.get("checks") or {}),
             validated_at=str(data.get("validated_at", "")),
             task_version=int(data.get("task_version", 1)),
             validation_version=int(data.get("validation_version", 1)),
@@ -698,11 +712,15 @@ class TaskValidator:
                 and error_dict.get("code") in ("INVALID_STATE_SNAPSHOT", "MISSING_TELEMETRY", "EXPIRED_TELEMETRY", "INVALID_STATE_DATA", "STATE_READ_FAILED")
             )
 
+            checks = {}
+            if purpose not in {"interactive", "preview", "publish", "runtime_execution"}:
+                raise ValueError("未知的校验阶段")
             if error_dict is None:
-                violations = self._run_checks(task_state, trigger_fields=None, state_snapshot=state_snapshot, purpose=purpose)
+                violations = self._run_checks(task_state, trigger_fields=None, state_snapshot=state_snapshot,
+                                              purpose=purpose, checks=checks)
             elif defer_telemetry_error:
                 # Missing live evidence does not stop collection or static planning.
-                violations = self._run_checks(task_state, trigger_fields=None, state_snapshot=None, purpose=purpose)
+                violations = self._run_checks(task_state, trigger_fields=None, state_snapshot=None, purpose=purpose, checks=checks)
                 error_dict = None
             else:
                 # 存在 validation_error 时，不得返回空违规列表
@@ -784,7 +802,7 @@ class TaskValidator:
                 validation_version = (previous_result.validation_version + 1) if previous_result else 1
 
             return ValidationResult(
-                overall_status=overall_status,
+                overall_status=overall_status, purpose=purpose, checks=checks,
                 validated_at=validated_at,
                 task_version=task_version,
                 validation_version=validation_version,
@@ -805,7 +823,7 @@ class TaskValidator:
             )
             fp = _compute_fingerprint(task_version, None, None, [err_v], err_dict)
             return ValidationResult(
-                overall_status="validation_error",
+                overall_status="validation_error", purpose=purpose,
                 validated_at=get_current_datetime().isoformat(timespec="seconds"),
                 task_version=task_version,
                 validation_version=1,
@@ -1058,6 +1076,7 @@ class TaskValidator:
         trigger_fields: set[str] | None,
         state_snapshot: dict | None,
         purpose: str = "interactive",
+        checks: dict | None = None,
     ) -> list[Violation]:
         violations = []
         task_type = task_state.get("task_type_key")
@@ -1086,20 +1105,28 @@ class TaskValidator:
             )
         )
 
+        rules = self.kb.get_constraints()
+        required = required_rules(rules, task_type) if checks is not None and (purpose in ("publish", "runtime_execution") or (purpose == "preview" and task_type)) else set()
         visible_snapshot = state_snapshot
         readiness = None
         state = state_snapshot.get("state") if state_snapshot else None
         dynamic = purpose in ("preview", "publish", "runtime_execution")
         runtime_window = purpose == "runtime_execution" or self._is_task_start_now(task_state)
         if isinstance(state, dict) and (OBSERVATIONS in state or uses_system_clock()) and dynamic and runtime_window:
-            readiness = observation_problems(state, get_current_datetime(), observation_age_limits(self.kb.get_constraints()))
+            readiness = observation_problems(state, get_current_datetime(), observation_age_limits(rules))
             if readiness:
                 # Unusable values cannot cause operational warnings or clear a hard check.
                 stale_fields = set(readiness) | {alias for alias, field in FIELD_ALIASES.items() if field in readiness}
                 visible_snapshot = {**state_snapshot, "state": {key: value for key, value in state.items()
                                                                 if key not in stale_fields}}
 
-        for c in self.kb.get_constraints():
+        missing = missing_inputs(task_state, rov, (visible_snapshot or {}).get("state") or {})
+        context = None
+        if task_type == "tree_valve_operation" and task_state.get("oilfield_entity_id"):
+            context = OilfieldEntityLinker(self.kb.environment, rules).evaluate_context(
+                entity_id=task_state["oilfield_entity_id"], coordinates=task_state.get("oilfield_coordinates"),
+                water_depth=water_depth)
+        for c in rules:
             check = c["check_type"]
 
             # 若是增量模式，跳过与 changed_fields 无关的约束（但硬约束除外）
@@ -1117,20 +1144,39 @@ class TaskValidator:
                 if not task_type or task_type not in applies:
                     continue
 
-            if check == "state_timestamp" and readiness is not None:
+            outcome = "passed"
+            v = None
+            if check in _DYNAMIC_CHECKS and (not dynamic or not runtime_window):
+                outcome = "deferred"
+            elif check in ("oilfield_reference_depth_exceeded", "oilfield_coordinate_mismatch"):
+                if context is None:
+                    outcome = "not_applicable"
+                else:
+                    issue = next((x for x in context.issues if x.constraint_id == c["id"]), None)
+                    if issue:
+                        v = Violation(issue.constraint_id, issue.constraint_name, issue.message,
+                                      issue.severity, list(issue.related_fields), check_type=check)
+            elif check == "state_timestamp" and readiness is not None:
                 if readiness:
-                    violations.append(Violation(
-                        c["id"], c["name"], observation_problem_message(readiness), c["severity"],
-                        _CHECK_FIELDS[check], check_type=check, observed_value=readiness,
-                    ))
-                continue
-            v = self._check_one(
-                c, check, task_state, rov, water_depth, tree_type,
-                visible_snapshot, purpose=purpose
-            )
+                    v = Violation(c["id"], c["name"], observation_problem_message(readiness), c["severity"],
+                                  _CHECK_FIELDS[check], check_type=check, observed_value=readiness)
+            else:
+                v = self._check_one(c, check, task_state, rov, water_depth, tree_type,
+                                    visible_snapshot, purpose=purpose)
             if v:
                 violations.append(v)
+                outcome = v.severity
+            elif outcome == "passed" and check in missing:
+                outcome = "missing"
+            if checks is not None:
+                checks[c["id"]] = outcome
 
+        if required:
+            absent = required.difference(checks)
+            if absent:
+                raise ValueError("安全检查未完成：" + "、".join(sorted(absent)))
+            if not readiness and any(checks.get(k) == "missing" for k in ("C017", "C014", "C020")):
+                raise ValueError("流速、浑浊度或设备状态缺失或不一致，无法完成安全检查")
         return violations
 
     def _is_task_start_now(self, task_state: dict, time_window_minutes: int = 60) -> bool:

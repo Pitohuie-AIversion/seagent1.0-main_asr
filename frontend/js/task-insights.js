@@ -21,7 +21,7 @@
       next: '下一步', collecting: '补充或核对任务参数', validating: '等待条件核验结果',
       confirming: '核对摘要后明确确认发布', blocked_soft: '处理警告后继续', blocked_hard: '调整不满足条件的参数',
       done: '任务已归档；下发与执行结果另行查看', rejected: '本任务已结束',
-      validCheck: '校验通过', pendingCheck: '等待运行条件校验', warningCheck: '存在待处理警告',
+      missingCheck: '参数未齐，尚未完成安全校验', validCheck: '校验通过', pendingCheck: '等待运行条件校验', warningCheck: '存在待处理警告',
       acknowledgedCheck: '存在已确认风险',
       blockedCheck: '条件未满足', errorCheck: '校验未完成：返回异常', noCheck: '尚无有效校验结果',
       staleCheck: '历史校验结果已过期，需重新核验', accepted: '已接受的风险',
@@ -46,7 +46,7 @@
       next: 'Next step', collecting: 'Complete or review task parameters', validating: 'Await validation results',
       confirming: 'Review the summary and explicitly confirm publication', blocked_soft: 'Review warnings to continue', blocked_hard: 'Revise parameters that do not meet conditions',
       done: 'Task archived; see dispatch and execution results separately', rejected: 'This task is closed',
-      validCheck: 'Validation passed', pendingCheck: 'Runtime validation pending', warningCheck: 'Warnings need review',
+      missingCheck: 'Incomplete task, validation pending', validCheck: 'Validation passed', pendingCheck: 'Runtime validation pending', warningCheck: 'Warnings need review',
       acknowledgedCheck: 'Acknowledged risks remain',
       blockedCheck: 'Conditions not met', errorCheck: 'Validation incomplete: error returned', noCheck: 'No current validation result',
       staleCheck: 'Validation is out of date; revalidation required', accepted: 'Acknowledged risks',
@@ -291,7 +291,7 @@
     if (['warning', 'blocked_soft'].includes(outcome) && !cs.hard_violations?.length &&
         !cs.soft_warnings?.length && cs.ignored_soft_warnings?.length) return t().acknowledgedCheck;
     const key = {
-      valid: 'validCheck', pending_runtime_validation: 'pendingCheck', warning: 'warningCheck',
+      missing: 'missingCheck', valid: 'validCheck', pending_runtime_validation: 'pendingCheck', warning: 'warningCheck',
       blocked_soft: 'warningCheck', blocked_hard: 'blockedCheck', validation_error: 'errorCheck',
     }[outcome];
     return t()[key] || t().noCheck;

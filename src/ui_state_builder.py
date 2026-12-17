@@ -586,6 +586,13 @@ def _build_frontend_ui_state_locked(manager: "DialogueManager") -> dict:
 
         slots = _build_slots(manager, slot_snapshot=slot_snapshot)
         constraint_state = _build_constraint_state(manager)
+        result = getattr(manager.slot_store, "validation_result", None)
+        if constraint_state["source"] != "stale_validation_result" and result:
+            constraint_state["checks"] = dict(getattr(result, "checks", {}) or {})
+            constraint_state["purpose"] = getattr(result, "purpose", "")
+        if (constraint_state["overall_status"] in ("valid", "pending_runtime_validation")
+                and (phase == "collecting" or constraint_state.get("purpose") == "interactive")):
+            constraint_state.update(status="missing", overall_status="missing")
         actions = _compute_actions(phase, dialogue_mode)
         read_only = _compute_read_only(phase, dialogue_mode)
         review_id = getattr(manager, "archive_review_id", None)

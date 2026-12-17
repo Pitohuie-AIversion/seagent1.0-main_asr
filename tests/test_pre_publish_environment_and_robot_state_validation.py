@@ -57,6 +57,7 @@ class TestPrePublishEnvironmentAndRobotStateValidation(unittest.TestCase):
             "state_version": 1,
             "updated_at": "2026-08-14T16:00:00+08:00",
             "state": {
+                "current_velocity": 0.3, "turbidity": 3,
                 "overall_status": "available",
                 "is_online": True,
                 "is_busy": False,
@@ -93,6 +94,7 @@ class TestPrePublishEnvironmentAndRobotStateValidation(unittest.TestCase):
             "state_version": 1,
             "updated_at": "2026-08-14T16:50:00+08:00",
             "state": {
+                "current_velocity": 0.3, "turbidity": 3,
                 "overall_status": "unavailable",
                 "is_busy": True,
                 "updated_at": "2026-08-14T16:50:00+08:00",
@@ -142,6 +144,7 @@ class TestPrePublishEnvironmentAndRobotStateValidation(unittest.TestCase):
             "state_version": 1,
             "updated_at": "2026-08-14T16:00:00+08:00",
             "state": {
+                "current_velocity": 0.3, "turbidity": 3,
                 "overall_status": "available",
                 "is_online": True,
                 "thruster_status": "abnormal",  # C022
@@ -200,6 +203,7 @@ class TestPrePublishEnvironmentAndRobotStateValidation(unittest.TestCase):
             "state_version": 1,
             "updated_at": "2026-08-14T16:00:00+08:00",
             "state": {
+                "current_velocity": 0.3, "turbidity": 3,
                 "overall_status": "offline",
                 "is_online": False,
                 "updated_at": "2026-08-14T16:00:00+08:00",
@@ -256,6 +260,7 @@ class TestPrePublishEnvironmentAndRobotStateValidation(unittest.TestCase):
             "state_version": 1,
             "updated_at": "2026-08-14T16:55:00+08:00",
             "state": {
+                "current_velocity": 0.3, "turbidity": 3,
                 "overall_status": "available",
                 "is_online": True,
                 "thruster_status": "abnormal",  # C022 软警告

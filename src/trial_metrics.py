@@ -186,12 +186,12 @@ def classify_intent(result, *_args):
 
 
 def classify_validation(result, *_args):
-    state = result.overall_status
+    state = getattr(result, "admission_status", result.overall_status)
     if state == "validation_error":
         return "error", state
     if state in {"blocked_hard", "blocked_soft"}:
         return "blocked", state
-    if state == "pending_runtime_validation":
+    if state in {"pending_runtime_validation", "missing"}:
         return "attention", state
     return "ok", state if state in VALIDATION_STATES else None
 
