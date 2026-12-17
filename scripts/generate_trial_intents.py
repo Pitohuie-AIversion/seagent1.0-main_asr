@@ -1,7 +1,7 @@
 """Deterministic, human-readable test vectors for the three trial intake decisions."""
 import json
-from pathlib import Path
 from collections import Counter
+from pathlib import Path
 
 OUT = Path(__file__).resolve().parents[1] / 'tests/fixtures/trial_intents.jsonl'
 cases = []
@@ -87,4 +87,3 @@ if __name__ == "__main__":
     assert Counter(c["id"][0] for c in cases) == {"D":100,"U":120,"M":100}
     assert len({tuple(t["message"] for t in c["steps"]) for c in cases}) == 320
     OUT.write_text("".join(json.dumps(c, ensure_ascii=False)+"\n" for c in cases), encoding="utf-8")
-

@@ -1,5 +1,6 @@
 """Run through the actual dialogue boundary, including misleading planner replies."""
 import json
+from pathlib import Path
 
 import pytest
 
@@ -173,11 +174,39 @@ def test_choice_does_not_store_an_arbitrary_instruction(kb):
                           kb.get_all_task_type_values())
 
 
+VECTORS = [
+    json.loads(line) for line in
+    (Path(__file__).parent / "fixtures/trial_intents.jsonl").read_text(encoding="utf-8").splitlines()
+]
+
+
 def test_generated_vectors_are_unique_and_reproducible():
     from collections import Counter
-    from scripts.generate_trial_intents import OUT, cases
-    vectors = [json.loads(line) for line in OUT.read_text(encoding="utf-8").splitlines()]
+    from scripts.generate_trial_intents import cases
+    vectors = VECTORS
     assert Counter(v["id"][0] for v in vectors) == {"D": 100, "U": 120, "M": 100}
     assert len({v["id"] for v in vectors}) == 320
     assert len({tuple(t["message"] for t in v["steps"]) for v in vectors}) == 320
     assert json.loads(json.dumps(cases)) == vectors
+
+
+@pytest.mark.parametrize("case", VECTORS, ids=lambda v: v["id"])
+def test_intent_when_model_omits_every_field(kb, case):
+    """No model evidence is available. Follow only the instructions that are unambiguous."""
+    dm = manager(kb)
+    for index, step in enumerate(case["steps"]):
+        if index and case["reload"]:
+            dm = restored(dm)
+        reply = dm.process(step["message"])
+        actual = {
+            "task": dm.task_state.get("task_type_key"),
+            "urgent": dm.mode == "emergency",
+            "depth": dm.task_state.get("water_depth"),
+            "unit": dm.task_state.get("equipment_unit_id"),
+        }
+        for field, value in actual.items():
+            if field in step:
+                assert value == step[field], (index, field, step["message"])
+        for word in step.get("contains", []):
+            assert word in reply
+        assert dm.phase != "done" and not dm.turn_control_request
