@@ -1853,6 +1853,27 @@ class DialogueManager:
             "missing": [m.get("key") for m in missing if isinstance(m, dict)],
         }
 
+    def _recheck_draft(self) -> str:
+        """Read current evidence without interpreting a recheck as an edit or acceptance."""
+        self.refresh_external_state_constraints()
+        result = self.slot_store.validation_result
+        english = getattr(self, "_reply_in_english", False)
+        reasons = list(self._blocking_violations)
+        reasons.extend(v for v in result.violations if is_telemetry_readiness(v) and v not in reasons)
+        if reasons:
+            title = "Rechecked. The task has not been published." if english else "已重新检查，任务尚未发布。"
+            return "\n".join([title, *(english_constraint_message(v) if english else v.message for v in reasons)])
+        if self.phase == "collecting":
+            return ("Required fields are still missing. Complete the draft before rechecking." if english
+                    else "仍有必填参数缺失，请补齐后再检查。")
+        if self.phase != "confirming" or result.error:
+            return "Could not complete validation. Publication is blocked." if english else "未能完成校验，暂不能发布。"
+        if any(v.constraint_id == "C032" for v in result.violations):
+            return ("Plan rechecked. Live conditions must be checked again at execution. Not published." if english
+                    else "计划已重新检查，执行前仍需复核现场条件。任务尚未发布。")
+        return ("Recheck passed. Review the draft before confirming publication. It has not been published." if english
+                else "重新检查通过。请核对草稿后再确认发布，当前尚未发布。")
+
     def _get_valid_acknowledgements(
         self,
         validation_result: ValidationResult | None,
@@ -2605,6 +2626,14 @@ class DialogueManager:
             reply = f"当前任务已正式确认发布{intent_detail}并归档，无法就地修改参数。如需调整，请点击“重新开始”创建新任务，或提交工单变更申请。"
             self.conversation_history.append({"role": "user", "content": user_message})
             self.conversation_history.append({"role": "assistant", "content": reply})
+            return reply
+
+        if (self.phase in ("blocked_hard", "blocked_soft", "confirming") and self.task_state.get("task_type_key")
+                and user_message.strip().rstrip("。.!！").lower() in
+                {"重新检查", "重新校验", "重新核验", "重新检查约束", "recheck", "check again", "recheck constraints"}):
+            reply = self._recheck_draft()
+            self.conversation_history.extend([{"role": "user", "content": user_message},
+                                              {"role": "assistant", "content": reply}])
             return reply
 
         if self.phase in ("blocked_hard", "blocked_soft") and self._combined_risk_publish(user_message):

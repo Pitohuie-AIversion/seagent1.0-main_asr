@@ -140,6 +140,22 @@ class TestDialogueValidationGate(unittest.TestCase):
                 self.assertIn("C017", {item.constraint_id for item in dm._blocking_violations})
                 self.assertIsNone(dm.final_result)
 
+    def test_explicit_recheck_reports_current_evidence_without_edit_or_publish(self):
+        dm = self.dm
+        seed_complete_valid_pipeline_task(dm, dm.kb)
+        unit = dm.task_state["equipment_unit_id"]
+        version = dm.slot_store.version
+        with patch.object(dm.intent_router, "route", side_effect=AssertionError("recheck went to extraction")):
+            for speed, phase, expected in ((1.4, "blocked_hard", "流速"), (0.7, "blocked_soft", "流速"),
+                                           (0.3, "confirming", "重新检查通过")):
+                dm.kb.state_info.set_status(unit, {"water_current_velocity": speed, "water_turbidity": 3})
+                reply = dm.process("重新检查")
+                self.assertIn(expected, reply)
+                self.assertEqual(dm.phase, phase)
+                self.assertEqual(dm.slot_store.version, version)
+                self.assertFalse(dm.slot_store.validation_acknowledgements)
+                self.assertIsNone(dm.final_result)
+
     def test_combined_ignore_publish_never_routes_to_cancellation(self):
         dm = self.dm
         seed_complete_valid_pipeline_task(dm, dm.kb)

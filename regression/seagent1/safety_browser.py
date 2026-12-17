@@ -113,6 +113,7 @@ async def exercise(browser, url, work, case, out, row, python, env):
                 await page.screenshot(path=out/(case["id"]+"-blocked.png"), full_page=True)
             await sample({})
             await send("重新检查")
+            assert "重新检查通过" in turns[-1]["reply"] and turns[-1]["calls"] == 0, "recheck receipt"
             assert turns[-1]["phase"] == "confirming" and not turns[-1]["rules"], "recovery"
         elif rule:
             assert turns[-1]["phase"] == "blocked_soft", "warning phase"
