@@ -115,3 +115,41 @@ def test_payload_vectors_with_no_model_evidence(kb, case):
         assert sorted(state.get("payload") or []) == sorted(step["payload"]), (step["message"], answer)
         assert all(w in answer for w in step["contains"]), answer
         assert not dm.turn_control_request and dm.phase != "done"
+
+
+def test_inline_comma_and_retraction(kb):
+    dm = draft(kb, "多波束声呐，激光标尺")
+    assert dm.task_state["payload"] == [MULTI, LASER]
+    dm.process("去掉激光标尺，还是留着吧。")
+    assert dm.task_state["payload"] == [MULTI, LASER]
+
+
+def test_tool_only_instruction_ignores_invented_depth_and_clear(kb):
+    dm = draft(kb, MULTI)
+    dm.llm.queue_extraction(extraction_result(
+        slot_candidate("water_depth", 900),
+        list_mutations=[dict(field="payload", operation="clear", items=[], target_items=[],
+                             source="user_input", raw_text="清空", confidence=1.0)],
+    ))
+    dm.process("增加激光标尺")
+    assert dm.task_state["water_depth"] == 300
+    assert dm.task_state["payload"] == [MULTI, LASER]
+
+
+def test_unrelated_change_cannot_clear_tools(kb):
+    dm = draft(kb, MULTI)
+    dm.llm.queue_extraction(extraction_result(
+        slot_candidate("water_depth", 320),
+        list_mutations=[dict(field="payload", operation="clear", items=[], target_items=[],
+                             source="user_input", raw_text="清空清单", confidence=1.0)],
+    ))
+    dm.process("把水深改成320米")
+    assert dm.task_state["payload"] == [MULTI]
+    assert dm.task_state["water_depth"] == 320
+
+
+def test_no_partial_commit_if_final_tool_unknown(kb):
+    dm = draft(kb, MULTI)
+    reply = dm.process("删除多波束声呐，增加不存在的东西。")
+    assert dm.task_state["payload"] == [MULTI]
+    assert "失败" in reply

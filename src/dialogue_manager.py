@@ -3464,19 +3464,15 @@ class DialogueManager:
             if mention_guidance:
                 extraction_res.setdefault("unresolved", []).append(mention_guidance)
 
-            if "payload" in effective_schema_keys and (tools.edits or tools.read):
-                # Explicit requests are resolved once against the projected device.
-                # Reject malformed model patches above, but never let a guessed
-                # replacement override an evidenced add, removal or read.
-                extraction_res["slot_candidates"] = [
-                    c for c in extraction_res["slot_candidates"]
-                    if c.get("canonical_key") != "payload"
-                    and not (tools_only and c.get("canonical_key", "").startswith("equipment_"))
-                ]
-                extraction_res["list_mutations"] = [
-                    m for m in extraction_res.get("list_mutations", []) if m.get("field") != "payload"
-                ]
-            else:
+            if "payload" in effective_schema_keys:
+                payload_editor.guard_model_edits(
+                    extraction_res, tools, route_text, tools_only=tools_only,
+                    switching_device=bool(saved_tools and device.unit and not transition_state_active
+                                          and device.unit != self.task_state.get("equipment_unit_id")
+                                          and not tools.edits and not tools.read
+                                          and not re.search(r"工具|载荷|携带|加装|带上", route_text)),
+                )
+            if not tools.edits and not tools.read:
                 self._normalize_payload_list_mutations(extraction_res, user_message, new_slots)
 
             filtered_mutations = []
@@ -4190,11 +4186,10 @@ class DialogueManager:
             request_id, state_before_turn, accepted_updates, turn_unresolved, missing,
             prefix=reply, urgency_changed=self.mode != mode_before,
             asks_missing=asks_missing,
+            tool_receipt=(payload_editor.receipt(saved_tools, self.task_state.get("payload") or [])
+                          if tool_result is not None and tools.edits and not self._reply_in_english else ""),
         )
         reply = self._ensure_constraint_details(reply, constraint_context)
-
-        if tool_result is not None and tools.edits:
-            reply += "\n" + payload_editor.receipt(saved_tools, self.task_state.get("payload") or [])
 
         if payload_mutation_failed and mutation_failure_result:
             err_msg = mutation_failure_result.get("error") or "载荷修改操作失败。"
@@ -4220,7 +4215,7 @@ class DialogueManager:
     # --------------------------------------------------------------------------
     # 参数更新与规范化
     # --------------------------------------------------------------------------
-    def _receipt_reply(self, request_id, before, accepted, unresolved, missing, *, prefix="", urgency_changed=False, asks_missing=False):
+    def _receipt_reply(self, request_id, before, accepted, unresolved, missing, *, prefix="", urgency_changed=False, asks_missing=False, tool_receipt=""):
         english = self._reply_in_english
         labels = EN_FIELD_LABELS if english else FIELD_LABELS
         aliases = _field_aliases(missing, labels)
@@ -4240,7 +4235,11 @@ class DialogueManager:
         if creating and set(receipt["committed"]) == {"task_type"}:
             prefix = "Draft created." if english else "已创建草稿。"
         lines = [prefix] if prefix else []
+        if tool_receipt:
+            lines.append(tool_receipt)
         for key, previous in receipt["previous"].items():
+            if tool_receipt and key == "payload":
+                continue
             new = receipt["committed"][key]
             old = coord_parser.format_slot_display_value(key, previous)
             if not english:
@@ -4249,17 +4248,21 @@ class DialogueManager:
             else:
                 lines.append(f"{labels[key]} changed from {previous} to {new}.")
         for key, value in receipt["unchanged"].items():
+            if tool_receipt and key == "payload":
+                continue
             rendered = coord_parser.format_slot_display_value(key, value)
             lines.append(f"{labels[key]} unchanged: {value}." if english
                          else f"{labels[key]}未变化，仍为{rendered}。")
         for key in receipt["removed"]:
+            if tool_receipt and key == "payload":
+                continue
             lines.append(f"Cleared: {labels[key]}." if english else f"已清除：{labels[key]}。")
         summary = self._ground_write_reply(
             "", accepted_updates=receipt["committed"], unresolved_inputs=diagnostics,
             missing_fields=missing or ([] if self.task_state.get("task_type_key") else None),
             list_all_missing=self.mode == "emergency", urgency_changed=urgency_changed or bool(lines),
             display_updates=self._get_committed_update_display_values(receipt["committed"]),
-            described=set(receipt["previous"]) | (
+            described=set(receipt["previous"]) | ({"payload"} if tool_receipt else set()) | (
                 {"task_type"} if creating and len(receipt["committed"]) > 1 else set()
             ),
             classified=True, asks_missing=asks_missing,
@@ -8110,49 +8113,22 @@ class DialogueManager:
         required_fields: list[dict],
         current_state: dict,
     ) -> None:
-        """Recover an omitted, explicitly named initial payload after robot selection."""
+        """Compatibility adapter for callers supplying only an initial field schema."""
         if current_state.get("payload") or any(
-            candidate.get("canonical_key") == "payload"
-            for candidate in extraction_res.get("slot_candidates", [])
-        ) or any(
-            isinstance(mutation, dict) and mutation.get("field") == "payload"
-            for mutation in extraction_res.get("list_mutations", [])
-        ):
+            c.get("canonical_key") == "payload" for c in extraction_res.get("slot_candidates", [])
+        ) or any(m.get("field") == "payload" for m in extraction_res.get("list_mutations", [])):
             return
-
-        payload_field = next((field for field in required_fields if field["key"] == "payload"), None)
-        if not payload_field or not payload_field.get("allowed_values"):
+        field = next((f for f in required_fields if f["key"] == "payload"), None)
+        request = payload_editor.parse_request(user_message, {})
+        if not field or len(request.edits) != 1 or request.edits[0].action != "add":
             return
-
-        # Limit recovery to literal additions. Corrections, questions and
-        # ambiguous names still go through the normal extraction flow.
-        if re.search(
-            r"[?？]|不携带|不要|不用|不带|去掉|移除|删除|替换|换成|取消|清空|如果|是否|"
-            r"\b(?:do not|don't|without|instead of|remove|replace|cancel|if)\b", user_message, re.I,
-        ):
+        try:
+            items = payload_editor.evaluate(request.edits, [], field, {})
+        except payload_editor.InvalidEdit:
             return
-        clauses = re.findall(
-            r"(?:^|[，,；;。])\s*(?:携带|带上|加装)\s*([^，,；;。！？!?\n]+)|"
-            r"(?:^|[,;.]\s+)\s*(?:carry|bring|add)\s+(?:the\s+)?([^,;.!?\n]+)",
-            user_message, re.I,
-        )
-        if len(clauses) != 1:
-            return
-        clause = clauses[0][0] or clauses[0][1]
-        by_label = {label.casefold(): label for label in payload_field["allowed_values"]}
-        for alias, canonical in payload_field.get("alias_mappings", {}).items():
-            by_label.setdefault(alias.casefold(), canonical)
-        items = [by_label.get(item.strip().casefold()) for item in re.split(r"、|\s+and\s+", clause, flags=re.I)]
-        if any(item is None for item in items):
-            return
-
         extraction_res.setdefault("list_mutations", []).append({
-            "field": "payload",
-            "operation": "add",
-            "items": items,
-            "raw_text": clause,
-            "confidence": 1.0,
-            "source": "rule_parser",
+            "field": "payload", "operation": "add", "items": items, "raw_text": user_message,
+            "confidence": 1.0, "source": "rule_parser",
         })
 
     @staticmethod
@@ -8166,57 +8142,6 @@ class DialogueManager:
             if key in aliases and selected & aliases:
                 return True
         return False
-
-    @staticmethod
-    def _explicit_payload_replacement(message: str, payload_slot: Slot | None, catalog: dict) -> dict | None:
-        if not payload_slot or payload_slot.status != "valid" or not isinstance(payload_slot.value, list):
-            return None
-        if re.search(r"[？?]|如果|假如|假设|能否|是否", message):
-            return None
-
-        terms = re.findall(
-            r"(?:^|[，,；;。！!\n])\s*(?:请\s*)?(?:携带工具\s*)?(?:把|将)\s*"
-            r"([^，,；;。！!\n]+?)\s*(?:换成|改成|改为|替换为|替换成)\s*([^，,；;。！!\n]+)",
-            message,
-        )
-        if len(terms) != 1:
-            return None
-
-        old, new = (part.strip() for part in terms[0])
-        if not DialogueManager._selected_payload_matches(old, payload_slot, catalog):
-            return None
-
-        return {
-            "field": "payload", "operation": "replace", "target_items": [old], "items": [new],
-            "raw_text": message, "confidence": 1.0, "source": "rule_parser",
-        }
-
-    @staticmethod
-    def _explicit_payload_removal(message: str, payload_slot: Slot | None, catalog: dict) -> dict | None:
-        if not payload_slot or payload_slot.status != "valid" or not isinstance(payload_slot.value, list):
-            return None
-        if re.search(
-            r"[？?]|如果|假如|假设|能否|是否|(?:别|不要|取消)(?:去掉|移除|删除)|(?:还是|先)(?:留着|保留)",
-            message,
-        ):
-            return None
-        clauses = [part.strip() for part in re.split(r"[，,；;。！!\n]", message) if part.strip()]
-        removals = []
-        for clause in clauses:
-            match = re.fullmatch(
-                r"(?:请\s*)?(?:(?:把|将)\s*(.+?)\s*(?:从(?:携带|载荷|工具)?清单(?:中|里)?\s*)?"
-                r"(?:去掉|移除|删除)|(?:去掉|移除|删除)\s*(.+))", clause,
-            )
-            if match:
-                removals.append((match[1] or match[2]).strip())
-            elif re.search(r"^(?:请\s*)?(?:同时|然后|并|再)?(?:携带|加装|添加|加上|再带|带上)|换成|替换|清空", clause):
-                return None
-        if len(removals) != 1 or not DialogueManager._selected_payload_matches(removals[0], payload_slot, catalog):
-            return None
-        return {
-            "field": "payload", "operation": "remove", "items": removals,
-            "raw_text": message, "confidence": 1.0, "source": "rule_parser",
-        }
 
     def _normalize_payload_list_mutations(
         self,
@@ -8237,36 +8162,31 @@ class DialogueManager:
         msg = str(user_message or "")
         payload_slot = current_slots.get("payload")
         catalog = self.kb.assets.get("payload_catalog", {})
-        replacement = DialogueManager._explicit_payload_replacement(msg, payload_slot, catalog)
         candidates = extraction_res.get("slot_candidates")
-        removal = DialogueManager._explicit_payload_removal(msg, payload_slot, catalog) if not replacement else None
-        if removal and (
-            not payload_mutations
-            or (len(payload_mutations) == 1 and payload_mutations[0][1].get("operation") == "add")
-        ):
-            if payload_mutations:
-                mutations[payload_mutations[0][0]] = removal
-            else:
-                mutations.append(removal)
-            if isinstance(candidates, list):
-                extraction_res["slot_candidates"] = [
-                    cand for cand in candidates if not isinstance(cand, dict) or cand.get("canonical_key") != "payload"
-                ]
-            return
-        if replacement:
-            if not payload_mutations:
-                mutations.append(replacement)
-            elif len(payload_mutations) == 1:
-                index, change = payload_mutations[0]
-                items = change.get("items")
-                if (change.get("operation") == "add" and isinstance(items, list) and len(items) == 1
-                        and normalize_payload_match_key(items[0]) == normalize_payload_match_key(replacement["items"][0])):
-                    mutations[index] = replacement
-            if isinstance(candidates, list):
-                extraction_res["slot_candidates"] = [
-                    cand for cand in candidates if not isinstance(cand, dict) or cand.get("canonical_key") != "payload"
-                ]
-            return
+        # Legacy consumers expect one incremental mutation. Never project only
+        # the first step of a compound request into that representation.
+        request = payload_editor.parse_request(msg, catalog)
+        if len(request.edits) == 1 and payload_slot and payload_slot.status == "valid":
+            edit = request.edits[0]
+            targets = edit.targets if edit.action == "replace" else edit.items
+            if (edit.action in {"remove", "replace"} and len(targets) == 1
+                    and DialogueManager._selected_payload_matches(targets[0], payload_slot, catalog)
+                    and (not payload_mutations or (
+                        len(payload_mutations) == 1 and payload_mutations[0][1].get("operation") == "add"
+                    ))):
+                mutation = {
+                    "field": "payload", "operation": edit.action, "target_items": list(edit.targets),
+                    "items": list(edit.items), "raw_text": msg, "confidence": 1.0, "source": "rule_parser",
+                }
+                if payload_mutations:
+                    mutations[payload_mutations[0][0]] = mutation
+                else:
+                    mutations.append(mutation)
+                if isinstance(candidates, list):
+                    extraction_res["slot_candidates"] = [
+                        c for c in candidates if not isinstance(c, dict) or c.get("canonical_key") != "payload"
+                    ]
+                return
 
         if payload_mutations or not isinstance(candidates, list):
             return
