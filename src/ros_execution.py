@@ -72,12 +72,38 @@ def review_scheduled(intent: dict, kb, now: datetime) -> dict:
         raise ExecutionReviewRequired("\n".join(readiness), review=review, retry_allowed=True)
     if hard:
         raise ExecutionReviewRequired("执行前校验未通过", review=review, retry_allowed=True)
-    soft = [v for v in violations if v["severity"] == "soft"]
+    # C030 renders the current clock in its message. The observed start time,
+    # threshold and all other structured fields still bind the decision.
+    soft = [_risk_evidence(v) for v in violations if v["severity"] == "soft"]
     snapshot = result.state_snapshot or {}
     # A repeat measurement has fresh provenance but does not change the risk the operator saw.
     risk = {"intent_id": intent["intent_id"], "unit_id": snapshot.get("unit_id"),
             "status_ref": snapshot.get("status_ref"), "violations": soft}
     return {"review": review, "risk_token": intent_digest(risk) if soft else None}
+
+
+def _risk_evidence(violation):
+    if violation.get("check_type") == "start_time_not_in_past" and violation.get("observed_value"):
+        return {key: value for key, value in violation.items() if key != "message"}
+    return violation
+
+
+def trial_validation_evidence(review):
+    """Ignore only the simulator's repeated sample bookkeeping, after fresh validation."""
+    snapshot = review.get("state_snapshot") or {}
+    state = snapshot.get("state") or {}
+    observations = state.get(OBSERVATIONS)
+    if not observations or not all(item.get("source") == "internal_beta_simulator"
+                                   for item in observations.values()):
+        return review.get("validation_fingerprint")
+    measurements = {key: value for key, value in state.items()
+                    if key not in {OBSERVATIONS, "version", "updated_at", "update_timestamp"}}
+    provenance = {field: {key: value for key, value in item.items()
+                          if key not in {"observed_at", "received_at"}}
+                  for field, item in observations.items()}
+    return {"unit": snapshot.get("unit_id"), "ref": snapshot.get("status_ref"),
+            "measurements": measurements, "provenance": provenance,
+            "violations": [_risk_evidence(v) for v in review.get("violations", [])]}
 
 
 def check_review_token(intent: dict, supplied: str | None) -> None:

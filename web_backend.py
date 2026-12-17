@@ -44,7 +44,7 @@ from src.dispatch_journal import (
 from src.ros_lab import create_ros_lab
 from src.ros_execution import (
     ExecutionReviewRequired, check_review_token, check_schedule, live_ros_policy as _live_ros_policy,
-    review_scheduled, validate_current_intent,
+    review_scheduled, trial_validation_evidence, validate_current_intent,
 )
 from src.simulated_time import (
     get_current_datetime, get_simulated_time, reset_system_clock, system_clock_scope, use_system_clock,
@@ -2247,8 +2247,11 @@ def get_execution_review_events():
 
 
 def _review_fingerprint(result):
-    return intent_digest({"validation": result["review"].get("validation_fingerprint"),
-                          "risk": result.get("risk_token")})
+    review = result["review"]
+    validation = review.get("validation_fingerprint")
+    if os.environ.get("SEAGENT_TRIAL_EVIDENCE_DIR") and not _live_ros_policy(get_mcp_bridge()):
+        validation = trial_validation_evidence(review)
+    return intent_digest({"validation": validation, "risk": result.get("risk_token")})
 
 
 def _plan_review_view(saved, result):

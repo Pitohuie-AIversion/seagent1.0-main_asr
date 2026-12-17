@@ -1538,3 +1538,51 @@ def test_pause_invalidates_review_even_after_resume(managed_plan):
     assert client.post("/api/mcp/execution-control", json=dict(ref, action="resume")).status_code == 200
     assert client.post("/api/mcp/dispatch", json=dict(ref, expected_review_id=proof["review_id"])).status_code == 409
     bridge.client._ws.send.assert_not_called()
+
+
+def test_overdue_review_survives_clock_tick_but_not_new_start(archive, intent, monkeypatch):
+    from src.ros_execution import review_scheduled
+
+    doc = yaml.safe_load((Path(__file__).resolve().parents[1] / "regression/seagent1/cases.yaml").read_text())
+    fixture = doc["fixtures"]["inspection"]
+    unit = fixture["unit_id"]
+    kb = archive[0].kb
+    kb.state_info.state_file = archive[1].parent / "state.yaml"
+    shutil.copy2(Path(__file__).resolve().parents[1] / "config/state.yaml", kb.state_info.state_file)
+    now = datetime.fromisoformat(doc["clock"]) + timedelta(minutes=20)
+    monkeypatch.setattr("src.state_info.get_current_datetime", lambda: now)
+    kb.state_info.set_status(unit, doc["normal_telemetry"])
+    task = dict(fixture["task"], task_type_key=fixture["task_type_key"], equipment_unit_id=unit,
+                equipment_type=kb.resolve_robot_unit(unit, fixture["task_type_key"])["robot"]["full_name"],
+                start_time=doc["clock"], end_time=(now + timedelta(hours=1)).isoformat())
+    intent["time"] = {"start": task["start_time"], "end": task["end_time"]}
+    intent["conditions"]["runtime_validation"] = {"required": True, "task_state": task}
+    first = review_scheduled(intent, kb, now)
+    later = review_scheduled(intent, kb, now + timedelta(seconds=8))
+    assert first["risk_token"] and first["review"]["violations"] != later["review"]["violations"]
+    assert first["risk_token"] == later["risk_token"]
+    task["start_time"] = intent["time"]["start"] = (now - timedelta(minutes=10)).isoformat()
+    assert review_scheduled(intent, kb, now)["risk_token"] != first["risk_token"]
+
+
+def test_managed_repeat_sample_keeps_approval_only_for_unchanged_simulated_values(managed_plan):
+    bridge, client, ref, data = managed_plan
+    sample = {"source": "internal_beta_simulator", "quality": "good", "observed_at": "t1"}
+    state = {"version": 1, "water_turbidity": 3, "_observations": {"water_turbidity": sample}}
+    data["review"]["state_snapshot"] = {"unit_id": "OBSROV-75-001", "state": state, "state_version": 1}
+    saved = client.post("/api/mcp/execution-review", json=ref).json["plan_review"]
+    state["version"] = data["review"]["state_snapshot"]["state_version"] = 2
+    data["review"]["validation_fingerprint"] = "second"
+    sample["observed_at"] = "t2"
+
+    def current():
+        return client.get("/api/mcp/dispatch", query_string=dict(ref, check_review="1")).json["plan_review"]
+
+    assert current() == saved
+    sample["quality"] = "uncertain"
+    assert current() is None
+    sample["quality"] = "good"
+    state["water_turbidity"] = 4
+    assert current() is None
+    assert client.post("/api/mcp/dispatch", json=dict(ref, expected_review_id=saved["review_id"])).status_code == 409
+    bridge.client._ws.send.assert_not_called()
