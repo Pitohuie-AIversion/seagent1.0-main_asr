@@ -2507,6 +2507,16 @@ class DialogueManager:
                 reply = "There is no current draft." if self._reply_in_english else "当前没有任务草稿。"
                 return self._record_urgency_reply(user_message, reply)
             user_message = conditional
+        if has_draft and self.phase not in {"done", "rejected"}:
+            catalog = self.kb.assets.get("payload_catalog", {})
+            preview_edits = payload_editor.hypothetical_edits(user_message, catalog)
+            if preview_edits:
+                state = self.slot_store.get_task_state()
+                schema = self.builder.get_required(state["task_type_key"], self.mode, state)
+                field = next((f for f in schema if f["key"] == "payload"), None)
+                if field is not None:
+                    reply = payload_editor.preview(preview_edits, state.get("payload") or [], field, catalog)
+                    return self._record_urgency_reply(user_message, reply)
         draft_turn = scope_draft_turn(user_message)
         if not draft_turn.text:
             if has_business_question(user_message) or (

@@ -205,3 +205,24 @@ def guard_model_edits(extraction, request, text, *, tools_only, switching_device
                 continue
         changes.append(mutation)
     extraction["list_mutations"] = changes
+
+
+def hypothetical_edits(message, catalog):
+    """Recognize a self-contained what-if without turning it into a command."""
+    match = re.fullmatch(
+        r"(?:如果|假如|假设)\s*([^，,。；;？?！!\n]+?)\s*"
+        r"[，,]?\s*(?:会怎么样|会怎样|可行吗|可以吗|行不行)[？?。]?", message.strip(),
+    )
+    if not match:
+        return ()
+    request = parse_request(match[1], catalog)
+    return request.edits if request.standalone and not request.read else ()
+
+
+def preview(edits, original, field, catalog):
+    actual = "当前携带工具：" + describe(original) + "。清单未修改。"
+    try:
+        proposed = evaluate(edits, original, field, catalog)
+    except InvalidEdit as exc:
+        return f"{exc}。{actual}"
+    return "按当前设备的选配目录，修改后清单预览：" + describe(proposed) + "。" + actual

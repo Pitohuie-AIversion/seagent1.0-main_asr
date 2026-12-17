@@ -168,3 +168,17 @@ def test_no_partial_commit_if_final_tool_unknown(kb):
 def test_only_unambiguous_restatement_can_skip_depth_question(text, previous):
     from src.extractor import repeats_current_depth
     assert not repeats_current_depth(text, previous)
+
+
+@pytest.mark.parametrize("question, words", [
+    ("如果增加腐蚀检测探头会怎么样？", [PROBE, "预览"]),
+    ("如果把多波束换成侧扫会怎样？", [SIDE, "预览"]),
+    ("假如添加五自由度机械臂可行吗？", [ARM, "不属于"]),
+])
+def test_hypothetical_edit_is_a_catalog_preview_not_a_write(kb, question, words):
+    dm = draft(kb, MULTI)
+    before = dm.slot_store.version
+    reply = dm.process(question)
+    assert dm.slot_store.version == before and dm.task_state["payload"] == [MULTI]
+    assert all(w in reply for w in [*words, "未修改", MULTI])
+    assert not dm.turn_control_request
