@@ -19,6 +19,10 @@ def verify(intent, kb, normal):
         try:
             result = review_scheduled(intent, kb, now)
         except ExecutionReviewRequired as blocked:
+            if intent["task"]["details"].get("operation") == "withdraw":
+                assert "拔出" in str(blocked) and blocked.details["retry_allowed"] is False
+                outcomes.append("blocked:withdraw")
+                continue
             review = blocked.details["review"]
             assert speed > 1.2 and any(v["constraint_id"] == "C017" and v["severity"] == "hard"
                                        for v in review["violations"])
@@ -26,6 +30,10 @@ def verify(intent, kb, normal):
         else:
             assert speed == 0.3 and not result["risk_token"] and not result["review"]["violations"]
             outcomes.append("clear")
+    if intent["task"]["details"].get("operation") == "withdraw":
+        assert outcomes == ["blocked:withdraw", "blocked:withdraw"]
+    else:
+        assert outcomes == ["blocked:C017", "clear"]
     return outcomes
 
 

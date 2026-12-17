@@ -8,7 +8,7 @@ import time
 
 
 def run(suite, python, destination):
-    work = Path(destination)/"app"
+    work = Path(destination).resolve() / "app"
     work.mkdir()
     subprocess.run(["git", "checkout-index", "--all", "--prefix", str(work)+"/"], check=True)
     (work/"out").mkdir()

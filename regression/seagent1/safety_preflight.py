@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 
 import yaml
 
-from regression.seagent1.safety_cases import DATA, TASKS, generate
+from regression.seagent1.safety_cases import DATA, EXTRA, TASKS, generate
 from src.knowledge_retriever import KnowledgeBase
 from src.output_builder import OutputBuilder
 from src.simulated_time import get_current_datetime
@@ -38,11 +38,11 @@ def baseline(kb, name, unit, tool, now, future=False):
 def verify():
     doc = yaml.safe_load(DATA.with_name("cases.yaml").read_text())
     rows = [json.loads(line) for line in DATA.read_text().splitlines()]
-    if rows != list(generate()) or len({c["id"] for c in rows}) != 200:
+    if rows != list(generate()) or len({c["id"] for c in rows}) != 220:
         raise ValueError("专项数据与生成器不一致")
     kb = KnowledgeBase()
     now = get_current_datetime()
-    specs = (*TASKS, ("管缆埋设", "CRAWLER-1600-001", "TSS管缆跟踪系统"),
+    specs = (*TASKS, EXTRA, ("管缆埋设", "CRAWLER-1600-001", "TSS管缆跟踪系统"),
              ("管缆巡检", "LROV-150-001", "多波束声呐系统"))
     validator = TaskValidator(kb)
     with TemporaryDirectory() as folder:

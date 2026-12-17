@@ -300,8 +300,9 @@ def verify_publish_result(step, response):
 
 
 def reversed_window():
-    start, end = task_window().split("，")
-    return "开始时间" + end[4:] + "，结束时间" + start[4:]
+    now = get_server_time()
+    start, end = now + timedelta(minutes=10), now + timedelta(minutes=5)
+    return f"开始时间{start.isoformat()}，结束时间{end.isoformat()}"
 
 
 def expect_stage(expected):
@@ -309,14 +310,15 @@ def expect_stage(expected):
         ui = response["ui_state"]
         state = ui["constraint_state"]
         rules = {v["constraint_id"] for v in state["violations"]}
-        blocked = any(v["severity"] == "hard" for v in state["violations"])
+        hard = {v["constraint_id"] for v in state["violations"] if v["severity"] == "hard"}
         phase = ui["phase"]
         if expected in {"ready", "accepted"}:
             ok = (phase == "confirming" and not response.get("missing") and ui["actions"]["can_confirm"]
-                  and (not rules if expected == "ready" else bool(state["ignored_soft_warnings"])))
+                  and (not rules if expected == "ready" else rules == {"C014"} and bool(state["ignored_soft_warnings"])))
         else:
             wanted = set(expected.split())
-            ok = rules == wanted and phase == ("blocked_hard" if blocked else "blocked_soft")
+            expected_hard = wanted & {"C004", "C008", "C009", "C017", "C020", "C031"}
+            ok = rules == wanted and hard == expected_hard and phase == ("blocked_hard" if expected_hard else "blocked_soft")
             if expected == "C019":
                 ok = rules == wanted and (not step or "过期" in response["reply"])
             if expected not in ("C004 C014", "C031"):
@@ -623,7 +625,7 @@ def _run_tests():
                 task_window().split("，")[1],
                 "设备型号为观察级深海机器人，具体机器人编号为OBSROV-75-001",
                 "管缆类型为海底油气管道",
-                f"管缆位置在{SAFE_PIPELINE_START}，起始点和结束点分别是{SAFE_PIPELINE_START}和{SAFE_PIPELINE_END}",
+                f"设置起始点{SAFE_PIPELINE_START}，结束点{SAFE_PIPELINE_END}",
                 "水深300米",
                 "携带工具为多波束声呐系统",
             ],
@@ -1087,7 +1089,7 @@ def _run_tests():
             
             if os.getenv("SEAGENT_VERIFY_ARTIFACTS") == "1":
                 files = set(Path(os.environ["SEAGENT_RESULT_DIR"], "task").glob("task_intent_*.json"))
-                allowed = case.test_id in {"TS-27", "TS-31", "TS-39"} and step_idx >= 2
+                allowed = step_idx >= {"TS-27": 2, "TS-31": 3, "TS-39": 2}.get(case.test_id, len(case.steps))
                 if len(files - prior_files) != int(allowed) or bool(chat_res["done"]) != allowed:
                     case_passed, error_msg = False, "Unexpected publication or artifact count"
                     break

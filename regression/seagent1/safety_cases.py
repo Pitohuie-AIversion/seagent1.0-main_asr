@@ -37,16 +37,30 @@ CONDITIONS = (
 FLOWS = ("多轮补齐", "刷新恢复", "旧页提交", "回包丢失", "历史恢复")
 
 
+EXTRA = ("管缆巡检", "LROV-150-002", "多波束声呐系统")
+
+
 def generate():
     for k, (name, unit, tool) in enumerate(TASKS):
         for i, (label, key, value, rule) in enumerate(CONDITIONS):
             if rule == "C027" and unit.startswith("AUV"):
                 key = "acoustic_comms_status"
+            if rule == "C032" and name.endswith("拔出"):
+                label = "计划到期拔出协议拒绝"
             yield dict(id=f"S{k*20+i+1:03}", category=label, name=name, unit=unit, tool=tool,
                        depth=240+k*21+i, telemetry={key: value}, rule=rule, holdout=(k+i)%5 == 4)
         for i in range(20):
             yield dict(id=f"X{k*20+i+1:03}", category=FLOWS[i%5], name=name, unit=unit, tool=tool,
                        depth=340+k*21+i, telemetry={}, rule=None, holdout=(k+i//5+i)%5 == 4)
+
+    # Independent, previously unused unit. Keep this group out of pilot runs.
+    name, unit, tool = EXTRA
+    for i, condition in enumerate((0, 1, 2, 3, 4, 5, 9, 12, 18, 19)):
+        label, key, value, rule = CONDITIONS[condition]
+        yield dict(id=f"S{101+i}", category=label, name=name, unit=unit, tool=tool,
+                   depth=280+i, telemetry={key: value}, rule=rule, holdout=True)
+        yield dict(id=f"X{101+i}", category=FLOWS[i%5], name=name, unit=unit, tool=tool,
+                   depth=320+i, telemetry={}, rule=None, holdout=True)
 
 
 def message(case, now):

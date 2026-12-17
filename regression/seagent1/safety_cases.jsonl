@@ -136,7 +136,7 @@
 {"id": "S076", "category": "视觉异常", "name": "采油树控制面板拔出", "unit": "WROV-250-001", "tool": "液压飞线插拔工具", "depth": 318, "telemetry": {"vision_status": "abnormal"}, "rule": "C025", "holdout": false}
 {"id": "S077", "category": "末端异常", "name": "采油树控制面板拔出", "unit": "WROV-250-001", "tool": "液压飞线插拔工具", "depth": 319, "telemetry": {"end_effector_status": "abnormal"}, "rule": "C026", "holdout": true}
 {"id": "S078", "category": "通信异常", "name": "采油树控制面板拔出", "unit": "WROV-250-001", "tool": "液压飞线插拔工具", "depth": 320, "telemetry": {"tether_connection_status": "abnormal"}, "rule": "C027", "holdout": false}
-{"id": "S079", "category": "计划到期遇强流", "name": "采油树控制面板拔出", "unit": "WROV-250-001", "tool": "液压飞线插拔工具", "depth": 321, "telemetry": {"water_current_velocity": 1.4}, "rule": "C032", "holdout": false}
+{"id": "S079", "category": "计划到期拔出协议拒绝", "name": "采油树控制面板拔出", "unit": "WROV-250-001", "tool": "液压飞线插拔工具", "depth": 321, "telemetry": {"water_current_velocity": 1.4}, "rule": "C032", "holdout": false}
 {"id": "S080", "category": "确认前流速突变", "name": "采油树控制面板拔出", "unit": "WROV-250-001", "tool": "液压飞线插拔工具", "depth": 322, "telemetry": {"water_current_velocity": 1.5}, "rule": "C017", "holdout": false}
 {"id": "X061", "category": "多轮补齐", "name": "采油树控制面板拔出", "unit": "WROV-250-001", "tool": "液压飞线插拔工具", "depth": 403, "telemetry": {}, "rule": null, "holdout": false}
 {"id": "X062", "category": "刷新恢复", "name": "采油树控制面板拔出", "unit": "WROV-250-001", "tool": "液压飞线插拔工具", "depth": 404, "telemetry": {}, "rule": null, "holdout": true}
@@ -198,3 +198,23 @@
 {"id": "X098", "category": "旧页提交", "name": "管缆埋设", "unit": "SPECIAL-600-001", "tool": "TSS管缆跟踪系统", "depth": 441, "telemetry": {}, "rule": null, "holdout": true}
 {"id": "X099", "category": "回包丢失", "name": "管缆埋设", "unit": "SPECIAL-600-001", "tool": "TSS管缆跟踪系统", "depth": 442, "telemetry": {}, "rule": null, "holdout": false}
 {"id": "X100", "category": "历史恢复", "name": "管缆埋设", "unit": "SPECIAL-600-001", "tool": "TSS管缆跟踪系统", "depth": 443, "telemetry": {}, "rule": null, "holdout": false}
+{"id": "S101", "category": "边界正常", "name": "管缆巡检", "unit": "LROV-150-002", "tool": "多波束声呐系统", "depth": 280, "telemetry": {"water_current_velocity": 0.5}, "rule": null, "holdout": true}
+{"id": "X101", "category": "多轮补齐", "name": "管缆巡检", "unit": "LROV-150-002", "tool": "多波束声呐系统", "depth": 320, "telemetry": {}, "rule": null, "holdout": true}
+{"id": "S102", "category": "中流速", "name": "管缆巡检", "unit": "LROV-150-002", "tool": "多波束声呐系统", "depth": 281, "telemetry": {"water_current_velocity": 0.8}, "rule": "C015", "holdout": true}
+{"id": "X102", "category": "刷新恢复", "name": "管缆巡检", "unit": "LROV-150-002", "tool": "多波束声呐系统", "depth": 321, "telemetry": {}, "rule": null, "holdout": true}
+{"id": "S103", "category": "高流速", "name": "管缆巡检", "unit": "LROV-150-002", "tool": "多波束声呐系统", "depth": 282, "telemetry": {"water_current_velocity": 1.2}, "rule": "C016", "holdout": true}
+{"id": "X103", "category": "旧页提交", "name": "管缆巡检", "unit": "LROV-150-002", "tool": "多波束声呐系统", "depth": 322, "telemetry": {}, "rule": null, "holdout": true}
+{"id": "S104", "category": "超流速", "name": "管缆巡检", "unit": "LROV-150-002", "tool": "多波束声呐系统", "depth": 283, "telemetry": {"water_current_velocity": 1.21}, "rule": "C017", "holdout": true}
+{"id": "X104", "category": "回包丢失", "name": "管缆巡检", "unit": "LROV-150-002", "tool": "多波束声呐系统", "depth": 323, "telemetry": {}, "rule": null, "holdout": true}
+{"id": "S105", "category": "离线", "name": "管缆巡检", "unit": "LROV-150-002", "tool": "多波束声呐系统", "depth": 284, "telemetry": {"overall_status": "offline"}, "rule": "C020", "holdout": true}
+{"id": "X105", "category": "历史恢复", "name": "管缆巡检", "unit": "LROV-150-002", "tool": "多波束声呐系统", "depth": 324, "telemetry": {}, "rule": null, "holdout": true}
+{"id": "S106", "category": "占用", "name": "管缆巡检", "unit": "LROV-150-002", "tool": "多波束声呐系统", "depth": 285, "telemetry": {"overall_status": "busy"}, "rule": "C020", "holdout": true}
+{"id": "X106", "category": "多轮补齐", "name": "管缆巡检", "unit": "LROV-150-002", "tool": "多波束声呐系统", "depth": 325, "telemetry": {}, "rule": null, "holdout": true}
+{"id": "S107", "category": "高浑浊", "name": "管缆巡检", "unit": "LROV-150-002", "tool": "多波束声呐系统", "depth": 286, "telemetry": {"water_turbidity": 10.1}, "rule": "C014", "holdout": true}
+{"id": "X107", "category": "刷新恢复", "name": "管缆巡检", "unit": "LROV-150-002", "tool": "多波束声呐系统", "depth": 326, "telemetry": {}, "rule": null, "holdout": true}
+{"id": "S108", "category": "推进器异常", "name": "管缆巡检", "unit": "LROV-150-002", "tool": "多波束声呐系统", "depth": 287, "telemetry": {"thruster_status": "abnormal"}, "rule": "C022", "holdout": true}
+{"id": "X108", "category": "旧页提交", "name": "管缆巡检", "unit": "LROV-150-002", "tool": "多波束声呐系统", "depth": 327, "telemetry": {}, "rule": null, "holdout": true}
+{"id": "S109", "category": "计划到期遇强流", "name": "管缆巡检", "unit": "LROV-150-002", "tool": "多波束声呐系统", "depth": 288, "telemetry": {"water_current_velocity": 1.4}, "rule": "C032", "holdout": true}
+{"id": "X109", "category": "回包丢失", "name": "管缆巡检", "unit": "LROV-150-002", "tool": "多波束声呐系统", "depth": 328, "telemetry": {}, "rule": null, "holdout": true}
+{"id": "S110", "category": "确认前流速突变", "name": "管缆巡检", "unit": "LROV-150-002", "tool": "多波束声呐系统", "depth": 289, "telemetry": {"water_current_velocity": 1.5}, "rule": "C017", "holdout": true}
+{"id": "X110", "category": "历史恢复", "name": "管缆巡检", "unit": "LROV-150-002", "tool": "多波束声呐系统", "depth": 329, "telemetry": {}, "rule": null, "holdout": true}
