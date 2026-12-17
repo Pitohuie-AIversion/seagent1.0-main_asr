@@ -29,6 +29,9 @@ from mcp.shim.bridge_service import SEAgentMCPBridgeService
 from mcp.shim.dialogue_mcp_integration import attach_mcp_bridge, dispatch_dialogue_result
 from mcp.shim.mock_rosbridge_server import MockRosbridgeServer, received_publishes, active_tasks
 from src.state_info import RobotStateInfo
+from src.knowledge_retriever import KnowledgeBase
+from src.safety_checks import required_rules
+from src.dispatch_journal import DispatchPreflightBlocked
 
 
 @pytest.fixture(scope="module")
@@ -69,9 +72,17 @@ def bridge(rosbridge_server, state_info):
 class MockDialogueManager:
     """Mock DialogueManager 用于无 LLM 依赖的对话完成测试"""
     def __init__(self, phase="collecting", final_result=None):
+        self.kb = KnowledgeBase()
         self.phase = phase
         self.final_result = final_result
         self.dispatched_ros2_task_id = None
+
+    def record_approval(self):
+        rules = required_rules(self.kb.get_constraints(), self.final_result["task_type"])
+        self.final_result["conditions"] = {"validation": {
+            "purpose": "publish", "overall_status": "valid",
+            "checks": {rule: "passed" for rule in rules},
+        }}
 
 
 # ============================================================================
@@ -110,13 +121,19 @@ class TestDialogueMCPIntegration:
         dm = MockDialogueManager(phase="done", final_result=task_intent)
         attach_mcp_bridge(dm, bridge)
 
+        with pytest.raises(DispatchPreflightBlocked, match="安全校验"):
+            dispatch_dialogue_result(dm)
+        assert not rosbridge_server.get_received_publishes()
+        assert dm.dispatched_ros2_task_id is None
+
+        dm.record_approval()
         res = dispatch_dialogue_result(dm)
         assert res["status"] == "success"
         assert dm.dispatched_ros2_task_id == res["task_id"]
 
         time.sleep(0.2)
         pubs = rosbridge_server.get_received_publishes()
-        assert len(pubs) >= 1
+        assert len(pubs) == 1
         cmd = pubs[-1]["payload"]
         assert cmd["task_type"] == 4
         assert cmd["pos_target"][0]["position"]["z"] == pytest.approx(-300.0)
@@ -136,6 +153,7 @@ class TestDialogueMCPIntegration:
         dm = MockDialogueManager(phase="done", final_result=task_intent)
         attach_mcp_bridge(dm, bridge)
 
+        dm.record_approval()
         res = dispatch_dialogue_result(dm, wait_finish=True, timeout=5.0)
         assert res["status"] == "success"
         assert res["final_status_item"] is not None
