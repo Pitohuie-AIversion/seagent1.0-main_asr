@@ -108,6 +108,7 @@ def run_dialogue(case, kb, llm):
     records = []
     previous_digests = []
     previous_collected = None
+    version_seen = None
     publication_token = None
     try:
         for index, step in enumerate(case["steps"], 1):
@@ -129,9 +130,12 @@ def run_dialogue(case, kb, llm):
             response = client.post("/api/chat", json={
                 "session_id": session_id, "request_id": f"{session_id}-{index}", "message": message,
                 "publication_token": publication_token,
+                **({"expected_slot_version": version_seen} if version_seen is not None else {}),
                 **({"source": "voice", "language": "en"} if asr else {}),
             })
-            publication_token = (response.get_json(silent=True) or {}).get("publication_token")
+            body = response.get_json(silent=True) or {}
+            publication_token = body.get("publication_token")
+            version_seen = (body.get("ui_state") or {}).get("slot_version")
             actual = response_contract(response, kb, session_id)
             if asr is not None:
                 actual["asr"] = asr
@@ -188,8 +192,12 @@ def main():
         llm = web_backend._shared_llm
         if llm is None or llm.is_mock:
             raise RuntimeError("Intake and end-to-end cases require the real local model")
-        model = {"name": Path(run.LOCAL_MODEL_PATH).name, "vllm": version("vllm"),
-                 "xgrammar": version("xgrammar")}
+        if hasattr(run, "QWEN_ID") and os.getenv("SEAGENT_MODEL_BACKEND", "shared") == "shared":
+            model = {"name": os.getenv("SEAGENT_SERVED_MODEL_NAME", run.QWEN_ID), "backend": "shared",
+                     "asr": os.getenv("SEAGENT_ASR_MODEL_NAME", run.ASR_ID)}
+        else:
+            model = {"name": Path(run.LOCAL_MODEL_PATH).name, "vllm": version("vllm"),
+                     "xgrammar": version("xgrammar")}
     report = {"schema_version": 1, "source": plan["source"], "model": model,
               "clock": plan["clock"], "expected_cases": len(cases), "complete": False, "cases": []}
     for index, case in enumerate(cases, 1):

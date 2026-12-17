@@ -65,7 +65,9 @@ def select_cases(dataset, layer, ids, parser):
 
 
 def prepare_source(source, destination):
-    for name in ("src", "config", "frontend", "mcp"):
+    for name in ("src", "config", "frontend", "mcp", "scripts"):
+        if name == "scripts" and not (source / name).is_dir():
+            continue  # historical baseline before scripts/ was added
         shutil.copytree(source / name, destination / name,
                         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     for name in ("run.py", "web_backend.py", "session.py", "backend_logging.py"):
@@ -83,7 +85,7 @@ def source_metadata(source, dataset):
     head = subprocess.run(["git", "-C", str(source), "rev-parse", "HEAD"],
                           capture_output=True, text=True, check=False)
     diff = subprocess.run(["git", "-C", str(source), "status", "--porcelain", "--",
-                           "src", "config", "mcp", "frontend", "run.py", "web_backend.py",
+                           "src", "config", "mcp", "frontend", "scripts", "run.py", "web_backend.py",
                            "session.py", "backend_logging.py"], capture_output=True, text=True, check=False)
     return {"commit": head.stdout.strip() or None,
             "runtime_dirty": bool(diff.stdout.strip()) if diff.returncode == 0 else None,

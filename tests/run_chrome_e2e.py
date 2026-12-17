@@ -126,6 +126,14 @@ class CDPClient:
                                 fut.set_result(msg.get("result", {}))
 
                 method = msg.get("method", "")
+                if method == "Page.javascriptDialogOpening":
+                    info = msg["params"]
+                    restart = info["type"] == "confirm" and any(
+                        word in info["message"] for word in ("重新开始", "Restart"))
+                    if not restart:
+                        self.uncaught_exceptions.append("Unexpected dialog: " + info["message"])
+                    # The listener must continue processing CDP replies while the command runs.
+                    asyncio.create_task(self.send("Page.handleJavaScriptDialog", {"accept": restart}))
                 if method == "Runtime.consoleAPICalled":
                     args = msg.get("params", {}).get("args", [])
                     txt = " ".join([str(a.get("value", "")) for a in args])

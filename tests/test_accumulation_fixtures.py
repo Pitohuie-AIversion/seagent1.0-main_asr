@@ -101,10 +101,10 @@ class AccumulationFixtureConsistencyTest(unittest.TestCase):
             ),
         )
         self.assertIn(
-            "TOWED-1500-001",
+            "CRAWLER-1600-001",
             build_burial_task(
-                equipment_model="拖曳式海底重载作业机器人 1500HP",
-                unit_id="TOWED-1500-001",
+                equipment_model="履带式海底重载作业机器人 1600HP",
+                unit_id="CRAWLER-1600-001",
             ),
         )
         self.assertEqual(build_robot_state("now", turbidity=9)["turbidity"], 9)
@@ -144,8 +144,8 @@ class AccumulationFixtureConsistencyTest(unittest.TestCase):
                 "task_type": "管缆巡检",
                 "task_type_key": "pipeline_inspection",
                 "equipment_family": "观察级深海机器人",
-                "equipment_type": "观察级深海机器人",
-                "equipment_name": "观察级深海机器人-001",
+                "equipment_type": "观察级深海机器人 75HP",
+                "equipment_name": "观察级深海机器人 75HP-001",
                 "start_time": "2026-07-29T15:00:00",
                 "end_time": "2026-07-29T20:00:00",
                 "cable_type": "海底油气管道",
@@ -153,7 +153,7 @@ class AccumulationFixtureConsistencyTest(unittest.TestCase):
                 "end_point": {"lat": 17.7, "lon": 111.1},
                 "water_depth": 300.0,
                 "equipment_unit_id": "OBSROV-75-001",
-                "payload": ["高清水下摄像机", "前视声呐"],
+                "payload": ["多波束声呐系统"],
             },
         }
 
@@ -172,8 +172,8 @@ class AccumulationFixtureConsistencyTest(unittest.TestCase):
                 "task_type": "管缆巡检",
                 "task_type_key": "pipeline_inspection",
                 "equipment_family": "观察级深海机器人",
-                "equipment_type": "观察级深海机器人",
-                "equipment_name": "观察级深海机器人-001",
+                "equipment_type": "观察级深海机器人 75HP",
+                "equipment_name": "观察级深海机器人 75HP-001",
                 "start_time": "2026-07-29T15:00:00",
                 "end_time": "2026-07-29T21:00:00",
                 "cable_type": "海底油气管道",
@@ -181,7 +181,7 @@ class AccumulationFixtureConsistencyTest(unittest.TestCase):
                 "end_point": {"lat": 17.7, "lon": 111.1},
                 "water_depth": 300.0,
                 "equipment_unit_id": "OBSROV-75-001",
-                "payload": ["高清水下摄像机", "前视声呐"],
+                "payload": ["多波束声呐系统"],
             },
         }
 

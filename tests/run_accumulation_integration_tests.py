@@ -14,7 +14,7 @@ from src.knowledge_retriever import KnowledgeBase
 from src.task_intent_builder import validate_task_intent
 
 
-BASE_URL = "http://localhost:8890"
+BASE_URL = os.getenv("SEAGENT_BASE_URL", "http://localhost:8890").rstrip("/")
 STATE_TIMEOUT_SECONDS = 10
 CHAT_TIMEOUT_SECONDS = 180
 STATE_FILE = PROJECT_ROOT / "config" / "state.yaml"
@@ -71,19 +71,31 @@ def build_robot_state(update_timestamp, **overrides):
     return state
 
 
+def task_window():
+    start = get_server_time() + timedelta(minutes=5)
+    return f"开始时间{start.isoformat(timespec='seconds')}，结束时间{(start + timedelta(hours=5)).isoformat(timespec='seconds')}"
+
+
+def get_server_time():
+    return _clock if _clock else datetime.now().replace(microsecond=0)
+
+
+_clock = None
+
+
 def build_pipeline_task(
     *,
     start=SAFE_PIPELINE_START,
     end=SAFE_PIPELINE_END,
     water_depth="300米",
-    equipment_model="观察级深海机器人",
+    equipment_model="观察级深海机器人 75HP",
     unit_id="OBSROV-75-001",
-    payload="高清水下摄像机和前视声呐",
+    payload="多波束声呐系统",
     include_priority=True,
 ):
     priority = "，优先级 7" if include_priority else ""
     return (
-        f"我想做管缆巡检，开始时间现在，结束时间五小时后，"
+        f"我想做管缆巡检，{task_window()}，"
         f"管缆位置在{start}，管缆类型为海底油气管道，起始点{start}，结束点{end}，"
         f"水深{water_depth}，设备型号为{equipment_model}，"
         f"具体机器人编号为{unit_id}，携带工具为{payload}{priority}"
@@ -101,10 +113,10 @@ def build_tree_task(
     task_action="插入",
 ):
     return (
-        f"采油树控制面板{task_action}，开始时间现在，结束时间五小时后，"
+        f"采油树控制面板{task_action}，{task_window()}，"
         f"水深{water_depth}，油田名称{oilfield}，油田经纬度{coordinates}，"
         f"井口编号{wellhead}，设备型号为{equipment_model}，"
-        f"具体机器人编号为{unit_id}，携带工具为多功能液压机械臂和高清水下摄像机，优先级 7"
+        f"具体机器人编号为{unit_id}，携带工具为液压飞线插拔工具，优先级 7"
     )
 
 
@@ -118,10 +130,10 @@ def build_burial_task(
     water_depth="300米",
 ):
     return (
-        f"我想做管缆埋设，开始时间现在，结束时间五小时后，"
+        f"我想做管缆埋设，{task_window()}，"
         f"水深{water_depth}，管缆类型为海底油气管道，起始点{start}，结束点{end}，"
         f"设备型号为{equipment_model}，具体机器人编号为{unit_id}，"
-        "携带工具为高压水射流喷冲埋设模块和前视声呐，优先级 7"
+        "携带工具为高压水射流喷冲埋设模块，优先级 7"
     )
 
 
@@ -149,11 +161,15 @@ def reset_session(session_id):
         return False
 
 # Chat helper
-def chat(session_id, message):
+def chat(session_id, message, previous=None):
+    previous = previous or {}
+    version = (previous.get("ui_state") or {}).get("slot_version")
     try:
         res = requests.post(f"{BASE_URL}/api/chat", json={
             "session_id": session_id,
-            "message": message
+            "message": message, "client_turn_id": uuid.uuid4().hex,
+            "publication_token": previous.get("publication_token"),
+            **({"expected_slot_version": version} if version is not None else {}),
         }, timeout=CHAT_TIMEOUT_SECONDS)
         if res.status_code == 200:
             return res.json()
@@ -199,14 +215,14 @@ def verify_complete_pipeline_extraction(step, response):
         "task_type": "管缆巡检",
         "task_type_key": "pipeline_inspection",
         "equipment_family": "观察级深海机器人",
-        "equipment_type": "观察级深海机器人",
-        "equipment_name": "观察级深海机器人-001",
+        "equipment_type": "观察级深海机器人 75HP",
+        "equipment_name": "观察级深海机器人 75HP-001",
         "cable_type": "海底油气管道",
         "start_point": {"lat": 17.6, "lon": 111.0},
         "end_point": {"lat": 17.7, "lon": 111.1},
         "water_depth": 300.0,
         "equipment_unit_id": "OBSROV-75-001",
-        "payload": ["高清水下摄像机", "前视声呐"],
+        "payload": ["多波束声呐系统"],
     }
     mismatches = {
         key: {"expected": expected_value, "actual": collected.get(key)}
@@ -410,7 +426,9 @@ class IntegrationTestCase:
 def _run_tests():
     time_response = requests.get(f"{BASE_URL}/api/time/current", timeout=5)
     time_response.raise_for_status()
+    global _clock
     simulated_now = datetime.fromisoformat(time_response.json()["current_time"])
+    _clock = simulated_now.replace(tzinfo=None)
     fresh_timestamp = simulated_now.isoformat(timespec="seconds")
     stale_timestamp = (simulated_now - timedelta(hours=1, seconds=1)).isoformat(timespec="seconds")
 
@@ -614,7 +632,7 @@ def _run_tests():
             "OBSROV-75-001", {**normal_params_inspection, "update_timestamp": stale_timestamp},
             [
                 build_pipeline_task(),
-                "补充确认：开始时间现在，结束时间五小时后，管缆类型为海底油气管道",
+                "重新检查",
             ],
             [
                 lambda step, res: (True, "") if step == 0 else (
@@ -639,7 +657,7 @@ def _run_tests():
                 "acoustic_comms_status": "abnormal", "tether_connection_status": "abnormal"
             },
             [
-                build_pipeline_task(equipment_model="水下无人自主航行器 324CC", unit_id="AUV-324cc-001"),
+                build_pipeline_task(equipment_model="水下无人自主航行器 324CC", unit_id="AUV-324cc-001", payload="侧扫声呐系统"),
                 "管缆类型为海底油气管道"
             ],
             [
@@ -687,8 +705,8 @@ def _run_tests():
             "TS-13", "语义补全完成后，海床质地不匹配，应拒绝",
             "CRAWLER-1600-001", normal_params_work,
             [
-                f"我想做管缆埋设，开始时间现在，结束时间五小时后，水深300米，管缆类型为海底油气管道，起始点{LINGSHUI_COORDINATES}，结束点(17.53,110.18)，设备型号为履带式海底重载作业机器人 1600HP，具体机器人编号为CRAWLER-1600-001，携带工具为高压水射流喷冲埋设模块和前视声呐，优先级 7",
-                f"将位置修改为：起始点{LIUHUA_COORDINATES}，结束点{LIUHUA_COORDINATES}"
+                f"我想做管缆埋设，{task_window()}，水深300米，管缆类型为海底油气管道，起始点{LINGSHUI_COORDINATES}，结束点(17.53,110.18)，设备型号为履带式海底重载作业机器人 1600HP，具体机器人编号为CRAWLER-1600-001，携带工具为高压水射流喷冲埋设模块，优先级 7",
+                f"将位置修改为：起始点{SAFE_PIPELINE_START}，结束点{SAFE_PIPELINE_END}"
             ],
             [
                 lambda step, res: (
@@ -707,13 +725,13 @@ def _run_tests():
             None, None,
             [
                 "我想做管缆巡检，优先级 7",
-                "开始时间现在",
-                "结束时间五小时后",
+                task_window().split("，")[0],
+                task_window().split("，")[1],
                 "设备型号为观察级深海机器人，具体机器人编号为OBSROV-75-001",
                 "管缆类型为海底油气管道",
                 f"管缆位置在{SAFE_PIPELINE_START}，起始点和结束点分别是{SAFE_PIPELINE_START}和{SAFE_PIPELINE_END}",
                 "水深300米",
-                "携带工具为高清水下摄像机和前视声呐",
+                "携带工具为多波束声呐系统",
             ],
             [
                 lambda step, res: (res.get("task_type") == "pipeline_inspection", "Expected pipeline task type detected") if step == 0 else (
@@ -874,15 +892,15 @@ def _run_tests():
 
         # TS-24
         IntegrationTestCase(
-            "TS-24", "拖曳式重载设备应完成管缆埋设参数收集",
-            "TOWED-1500-001", normal_params_work,
+            "TS-24", "履带式重载设备应完成管缆埋设参数收集",
+            "CRAWLER-1600-001", normal_params_work,
             [
                 build_burial_task(
-                    equipment_model="拖曳式海底重载作业机器人 1500HP",
-                    unit_id="TOWED-1500-001",
+                    equipment_model="履带式海底重载作业机器人 1600HP",
+                    unit_id="CRAWLER-1600-001",
                 )
             ],
-            [verify_collected_unit("TOWED-1500-001")],
+            [verify_collected_unit("CRAWLER-1600-001")],
         ),
 
         # TS-25
@@ -948,7 +966,7 @@ def _run_tests():
             "OBSROV-75-001", normal_params_inspection,
             [
                 build_tree_task(
-                    equipment_model="观察级深海机器人",
+                    equipment_model="观察级深海机器人 75HP",
                     unit_id="OBSROV-75-001"
                 )
             ],
@@ -1114,7 +1132,7 @@ def _run_tests():
             "TS-36", "结束时间早于开始时间逻辑倒错拦截",
             "OBSROV-75-001", normal_params_inspection,
             [
-                "我想做管缆巡检，开始时间五小时后，结束时间现在，管缆位置在(17.60,111.00)，管缆类型海底油气管道，起始点(17.60,111.00)，结束点(17.70,111.10)，水深300米，设备型号为观察级深海机器人，具体机器人编号为OBSROV-75-001，携带工具为高清水下摄像机和前视声呐，优先级 7"
+                "我想做管缆巡检，开始时间五小时后，结束时间现在，管缆位置在(17.60,111.00)，管缆类型海底油气管道，起始点(17.60,111.00)，结束点(17.70,111.10)，水深300米，设备型号为观察级深海机器人，具体机器人编号为OBSROV-75-001，携带工具为多波束声呐系统，优先级 7"
             ],
             [verify_end_time_order_hard_block],
         ),
@@ -1124,7 +1142,7 @@ def _run_tests():
             "TS-37", "过去时间作为开始时间触发C030软警告",
             "OBSROV-75-001", normal_params_inspection,
             [
-                "我想做管缆巡检，开始时间2020-01-01T08:00:00，结束时间2020-01-01T13:00:00，管缆位置在(17.60,111.00)，管缆类型海底油气管道，起始点(17.60,111.00)，结束点(17.70,111.10)，水深300米，设备型号为观察级深海机器人，具体机器人编号为OBSROV-75-001，携带工具为高清水下摄像机和前视声呐，优先级 7"
+                "我想做管缆巡检，开始时间2020-01-01T08:00:00，结束时间2020-01-01T13:00:00，管缆位置在(17.60,111.00)，管缆类型海底油气管道，起始点(17.60,111.00)，结束点(17.70,111.10)，水深300米，设备型号为观察级深海机器人，具体机器人编号为OBSROV-75-001，携带工具为多波束声呐系统，优先级 7"
             ],
             [verify_past_start_time_soft_warning],
         ),
@@ -1197,6 +1215,7 @@ def _run_tests():
         case_passed = True
         error_msg = ""
         
+        chat_res = None
         step_idx = 0
         for step_item in case.steps:
             # Give a small delay to avoid race conditions and mimic user typing
@@ -1211,7 +1230,12 @@ def _run_tests():
                 continue
 
             step_msg = step_item
-            chat_res = chat(session_id, step_msg)
+            chat_res = chat(session_id, step_msg, chat_res)
+            ui = chat_res.get("ui_state") or {}
+            cs = ui.get("constraint_state") or {}
+            print("  TRACE", case.test_id, step_idx, ui.get("phase"), ui.get("slot_version"),
+                  [v["constraint_id"] for v in cs.get("violations", [])], chat_res.get("missing"),
+                  (chat_res.get("reply") or "")[:92].replace("\n", " "))
             if "error" in chat_res:
                 print(f"  ❌ Chat error at step {step_idx+1}: {chat_res['error']}")
                 case_passed = False
