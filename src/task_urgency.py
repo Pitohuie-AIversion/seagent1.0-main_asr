@@ -5,6 +5,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 
 from .mission_language import EN_MISSION_VALUES
+from .task_request_guard import task_aliases
 
 
 _PRIORITY_ZERO = re.compile(
@@ -94,7 +95,11 @@ _NORMAL = re.compile(
     re.I,
 )
 _EXPEDITE = re.compile(
-    r"^(?:(?:请|麻烦|现在|先|立即|立刻|马上|帮我|给我)\s*)*加急(?=$|[，,。！!\s]|安排|处理|收集|准备|建|这单|当前)"
+    r"^(?:请|现在|先)?(?:紧急(?:处理|安排)?|这单很紧急|本单很紧急)[！!。]?$"
+    r"|^(?:请|麻烦)?紧急(?:处理|安排|创建|新建|下达)(?=管缆|采油树)"
+    r"|^[^，,。；;!?！？]{0,35}(?:巡检|埋设|插入|拔出)(?:任务)?(?:需要|要|请)加急(?:安排|处理)?[！!]?$"
+    r"|^(?:emergency|urgent)\s+(?:pipeline inspection|pipeline burial|christmas tree panel (?:insertion|removal))[.!]?$"
+    r"|^(?:(?:请|麻烦|现在|先|立即|立刻|马上|帮我|给我)\s*)*加急(?=$|[，,。！!\s]|安排|处理|收集|准备|建|这单|当前)"
     r"|(?:把|将|给|为|对)[^，,。；;]{1,32}(?:加急(?=$|[。！!])|(?:设(?:置)?(?:为|成)?|标(?:记)?(?:成|为)?|改(?:成|为)?|"
     r"调(?:成|为)|列(?:成|为)|切(?:换)?(?:成|为|到)|定为)(?:一项)?(?:加急|紧急))"
     r"|^(?:(?:请|现在|把|给|为)\s*)?(?:这单|本单|这项|当前|该任务)"
@@ -199,7 +204,7 @@ def analyze_urgency(message: str) -> UrgencyInput:
         if _EXPEDITE.search(_CONTROL_URGENCY.sub("", affirmative)):
             commands.setdefault(True, []).append(clause)
 
-    if priority_zero(text):
+    if priority_zero(text) and not _CONDITION.search(text) and not _HOLD.search(text):
         commands[True] = [text]
     if len(commands) > 1:
         return UrgencyInput(text, True, scoped, False, None, True)
@@ -240,14 +245,10 @@ def _is_action_clause(clause: str) -> bool:
 
 def mentioned_tasks(text: str, task_types: dict[str, str]) -> dict[str, str]:
     folded = text.casefold()
-    aliases = {
-        "管缆埋设": ("管缆覆埋",),
-        "采油树控制面板插入": ("采油树插入面板",),
-    }
     return {
         label: key for label, key in task_types.items()
         if any(name and name.casefold() in folded
-               for name in (label, EN_MISSION_VALUES.get(label), *aliases.get(label, ())))
+               for name in task_aliases(label))
     }
 
 

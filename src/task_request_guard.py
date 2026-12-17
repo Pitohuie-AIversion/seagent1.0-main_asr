@@ -6,9 +6,11 @@ import re
 from dataclasses import dataclass
 from typing import Iterable
 
+from .mission_language import EN_MISSION_VALUES
+
 
 _REPLACEMENT_RE = re.compile(
-    r"(?:改成|改为|换成|换为|更换为|调整为|替换为|替换成|切到|切换到|切换为|改用|改选|换用|重新选择|重新指定|改选为|来个|整个|整一个|安排个|安排一个|弄个|搞个|配个|更换成|更换为|帮我改成|改作|换成做|换做|重新配|重新装|重新挂)"
+    r"(?:改成|改为|换成|换为|更换为|调整为|替换为|替换成|切到|切换到|切换为|改用|改选|换用|重新选择|重新指定|改选为|更换成|更换为|帮我改成|改作|换成做|换做|重新配|重新装|重新挂)"
 )
 
 
@@ -76,6 +78,16 @@ def analyze_task_request(
     )
 
 
+def task_aliases(label: str) -> tuple[str, ...]:
+    aliases = [label, EN_MISSION_VALUES.get(label)]
+    if "控制面板" in label:
+        aliases.extend([label.replace("控制面板", ""), label.replace("控制面板", "面板"),
+                        label.replace("控制面板", "") + "面板"])
+    if label == "管缆埋设":
+        aliases.append("管缆覆埋")
+    return tuple(x for x in aliases if x)
+
+
 def _build_task_aliases(supported_task_types: Iterable[str]) -> dict[str, str]:
     aliases: dict[str, str] = {}
     for raw_task_type in supported_task_types:
@@ -83,9 +95,8 @@ def _build_task_aliases(supported_task_types: Iterable[str]) -> dict[str, str]:
         if not canonical:
             continue
         aliases[canonical] = canonical
-        simplified = canonical.replace("控制面板", "")
-        if simplified != canonical:
-            aliases[simplified] = canonical
+        for name in task_aliases(canonical):
+            aliases[name] = canonical
     return aliases
 
 
@@ -95,7 +106,7 @@ def _detect_task_types(
 ) -> tuple[str, ...]:
     matches: list[tuple[int, int, str]] = []
     for alias, canonical in alias_to_canonical.items():
-        for match in re.finditer(re.escape(alias), text):
+        for match in re.finditer(re.escape(alias), text, re.I):
             matches.append((match.start(), -len(alias), canonical))
 
     detected: list[str] = []

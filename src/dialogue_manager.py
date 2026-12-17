@@ -293,6 +293,9 @@ from .draft_turn import (
 from .business_queries import (
     device_depth_answer, grounded_project_answer, is_read_depth_context, task_key_for_query, task_status_question,
 )
+from .turn_decisions import (
+    JobChoice, apply_device_evidence, choose, compatible_units, device_intent, separate_requests,
+)
 from .task_request_guard import analyze_task_request, continues_draft_collection, explicit_draft_task
 from .result_paths import get_task_dir
 from .visible_selection_provenance import (
@@ -394,6 +397,7 @@ class DialogueManager:
         self.slot_store = SlotStore(kb)
         self.task_state: dict = self.slot_store.get_task_state()
         self.mode: str = "normal"
+        self._job_choices: tuple[JobChoice, ...] = ()
         self._pending_urgency: bool | None = None
         self.phase: str = "collecting"
         self.final_result: dict | None = None
@@ -595,7 +599,7 @@ class DialogueManager:
                 urgency = analyze_urgency(user_message)
                 history_start = len(self.conversation_history)
                 before_mode = self.mode
-                reply = self._process_internal(user_message, request_id)
+                reply = self._process_requests(user_message, request_id)
                 # A repeated explicit value can be classified as a status query.
                 # Still acknowledge that exact value without claiming a new write.
                 depth = self.slot_store.get_task_state().get("water_depth")
@@ -2451,7 +2455,36 @@ class DialogueManager:
             )
         return self._record_urgency_reply(message, reply)
 
-    def _process_internal(self, user_message: str, request_id: str = "req_default") -> str:
+    def _process_requests(self, message: str, request_id: str) -> str:
+        if self.phase in {"done", "rejected"}:
+            return self._process_internal(message, request_id)
+        if self._job_choices:
+            selected = choose(self._job_choices, message)
+            self._job_choices = ()
+            self._decision_revision += 1
+            if selected:
+                return self._process_internal(selected.request(), request_id, chosen=selected.task)
+        text, unsupported, jobs = separate_requests(message, self.kb.get_all_task_type_values())
+        refusal = "、".join(unsupported) + "不在支持范围内，无法执行。" if unsupported else ""
+        if jobs:
+            self._pending_urgency = None
+            self.pending_fields = {}
+            if self.task_state.get("task_type_key"):
+                return self._record_urgency_reply(
+                    message, refusal + "检测到多个任务。当前草稿已保留，请另开会话选择新任务。",
+                )
+            self._job_choices = jobs
+            self._decision_revision += 1
+            options = "、".join(f"{i}. {job.task}" for i, job in enumerate(jobs, 1))
+            return self._record_urgency_reply(
+                message, refusal + f"检测到多个任务：{options}。一次只能创建一个任务，请选择先处理哪一项。",
+            )
+        if not text and unsupported:
+            return self._record_urgency_reply(message, refusal)
+        reply = self._process_internal(text, request_id)
+        return reply + ("\n" + refusal if unsupported else "")
+
+    def _process_internal(self, user_message: str, request_id: str = "req_default", *, chosen=None) -> str:
         has_draft = bool(self.task_state.get("task_type_key"))
         # A bare answer to the immediate task-type question can consume the
         # uncommitted evidence. A new request never inherits it.
@@ -2644,6 +2677,29 @@ class DialogueManager:
         #   会把原本的 task_collection 先覆盖成 knowledge_qa，
         #   后续 _already_in_task 检测（用 self.dialogue_mode）永远 False。
         route_text = urgency.text if urgency.scoped and not urgency.read_only else user_message
+        device = device_intent(route_text, self.kb)
+        deferred = device.hold or self._user_deferred_robot_unit(route_text)
+        named = mentioned_tasks(route_text, self.kb.get_task_type_map())
+        target = next(iter(named)) if len(named) == 1 else None
+        target_key = named.get(target) if target else draft_key
+        device_order = (deferred or device.unit or device.recommend or device.family or device.authorize) and (
+            draft_key or (target and re.search(r"准备做|创建|新建|安排|先建|做个", route_text))
+        ) and not re.search(r"只查|只想了解|不要创建|能否|是否|[?？]", route_text)
+        incompatible = bool(device_order and device.family and target_key and
+                            device.family not in dict(self.kb.get_robot_families_for_task(target_key)))
+        if incompatible and has_draft and not execution_control_requested:
+            return self._record_urgency_reply(user_message, self._family_conflict_reply(device.family))
+        if device.conflict and not execution_control_requested and not urgency.read_only:
+            return self._record_urgency_reply(user_message, "机号选择存在冲突，请确认需要使用哪一台。")
+        if device.recommend and has_draft and not device.unit and not execution_control_requested:
+            options = compatible_units(self.kb, draft_key, self.task_state)
+            summary = "可供确认的设备编号：" + "、".join(options) if options else "暂无可选设备"
+            return self._record_urgency_reply(user_message, summary + "。未修改设备，请明确指定机号。")
+        if device.authorize and draft_key:
+            options = compatible_units(self.kb, draft_key, self.task_state)
+            if len(options) != 1:
+                return self._record_urgency_reply(user_message, "当前无法唯一确定可用设备，请明确指定机号。")
+            device = device_intent("设备编号 " + options[0], self.kb)
         route = self.intent_router.route(
             user_message=route_text,
             conversation_history=self.conversation_history,
@@ -2654,6 +2710,13 @@ class DialogueManager:
         )
 
         plan = route.interaction_plan
+        # Explicit constraints belong to the user, even if planning omitted them.
+        pending_answer = pending_urgency is not None and answers_task_question(route_text, named)
+        force_write = bool(chosen or urgency.change is not None or urgency.conflict or device_order or pending_answer)
+        if force_write and not urgency.read_only and not execution_control_requested:
+            if not plan or plan.operation != "WRITE" or plan.request_scope in {"off_topic", "reported"}:
+                route = IntentRouteResult("WRITE", 1.0, "explicit_draft_instruction")
+                plan = None
         request_scope = plan.request_scope if plan else None
         edit_ids = explicit_current_draft_edits(route_text)
         followup_plan = None
@@ -2707,7 +2770,7 @@ class DialogueManager:
             self._pending_urgency = pending_urgency
             return self._reply_outside_draft(user_message, off_topic=request_scope == "off_topic")
 
-        if plan and plan.operation in {"WRITE", "CONTROL"} and (
+        if not force_write and plan and plan.operation in {"WRITE", "CONTROL"} and (
             request_scope in {"mixed", "mixed_off_topic"} or plan.write_segments
         ):
             if plan.write_segments:
@@ -2736,7 +2799,7 @@ class DialogueManager:
         if urgency_mode is not None or pending_urgency is not None:
             task_types = self.kb.get_task_type_map()
             named_tasks = mentioned_tasks(urgency_target, task_types)
-            if not named_tasks and not current_task_requested:
+            if not named_tasks and (not current_task_requested or not draft_key):
                 named_tasks = mentioned_tasks(urgency.text, task_types)
         if pending_urgency is not None and not draft_key and not urgency.related and answers_task_question(
             urgency.text, named_tasks,
@@ -2766,7 +2829,7 @@ class DialogueManager:
                 if self._reply_in_english else "请明确要调整草稿紧急度，还是下达执行控制指令？"
             )
             return self._record_urgency_reply(user_message, reply)
-        if urgency_mode is not None and not draft_key and (current_task_requested or not named_tasks):
+        if urgency_mode is not None and not draft_key and not named_tasks:
             self._pending_urgency = urgency_mode
             reply = "Which task do you want to prepare?" if self._reply_in_english else "请告诉我需要处理哪项任务？"
             return self._record_urgency_reply(user_message, reply)
@@ -2875,7 +2938,7 @@ class DialogueManager:
 
         self._turn_evidence = assignment_keys(user_message)
         new_slots, _previous_unresolved, expected_version = self.slot_store.snapshot()
-        defer_robot_unit = self._user_deferred_robot_unit(user_message)
+        defer_robot_unit = deferred or incompatible or device.recommend
         if defer_robot_unit:
             self._defer_robot_unit_selection(new_slots)
         # unresolved is turn-scoped diagnostic state.  Old parse/normalization
@@ -2968,8 +3031,11 @@ class DialogueManager:
             self.conversation_history.append({"role": "assistant", "content": reply})
             return reply
 
-        if not task_type_key and urgency_mode is not None and len(named_tasks) == 1:
-            known_task_name, known_task_key = next(iter(named_tasks.items()))
+        known_task_name = chosen or (target if device_order else None)
+        if urgency_mode is not None and len(named_tasks) == 1:
+            known_task_name = next(iter(named_tasks))
+        if not task_type_key and known_task_name:
+            known_task_key = self.kb.get_task_type_map()[known_task_name]
             self._apply_updates_in_transaction(
                 {"task_type_key": known_task_key, "task_type": known_task_name}, new_slots,
             )
@@ -3297,7 +3363,14 @@ class DialogueManager:
                 plan,
                 user_message,
             )
+            if incompatible:
+                extraction_res["slot_candidates"] = [
+                    c for c in extraction_res.get("slot_candidates", [])
+                    if c.get("canonical_key") not in ROBOT_CASCADE_FIELDS | {"equipment_name"}
+                ]
             if not defer_robot_unit:
+                if device_order or urgency_mode is not None:
+                    apply_device_evidence(device, extraction_res, effective_task_type_key, self.kb)
                 self._restore_truncated_robot_unit_alias(extraction_res, user_message, effective_task_type_key)
             extraction_res = self._scope_visible_ordinal_selections(
                 extraction_res,
@@ -3789,6 +3862,12 @@ class DialogueManager:
                 except Exception:
                     pass
 
+        if defer_robot_unit:
+            self._defer_robot_unit_selection(new_slots)
+        if incompatible:
+            for key in ROBOT_CASCADE_FIELDS - {"equipment_unit_id"}:
+                if key in new_slots and new_slots[key].source == "auto":
+                    reset_slot_to_missing(new_slots[key], source=DEFERRED_UNIT_SOURCE)
         proposed_mode = self.mode
         if urgency_mode is not None and task_type_key:
             proposed_mode = working_mode
@@ -4010,6 +4089,10 @@ class DialogueManager:
             reply = self._current_urgency_summary()
         else:
             reply = ""
+        if incompatible:
+            reply += self._family_conflict_reply(device.family)
+        elif defer_robot_unit and not self.task_state.get("equipment_unit_id"):
+            reply += " Unit selection is pending." if self._reply_in_english else "具体机号暂未选择。"
         # A request for the remaining fields is answered by the same receipt,
         # after writing. Do not append a second summary of the same draft.
         followup_plan = getattr(route.interaction_plan, "read_followup", None)
@@ -5044,6 +5127,10 @@ class DialogueManager:
         result["slot_candidates"] = authorized
         return result
 
+    def _family_conflict_reply(self, family):
+        label = self.kb.robot_fleet["robot_families"][family]["full_name"]
+        return f"{label}不满足该任务的能力要求。未替换为其他设备，请确认设备选择。"
+
     @staticmethod
     def _user_deferred_robot_unit(message: str) -> bool:
         return bool(re.search(
@@ -5216,6 +5303,10 @@ class DialogueManager:
             invalidate_robot_cascade_dependents,
             reset_slot_to_missing,
         )
+
+        family = new_slots.get("equipment_family")
+        if family and family.source == DEFERRED_UNIT_SOURCE and family.status == "missing":
+            return
 
         # Auto-bound values express candidate uniqueness, not a durable user
         # preference. Recompute only the automatic suffix below the deepest
@@ -8223,6 +8314,7 @@ class DialogueManager:
             self.slot_store = SlotStore(self.kb)
             self.task_state = self.slot_store.get_task_state()
             self.mode = "normal"
+            self._job_choices = ()
             self._pending_urgency = None
             self.phase = "collecting"
             self.final_result = None
@@ -8334,6 +8426,9 @@ class DialogueManager:
 
         return {
             "snapshot_version": 2,
+            **({"job_choices": [dict(task=j.task, facts=list(j.facts), urgent=j.urgent)
+                                for j in self._job_choices]} if self._job_choices else {}),
+            **({"pending_urgency": self._pending_urgency} if self._pending_urgency is not None else {}),
             **({"pending_fields": dict(self.pending_fields)} if self.pending_fields else {}),
             "session_id": self.session_id,
             "conversation_history": copy.deepcopy(self.conversation_history),
@@ -8370,6 +8465,16 @@ class DialogueManager:
                 session_state_v2_active=session_state_v2_active,
                 resume_draft=resume_draft,
             )
+            jobs = snapshot.get("job_choices")
+            if jobs is not None:
+                names = self.kb.get_all_task_type_values()
+                if (not isinstance(jobs, list) or not 2 <= len(jobs) <= len(names)
+                        or candidate.task_state.get("task_type_key")):
+                    raise ValueError("Invalid task choices")
+                candidate._job_choices = tuple(JobChoice.restore(job, names) for job in jobs)
+            urgency = snapshot.get("pending_urgency")
+            if type(urgency) is bool and not candidate.task_state.get("task_type_key") and not jobs:
+                candidate._pending_urgency = urgency
             pending = snapshot.get("pending_fields")
             if pending and not candidate.task_state.get("task_type_key"):
                 depth = pending.get("water_depth") if isinstance(pending, dict) else None
@@ -8382,7 +8487,7 @@ class DialogueManager:
     def _commit_snapshot_runtime_state(self, candidate: "DialogueManager") -> None:
         """Commit a fully validated candidate restore to the live manager."""
         runtime_fields = (
-            "pending_fields", "last_turn_result",
+            "pending_fields", "last_turn_result", "_pending_urgency", "_job_choices",
             "session_id",
             "conversation_history",
             "slot_store",

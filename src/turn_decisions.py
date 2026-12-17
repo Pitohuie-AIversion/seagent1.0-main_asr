@@ -1,0 +1,152 @@
+"""Decisions on the user's own clauses, before the planner can omit a qualifier."""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+from .draft_turn import scope_draft_turn, turn_segments
+from .task_request_guard import analyze_task_request
+from .task_urgency import analyze_urgency, requests_execution_control
+
+_UNSUPPORTED = re.compile(
+    r"^(?:(?:再|顺便|另外|请|给我|帮我|替我|去楼下|去|到楼下|同时)\s*)*"
+    r"(?:买(?:一)?杯(?P<drink>咖啡|奶茶)|讲(?:一个|个)?(?P<joke>笑话)|"
+    r"写(?:一首|首)?(?P<poem>诗)|订(?:一张)?(?P<ticket>机票))\s*[，,。！!；;]?$"
+)
+_ADD = re.compile(r"(?:另外|此外|还要|再(?:帮我)?(?:创建|新建|安排|做)|同时|并且|以及|和|还有|然后|顺便)")
+_COMPARE = re.compile(r"区别|比较|对比|如果|假设|举例|是否|哪种|哪个好|能否|如何|不要创建|不创建|[?？]")
+_PICK = re.compile(r"(?:选(?:择)?|先做|先选|就做|我要|处理)?第?([一二三四两1234])(?:个|项|种|条|个任务|项任务)?[。！!]?$")
+_NUM = {"一": 1, "二": 2, "两": 2, "三": 3, "四": 4}
+# Only store facts explicitly attached to a single task. Never replay arbitrary
+# free text, instructions to publish or a second task from a saved choice.
+_DETAIL = re.compile(r"(?:水深\s*\d{1,5}(?:\.\d+)?\s*(?:米|m)|(?:井口编号|井口|到)?[A-Z]\d{1,4}井?)", re.I)
+
+
+@dataclass(frozen=True)
+class JobChoice:
+    task: str
+    facts: tuple[str, ...] = ()
+    urgent: bool = False
+
+    def request(self):
+        return "，".join((("紧急处理！" if self.urgent else "") + "创建" + self.task, *self.facts))
+
+    @classmethod
+    def restore(cls, data, names):
+        if (not isinstance(data, dict) or data.get("task") not in names
+                or type(data.get("urgent")) is not bool or not isinstance(data.get("facts"), list)
+                or len(data["facts"]) > 8 or not all(isinstance(x, str) and _DETAIL.fullmatch(x) for x in data["facts"])):
+            raise ValueError("Invalid pending task choice")
+        return cls(data["task"], tuple(data["facts"]), data["urgent"])
+
+
+def choose(choices, message):
+    text = message.strip().rstrip("。！!")
+    if match := _PICK.fullmatch(text):
+        number = match[1]
+        index = _NUM[number] if number in _NUM else int(number)
+        return choices[index - 1] if 1 <= index <= len(choices) else None
+    return next((job for job in choices if job.task == text), None)
+
+
+def separate_requests(message, names):
+    """Keep unrelated requests out of a task and preserve independent task targets."""
+    clauses = list(turn_segments(message).values())
+    kept, unsupported = [], []
+    for clause in clauses:
+        match = _UNSUPPORTED.fullmatch(clause)
+        if match:
+            unsupported.append(next(x for x in match.groups() if x))
+        else:
+            kept.append(clause)
+    text = " ".join(kept) if unsupported else message
+    scoped = scope_draft_turn(text).text
+    analysis = analyze_task_request(scoped, names)
+    choices = ()
+    if (analysis.should_block and _ADD.search(scoped) and not _COMPARE.search(scoped)
+            and not requests_execution_control(scoped)):
+        parts = {name: [] for name in analysis.detected_task_types}
+        current = None
+        for clause in turn_segments(scoped).values():
+            found = analyze_task_request(clause, names).detected_task_types
+            if found:
+                current = found[0] if len(found) == 1 else None
+            if current:
+                parts[current].append(clause)
+        jobs = []
+        for name, items in parts.items():
+            segment = " ".join(items)
+            facts = tuple(m[0] for m in _DETAIL.finditer(segment) if
+                          not re.search(r"不|没|别|如果|还是|或者|暂|约|大概|都|分别|共同", segment))
+            urgent = analyze_urgency(segment).change
+            jobs.append(JobChoice(name, facts if len(facts) <= 8 else (), bool(urgent and urgent.mode)))
+        choices = tuple(jobs)
+    return text, unsupported, choices
+
+
+_UNIT = re.compile(r"(?<![\w-])([a-z]+-\d+-\d+)(?![a-z0-9-])", re.I | re.ASCII)
+_HOLD = re.compile(
+    r"(?:机器人编号|具体机器人|单机|设备编号|机号|具体用哪台|哪台机器|一号机还是二号机)"
+    r"[^，,。；;！？?\n]{0,20}(?:暂缓|暂不|先不|还没|尚未|待定|以后再|稍后再|之后再|先别|再决定)"
+    r"|(?:不要|别|不用|暂不|先不|稍后再|以后再)(?:自动|帮我|替我)?(?:确定|指定|选择|选|绑定)"
+    r"(?:具体)?(?:机器人|机号|设备|单机|哪台)"
+    r"|\b(?:do not|don't|not yet)\s+(?:select|choose|assign)\s+(?:a |the )?(?:unit|robot)\b", re.I)
+_RECOMMEND = re.compile(r"(?:推荐|建议)(?:一台|一个|合适的|适用的|一下|个)*(?:机器人|设备|单机|机号)")
+_AUTHORIZE = re.compile(r"^(?:请|那就|现在)?(?:你|系统)?(?:帮我|替我|自动|自行)(?:自动)?(?:选择|挑选|选|决定)(?:一台|一个)?(?:合适的|可用的)?(?:设备|机器人|单机|机号)?[。！!]*$")
+_NEGATIVE = re.compile(r"不要|不用|别选|不选|暂不|还没|未确定|是否|能否|如果|还是|或者|推荐|[?？]|\b(?:no|not|without|if|or)\b", re.I)
+
+
+@dataclass(frozen=True)
+class DeviceIntent:
+    hold: bool = False
+    recommend: bool = False
+    authorize: bool = False
+    unit: str | None = None
+    family: str | None = None
+    conflict: bool = False
+
+
+def device_intent(text, kb):
+    clauses = turn_segments(text).values()
+    affirmative = [part for part in clauses if not _NEGATIVE.search(part)
+                   and not re.search(r"查询|对比|查看|介绍|能带|适合|多深|参数是什么|能力|能做|说明|怎么样|资料|状态|了解|推荐", part)]
+    units = {x.upper() for part in affirmative for x in _UNIT.findall(part)
+             if re.search(r"用|编号|选|指定|设备|机器人|换成|换为|设为|改成|改为|\b(?:use|select|robot|unit)\b", part, re.I)
+             or _UNIT.fullmatch(part.strip(" 。.!！"))}
+    hold = bool(_HOLD.search(text))
+    recommend = bool(_RECOMMEND.search(text))
+    family = None
+    for key, config in getattr(kb, "robot_fleet", {}).get("robot_families", {}).items():
+        labels = [config["full_name"], *config.get("aliases", [])]
+        if any(label.endswith("工作级机器人") for label in labels):
+            labels.append(config["full_name"].removesuffix("深海机器人"))
+        if any(len(v) >= 4 and v in s for v in labels for s in affirmative):
+            family = key
+            break
+    conflict = len(units) > 1 or bool(units and hold)
+    return DeviceIntent(hold or conflict, recommend, bool(_AUTHORIZE.fullmatch(text.strip())),
+                        next(iter(units)) if len(units) == 1 and not hold else None, family, conflict)
+
+
+def compatible_units(kb, task_key, state):
+    domain = kb.get_feasible_robot_selection_domain(task_key, state)
+    return [unit["unit_id"] for group in domain["classes"]
+            for family in group["families"] for variant in family["variants"]
+            if state.get("equipment_type") in (None, variant["full_name"])
+            for unit in variant["units"]]
+
+
+def apply_device_evidence(intent, extraction, task_key, kb):
+    """Only synthesize an exact catalog ID. Leave arbitrary names to the resolver."""
+    if not intent.unit or not task_key:
+        return
+    known = {unit["unit_id"] for unit in kb.robot_fleet.get("fleet_units", [])}
+    if intent.unit not in known:
+        return
+    candidates = [c for c in extraction["slot_candidates"] if c.get("canonical_key") not in {
+        "equipment_unit_id", "equipment_type", "equipment_family", "equipment_class", "equipment_name"
+    }]
+    candidates.append(dict(raw_key="equipment_unit_id", canonical_key="equipment_unit_id",
+                           raw_value=intent.unit, normalized_value=intent.unit,
+                           confidence=1.0, resolution_method="canonical_exact"))
+    extraction["slot_candidates"] = candidates
