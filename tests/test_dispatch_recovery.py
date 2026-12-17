@@ -40,6 +40,14 @@ def archive(tmp_path, monkeypatch):
     return TaskIntentBuilder(kb), tmp_path / "task"
 
 
+def _approval(snapshot=None):
+    # Transport tests use a completed inspection review. Safety behaviour itself
+    # is exercised with actual validator output in test_safety_admission_contract.
+    from src.safety_checks import REQUIRED, SCOPES
+    return {"purpose": "publish", "overall_status": "valid", "state_snapshot": snapshot,
+            "checks": {f"C{n:03}": "passed" for n in REQUIRED if SCOPES.get(n) != "tree_valve_operation"}}
+
+
 @pytest.fixture
 def intent():
     return {
@@ -56,7 +64,7 @@ def intent():
             "end_point": {"latitude": 20.1, "longitude": 115.2},
         }},
         "equipment": {"robot_type": "observation_rov", "payload": [], "support_vessel": {"name": None}},
-        "conditions": {"runtime_validation": {"required": False, "status": "completed"}},
+        "conditions": {"validation": _approval(), "runtime_validation": {"required": False, "status": "completed"}},
     }
 
 
@@ -133,7 +141,7 @@ def _make_site_status(tasks=None):
 
 def _small_live_intent(intent, snapshot):
     intent["task"]["details"]["end_point"] = {"latitude": 20.0003, "longitude": 115.0003}
-    intent["conditions"]["validation"] = {"state_snapshot": snapshot}
+    intent["conditions"]["validation"] = _approval(snapshot)
     return intent
 
 
@@ -404,9 +412,9 @@ def test_planning_only_artifact_does_not_send_on_confirm_or_recovery(archive, in
 
 def test_stale_validation_blocks_retry_by_archive_and_by_restored_session(archive, intent, monkeypatch):
     builder, task_dir = archive
-    intent["conditions"]["validation"] = {"state_snapshot": {
+    intent["conditions"]["validation"] = _approval({
         "unit_id": "OBSROV-75-001", "status_ref": "OBSROV-75-001", "state_version": 1,
-    }}
+    })
     builder.persist(intent)
     bridge = _bridge(task_dir)
     monkeypatch.setattr(web_backend, "_shared_mcp_bridge", bridge)
@@ -434,7 +442,7 @@ def test_unchanged_but_expired_telemetry_blocks_auto_and_recovery(archive, inten
     builder, task_dir = archive
     snapshot = {"unit_id": "OBSROV-75-001", "status_ref": "OBSROV-75-001", "state_version": 1,
                 "updated_at": "2000-01-01T10:00:00+08:00"}
-    intent["conditions"]["validation"] = {"state_snapshot": snapshot}
+    intent["conditions"]["validation"] = _approval(snapshot)
     builder.persist(intent)
     bridge = _bridge(task_dir)
     monkeypatch.setattr(web_backend, "_shared_mcp_bridge", bridge)
@@ -475,7 +483,7 @@ def test_checks_freshness_after_transport_preflight(archive, intent, monkeypatch
     builder, task_dir = archive
     snapshot = {"unit_id": "OBSROV-75-001", "status_ref": "OBSROV-75-001", "state_version": 1,
                 "updated_at": "2026-08-31T10:00:00+08:00"}
-    intent["conditions"]["validation"] = {"state_snapshot": snapshot}
+    intent["conditions"]["validation"] = _approval(snapshot)
     builder.persist(intent)
     bridge = _bridge(task_dir)
     monkeypatch.setattr(web_backend, "_shared_mcp_bridge", bridge)
@@ -725,7 +733,7 @@ def test_last_state_check_runs_after_contended_journal_claim(archive, intent, mo
     clock = Mock(return_value=now)
     intent["time"]["end"] = (now + timedelta(seconds=1)).isoformat()
     old = {"unit_id": unit, "status_ref": unit, "state_version": 1, "updated_at": now.isoformat()}
-    intent["conditions"]["validation"] = {"state_snapshot": old.copy()}
+    intent["conditions"]["validation"] = _approval(old.copy())
     builder.persist(intent)
     bridge = _bridge(task_dir)
     before_advertise_returns, lock_is_held, reached_claim = (threading.Event() for _ in range(3))

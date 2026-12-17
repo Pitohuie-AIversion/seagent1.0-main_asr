@@ -26,8 +26,8 @@
       blockedCheck: '条件未满足', errorCheck: '校验未完成：返回异常', noCheck: '尚无有效校验结果',
       staleCheck: '历史校验结果已过期，需重新核验', accepted: '已接受的风险',
       reviewNote: '仍有字段待核对或补充，请查看工作单。', noValues: '暂无已确认参数。',
-      waterCurrent: '海流速度', waterTurbidity: '水体浑浊度',
-      telemetry: '遥测有效性', telemetryUnknown: '无法确认当前状态，请刷新遥测后核验', telemetryStale: '遥测已过期，无法确认当前状态',
+      waterCurrent: '校验时海流速度', waterTurbidity: '校验时水体浑浊度',
+      telemetry: '遥测有效性', telemetryUnknown: '无法确认当前状态，请刷新遥测后核验', telemetryStale: '遥测缺失或已过期，请刷新后重新检查',
       nextTitle: '当前待办', readOnly: '当前任务为只读状态，可查看参数与结果',
       inspectWarnings: '查看需要处理的条件', inspectConfirmation: '核对发布摘要',
       pendingParameters: (review, missing) => [review ? `${review} 项参数待核对` : '', missing ? `${missing} 项参数待补充` : ''].filter(Boolean).join('，'),
@@ -51,8 +51,8 @@
       blockedCheck: 'Conditions not met', errorCheck: 'Validation incomplete: error returned', noCheck: 'No current validation result',
       staleCheck: 'Validation is out of date; revalidation required', accepted: 'Acknowledged risks',
       reviewNote: 'Some parameters still need review or completion. Check the worksheet.', noValues: 'No confirmed parameters yet.',
-      waterCurrent: 'Current Velocity', waterTurbidity: 'Turbidity',
-      telemetry: 'Telemetry validity', telemetryUnknown: 'Current status unknown; refresh telemetry and revalidate', telemetryStale: 'Telemetry expired; current status unknown',
+      waterCurrent: 'Velocity at validation', waterTurbidity: 'Turbidity at validation',
+      telemetry: 'Telemetry validity', telemetryUnknown: 'Current status unknown; refresh telemetry and revalidate', telemetryStale: 'Telemetry unavailable or expired. Refresh and recheck.',
       nextTitle: 'Next step', readOnly: 'This task is read-only; parameters and results are available for review',
       inspectWarnings: 'Review blocking conditions', inspectConfirmation: 'Review publication summary',
       pendingParameters: (review, missing) => [review ? `${review} parameter(s) need review` : '', missing ? `${missing} parameter(s) missing` : ''].filter(Boolean).join('; '),
@@ -214,7 +214,7 @@
     if (['done', 'rejected'].includes(ui.phase)) return { text: t()[ui.phase], tone: 'neutral' };
     if (ui.read_only) return { text: t().readOnly, tone: 'neutral' };
     const cs = ui.constraint_state || {};
-    if (cs.source === 'stale_validation_result' || cs.error) return { text: validationText(cs), tone: 'warning' };
+    if (cs.source === 'stale_validation_result' || cs.error || cs.telemetry_freshness?.status === 'stale') return { text: validationText(cs), tone: 'warning' };
     if (['blocked_hard', 'blocked_soft'].includes(ui.phase)) {
       const issues = ui.phase === 'blocked_hard' ? cs.hard_violations : cs.soft_warnings;
       const issue = Array.isArray(issues) ? issues[0] : null;
@@ -287,6 +287,7 @@
   function validationText(cs) {
     if (cs.source === 'stale_validation_result') return t().staleCheck;
     if (cs.error) return t().errorCheck;
+    if (cs.telemetry_freshness?.status === 'stale' && !cs.hard_violations?.length) return t().telemetryStale;
     const outcome = cs.overall_status || cs.status;
     if (['warning', 'blocked_soft'].includes(outcome) && !cs.hard_violations?.length &&
         !cs.soft_warnings?.length && cs.ignored_soft_warnings?.length) return t().acknowledgedCheck;

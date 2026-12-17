@@ -586,14 +586,23 @@ def _build_frontend_ui_state_locked(manager: "DialogueManager") -> dict:
 
         slots = _build_slots(manager, slot_snapshot=slot_snapshot)
         constraint_state = _build_constraint_state(manager)
-        result = getattr(manager.slot_store, "validation_result", None)
-        if constraint_state["source"] != "stale_validation_result" and result:
-            constraint_state["checks"] = dict(getattr(result, "checks", {}) or {})
-            constraint_state["purpose"] = getattr(result, "purpose", "")
+        result = getattr(getattr(manager, "slot_store", None), "validation_result", None)
+        if constraint_state["source"] == "validation_result" and result:
+            get = result.get if isinstance(result, dict) else lambda key, default: getattr(result, key, default)
+            constraint_state["checks"] = dict(get("checks", {}) or {})
+            constraint_state["purpose"] = get("purpose", "")
         if (constraint_state["overall_status"] in ("valid", "pending_runtime_validation")
                 and (phase == "collecting" or constraint_state.get("purpose") == "interactive")):
             constraint_state.update(status="missing", overall_status="missing")
         actions = _compute_actions(phase, dialogue_mode)
+        checks = constraint_state.get("checks", {})
+        if checks.get("C019") == "passed" and constraint_state["state_snapshot"]:
+            constraint_state["telemetry_freshness"] = {"usable": True, "status": "at_validation"}
+        elif checks.get("C019") in {"hard", "soft", "missing"}:
+            constraint_state["telemetry_freshness"] = {"usable": False, "status": "stale"}
+            actions = {**actions, "can_publish": False, "can_confirm": False}
+        if checks.get("C032") == "soft":
+            constraint_state["runtime_validation_deferred"] = True
         read_only = _compute_read_only(phase, dialogue_mode)
         review_id = getattr(manager, "archive_review_id", None)
         needs_review = isinstance(review_id, str) and bool(review_id)

@@ -144,9 +144,13 @@ def test_dispatch_accepts_same_facts_refresh_and_checks_each_field_age(kb):
         kb.state_info.set_status(UNIT, {"water_current_velocity": 0.3, "water_turbidity": 4},
                                  observation=observation("environment"))
         kb.state_info.set_status(UNIT, {"overall_status": "available"}, observation=observation("device"))
-        snapshot = kb.get_unit_state_snapshot(UNIT)
+        task = {"task_type_key": "pipeline_inspection", "equipment_unit_id": UNIT, "start_time": NOW.isoformat(),
+                "end_time": (NOW + timedelta(hours=2)).isoformat(), "water_depth": 300,
+                "start_point": {"lat": 17.6, "lon": 111.0}, "end_point": {"lat": 17.7, "lon": 111.1},
+                "cable_type": "海底油气管道", "payload": ["多波束声呐系统"]}
+        review = TaskValidator(kb).validate_task(task, purpose="publish", require_complete=True)
     intent = {"task_type": "pipeline_inspection", "time": {"start": NOW.isoformat(), "end": (NOW + timedelta(hours=2)).isoformat()},
-              "conditions": {"validation": {"state_snapshot": snapshot}}}
+              "conditions": {"validation": review.to_dict()}}
     later = NOW + timedelta(seconds=1)
     with evaluate_at(later):
         kb.state_info.set_status(UNIT, {"overall_status": "available"}, observation=observation("device", later))

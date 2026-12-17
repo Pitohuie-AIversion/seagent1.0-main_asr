@@ -1112,7 +1112,8 @@ class TaskValidator:
         )
 
         rules = self.kb.get_constraints()
-        required = required_rules(rules, task_type) if checks is not None and (purpose in ("publish", "runtime_execution") or (purpose == "preview" and task_type)) else set()
+        strict = purpose in ("publish", "runtime_execution") or (purpose == "preview" and task_type)
+        required = required_rules(rules, task_type) if checks is not None and strict else set()
         visible_snapshot = state_snapshot
         readiness = None
         state = state_snapshot.get("state") if state_snapshot else None
@@ -1127,6 +1128,9 @@ class TaskValidator:
                                                                 if key not in stale_fields}}
 
         missing = missing_inputs(task_state, rov, (visible_snapshot or {}).get("state") or {})
+        if readiness is None and not ((state_snapshot or {}).get("updated_at") or any(
+                (state or {}).get(k) for k in ("update_timestamp", "updated_at", "update_at"))):
+            missing.add("state_timestamp")
         context = None
         if task_type == "tree_valve_operation" and task_state.get("oilfield_entity_id"):
             context = OilfieldEntityLinker(self.kb.environment, rules).evaluate_context(

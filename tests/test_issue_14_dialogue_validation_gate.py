@@ -140,6 +140,25 @@ class TestDialogueValidationGate(unittest.TestCase):
                 self.assertIn("C017", {item.constraint_id for item in dm._blocking_violations})
                 self.assertIsNone(dm.final_result)
 
+    def test_combined_ignore_publish_never_routes_to_cancellation(self):
+        dm = self.dm
+        seed_complete_valid_pipeline_task(dm, dm.kb)
+        unit = dm.task_state["equipment_unit_id"]
+        for speed, phase in ((1.21, "blocked_hard"), (0.7, "blocked_soft")):
+            dm.kb.state_info.set_status(unit, {"water_current_velocity": speed, "water_turbidity": 3})
+            dm.refresh_external_state_constraints()
+            self.assertEqual(dm.phase, phase)
+            version = dm.slot_store.version
+            with patch.object(dm.intent_router, "route", side_effect=AssertionError("unsafe model routing")):
+                for command in ("忽略警告，确认发布", "忽略警告，直接确认发布", "接受风险并提交任务",
+                                "Ignore the warning and publish"):
+                    self.assertTrue(dm.process(command))
+                    self.assertEqual(dm.phase, phase)
+                    self.assertEqual(dm.task_state["equipment_unit_id"], unit)
+                    self.assertEqual(dm.slot_store.version, version)
+                    self.assertIsNone(dm.final_result)
+                    self.assertFalse(dm.slot_store.validation_acknowledgements)
+
     def test_external_state_refresh_resolves_blocked_hard_after_robot_recovers(self):
         """外部机器人状态修复后，受影响会话应主动解除 hard 阻断。"""
         dm = self.dm

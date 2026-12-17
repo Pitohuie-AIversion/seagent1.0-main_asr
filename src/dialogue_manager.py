@@ -2607,6 +2607,17 @@ class DialogueManager:
             self.conversation_history.append({"role": "assistant", "content": reply})
             return reply
 
+        if self.phase in ("blocked_hard", "blocked_soft") and self._combined_risk_publish(user_message):
+            # A compound instruction must never become a cancel or accept two gates at once.
+            if self.phase == "blocked_hard":
+                return self._reject_hard_constraint_bypass(user_message)
+            reply = ("Review the warning and accept the risk separately before publishing."
+                     if getattr(self, "_reply_in_english", False) else
+                     "当前仍有软警告。请先核对风险并单独确认接受，再确认发布。草稿已保留，尚未发布。")
+            self.conversation_history.extend([{"role": "user", "content": user_message},
+                                              {"role": "assistant", "content": reply}])
+            return reply
+
         if self.phase == "blocked_hard" and (
             self._is_confirmation_only(user_message)
             or self._is_final_publish_confirmation(user_message)
@@ -7977,6 +7988,15 @@ class DialogueManager:
             "ok",
             "继续",
         }
+
+    @staticmethod
+    def _combined_risk_publish(message: str) -> bool:
+        text = re.sub(r"[\s，,。.!！、；;：:]+", "", message).lower()
+        return bool(re.fullmatch(
+            r"(?:(?:忽略|无视)(?:当前|此)?(?:软)?(?:警告|告警|风险)|接受风险)"
+            r"(?:并且|然后|并)?(?:直接|立即|继续)?(?:确认)?(?:发布|提交)(?:当前)?(?:任务)?"
+            r"|(?:ignore(?:the)?(?:soft)?warnings?|accept(?:the)?risk)(?:and|then)?(?:confirm)?"
+            r"(?:publish|submit)(?:the)?(?:task)?", text))
 
     @staticmethod
     def _is_ignore_warning(message: str) -> bool:

@@ -74,6 +74,7 @@ def missing_inputs(task, rov, state):
         missing.add("robot_overall_status")
     return missing
 
+
 def admission_gaps(result, task_type, rules):
     """A partial validation result must never authorize publication or execution."""
     required = required_rules(rules, task_type)
@@ -90,3 +91,32 @@ def admission_gaps(result, task_type, rules):
             continue  # no linked oilfield entity
         incomplete.add(key)
     return sorted(incomplete)
+
+
+def verify_immediate_checks(validation, task_type, rules):
+    """Reconcile the immutable publish record before an immediate send."""
+    task_type = "tree_valve_operation" if task_type == "valve_operation" else task_type
+    if task_type not in {"pipeline_inspection", "pipeline_burial", "tree_valve_operation"}:
+        raise ValueError("未知的任务类型")
+    if (validation.get("purpose") != "publish" or validation.get("error")
+            or validation.get("overall_status") not in {"valid", "warning", "blocked_soft"}):
+        raise ValueError("无有效发布记录")
+    checks = validation.get("checks")
+    if not isinstance(checks, dict):
+        raise ValueError("缺少逐项校验记录")
+    required = required_rules(rules, task_type)
+    evidence = {v["constraint_id"]: v["severity"] for v in validation.get("violations", [])}
+    acknowledged = {ack["constraint_id"] for ack in validation.get("acknowledged_constraints", [])
+                    if all(validation.get(k) is not None and validation[k] == ack.get(k) for k in
+                           ("task_version", "validation_version", "validation_fingerprint", "status_ref", "state_version"))}
+    for key in required | checks.keys() | evidence.keys():
+        outcome = checks.get(key)
+        if outcome == "passed" and key not in evidence:
+            continue
+        if outcome == "not_applicable" and key in ("C028", "C029") and key not in evidence:
+            continue
+        if (outcome == "soft" and evidence.get(key) == "soft" and key in acknowledged
+                and key not in {"C019", "C032"} and not any(
+                    r["id"] == key and r["severity"] == "hard" for r in rules)):
+            continue
+        raise ValueError(f"{key} 未通过或缺少有效确认")

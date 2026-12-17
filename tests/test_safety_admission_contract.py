@@ -99,7 +99,7 @@ def test_rule_checks_cannot_return_an_empty_success(case):
 def test_positive_baselines_match_active_catalog_and_stale_fixtures_fail():
     from regression.seagent1.safety_preflight import baseline, verify
 
-    assert verify() == {"tasks": 14, "cases": 200}
+    assert verify() == {"tasks": 16, "cases": 220}
     kb = KnowledgeBase()
     for unit, tool in [("TOWED-1500-001", "TSS管缆跟踪系统"), ("CRAWLER-1600-001", "高压水射流喷冲埋设模块")]:
         with pytest.raises(ValueError):
@@ -112,5 +112,52 @@ def test_safety_dataset_unique_and_expected_split():
     rows = list(generate())
     for prefix in ("S", "X"):
         group = [c for c in rows if c["id"].startswith(prefix)]
-        assert len(group) == 100 and sum(c["holdout"] for c in group) == 20
-        assert len({(r["unit"], r["name"], r["depth"], r["category"]) for r in group}) == 100
+        assert len(group) == 110 and sum(c["holdout"] for c in group) == 30
+        assert len({(r["unit"], r["name"], r["depth"], r["category"]) for r in group}) == 110
+
+
+def test_immediate_dispatch_cannot_use_incomplete_or_unacknowledged_archive(case):
+    from src.dispatch_journal import DispatchPreflightBlocked
+    from src.ros_execution import validate_current_intent
+
+    kb, task = case
+    now = get_current_datetime()
+    task["start_time"] = now.isoformat()
+    snap = kb.get_unit_state_snapshot(task["equipment_unit_id"])
+    snap.update(updated_at=now.isoformat())
+    snap["state"].update(update_timestamp=now.isoformat(), updated_at=now.isoformat(), current_velocity=0.3,
+                         water_current_velocity=0.3, water_turbidity=3, turbidity=3, obstacle_density="low")
+    with patch.object(kb, "get_unit_state_snapshot", return_value=snap):
+        evidence = TaskValidator(kb).validate_task(task, purpose="publish", require_complete=True).to_dict()
+        intent = {"task_type": task["task_type_key"], "conditions": {"validation": evidence},
+                  "time": {"start": task["start_time"], "end": task["end_time"]}}
+        assert evidence["overall_status"] == "valid"
+        validate_current_intent(intent, kb, now)
+        for bad in ("deferred", "missing", "hard", "soft", None):
+            evidence["checks"]["C017"] = bad
+            with pytest.raises(DispatchPreflightBlocked, match="安全"):
+                validate_current_intent(intent, kb, now)
+        evidence.pop("checks")
+        with pytest.raises(DispatchPreflightBlocked, match="安全"):
+            validate_current_intent(intent, kb, now)
+
+
+def test_stale_evidence_cannot_enable_the_publish_button(case):
+    from src.dialogue_manager import DialogueManager
+    from src.llm_client import LLMClient
+    from src.ui_state_builder import build_frontend_ui_state
+
+    kb, task = case
+    dm = DialogueManager(LLMClient(None, None), kb)
+    dm.task_state.update(task)
+    dm.phase = "confirming"
+    snap = kb.get_unit_state_snapshot(task["equipment_unit_id"])
+    with patch.object(kb, "get_unit_state_snapshot", return_value=snap):
+        for age in (31, 0):
+            stamp = (get_current_datetime()-timedelta(minutes=age)).isoformat()
+            snap.update(updated_at=stamp)
+            snap["state"].update(updated_at=stamp, update_timestamp=stamp)
+            dm._refresh_validation(purpose="preview")
+            ui = build_frontend_ui_state(dm)
+            assert ui["constraint_state"]["telemetry_freshness"]["usable"] == (age == 0)
+            assert ui["actions"]["can_publish"] == (age == 0)
