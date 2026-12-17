@@ -3537,6 +3537,17 @@ class DialogueManager:
                         user_message, f"操作失败：{exc}。设备和工具均未修改。当前携带工具："
                         + payload_editor.describe(saved_tools) + "。",
                     )
+                if (tools.standalone and tools_only and tools.edits and has_draft
+                        and not transition_state_active and tool_result == saved_tools
+                        and self.phase == "collecting" and not self._reply_in_english):
+                    # Different wording of a repeated add must not change the
+                    # draft version or stale another tab's review.
+                    state = self.slot_store.get_task_state()
+                    reply = self._receipt_reply(
+                        request_id, state, {"payload": saved_tools}, [], self._last_missing,
+                        tool_receipt=payload_editor.receipt(saved_tools, saved_tools),
+                    )
+                    return self._record_urgency_reply(user_message, reply)
             if payload_field is not None:
                 for candidate in extraction_res.get("slot_candidates", []):
                     if candidate.get("canonical_key") == "payload":

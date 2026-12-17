@@ -42,7 +42,9 @@ def test_append_and_remove_are_incremental(kb):
     dm = draft(kb, MULTI)
     dm.process("在已有携带工具里再加装一个激光标尺，多波束声呐也保留。")
     assert dm.task_state.get("payload") == [MULTI, LASER]
+    old_version = dm.slot_store.version
     dm.process("再加一个激光标尺")
+    assert dm.slot_store.version == old_version
     assert dm.task_state["payload"] == [MULTI, LASER]
     dm.process("把激光标尺从携带清单中去掉，声呐照旧。")
     assert dm.task_state["payload"] == [MULTI]
@@ -108,7 +110,10 @@ def test_payload_vectors_with_no_model_evidence(kb, case):
     for i, step in enumerate(case["steps"]):
         if case["reload"] and i:
             dm = restored(dm)
+        before = dm.slot_store.version
         answer = dm.process(step["message"])
+        if i and step["payload"] == case["steps"][i - 1]["payload"] and step["unit"] == case["steps"][i - 1]["unit"]:
+            assert dm.slot_store.version == before
         state = dm.slot_store.get_task_state()
         assert state.get("task_type_key") == step["task"]
         assert state.get("equipment_unit_id") == step["unit"], (step["message"], answer)
