@@ -126,7 +126,8 @@ def register_feedback_admin(app, feedback, csrf):
         outcomes = {}
         requests = report["diagnostic"]["requests"]
         proofs, unavailable = operation_commits(feedback.root / trial_id, [
-            item["request_id"] for item in requests if item["path"] == "/api/chat"
+            item["request_id"] for item in requests
+            if item["path"] in {"/api/chat", "/api/mcp/execution-review", "/api/mcp/dispatch"}
         ])
         for item in requests:
             request_id = item["request_id"]

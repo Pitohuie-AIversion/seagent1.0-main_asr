@@ -17,6 +17,7 @@ function makePanel() {
     <div id="trialPlanSelected" hidden>
       <h3 id="trialPlanTitle"></h3>
       <p id="trialPlanStatus" role="status"></p>
+      <p id="trialPlanReceipt" aria-live="polite"></p>
       <dl id="trialPlanSummary"></dl>
       <ul id="trialPlanFindings"></ul>
       <div class="trial-plan-actions">
@@ -35,9 +36,7 @@ export function installTrialPlans(mount, monitor, bar) {
   let busy = false;
   let selectedId = null;
   let archive = null;
-  let reviewed = false;
-  let risk = null;
-  let reviewFingerprint = null;
+  let withheldReview = null;
   let revision = 0;
   let panel;
   const badge = document.createElement("a");
@@ -52,36 +51,62 @@ export function installTrialPlans(mount, monitor, bar) {
     document.querySelector("#rosIntegration > details").style.display = "none";
   }
 
-  async function request(path, body = null) {
-    const options = { cache: "no-store", signal: AbortSignal.timeout(body ? 20000 : 5000) };
-    if (body) Object.assign(options, {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  async function request(path) {
+    const response = await fetch(mount + path, { cache: "no-store", signal: AbortSignal.timeout(5000) });
+    if (!response.ok) throw new Error("暂时无法获取工单结果。");
+    return response.json();
+  }
+
+  async function post(path, payload) {
+    const response = await fetch(mount + path, {
+      cache: "no-store", signal: AbortSignal.timeout(20000), method: "POST",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
     });
-    const response = await fetch(mount + path, options);
-    const data = await response.json();
-    if (!response.ok) {
-      const error = new Error(data.msg || "暂时无法获取工单结果。");
-      error.review = data.ros2_dispatch?.review;
-      throw error;
+    const header = response.headers.get("X-Request-ID");
+    const rid = /^req_[a-f0-9]{16}$/.test(header) ? header : null;
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data) {
+      throw Object.assign(new Error(data?.msg || "暂时无法获取工单结果。"), {
+        rid, rejected: response.status >= 400 && response.status < 500, review: data?.ros2_dispatch?.review,
+      });
     }
-    return data;
+    return { data, rid };
+  }
+
+  function due() {
+    return archive?.dispatch_state === "DEFERRED" && archive.intent_id === selectedId &&
+      !archive.execution_control && !archive.unavailable && Boolean(archive.confirmation_token);
+  }
+
+  function validReview(value, id) {
+    if (value?.intent_id !== id || !value.review_id || !Array.isArray(value.violations)) return false;
+    if (value.violations.some(v => v.severity === "hard")) return false;
+    if (value.state === "needs_ack") return Boolean(value.risk_token) && !value.acknowledged;
+    return value.state === "ready" && !value.risk_token &&
+      (value.acknowledged === true || !value.violations.some(v => v.severity === "soft"));
   }
 
   function syncActions() {
     if (!monitor) return;
-    const due = archive?.dispatch_state === "DEFERRED" && !archive.execution_control && !archive.unavailable;
-    find("trialPlanReview").disabled = ended || busy || !due || !archive?.confirmation_token;
-    find("trialPlanAcknowledge").hidden = !risk;
-    find("trialPlanAcknowledge").disabled = ended || busy;
-    find("trialPlanDispatch").disabled = ended || busy || !due || !reviewed || Boolean(risk);
+    const canReview = !ended && !busy && due();
+    const state = due() && archive.plan_review?.state;
+    find("trialPlanReview").disabled = !canReview;
+    find("trialPlanAcknowledge").hidden = state !== "needs_ack";
+    find("trialPlanAcknowledge").disabled = !canReview || state !== "needs_ack";
+    find("trialPlanDispatch").disabled = !canReview || state !== "ready";
     find("trialPlanRefresh").disabled = ended || busy;
   }
 
   function displayArchive() {
     const state = archive.dispatch_state;
-    find("trialPlanStatus").textContent =
-      archive.dispatch_reason || (archive.execution_control ? "执行已暂停或取消，请核对工单。" : null) ||
-      `${orderStates[state] || state}${archive.scheduled_for ? ` · 北京时间 ${beijingTime(archive.scheduled_for)}` : ""}`;
+    const review = due() && archive.plan_review;
+    const control = archive.execution_control;
+    const status = control ? (control === "pause" ? "待发工单已暂停。" : "待发工单已撤销。") :
+      review?.state === "needs_ack" ? "复检发现软告警，请查看并确认。" :
+      review?.state === "ready" ? (review.acknowledged ? "已确认本次软告警，可确认模拟下发。" : "复检通过，可确认模拟下发。") :
+      archive.dispatch_reason || orderStates[state] || "暂时无法核对工单。";
+    find("trialPlanStatus").textContent = status;
+    showFindings({ violations: review?.violations || archive.review_findings });
     const summary = archive.summary || {};
     const details = summary.task?.details || {};
     const coordinate = point => Number.isFinite(point?.latitude) && Number.isFinite(point?.longitude)
@@ -118,103 +143,165 @@ export function installTrialPlans(mount, monitor, bar) {
     }));
   }
 
+  async function readOrder(id) {
+    const query = new URLSearchParams({ intent_id: id, check_review: "1" });
+    const order = await request('/api/mcp/dispatch?' + query);
+    if (order.intent_id !== id || !Object.hasOwn(orderStates, order.dispatch_state)) {
+      throw new Error("工单编号或状态不匹配，请刷新核对。");
+    }
+    if (!validReview(order.plan_review, id)) order.plan_review = null;
+    return order;
+  }
+
+  function unavailable() {
+    if (archive) archive = { ...archive, unavailable: true, plan_review: null };
+    showFindings();
+    const prior = archive?.dispatch_state;
+    const known = ["SENT", "CONFIRMED", "UNKNOWN"].includes(prior);
+    find("trialPlanStatus").textContent = (known ? orderStates[prior] + "。请勿重复下发。" : "") +
+      "工单状态暂时无法核对，正在重试。";
+    syncActions();
+  }
+
   async function selectOrder(id) {
     if (!/^TI[0-9]+$/.test(id) || ended || busy) return;
     revision++;
-    reviewFingerprint = null;
+    if (id !== selectedId) {
+      archive = null;
+      withheldReview = null;
+      find("trialPlanReceipt").textContent = "";
+      find("trialPlanSummary").replaceChildren();
+    }
     selectedId = id;
-    archive = null;
-    reviewed = false;
-    risk = null;
     busy = true;
     find("trialPlanSelected").hidden = false;
-    find("trialPlanTitle").textContent = `工单 ${id}`;
+    find("trialPlanTitle").textContent = "工单 " + id;
     find("trialPlanStatus").textContent = "正在读取工单…";
-    find("trialPlanSummary").replaceChildren();
     showFindings();
     syncActions();
     try {
-      archive = await request(`/api/mcp/dispatch?${new URLSearchParams({ intent_id: id })}`);
-      displayArchive();
-    } catch (error) {
-      find("trialPlanStatus").textContent = error.message;
+      const update = await readOrder(id);
+      if (ended) return;
+      applyUpdate(update);
+    } catch {
+      if (!ended) unavailable();
     } finally {
       busy = false;
       syncActions();
     }
   }
 
+  function applyUpdate(update, background = false) {
+    const previous = archive?.plan_review;
+    const next = update.plan_review;
+    // Polling must not grant approval from another tab or roll a sent task back to pending.
+    if (["SENT", "CONFIRMED"].includes(archive?.dispatch_state) &&
+        !["SENT", "CONFIRMED"].includes(update.dispatch_state)) return unavailable();
+    if (archive?.dispatch_state === "CONFIRMED" && update.dispatch_state === "SENT") return;
+    const replaced = background && previous?.review_id !== next?.review_id;
+    if (replaced && next) withheldReview = next.review_id;
+    if (next && withheldReview === next.review_id) update.plan_review = null;
+    const lost = previous && !update.plan_review;
+    const changed = !archive || archive.unavailable || archive.dispatch_state !== update.dispatch_state ||
+      archive.execution_control !== update.execution_control || archive.dispatch_reason !== update.dispatch_reason ||
+      archive.confirmation_token !== update.confirmation_token || previous?.review_id !== update.plan_review?.review_id;
+    archive = update;
+    if (background && !changed) return;
+    displayArchive();
+    if (due() && !archive.dispatch_reason && (lost || (replaced && next))) {
+      find("trialPlanStatus").textContent = "复检依据已变化，请重新复检。";
+    }
+    syncActions();
+  }
+
+  function note(message, rid) {
+    find("trialPlanReceipt").textContent = message + (rid ? "　请求编号 " + rid : "");
+  }
+
   async function submit(operation) {
-    if (ended || busy || !archive?.confirmation_token) return;
+    if (ended || busy || !due()) return;
+    const review = archive.plan_review;
+    const send = operation === "dispatch";
+    if (send && review?.state !== "ready") return;
+    if (operation === "acknowledge" && review?.state !== "needs_ack") return;
     revision++;
-    reviewFingerprint = null;
     const id = selectedId;
     const payload = { intent_id: id, expected_confirmation_token: archive.confirmation_token };
-    if (operation === "acknowledge") payload.acknowledge_risk_token = risk;
+    if (operation !== "review") payload.expected_review_id = review.review_id;
+    if (operation === "acknowledge") payload.acknowledge_risk_token = review.risk_token;
     busy = true;
-    reviewed = false;
+    withheldReview = review?.review_id || null;
+    archive.plan_review = null;
+    showFindings();
     syncActions();
+    find("trialPlanStatus").textContent = send ? "正在确认模拟下发结果…" : "正在复检…";
+    note("");
+    let rid;
+    let readBack = send;
     try {
-      if (operation === "dispatch") {
-        await request("/api/mcp/dispatch", payload);
-        archive = await request(`/api/mcp/dispatch?${new URLSearchParams({ intent_id: id })}`);
-        displayArchive();
+      const reply = await post(send ? "/api/mcp/dispatch" : "/api/mcp/execution-review", payload);
+      if (ended) return;
+      rid = reply.rid;
+      const result = reply.data;
+      if (result.code !== 200 || result.intent_id !== id) throw new Error("无法核对工单回执。");
+      if (send) {
+        if (!["SENT", "CONFIRMED"].includes(result.dispatch_state)) throw new Error("下发结果待核对。");
+        archive = { ...archive, dispatch_state: result.dispatch_state, dispatch_reason: null };
+        note("下发回执 · " + orderStates[result.dispatch_state], rid);
+      } else {
+        if (!validReview(result.plan_review, id)) throw new Error("复检结果不完整。");
+        archive = { ...archive, plan_review: result.plan_review, dispatch_reason: null, review_findings: null };
+        withheldReview = null;
+        note("复检回执", rid);
+      }
+      displayArchive();
+    } catch (error) {
+      if (ended) return;
+      rid = rid || error.rid;
+      note(error.rejected ? error.message : "未收到完整回执，正在核对工单。请勿重复提交。", rid);
+      if (error.rejected) {
+        find("trialPlanStatus").textContent = error.message;
+        showFindings(error.review);
         return;
       }
-      const result = await request("/api/mcp/execution-review", payload);
-      reviewFingerprint = result.review_fingerprint;
-      risk = result.acknowledged ? null : result.risk_token || null;
-      reviewed = !risk;
-      showFindings(result.review);
-      find("trialPlanStatus").textContent = risk ? "复检发现软告警，请查看并确认。" : "复检通过，可确认模拟下发。";
-    } catch (error) {
-      showFindings(error.review);
-      if (operation === "dispatch") {
-        archive = null;
-        find("trialPlanStatus").textContent = `${error.message} 请刷新工单结果，再判断是否需要重试。`;
-      } else {
-        risk = null;
-        find("trialPlanStatus").textContent = error.message;
+      readBack = true;
+      if (send && rid) {
+        try {
+          const proof = await request("/_trial/operations/" + rid);
+          if (ended) return;
+          if (proof.request_id === rid && proof.path === "api/mcp/dispatch" && proof.intent_id === id &&
+              ["SENT", "CONFIRMED", "UNKNOWN"].includes(proof.state)) {
+            const state = proof.latest_state === "CONFIRMED" ? "CONFIRMED" : proof.state;
+            archive = { ...archive, dispatch_state: state, dispatch_reason: null };
+            note("原请求回执 · " + orderStates[state], rid);
+            displayArchive();
+          }
+        } catch { /* The authoritative order read below is still available. */ }
       }
     } finally {
+      // A failed follow-up read cannot undo a successful POST. Never repeat a write here.
+      if (!ended && readBack) {
+        try {
+          const update = await readOrder(id);
+          if (!ended) applyUpdate(update);
+        } catch {
+          if (!ended) unavailable();
+        }
+      }
       busy = false;
       syncActions();
     }
   }
 
   async function refreshSelected() {
-    if (busy || !["SCHEDULED", "DEFERRED", "SENT"].includes(archive?.dispatch_state)) return;
+    if (busy || ended || !selectedId) return;
+    if (!archive?.unavailable && ["BLOCKED", "CONFIRMED", "UNTRACKED"].includes(archive?.dispatch_state)) return;
     const version = revision;
-    const query = new URLSearchParams({ intent_id: selectedId });
-    if (reviewFingerprint) query.set("check_review", "1");
-    let update;
     try {
-      update = await request(`/api/mcp/dispatch?${query}`);
-    } catch (error) {
-      if (version !== revision || ended) return;
-      reviewed = false;
-      risk = reviewFingerprint = null;
-      archive = { ...archive, unavailable: true };
-      showFindings();
-      find("trialPlanStatus").textContent = "工单状态暂时无法核对，正在重试。";
-      syncActions();
-      return;
-    }
-    if (version !== revision || ended || busy) return;
-    const evidenceChanged = reviewFingerprint && update.review_fingerprint !== reviewFingerprint;
-    const changed = archive.unavailable || update.dispatch_state !== archive.dispatch_state ||
-      update.execution_control !== archive.execution_control ||
-      update.confirmation_token !== archive.confirmation_token || evidenceChanged;
-    archive = update;
-    if (changed) {
-      reviewed = false;
-      risk = reviewFingerprint = null;
-      showFindings();
-      displayArchive();
-      if (evidenceChanged && update.dispatch_state === "DEFERRED" && !update.execution_control) {
-        find("trialPlanStatus").textContent = update.dispatch_reason || "复检依据已变化，请重新复检。";
-      }
-      syncActions();
+      const update = await readOrder(selectedId);
+      if (version === revision && !ended && !busy) applyUpdate(update, true);
+    } catch {
+      if (version === revision && !ended && !busy) unavailable();
     }
   }
 
@@ -278,6 +365,8 @@ export function installTrialPlans(mount, monitor, bar) {
 
   document.addEventListener("seagent:trial-ended", () => {
     ended = true;
+    revision++;
+    if (monitor && selectedId) find("trialPlanStatus").textContent = "场次已结束，请联系负责人核对结果。";
     syncActions();
   });
   if (monitor) {

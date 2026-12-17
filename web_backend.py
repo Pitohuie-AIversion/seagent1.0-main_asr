@@ -9,7 +9,8 @@ from contextlib import ExitStack
 
 from src.trial_diagnostics import timestamp as trial_timestamp
 from src.trial_operations import (
-    control_proof, record_control, edit_proof, publication_result, record_dispatch, record_edit, record_edit_replay, record_publication, record_reset,
+    control_proof, edit_proof, publication_result, record_control, record_dispatch, record_edit, record_edit_replay,
+    record_plan_review, record_publication, record_reset,
 )
 from src.trial_evidence import REQUEST_ID, TRIAL_REQUEST_HEADER, capture_trial_draft
 from src.trial_runtime import BROWSER_GENERATION, browser_lock
@@ -1894,14 +1895,24 @@ def _execution_error(error: ExecutionReviewRequired):
     return jsonify({"code": 409, "dispatch_state": state, "msg": str(error), "ros2_dispatch": error.details}), 409
 
 
-def _send_scheduled_intent(bridge, intent: dict, expected_token: str | None, retry_token=None) -> int:
+def _send_scheduled_intent(bridge, intent: dict, expected_token: str | None, retry_token=None,
+                           *, expected_review_id=None) -> int:
     check_review_token(intent, expected_token)
     journal = bridge.journal
 
     def review_intent(original: dict):
         _check_send_operator()
         with system_clock_scope(_live_ros_policy(get_mcp_bridge())):
-            return review_scheduled(original, _shared_kb, _execution_now())
+            current = review_scheduled(original, _shared_kb, _execution_now())
+        if os.environ.get("SEAGENT_TRIAL_EVIDENCE_DIR"):
+            # Also called after the journal grants the exclusive send claim, before any write.
+            reviewed = journal.plan_review(original)
+            if (not reviewed or reviewed["state"] != "ready"
+                    or reviewed["review_id"] != expected_review_id
+                    or reviewed["fingerprint"] != _review_fingerprint(current)):
+                raise ExecutionReviewRequired("复检缺失或依据已变化，请重新复检", state="DEFERRED",
+                                              review=current["review"], retry_allowed=True)
+        return current
 
     review = review_intent(intent)
     risk = review["risk_token"]
@@ -2007,7 +2018,10 @@ def dispatch_mcp_task():
                     raise ExecutionReviewRequired("历史工单缺少可核验的执行上下文", state="DEFERRED", retry_allowed=False)
                 if not durable_bridge or not bridge.is_healthy():
                     return jsonify({"code": 503, "dispatch_state": "DEFERRED", "msg": "下发桥接暂不可用"}), 503
-                task_id = _send_scheduled_intent(bridge, intent_to_send, data.get("expected_confirmation_token"), retry_token)
+                task_id = _send_scheduled_intent(
+                    bridge, intent_to_send, data.get("expected_confirmation_token"), retry_token,
+                    expected_review_id=data.get("expected_review_id"),
+                )
                 return _dispatch_receipt(task_id, "SENT")
             except ExecutionReviewRequired as exc:
                 return _execution_error(exc)
@@ -2044,6 +2058,7 @@ def dispatch_mcp_task():
 def _dispatch_receipt(task_id: int, state: str):
     message = "已收到机器人状态回传" if state == "CONFIRMED" else "任务已写入 ROS 2 传输，等待机器人遥测确认"
     return jsonify({"code": 200, "msg": message, "dispatch_state": state,
+                    "intent_id": getattr(g, "verified_dispatch_id", None),
                     "task_id": task_id, "task_id_hex": f"0x{task_id:X}"})
 
 
@@ -2155,14 +2170,20 @@ def get_mcp_dispatch_state():
             except ExecutionReviewRequired as exc:
                 response["dispatch_reason"] = str(exc)
         if (dispatch_state == "DEFERRED" and request.args.get("check_review") == "1"
-                and not _live_ros_policy(get_mcp_bridge())):
+                and not response["execution_control"] and not _live_ros_policy(get_mcp_bridge())):
+            response["plan_review"] = None
             # Only compare current evidence. Never grant approval or acknowledge risks on GET.
             try:
                 current = review_scheduled(intent, _shared_kb, _execution_now())
                 response["review_fingerprint"] = _review_fingerprint(current)
+                if os.environ.get("SEAGENT_TRIAL_EVIDENCE_DIR"):
+                    saved = journal.plan_review(intent)
+                    if saved and saved["fingerprint"] == response["review_fingerprint"]:
+                        response["plan_review"] = _plan_review_view(saved, current)
             except ExecutionReviewRequired as exc:
                 response["dispatch_reason"] = str(exc)
                 response["review_fingerprint"] = None
+                response["review_findings"] = exc.details.get("review", {}).get("violations", [])
         if _dispatch_reconciliation_allowed(get_mcp_bridge()):
             review_status = journal.dispatch_review_status(intent)
             if any(review_status.values()):
@@ -2230,6 +2251,13 @@ def _review_fingerprint(result):
                           "risk": result.get("risk_token")})
 
 
+def _plan_review_view(saved, result):
+    return dict(intent_id=saved["intent_id"], review_id=saved["review_id"], state=saved["state"],
+                acknowledged=bool(saved["acknowledged"]),
+                risk_token=result["risk_token"] if saved["state"] == "needs_ack" else None,
+                violations=result["review"].get("violations", []))
+
+
 @app.post("/api/mcp/execution-review")
 def mcp_execution_review():
     """Review or acknowledge current soft risks without transmitting a frame."""
@@ -2255,9 +2283,18 @@ def mcp_execution_review():
         if supplied is not None:
             if not result["risk_token"] or not isinstance(supplied, str) or supplied != result["risk_token"]:
                 raise ExecutionReviewRequired("告警证据已变化，请核对最新复检结果", **result)
-            DispatchJournal(get_task_dir()).acknowledge_risk(intent, supplied)
-        return jsonify({"code": 200, "acknowledged": supplied is not None,
-                        "review_fingerprint": _review_fingerprint(result), **result})
+        journal = DispatchJournal(get_task_dir())
+        fingerprint = _review_fingerprint(result)
+        directory = os.environ.get("SEAGENT_TRIAL_EVIDENCE_DIR")
+        if directory:
+            saved = journal.save_plan_review(intent, fingerprint, result["risk_token"],
+                                             acknowledge=supplied is not None, expected=data.get("expected_review_id"))
+            record_plan_review(directory, request.headers.get(TRIAL_REQUEST_HEADER), saved)
+            result["plan_review"] = _plan_review_view(saved, result)
+        elif supplied is not None:
+            journal.acknowledge_risk(intent, supplied)
+        return jsonify({"code": 200, "intent_id": intent["intent_id"], "acknowledged": supplied is not None,
+                        "review_fingerprint": fingerprint, **result})
     except ExecutionReviewRequired as exc:
         return _execution_error(exc)
     except FileNotFoundError:

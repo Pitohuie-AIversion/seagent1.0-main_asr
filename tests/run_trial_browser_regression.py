@@ -230,17 +230,32 @@ def fixture():
                     return jsonify(code=503), 503
                 return jsonify(intent_id=INTENT, dispatch_state=mode.get("order", "PENDING"),
                                execution_control=mode.get("control"), control_receipt=mode.get("control_receipt"))
+            if request.method == "POST":
+                mode.setdefault("sent_plans", []).append(request.json)
+                mode["value"] = "after_send"
+                return jsonify(code=200, intent_id=INTENT, dispatch_state="SENT")
+            if mode["value"] == "after_send":
+                return jsonify(msg="故障注入"), 503
+            if mode["value"] == "confirmed":
+                return jsonify(intent_id=INTENT, dispatch_state="CONFIRMED")
             if mode["value"] == "expired":
                 return jsonify(intent_id=INTENT, dispatch_state="BLOCKED", dispatch_reason="任务时间窗口已经结束")
+            current = mode.get("plan")
+            if current and current["review_id"] != mode.get("fingerprint", "one"):
+                current = None
             return jsonify(intent_id=INTENT, dispatch_state="DEFERRED", confirmation_token="fixture",
-                           review_fingerprint=mode.get("fingerprint", "one"),
+                           plan_review=current,
                            scheduled_for=now.isoformat(), summary={
                                "task": {"type": "合成巡检"}, "location": {"oilfield": "合成油田"},
                                "equipment": {"unit_id": ROBOT},
                            })
         if path == "api/mcp/execution-review":
             if mode["value"] == "passed":
-                return jsonify(code=200, review={}, review_fingerprint=mode.get("fingerprint", "one"))
+                mode["plan"] = dict(intent_id=INTENT, state="ready", violations=[],
+                                    review_id=mode.get("fingerprint", "one"))
+                return jsonify(code=200, intent_id=INTENT, plan_review=mode["plan"])
+            if mode["value"] == "invalid_plan":
+                return jsonify(code=200, intent_id=INTENT, plan_review={"state": "ready"})
             return jsonify(code=409, msg="执行前校验未通过", ros2_dispatch={
                 "review": {"violations": [{"severity": "hard", "message": FAILURE}]},
             }), 409
@@ -430,6 +445,11 @@ async def verify(base, state):
         await client.wait_for_condition(f"document.getElementById('trialPlanFindings').textContent.includes('{FAILURE}')")
         assert await client.eval_js("document.getElementById('trialPlanDispatch').disabled")
         print("PASS planned archive summary and actionable hard-block findings")
+        mode["value"] = "invalid_plan"
+        await client.eval_js("document.getElementById('trialPlanReview').click()")
+        await client.wait_for_condition("!document.getElementById('trialPlanReview').disabled")
+        assert await client.eval_js("document.getElementById('trialPlanDispatch').disabled")
+        print("PASS incomplete review response never permits dispatch")
         mode["value"] = "passed"
         for outcome in ("changed", "expired"):
             await client.eval_js("document.getElementById('trialPlanReview').click()")
@@ -444,6 +464,25 @@ async def verify(base, state):
                 f"document.getElementById('trialPlanStatus').textContent.includes('{expected}')", timeout=15)
             assert await client.eval_js("document.getElementById('trialPlanDispatch').disabled")
         print("PASS changed evidence and expired orders clear review approval")
+        mode["value"] = "passed"
+        mode["plan"] = None
+        await client.eval_js("document.getElementById('trialPlanRefresh').click()")
+        await client.wait_for_condition("!document.getElementById('trialPlanReview').disabled")
+        await client.eval_js("document.getElementById('trialPlanReview').click()")
+        await client.wait_for_condition("!document.getElementById('trialPlanDispatch').disabled")
+        await client.eval_js("document.getElementById('trialPlanRefresh').click()")
+        await client.wait_for_condition("!document.getElementById('trialPlanDispatch').disabled")
+        await client.eval_js("document.getElementById('trialPlanDispatch').click()")
+        await client.wait_for_condition("document.getElementById('trialPlanStatus').textContent.includes('请勿重复下发')")
+        assert await client.eval_js("document.getElementById('trialPlanReceipt').textContent.includes('已模拟下发')")
+        assert await client.eval_js("document.getElementById('trialPlanDispatch').disabled")
+        assert mode["sent_plans"] == [dict(intent_id=INTENT, expected_confirmation_token="fixture",
+                                            expected_review_id="two")]
+        mode["value"] = "confirmed"
+        await client.wait_for_condition("document.getElementById('trialPlanStatus').textContent.includes('已收到模拟回执')", timeout=15)
+        assert len(mode["sent_plans"]) == 1
+        print("PASS review reload and lost follow-up GET preserve the send receipt without a second dispatch")
+
 
         mode["release_state"] = Event()
         for failure in ("restore_error", "malformed", "timeout"):

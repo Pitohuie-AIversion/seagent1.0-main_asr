@@ -7,6 +7,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import sqlite3
+from uuid import uuid4
 
 from .id_sequence import validate_intent_id
 from .review_schedule_index import enqueue_missing_archives, ensure_review_index, schedule_times, write_review_index
@@ -73,6 +74,12 @@ class DispatchJournal:
                 db.execute("""
                     CREATE TABLE IF NOT EXISTS dispatch_execution (
                         intent_id TEXT PRIMARY KEY NOT NULL, control TEXT, risk_token TEXT
+                    )
+                """)
+                db.execute("""
+                    CREATE TABLE IF NOT EXISTS trial_plan_reviews (
+                        intent_id TEXT PRIMARY KEY, review_id TEXT NOT NULL,
+                        fingerprint TEXT NOT NULL, state TEXT NOT NULL, acknowledged INTEGER NOT NULL
                     )
                 """)
                 db.execute("""
@@ -273,6 +280,38 @@ class DispatchJournal:
                                 (intent["intent_id"],)).fetchone()
             return dict(record) if record is not None else {}
 
+    def plan_review(self, intent):
+        """The last explicit trial review, never an approval inferred from a GET."""
+        with self._db() as db:
+            self._matching_record(db, intent)
+            row = db.execute("SELECT * FROM trial_plan_reviews WHERE intent_id=?",
+                             (intent["intent_id"],)).fetchone()
+            return dict(row) if row else None
+
+    def save_plan_review(self, intent, fingerprint, risk, *, acknowledge=False, expected=None):
+        """Bind a risk decision to one review generation and replace both atomically."""
+        order = intent["intent_id"]
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._check_pending_archive(db, intent)
+            if db.execute("SELECT 1 FROM dispatch_execution WHERE intent_id=? AND control IS NOT NULL",
+                          (order,)).fetchone():
+                raise DispatchPreflightBlocked("工单已暂停或撤销，无法复检")
+            if acknowledge:
+                prior = db.execute("SELECT * FROM trial_plan_reviews WHERE intent_id=?", (order,)).fetchone()
+                if (not risk or not prior or prior["state"] != "needs_ack"
+                        or prior["review_id"] != expected or prior["fingerprint"] != fingerprint):
+                    raise DispatchPreflightBlocked("告警依据或复检版本已变化，请重新复检")
+            row = dict(intent_id=order, review_id=uuid4().hex, fingerprint=fingerprint,
+                       state="needs_ack" if risk and not acknowledge else "ready", acknowledged=acknowledge)
+            db.execute("""INSERT OR REPLACE INTO trial_plan_reviews
+                          (intent_id, review_id, fingerprint, state, acknowledged)
+                          VALUES (:intent_id,:review_id,:fingerprint,:state,:acknowledged)""", row)
+            db.execute("""INSERT INTO dispatch_execution (intent_id,risk_token) VALUES (?,?)
+                          ON CONFLICT(intent_id) DO UPDATE SET risk_token=excluded.risk_token""",
+                       (order, risk if acknowledge else None))
+        return row
+
     def acknowledge_risk(self, intent: dict, risk_token: str) -> None:
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -300,6 +339,7 @@ class DispatchJournal:
                 INSERT INTO dispatch_execution (intent_id, control) VALUES (?, ?)
                 ON CONFLICT(intent_id) DO UPDATE SET control = excluded.control, risk_token = NULL
             """, (intent["intent_id"], None if action == "resume" else action))
+            db.execute("DELETE FROM trial_plan_reviews WHERE intent_id=?", (intent["intent_id"],))
 
     @contextmanager
     def control_guard(self, intent: dict):

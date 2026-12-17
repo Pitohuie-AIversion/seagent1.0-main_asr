@@ -369,14 +369,21 @@ class TrialMetrics:
         # Preserve transport outcome and latency separately from business completion.
         from src.trial_operations import operation_commits
 
-        conversations = [row for row in rows if row["stage"] == "conversation"]
-        proofs, unavailable = operation_commits(self.path.parent, [row["request_id"] for row in conversations])
-        for row in conversations:
+        tracked = [row for row in rows if row["stage"] in {"conversation", "review", "dispatch"}]
+        proofs, unavailable = operation_commits(self.path.parent, [row["request_id"] for row in tracked])
+        for row in tracked:
             rid = row["request_id"]
             if rid in unavailable:
                 row["evidence_unavailable"] = True
             proof = proofs.get(rid)
-            if not proof or proof.get("path") != "api/chat":
+            if not proof or REQUEST_STAGES.get(proof.get("path")) != row["stage"]:
+                continue
+            if row["stage"] == "review":
+                row.update(intent_id=proof["intent_id"], review_state=proof["review_state"],
+                           acknowledged=proof["acknowledged"])
+                continue
+            if row["stage"] == "dispatch":
+                row.update(intent_id=proof["intent_id"], dispatch_result=proof["state"])
                 continue
             if proof.get("control_outcome"):
                 row.update(control_outcome=proof["control_outcome"], action=proof["action"],
@@ -413,7 +420,7 @@ class TrialMetrics:
                 draft_orders.add(draft)
                 if row["phase"] in {"confirming", "done"}:
                     ready_orders.add(draft)
-            if order and stage == "review" and outcome == "ok":
+            if order and stage == "review" and (outcome == "ok" or row.get("review_state") == "ready"):
                 reviewed_orders.add(order)
             if outcome in {"error", "blocked"}:
                 failures[(stage, row["reason"] or outcome)] += 1

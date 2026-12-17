@@ -34,6 +34,7 @@ def readiness(summary, dispatch, original_available):
     by_stage = {row["stage"]: row for row in summary["stages"]}
     checks = [
         {"label": label, "observed": bool(by_stage[key]["outcomes"].get("ok")
+                                         or (key == "review" and summary.get("reviewed_orders"))
                                          or (key == "conversation" and (
                                              summary.get("recovered_archives") or summary.get("recovered_edits"))))}
         for key, label in CHECKS.items()

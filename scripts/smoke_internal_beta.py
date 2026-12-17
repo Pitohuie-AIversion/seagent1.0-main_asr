@@ -114,8 +114,13 @@ def run_smoke(run, verify_usage=False):
     assert status(planned)["dispatch_state"] == "DEFERRED"
     ref = {"intent_id": planned, "expected_confirmation_token": status(planned)["confirmation_token"]}
     review = expect(client.post("/api/mcp/execution-review", json=ref))
+    if verify_usage:
+        ref["expected_review_id"] = review["plan_review"]["review_id"]
     if review["risk_token"]:
-        expect(client.post("/api/mcp/execution-review", json={**ref, "acknowledge_risk_token": review["risk_token"]}))
+        review = expect(client.post("/api/mcp/execution-review",
+                                    json={**ref, "acknowledge_risk_token": review["risk_token"]}))
+        if verify_usage:
+            ref["expected_review_id"] = review["plan_review"]["review_id"]
     expect(client.post("/api/mcp/dispatch", json=ref))
     evidence["scheduled"] = {"event_id": event["event_id"], "receipt": wait_until(lambda: receipt(planned))["dispatch_state"]}
     sent = [frame for frame in run._mock_rosbridge_srv.get_received_publishes() if frame.get("topic") == "/task_cmd"]

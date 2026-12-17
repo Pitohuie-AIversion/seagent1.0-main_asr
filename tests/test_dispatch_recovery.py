@@ -1439,3 +1439,102 @@ def test_read_only_review_status_tracks_changed_evidence_and_expiry(archive, int
     assert expired["dispatch_state"] == "BLOCKED" and "已经结束" in expired["dispatch_reason"]
     assert "confirmation_token" not in expired
     bridge.client._ws.send.assert_not_called()
+
+
+@pytest.fixture
+def managed_plan(archive, intent, monkeypatch, tmp_path):
+    bridge, clock, client, ref = _scheduled_archive(archive, intent, monkeypatch)
+    monkeypatch.setenv("SEAGENT_TRIAL_EVIDENCE_DIR", str(tmp_path))
+    client.environ_base["HTTP_X_SEAGENT_TRIAL_REQUEST"] = "req_" + "1" * 16
+    clock.get_current_time.return_value = datetime.fromisoformat("2026-08-31T10:30:00+08:00")
+    data = {"review": {"intent_id": ref["intent_id"], "validation_fingerprint": "first",
+                       "violations": []}, "risk_token": None}
+    monkeypatch.setattr(web_backend, "review_scheduled", Mock(return_value=data))
+    ref["expected_confirmation_token"] = client.get("/api/mcp/dispatch", query_string=ref).json["confirmation_token"]
+    return bridge, client, ref, data
+
+
+def test_managed_plan_requires_explicit_review_even_without_risk(managed_plan):
+    bridge, client, ref, _ = managed_plan
+    status = client.get("/api/mcp/dispatch", query_string=dict(ref, check_review="1")).json
+    assert not status.get("plan_review")
+    assert client.post("/api/mcp/dispatch", json=ref).status_code == 409
+    bridge.client._ws.send.assert_not_called()
+
+
+def test_managed_plan_review_restores_and_rejects_stale_tabs(managed_plan):
+    bridge, client, ref, _ = managed_plan
+    first = client.post("/api/mcp/execution-review", json=ref).json["plan_review"]
+    assert first["state"] == "ready"
+    assert client.get("/api/mcp/dispatch", query_string=dict(ref, check_review="1")).json["plan_review"] == first
+    fresh = client.post("/api/mcp/execution-review", json=ref).json["plan_review"]
+    assert fresh["review_id"] != first["review_id"]
+    assert client.post("/api/mcp/dispatch", json=dict(ref, expected_review_id=first["review_id"])).status_code == 409
+    bridge.client._ws.send.assert_not_called()
+    valid = dict(ref, expected_review_id=fresh["review_id"])
+    sent = client.post("/api/mcp/dispatch", json=valid)
+    assert sent.status_code == 200 and sent.json["intent_id"] == ref["intent_id"]
+    assert client.post("/api/mcp/dispatch", json=valid).json["task_id"] == sent.json["task_id"]
+    bridge.client._ws.send.assert_called_once()
+
+
+@pytest.mark.parametrize("during_send", [False, True])
+def test_managed_plan_rechecks_even_when_both_risk_tokens_empty(managed_plan, during_send):
+    bridge, client, ref, data = managed_plan
+    checked = client.post("/api/mcp/execution-review", json=ref).json["plan_review"]
+    changed = deepcopy(data)
+    changed["review"]["validation_fingerprint"] = "second"
+    web_backend.review_scheduled.side_effect = [data, changed] if during_send else [changed]
+    result = client.post("/api/mcp/dispatch", json=dict(ref, expected_review_id=checked["review_id"]))
+    assert result.status_code == 409 and "复检" in result.json["msg"]
+    bridge.client._ws.send.assert_not_called()
+    web_backend.review_scheduled.side_effect = None
+    web_backend.review_scheduled.return_value = changed
+    state = client.get("/api/mcp/dispatch", query_string=dict(ref, check_review="1")).json
+    assert state["dispatch_state"] == "DEFERRED" and state["plan_review"] is None
+
+
+def test_managed_risk_acknowledgement_binds_version_and_order(managed_plan, tmp_path):
+    from src.trial_operations import operation_result, record_response
+
+    bridge, client, ref, data = managed_plan
+    data["risk_token"] = "risk-one"
+    data["review"]["violations"] = [{"severity": "soft", "message": "模拟环境告警"}]
+    result = client.post("/api/mcp/execution-review", json=ref).json["plan_review"]
+    assert result["state"] == "needs_ack" and result["risk_token"] == "risk-one"
+    ack = dict(ref, acknowledge_risk_token="risk-one", expected_review_id=result["review_id"])
+    assert client.post("/api/mcp/dispatch", json=ack).status_code == 409
+    data["review"]["validation_fingerprint"] = "second"
+    assert client.post("/api/mcp/execution-review", json=ack).status_code == 409
+    fresh = client.post("/api/mcp/execution-review", json=ref).json["plan_review"]
+    assert client.post("/api/mcp/execution-review", json=ack).status_code == 409
+    ack["expected_review_id"] = fresh["review_id"]
+    rid = "req_" + "2" * 16
+    accepted = client.post("/api/mcp/execution-review", json=ack, headers={web_backend.TRIAL_REQUEST_HEADER: rid})
+    assert accepted.status_code == 200
+    proof = accepted.json["plan_review"]
+    assert proof["state"] == "ready" and proof["acknowledged"]
+    record_response(tmp_path, rid, "api/mcp/execution-review", "review", 502, {})
+    op = operation_result(tmp_path, rid)
+    from src.trial_metrics import TrialMetrics
+    metrics = TrialMetrics(tmp_path)
+    metrics.finish(metrics.start(rid, "review"), "review", 502, {}, 45)
+    assert metrics.summary()["reviewed_orders"] == 1
+    assert metrics.recent()[0]["reason"] == "HTTP_502" and metrics.recent()[0]["acknowledged"]
+    assert op["http_status"] == 502 and op["review_state"] == "ready" and op["acknowledged"]
+    assert "risk-one" not in str(op) and "模拟环境告警" not in str(op)
+    assert client.get("/api/mcp/dispatch", query_string=dict(ref, check_review="1")).json["plan_review"] == proof
+    assert client.post("/api/mcp/dispatch", json=ack).status_code == 409
+    bridge.client._ws.send.assert_not_called()
+    assert client.post("/api/mcp/dispatch", json=dict(ref, expected_review_id=proof["review_id"])).status_code == 200
+    bridge.client._ws.send.assert_called_once()
+
+
+def test_pause_invalidates_review_even_after_resume(managed_plan):
+    bridge, client, ref, _ = managed_plan
+    proof = client.post("/api/mcp/execution-review", json=ref).json["plan_review"]
+    assert client.post("/api/mcp/execution-control", json=dict(ref, action="pause")).status_code == 200
+    assert client.post("/api/mcp/execution-review", json=ref).status_code == 409
+    assert client.post("/api/mcp/execution-control", json=dict(ref, action="resume")).status_code == 200
+    assert client.post("/api/mcp/dispatch", json=dict(ref, expected_review_id=proof["review_id"])).status_code == 409
+    bridge.client._ws.send.assert_not_called()

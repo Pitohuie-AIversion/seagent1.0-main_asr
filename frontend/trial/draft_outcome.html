@@ -1,5 +1,11 @@
 {% macro draft_outcome(item) -%}
-  {%- if item.control_outcome -%}
+  {%- if item.review_state -%}
+    {{ '复检完成，待确认软告警' if item.review_state == 'needs_ack' else
+       ('本次软告警已确认' if item.acknowledged else '复检通过') }}
+  {%- elif item.dispatch_result or (item.path == 'api/mcp/dispatch' and item.state) -%}
+    {{ {'SENT':'已模拟下发，等待回执','CONFIRMED':'已收到模拟回执','UNKNOWN':'下发结果待核对'}.get(
+         item.dispatch_result or item.state, item.outcome) }}
+  {%- elif item.control_outcome -%}
     {{ {'pause':'暂停', 'stop':'停止', 'abort':'终止', 'cancel':'取消'}.get(item.action, '控制') }} ·
     {{ {'pending_updated':'待发工单已更新，任务未下发', 'blocked':'未执行', 'not_sent':'指令未发送',
         'transmitted':'指令已发送，尚未确认执行', 'confirmed':'已确认生效', 'unknown':'结果待核对',

@@ -154,6 +154,17 @@ def record_control(directory, proof):
     _write(directory, proof["request_id"] + "-commit", proof)
 
 
+def record_plan_review(directory, request_id, review):
+    """Only the worker can attest that the review transaction completed."""
+    if not REQUEST_ID.fullmatch(request_id or ""):
+        return
+    _write(directory, request_id + "-commit", dict(
+        path="api/mcp/execution-review", request_id=request_id, intent_id=review["intent_id"],
+        review_state=review["state"], acknowledged=bool(review["acknowledged"]),
+        outcome="ok" if review["state"] == "ready" else "attention", committed_at=timestamp(),
+    ))
+
+
 def record_dispatch(directory, request_id, journal, intent_id, body):
     """Bind only a worker-verified archive to its transmission, never a submitted id alone."""
     state = body.get("dispatch_state")
