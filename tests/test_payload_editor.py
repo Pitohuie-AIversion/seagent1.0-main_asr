@@ -182,3 +182,11 @@ def test_hypothetical_edit_is_a_catalog_preview_not_a_write(kb, question, words)
     assert dm.slot_store.version == before and dm.task_state["payload"] == [MULTI]
     assert all(w in reply for w in [*words, "未修改", MULTI])
     assert not dm.turn_control_request
+
+
+@pytest.mark.parametrize("verb", ["携带工具选", "携带工具选择", "工具选用", "工具清单选择", "载荷选"])
+def test_selecting_from_the_tool_prompt_is_not_part_of_the_tool_name(kb, verb):
+    dm = manager(kb)
+    dm.process(f"创建管缆巡检，水深300米，具体机器人编号{OBS}。")
+    dm.process(f"{verb}多波束声呐系统。")
+    assert dm.task_state.get("payload") == [MULTI]
