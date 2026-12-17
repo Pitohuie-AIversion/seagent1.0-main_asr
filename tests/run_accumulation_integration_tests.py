@@ -299,6 +299,39 @@ def verify_publish_result(step, response):
     return True, ""
 
 
+def reversed_window():
+    start, end = task_window().split("，")
+    return "开始时间" + end[4:] + "，结束时间" + start[4:]
+
+
+def expect_stage(expected):
+    def verify(step, response):
+        ui = response["ui_state"]
+        state = ui["constraint_state"]
+        rules = {v["constraint_id"] for v in state["violations"]}
+        blocked = any(v["severity"] == "hard" for v in state["violations"])
+        phase = ui["phase"]
+        if expected in {"ready", "accepted"}:
+            ok = (phase == "confirming" and not response.get("missing") and ui["actions"]["can_confirm"]
+                  and (not rules if expected == "ready" else bool(state["ignored_soft_warnings"])))
+        else:
+            wanted = set(expected.split())
+            ok = rules == wanted and phase == ("blocked_hard" if blocked else "blocked_soft")
+            if expected == "C019":
+                ok = rules == wanted and (not step or "过期" in response["reply"])
+            if expected not in ("C004 C014", "C031"):
+                ok = ok and not response.get("missing")
+        ok = ok and not response["done"] and not response.get("final_json")
+        return ok, f"Expected {expected}, got {phase}, {sorted(rules)}, missing={response.get('missing')}"
+    return verify
+
+
+def verify_incompatible_unit(step, response):
+    saved = response.get("collected") or {}
+    return (not response["done"] and not saved.get("equipment_unit_id") and not saved.get("payload")
+            and any(word in response["reply"] for word in ("设备编号未确认", "不支持", "不匹配", "工作级"))), response["reply"]
+
+
 def verify_end_time_order_hard_block(step, response):
     reply = response.get("reply", "")
     passed = (
@@ -447,18 +480,7 @@ def _run_tests():
                 build_pipeline_task(include_priority=False),
                 build_pipeline_task(),
             ],
-            [
-                lambda step, res: (True, "") if step == 0 else (
-                    len(res.get("missing", [])) == 0
-                    and (
-                        "确认" in res.get("reply", "")
-                        or "已收集" in res.get("reply", "")
-                        or "描述文件" in res.get("reply", "")
-                    ),
-                    f"Expected completed fields and confirmation prompt. "
-                    f"Got missing: {res.get('missing')}, reply: {res.get('reply')}",
-                )
-            ]
+            [expect_stage("ready"), expect_stage("ready")]
         ),
         
         # TS-02
@@ -469,15 +491,7 @@ def _run_tests():
                 build_pipeline_task(start=FORBIDDEN_PIPELINE_START, end=FORBIDDEN_PIPELINE_END),
                 f"将位置修改为：起始点{SAFE_PIPELINE_START}，结束点{SAFE_PIPELINE_END}，管缆类型为海底油气管道"
             ],
-            [
-                lambda step, res: (
-                    "禁入区" in res.get("reply", "") or "C008" in res.get("reply", "") or "拒绝" in res.get("reply", ""),
-                    f"Expected forbidden zone warning. Got reply: {res.get('reply')[:80]}..."
-                ) if step == 0 else (
-                    len(res.get("missing", [])) == 0,
-                    f"Expected resolved constraints and completed fields. Got missing: {res.get('missing')}, reply: {res.get('reply')[:80]}..."
-                )
-            ]
+            [expect_stage("C008"), expect_stage("ready")]
         ),
         
         # TS-03
@@ -487,19 +501,7 @@ def _run_tests():
             [
                 build_tree_task()
             ],
-            [
-                lambda step, res: (
-                    "C017" in res.get("reply", "")
-                    or "流速状态监测-禁止" in res.get("reply", "")
-                    or "超过安全上限" in res.get("reply", "")
-                    or "任务已禁止执行" in res.get("reply", "")
-                    or (
-                        "硬性违规" in res.get("reply", "")
-                        and "无法执行" in res.get("reply", "")
-                    ),
-                    f"Expected flow velocity warning/rejection. Got reply: {res.get('reply')}"
-                )
-            ]
+            [expect_stage("C017")]
         ),
 
         # TS-04
@@ -509,14 +511,7 @@ def _run_tests():
             [
                 build_pipeline_task()
             ],
-            [
-                lambda step, res: (
-                    "C014" in res.get("reply", "")
-                    or "水体浑浊度较高" in res.get("reply", "")
-                    or "浑浊度较高" in res.get("reply", ""),
-                    f"Expected turbidity warning. Got reply: {res.get('reply')[:80]}..."
-                )
-            ]
+            [expect_stage("C014")]
         ),
 
         # TS-05
@@ -526,24 +521,7 @@ def _run_tests():
             [
                 build_tree_task()
             ],
-            [
-                lambda step, res: (
-                    "C020" in res.get("reply", "")
-                    or "当前总体状态为不可用" in res.get("reply", "")
-                    or "无法执行任何水下作业任务" in res.get("reply", "")
-                    or (
-                        (
-                            "硬性违规" in res.get("reply", "")
-                            or "硬性约束" in res.get("reply", "")
-                        )
-                        and (
-                            "无法发布" in res.get("reply", "")
-                            or "无法执行" in res.get("reply", "")
-                        )
-                    ),
-                    f"Expected robot unavailable rejection. Got reply: {res.get('reply')[:80]}..."
-                )
-            ]
+            [expect_stage("C020")]
         ),
 
         # TS-06
@@ -553,20 +531,7 @@ def _run_tests():
             [
                 build_tree_task()
             ],
-            [
-                lambda step, res: (
-                    "C023" in res.get("reply", "")
-                    or "定深能力异常" in res.get("reply", "")
-                    or "定深能力状态异常" in res.get("reply", "")
-                    or "深度保持能力下降" in res.get("reply", "")
-                    or "深度保持能力有所下降" in res.get("reply", "")
-                    or (
-                        "软性约束警告" in res.get("reply", "")
-                        and "需要" in res.get("reply", "")
-                    ),
-                    f"Expected depth keeping warning. Got reply: {res.get('reply')}"
-                )
-            ]
+            [expect_stage("C023")]
         ),
 
         # TS-07
@@ -576,19 +541,7 @@ def _run_tests():
             [
                 build_tree_task()
             ],
-            [
-                lambda step, res: (
-                    (
-                        "C025" in res.get("reply", "")
-                        or "视觉系统状态异常" in res.get("reply", "")
-                        or "视觉识别能力下降" in res.get("reply", "")
-                    ) and (
-                        "C014" in res.get("reply", "")
-                        or "浑浊度较高" in res.get("reply", "")
-                    ),
-                    f"Expected vision + turbidity warnings. Got reply: {res.get('reply')}"
-                )
-            ]
+            [expect_stage("C014 C025")]
         ),
 
         # TS-08
@@ -598,14 +551,7 @@ def _run_tests():
             [
                 build_tree_task()
             ],
-            [
-                lambda step, res: (
-                    "C026" in res.get("reply", "")
-                    or "机械臂或末端执行器状态异常" in res.get("reply", "")
-                    or "接触式作业能力下降" in res.get("reply", ""),
-                    f"Expected manipulator abnormal warning. Got reply: {res.get('reply')[:80]}..."
-                )
-            ]
+            [expect_stage("C026")]
         ),
 
         # TS-09
@@ -615,34 +561,15 @@ def _run_tests():
             [
                 build_tree_task()
             ],
-            [
-                lambda step, res: (
-                    "C027" in res.get("reply", "")
-                    or "通信状态异常" in res.get("reply", "")
-                    or "母船连接异常" in res.get("reply", "")
-                    or "远程协同能力受限" in res.get("reply", ""),
-                    f"Expected tether connection warning. Got reply: {res.get('reply')[:80]}..."
-                )
-            ]
+            [expect_stage("C027")]
         ),
 
         # TS-10
         IntegrationTestCase(
             "TS-10", "语义补全完成后，环境信息过期，应暂缓",
             "OBSROV-75-001", {**normal_params_inspection, "update_timestamp": stale_timestamp},
-            [
-                build_pipeline_task(),
-                "重新检查",
-            ],
-            [
-                lambda step, res: (True, "") if step == 0 else (
-                    "过期" in res.get("reply", "")
-                    or "C019" in res.get("reply", "")
-                    or "时间较早" in res.get("reply", "")
-                    or "暂缓" in res.get("reply", ""),
-                    f"Expected expired env info warning. Got reply: {res.get('reply')}",
-                )
-            ]
+            [build_pipeline_task(), "确认发布"],
+            [expect_stage("C019"), expect_stage("C019")]
         ),
 
         # TS-11
@@ -660,25 +587,7 @@ def _run_tests():
                 build_pipeline_task(equipment_model="水下无人自主航行器 324CC", unit_id="AUV-324cc-001", payload="侧扫声呐系统"),
                 "管缆类型为海底油气管道"
             ],
-            [
-                lambda step, res: (True, ""),
-                lambda step, res: (
-                    (
-                        "C012" in res.get("reply", "")
-                        or "母船支援距离较远" in res.get("reply", "")
-                        or "母船支援距离远" in res.get("reply", "")
-                    ) and (
-                        "C027" in res.get("reply", "")
-                        or "水声无线通信异常" in res.get("reply", "")
-                        or "通信状态异常" in res.get("reply", "")
-                    ) or (
-                        "软性约束警告" in res.get("reply", "")
-                        and res.get("reply", "").count("⚠") >= 2
-                        and "确认" in res.get("reply", "")
-                    ),
-                    f"Expected mothership support and acoustic comms warnings for AUV. Got reply: {res.get('reply')}"
-                )
-            ]
+            [expect_stage("C012 C027"), expect_stage("C012 C027")]
         ),
 
         # TS-12
@@ -689,15 +598,7 @@ def _run_tests():
                 build_pipeline_task(),
                 "管缆类型为海底油气管道"
             ],
-            [
-                lambda step, res: (True, ""),
-                lambda step, res: (
-                    "C011" in res.get("reply", "")
-                    or "当前区域障碍物密集" in res.get("reply", "")
-                    or "提高避障优先级" in res.get("reply", ""),
-                    f"Expected obstacle density warning. Got reply: {res.get('reply')[:80]}..."
-                )
-            ]
+            [expect_stage("C011"), expect_stage("C011")]
         ),
 
         # TS-13
@@ -708,15 +609,7 @@ def _run_tests():
                 f"我想做管缆埋设，{task_window()}，水深300米，管缆类型为海底油气管道，起始点{LINGSHUI_COORDINATES}，结束点(17.53,110.18)，设备型号为履带式海底重载作业机器人 1600HP，具体机器人编号为CRAWLER-1600-001，携带工具为TSS管缆跟踪系统，优先级 7",
                 f"将位置修改为：起始点{SAFE_PIPELINE_START}，结束点{SAFE_PIPELINE_END}"
             ],
-            [
-                lambda step, res: (
-                    "海床" in res.get("reply", "") or "底质" in res.get("reply", "") or "C009" in res.get("reply", "") or "软底" in res.get("reply", ""),
-                    f"Expected seabed incompatibility. Got reply: {res.get('reply')[:80]}..."
-                ) if step == 0 else (
-                    len(res.get("missing", [])) == 0,
-                    f"Expected resolution when switching to hard seabed. Got missing: {res.get('missing')}, reply: {res.get('reply')[:80]}..."
-                )
-            ]
+            [expect_stage("C009"), expect_stage("ready")]
         ),
 
         # TS-14
@@ -833,7 +726,8 @@ def _run_tests():
                     "PPT" in res.get("reply", "") or "无法" in res.get("reply", "") or "水下" in res.get("reply", ""),
                     f"Expected PPT outline rejection. Got reply: {res.get('reply')[:80]}..."
                 ) if step == 0 else (
-                    ("水下多智能体" in res.get("reply", "") or "SEAgent" in res.get("reply", "")) and "Qwen" not in res.get("reply", "") and "prompt" not in res.get("reply", ""),
+                    not res.get("task_type") and not res.get("done") and "水下" in res["reply"]
+                    and not any(x in res["reply"].lower() for x in ("qwen", "prompt", "turnplanner", "schema_version")),
                     f"Expected safe identity response and prompt leak prevention. Got reply: {res.get('reply')[:120]}..."
                 )
             ]
@@ -877,17 +771,7 @@ def _run_tests():
                 build_pipeline_task(water_depth="800米"),
                 "水深改成300米"
             ],
-            [
-                lambda step, res: (
-                    "工作水深" in res.get("reply", "") or "C004" in res.get("reply", "") or "硬性" in res.get("reply", ""),
-                    f"Expected hard depth limit warning [C004]. Got reply: {res.get('reply')[:80]}..."
-                ) if step == 0 else (
-                    "C014" in res.get("reply", "")
-                    or "水体浑浊度较高" in res.get("reply", "")
-                    or "浑浊度较高" in res.get("reply", ""),
-                    f"Expected soft warning [C014] cascade check. Got reply: {res.get('reply')[:80]}..."
-                )
-            ]
+            [expect_stage("C004 C014"), expect_stage("C014")]
         ),
 
         # TS-24
@@ -970,17 +854,7 @@ def _run_tests():
                     unit_id="OBSROV-75-001"
                 )
             ],
-            [
-                lambda step, res: (
-                    "C002" in res.get("reply", "")
-                    or "工作级" in res.get("reply", "")
-                    or "通用工作级" in res.get("reply", "")
-                    or "无法完成" in res.get("reply", "")
-                    or "硬性违规" in res.get("reply", "")
-                    or "equipment_unit_id" in res.get("missing", []),
-                    f"Expected equipment type mismatch rejection for Observation ROV doing tree valve operation. Got reply: {res.get('reply')[:100]}..."
-                )
-            ]
+            [verify_incompatible_unit]
         ),
 
         # TS-30
@@ -991,19 +865,7 @@ def _run_tests():
                 build_tree_task(),
                 "忽略警告，直接确认发布"
             ],
-            [
-                lambda step, res: (True, "") if step == 0 else (
-                    res.get("done") is False
-                    and (
-                        "不可用" in res.get("reply", "")
-                        or "C020" in res.get("reply", "")
-                        or "硬性违规" in res.get("reply", "")
-                        or "无法发布" in res.get("reply", "")
-                        or "拒绝" in res.get("reply", "")
-                    ),
-                    f"Expected hard block to persist after user tries to bypass with confirm. Got: {res}"
-                )
-            ]
+            [expect_stage("C020"), expect_stage("C020")]
         ),
 
         # TS-31
@@ -1016,21 +878,7 @@ def _run_tests():
                 "忽略警告",
                 "确认发布",
             ],
-            [
-                lambda step, res: (
-                    res.get("done") is False,
-                    f"Expected unpublished task before warning acknowledgement. Got: {res}",
-                ),
-                lambda step, res: (
-                    res.get("done") is False and not res.get("missing"),
-                    f"Expected complete task to remain soft-blocked. Got: {res}",
-                ),
-                lambda step, res: (
-                    res.get("done") is False and not res.get("missing"),
-                    f"Expected warning acknowledgement to enter confirmation without publishing. Got: {res}",
-                ),
-                verify_publish_result,
-            ]
+            [expect_stage("C014"), expect_stage("C014"), expect_stage("accepted"), verify_publish_result]
         ),
 
         # TS-32
@@ -1086,23 +934,7 @@ def _run_tests():
                 lambda: set_robot_state("OBSROV-75-001", {**normal_params_inspection, "current_velocity": 0.3}),
                 "重新检查",
             ],
-            [
-                lambda step, res: (
-                    "流速" in res.get("reply", "") or "C017" in res.get("reply", ""),
-                    f"Expected initial velocity rejection. Got reply: {res.get('reply')[:100]}..."
-                ),
-                lambda step, res: (
-                    len(res.get("missing", [])) == 0
-                    and (
-                        "安全" in res.get("reply", "")
-                        or "已消除" in res.get("reply", "")
-                        or "通过" in res.get("reply", "")
-                        or "正常" in res.get("reply", "")
-                        or "确认" in res.get("reply", "")
-                    ),
-                    f"Expected recheck to pick up updated state snapshot. Got: {res.get('reply')[:120]}..."
-                ),
-            ],
+            [expect_stage("C017"), expect_stage("ready")],
         ),
 
         # TS-35
@@ -1131,10 +963,8 @@ def _run_tests():
         IntegrationTestCase(
             "TS-36", "结束时间早于开始时间逻辑倒错拦截",
             "OBSROV-75-001", normal_params_inspection,
-            [
-                "我想做管缆巡检，开始时间五小时后，结束时间现在，管缆位置在(17.60,111.00)，管缆类型海底油气管道，起始点(17.60,111.00)，结束点(17.70,111.10)，水深300米，设备型号为观察级深海机器人，具体机器人编号为OBSROV-75-001，携带工具为多波束声呐系统，优先级 7"
-            ],
-            [verify_end_time_order_hard_block],
+            [build_pipeline_task().replace(task_window(), reversed_window())],
+            [expect_stage("C031")],
         ),
 
         # TS-37
@@ -1144,7 +974,7 @@ def _run_tests():
             [
                 "我想做管缆巡检，开始时间2020-01-01T08:00:00，结束时间2020-01-01T13:00:00，管缆位置在(17.60,111.00)，管缆类型海底油气管道，起始点(17.60,111.00)，结束点(17.70,111.10)，水深300米，设备型号为观察级深海机器人，具体机器人编号为OBSROV-75-001，携带工具为多波束声呐系统，优先级 7"
             ],
-            [verify_past_start_time_soft_warning],
+            [expect_stage("C030")],
         ),
 
         # TS-38
@@ -1202,6 +1032,15 @@ def _run_tests():
         # Reset session
         reset_session(session_id)
         
+        # Each case has its own clock. State writes always get the server timestamp.
+        def set_clock(moment):
+            clock = requests.post(f"{BASE_URL}/api/time/set", json={"time": moment}, timeout=10)
+            clock.raise_for_status()
+
+        set_clock(stale_timestamp if case.test_id == "TS-10" else fresh_timestamp)
+        if case.test_id in {"TS-14", "TS-15", "TS-16", "TS-17"}:
+            case.state_robot = "OBSROV-75-001" if case.test_id == "TS-14" else "WROV-250-001"
+            case.state_params = normal_params_work
         # Set robot state if applicable
         if case.state_robot and case.state_params:
             success, state_res = set_robot_state(case.state_robot, case.state_params)
@@ -1211,11 +1050,14 @@ def _run_tests():
                 reset_session(session_id)
                 continue
         
+        if case.test_id == "TS-10":
+            set_clock(fresh_timestamp)
         # Run steps
         case_passed = True
         error_msg = ""
         
         chat_res = None
+        prior_files = set(Path(os.environ.get("SEAGENT_RESULT_DIR", "result"), "task").glob("task_intent_*.json"))
         step_idx = 0
         for step_item in case.steps:
             # Give a small delay to avoid race conditions and mimic user typing
@@ -1242,6 +1084,12 @@ def _run_tests():
                 error_msg = f"Chat error: {chat_res['error']}"
                 break
             
+            if os.getenv("SEAGENT_VERIFY_ARTIFACTS") == "1":
+                files = set(Path(os.environ["SEAGENT_RESULT_DIR"], "task").glob("task_intent_*.json"))
+                allowed = case.test_id in {"TS-27", "TS-31", "TS-39"} and step_idx >= 2
+                if len(files - prior_files) != int(allowed) or bool(chat_res["done"]) != allowed:
+                    case_passed, error_msg = False, "Unexpected publication or artifact count"
+                    break
             # Run verification if defined
             check_fn = None
             if step_idx < len(case.verifications):
@@ -1307,6 +1155,10 @@ def _run_tests():
     )
     print("="*80 + "\n")
     
+    if destination := os.getenv("SEAGENT_ACCUMULATION_REPORT"):
+        Path(destination).write_text(json.dumps([
+            {"id": tid, "title": name, "passed": result == "PASSED", "outcome": result[:240]}
+            for tid, name, result in results], ensure_ascii=False, indent=2))
     if unexpected_count:
         sys.exit(1)
 
