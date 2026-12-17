@@ -436,6 +436,28 @@ async def run_e2e():
         # 1. ui_state 首次渲染无 ReferenceError 校验
         assert client.uncaught_exceptions == [], f"ReferenceError or uncaught exception detected: {client.uncaught_exceptions}"
 
+        # The confirmation card, worksheet and mobile shortcut must agree while telemetry is stale.
+        js_freshness = """
+        (() => {
+          for (const status of ['at_validation', 'stale', 'at_validation']) {
+            const ready = status !== 'stale';
+            const phase = ready ? 'confirming' : 'validating';
+            window.SEAgentWorkspace.updateState({ui_state: {
+              task_type_key: 'pipeline_inspection', phase: 'confirming', workflow_phase: 'confirming',
+              slots: [], constraint_state: {telemetry_freshness: {status, usable: ready}},
+              actions: {can_publish: ready, can_confirm: ready}
+            }}, 'zh');
+            const get = id => document.getElementById(id);
+            if (get('confirmationCard').hidden === ready || get('worksheetState').dataset.phase !== phase ||
+                !get('mobileTaskShortcut').textContent.includes(ready ? '待确认' : '核验中') ||
+                get('taskProgress').querySelector('li.current') !== get('taskProgress').children[ready ? 2 : 1])
+              return false;
+          }
+          return true;
+        })()
+        """
+        assert await client.eval_js(js_freshness), "Stale telemetry must hide ready state until revalidated"
+
         # 2. conflict 同时显示旧值和候选值
         js_conflict = """
         (() => {

@@ -165,6 +165,15 @@
     return Boolean(data?.task_type || data?.collected?.task_type || data?.collected?.task_id);
   }
 
+  // The dialogue may stay in confirmation while waiting for a fresh sample.
+  function displayPhase(ui) {
+    if (ui.archive_review_id) return 'archive_review';
+    if (ui.phase === 'confirming' && ui.constraint_state?.telemetry_freshness?.status === 'stale') {
+      return 'validating';
+    }
+    return ui.phase;
+  }
+
   function updateTaskShortcut() {
     const shortcut = byId('mobileTaskShortcut');
     if (!shortcut) return;
@@ -177,7 +186,7 @@
       return;
     }
     const ui = latestState.ui_state || {};
-    const phase = ui.phase || latestState.phase;
+    const phase = displayPhase(ui) || latestState.phase;
     let state;
     if (ui.state_status === 'error') state = t().unavailable;
     else if (['done', 'rejected'].includes(phase)) state = t()[phase];
@@ -292,11 +301,11 @@
     show('collectedCard', active && (slots.some(slot => slot.status !== 'missing') || (!data.ui_state && Object.keys(data.collected || {}).length > 0)));
     const valid = slots.filter(slot => slot.status === 'valid').length;
     setText('fieldCount', slots.length ? `${valid} / ${slots.length}` : '');
-    const phase = ui.archive_review_id ? 'archive_review' : ui.phase;
+    const phase = displayPhase(ui);
     setText('worksheetState', unavailable ? t().unavailable : active ? t()[phase || data.phase] || t().task : t().empty);
     byId('worksheetState')?.setAttribute('data-phase', phase || '');
-    renderProgress(ui);
-    show('confirmationCard', active && ui.phase === 'confirming' && !ui.read_only);
+    renderProgress(phase === ui.phase ? ui : { ...ui, workflow_phase: phase });
+    show('confirmationCard', active && phase === 'confirming' && !ui.read_only);
     renderDispatch(data);
     window.SEAgentTaskInsights?.updateState(data, language, options);
     updateTaskShortcut();
@@ -305,7 +314,7 @@
 
   function publicationAllowed() {
     const ui = latestState?.ui_state;
-    return Boolean(ui && ui.state_status !== 'error' && ui.phase === 'confirming' && !ui.read_only && !interaction.readOnly &&
+    return Boolean(ui && ui.state_status !== 'error' && displayPhase(ui) === 'confirming' && !ui.read_only && !interaction.readOnly &&
       ui.actions?.can_publish && ui.actions?.can_confirm && interaction.actions?.can_publish &&
       interaction.actions?.can_confirm && interaction.canSend && !interaction.isSending && !publishing);
   }
@@ -435,7 +444,7 @@
     resizeComposer();
   }
 
-  window.SEAgentWorkspace = { renderWelcome, setLanguage, updateState, refreshDispatch, setInteractionState, onUserMessage, reset, resizeComposer, isNearBottom, followLatest };
+  window.SEAgentWorkspace = { displayPhase, renderWelcome, setLanguage, updateState, refreshDispatch, setInteractionState, onUserMessage, reset, resizeComposer, isNearBottom, followLatest };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true });
   else init();
 })();

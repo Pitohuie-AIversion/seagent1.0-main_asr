@@ -1164,7 +1164,9 @@ Please describe your operational requirements directly, or ask the question you 
         }
 
         // 阶段 badge + 约束状态（阶段只展示流程，警告只来自 constraint_state）
-        const phase = uiState.workflow_phase || uiState.phase;
+        const phase = uiState.phase === 'confirming'
+          ? window.SEAgentWorkspace?.displayPhase?.(uiState) || uiState.workflow_phase || uiState.phase
+          : uiState.workflow_phase || uiState.phase;
         const taskPhaseLabels = currentLang === 'zh'
           ? { collecting: '任务收集', validating: '约束校验', confirming: '待确认', done: '已完成', rejected: '已拒绝' }
           : { collecting: 'Task collection', validating: 'Constraint check', confirming: 'Confirming', done: 'Done', rejected: 'Rejected' };
