@@ -2466,6 +2466,8 @@ class DialogueManager:
                 return self._process_internal(selected.request(), request_id, chosen=selected.task)
         text, unsupported, jobs = separate_requests(message, self.kb.get_all_task_type_values())
         refusal = "、".join(unsupported) + "不在支持范围内，无法执行。" if unsupported else ""
+        if requests_execution_control(text) and re.search(r"(?:创建|新建|另建|安排).{0,12}(?:管缆|采油树)", text):
+            return self._record_urgency_reply(message, "检测到任务控制和新建请求，请分开确认。本轮未执行。")
         if jobs:
             self._pending_urgency = None
             self.pending_fields = {}
@@ -2695,11 +2697,16 @@ class DialogueManager:
             options = compatible_units(self.kb, draft_key, self.task_state)
             summary = "可供确认的设备编号：" + "、".join(options) if options else "暂无可选设备"
             return self._record_urgency_reply(user_message, summary + "。未修改设备，请明确指定机号。")
+        automatic_unit = None
         if device.authorize and draft_key:
             options = compatible_units(self.kb, draft_key, self.task_state)
             if len(options) != 1:
                 return self._record_urgency_reply(user_message, "当前无法唯一确定可用设备，请明确指定机号。")
-            device = device_intent("设备编号 " + options[0], self.kb)
+            # Resolve delegation to exactly one eligible ID before parsing a
+            # numeric choice. Preserve the actual user message in process().
+            automatic_unit = options[0]
+            user_message = route_text = "指定机器人编号 " + automatic_unit
+            device = device_intent(route_text, self.kb)
         route = self.intent_router.route(
             user_message=route_text,
             conversation_history=self.conversation_history,
@@ -2829,7 +2836,10 @@ class DialogueManager:
                 if self._reply_in_english else "请明确要调整草稿紧急度，还是下达执行控制指令？"
             )
             return self._record_urgency_reply(user_message, reply)
-        if urgency_mode is not None and not draft_key and not named_tasks:
+        explicit_collection = re.search(r"(?:先|开始)?收集.{0,24}(?:资料|参数|信息)", urgency.text)
+        if urgency_mode is not None and not draft_key and (
+            not named_tasks or (current_task_requested and not explicit_collection)
+        ):
             self._pending_urgency = urgency_mode
             reply = "Which task do you want to prepare?" if self._reply_in_english else "请告诉我需要处理哪项任务？"
             return self._record_urgency_reply(user_message, reply)
@@ -3031,7 +3041,9 @@ class DialogueManager:
             self.conversation_history.append({"role": "assistant", "content": reply})
             return reply
 
-        known_task_name = chosen or (target if device_order else None)
+        if device_order and not draft_key and target:
+            ordinary_draft_task = target
+        known_task_name = chosen
         if urgency_mode is not None and len(named_tasks) == 1:
             known_task_name = next(iter(named_tasks))
         if not task_type_key and known_task_name:
@@ -4089,10 +4101,12 @@ class DialogueManager:
             reply = self._current_urgency_summary()
         else:
             reply = ""
+        if automatic_unit and self.task_state.get("equipment_unit_id") == automatic_unit:
+            reply += f"已按您的授权自动选择 {automatic_unit}。"
         if incompatible:
-            reply += self._family_conflict_reply(device.family)
+            reply = self._family_conflict_reply(device.family) + reply
         elif defer_robot_unit and not self.task_state.get("equipment_unit_id"):
-            reply += " Unit selection is pending." if self._reply_in_english else "具体机号暂未选择。"
+            reply = ("Unit selection is pending. " if self._reply_in_english else "具体机号暂未选择。") + reply
         # A request for the remaining fields is answered by the same receipt,
         # after writing. Do not append a second summary of the same draft.
         followup_plan = getattr(route.interaction_plan, "read_followup", None)

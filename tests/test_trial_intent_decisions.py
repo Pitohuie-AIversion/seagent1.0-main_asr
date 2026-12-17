@@ -91,3 +91,41 @@ def test_hold_beats_projection_and_model_unit(kb):
 def test_questions_reports_and_controls_cannot_expedite(message):
     change = analyze_urgency(message).change
     assert change is None or not change.mode
+
+
+def test_authorize_unique_unit_after_defer_is_not_an_ordinal(kb):
+    dm = manager(kb)
+    dm.process("创建采油树控制面板插入，先用通用工作级，机号待定。")
+    assert not dm.task_state.get("equipment_unit_id")
+    dm = restored(dm)
+    dm.process("请帮我选一台合适的机器人")
+    assert dm.task_state.get("equipment_unit_id") == "WROV-250-001"
+    assert "自动" in dm.conversation_history[-1]["content"]
+
+
+def test_cannot_pick_first_when_automatic_selection_is_ambiguous(kb):
+    dm = manager(kb)
+    dm.process("创建管缆巡检，机号待定")
+    dm.process("请帮我选一台合适的机器人")
+    assert not dm.task_state.get("equipment_unit_id")
+
+
+def test_mixed_control_is_not_a_new_draft(kb):
+    dm = manager(kb)
+    dm.process("紧急停止当前任务，同时创建管缆巡检，水深300米")
+    assert not dm.turn_control_request and not dm.task_state.get("task_type_key")
+
+
+def test_choice_does_not_override_a_later_request(kb):
+    dm = manager(kb)
+    dm.process("创建管缆巡检，水深320米，另外创建管缆埋设，水深410米")
+    dm.reset()
+    assert "job_choices" not in dm.export_snapshot()
+
+
+def test_question_does_not_reassign_the_device(kb):
+    dm = manager(kb)
+    dm.process("创建管缆巡检，机器人用 LROV-150-001")
+    assert dm.task_state["equipment_unit_id"] == "LROV-150-001"
+    dm.process("只查设备编号 LROV-150-002 最大能下潜多深？")
+    assert dm.task_state["equipment_unit_id"] == "LROV-150-001"

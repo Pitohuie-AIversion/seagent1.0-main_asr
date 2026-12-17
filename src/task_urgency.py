@@ -185,6 +185,11 @@ def analyze_urgency(message: str) -> UrgencyInput:
     text = "".join(clauses).strip(" ，,：:")
     scoped = text != message.strip(" ，,：:")
 
+    # A standalone exclamation can emphasize a question rather than change
+    # the priority. Only the request after it identifies the requested action.
+    rest = re.sub(r"^(?:请)?紧急(?:处理)?[！!，,。]+\s*", "", text)
+    if rest != text and _READ_ONLY.search(rest) and not re.search(r"创建|安排|新建|收集|插入|拔出", rest):
+        return UrgencyInput(text, True, scoped, True, None, False)
     if _HOLD.search(text):
         return UrgencyInput(text, True, scoped, True, None, False)
 
