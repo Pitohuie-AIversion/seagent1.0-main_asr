@@ -166,3 +166,55 @@ def test_stale_evidence_cannot_enable_the_publish_button(case):
             ui = build_frontend_ui_state(dm)
             assert ui["constraint_state"].get("telemetry_freshness", {}).get("usable") == (age == 0), ui["constraint_state"]
             assert ui["actions"]["can_publish"] == (age == 0)
+
+
+def test_safety_matrix_without_model_or_browser(tmp_path, subtests):
+    """Exercise every S row at the rule boundary and then clear only its changed input."""
+    from datetime import datetime
+    import yaml
+    from regression.seagent1.safety_cases import DATA, generate
+    from regression.seagent1.safety_preflight import baseline
+    from src.simulated_time import evaluate_at
+
+    kb = KnowledgeBase()
+    kb.state_info.state_file = tmp_path / "state.yaml"
+    normal = yaml.safe_load(DATA.with_name("cases.yaml").read_text())["normal_telemetry"]
+    validator = TaskValidator(kb)
+    now = get_current_datetime()
+    for row in generate():
+        if not row["id"].startswith("S"):
+            continue
+        with subtests.test(case_id=row["id"]):
+            unit = row["unit"]
+            rule = row["rule"]
+            with evaluate_at(now):
+                task = baseline(kb, row["name"], unit, row["tool"], now, rule == "C032")
+                task["water_depth"] = row["depth"]
+                kb.state_info.set_status(unit, normal)
+                previous = validator.validate_task(task, purpose="preview")
+                assert previous.overall_status == ("pending_runtime_validation" if rule == "C032" else "valid")
+                kb.state_info.set_status(unit, row["telemetry"])
+                result = validator.validate_task(task, purpose="publish", previous_result=previous,
+                                                 require_complete=True)
+                assert {v.constraint_id for v in result.violations} == ({rule} if rule else set())
+                assert result.validation_version > previous.validation_version
+                assert result.task_version == previous.task_version
+                if rule in {"C017", "C020"}:
+                    assert result.overall_status == "blocked_hard"
+                elif rule and rule != "C032":
+                    assert result.overall_status == "blocked_soft"
+                elif not rule:
+                    assert result.overall_status == "valid"
+            due = datetime.fromisoformat(task["start_time"]) + timedelta(seconds=1)
+            with evaluate_at(due):
+                if rule == "C032":
+                    assert result.checks["C017"] == "deferred"
+                    kb.state_info.set_status(unit, row["telemetry"])
+                    high = validator.validate_task(task, purpose="runtime_execution", require_complete=True)
+                    assert high.checks["C017"] == "hard"
+                kb.state_info.set_status(unit, normal)
+                recovered = validator.validate_task(task, purpose="runtime_execution",
+                                                    previous_result=result, require_complete=True)
+                assert recovered.overall_status == "valid"
+                assert recovered.validation_version > result.validation_version
+                assert set(recovered.checks.values()) == {"passed"}

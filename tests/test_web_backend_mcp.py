@@ -14,7 +14,7 @@ import json
 import time
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 import pytest
 import sys
 from pathlib import Path
@@ -120,6 +120,10 @@ class WebBackendMCPTestCase(unittest.TestCase):
         self.assertEqual(res.status_code, 400)
 
     def test_04b_auto_dispatch_only_on_first_transition_to_done(self):
+        from src.knowledge_retriever import KnowledgeBase
+        from src.safety_checks import required_rules
+
+        kb = KnowledgeBase()
         published_intent = {
             "schema_version": 2,
             "intent_id": "TI2026083101",
@@ -140,8 +144,18 @@ class WebBackendMCPTestCase(unittest.TestCase):
         bridge.dispatch_intent.return_value = 0x80099
         web_backend.init_mcp_bridge_service(bridge)
         try:
-            first = web_backend._dispatch_ros2_on_done_transition(manager, "confirming")
-            repeated = web_backend._dispatch_ros2_on_done_transition(manager, "done")
+            with patch.object(web_backend, "_shared_kb", kb):
+                unreviewed = web_backend._dispatch_ros2_on_done_transition(manager, "confirming")
+                self.assertEqual(unreviewed["state"], "PENDING")
+                self.assertIn("安全校验", unreviewed["error"])
+                bridge.dispatch_intent.assert_not_called()
+                rules = required_rules(kb.get_constraints(), "pipeline_inspection")
+                published_intent["conditions"] = {"validation": {
+                    "purpose": "publish", "overall_status": "valid",
+                    "checks": {rule: "passed" for rule in rules},
+                }}
+                first = web_backend._dispatch_ros2_on_done_transition(manager, "confirming")
+                repeated = web_backend._dispatch_ros2_on_done_transition(manager, "done")
         finally:
             web_backend.init_mcp_bridge_service(self.bridge)
 

@@ -129,3 +129,9 @@ python regression/seagent1/run_suite.py --suite variants \
 ### 两项失败的后续复验
 
 `VAR-DEVICE-02` 和 `VAR-PAYLOAD-02` 在 `3a32bfe` 使用原输入、原判据和真实模型复验，均恢复通过。显式暂缓选择时，单机编号留作缺项，后续明确给出登记编号后再绑定。明确移除时只处理指定的已选载荷。针对实测中模型截断完整登记别名的情况，另外验证 `VAR-UNIT-01`、`VAR-UNIT-02` 和 `VAR-UNIT-03`，三项均通过。已将续填、草稿恢复、否定表达和复合载荷修改纳入确定性回归。
+
+## 安全约束与跨模块回归
+
+在干净的分支检出目录执行 `python scripts/test_pipeline.py --suite browser --output /绝对路径/本次新目录`。使用仓库外独立输出目录。设置 SEAGENT_MODEL_PYTHON 和 SEAGENT_BROWSER_PYTHON 指向模型环境和 Playwright 环境的解释器，通过 PLAYWRIGHT_BROWSERS_PATH 与 CHROME_BIN 指定浏览器。SEAGENT_BROWSER_JOBS 控制并发。使用已有模型服务、隔离数据目录和模拟遥测，关闭 MCP。检查各阶段的 pipeline.json、stage.log 与 browser/ui/matrix.jsonl。
+
+可分别运行 quick、full、gate、real-model、browser，或通过 release 组合发布验收。离线验证使用锁定的 Python 测试环境。仅复验指定场景时，在浏览器环境下运行 `python regression/seagent1/safety_browser.py --python "$SEAGENT_MODEL_PYTHON" --output /绝对路径/本次新目录 --jobs 1 --ids S084 S086`。保留首跑结果，复验使用新目录。
