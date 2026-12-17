@@ -35,6 +35,7 @@ def test_missing_extraction_recovers_both_items_and_atomic_replace(kb):
     reply = dm.process("携带工具把多波束声呐系统换成侧扫声呐系统，水深还是300米。")
     assert set(dm.task_state["payload"]) == {SIDE, LASER}
     assert LASER in reply and SIDE in reply and dm.task_state["water_depth"] == 300
+    assert "明确指定一个作业水深" not in reply
 
 
 def test_append_and_remove_are_incremental(kb):
@@ -153,3 +154,12 @@ def test_no_partial_commit_if_final_tool_unknown(kb):
     reply = dm.process("删除多波束声呐，增加不存在的东西。")
     assert dm.task_state["payload"] == [MULTI]
     assert "失败" in reply
+
+
+@pytest.mark.parametrize("text,previous", [
+    ("水深还是300米", None), ("水深还是300米", 200), ("水深还是300米，还是400米", 300),
+    ("水深还是300米，还是400", 300), ("水深还是300米？", 300), ("如果水深还是300米", 300),
+])
+def test_only_unambiguous_restatement_can_skip_depth_question(text, previous):
+    from src.extractor import repeats_current_depth
+    assert not repeats_current_depth(text, previous)

@@ -236,6 +236,18 @@ def explicit_depth_metres(message: str) -> str | None:
     return None
 
 
+def repeats_current_depth(message: str, current) -> bool:
+    """“水深还是300米” can preserve an existing value, never establish a new one."""
+    if (not isinstance(current, (int, float)) or message.count("水深") != 1
+            or message.count("还是") != 1 or re.search(r"或者|假如|如果|假设|[?？]", message)):
+        return False
+    match = re.search(
+        r"(?:^|[,，;；。！!\n])\s*(?:作业)?水深\s*还是\s*([0-9]+(?:\.[0-9]+)?)\s*[米mM]"
+        r"\s*(?=$|[,，;；。！!\n])", message,
+    )
+    return bool(match and float(match[1]) == current and len(re.findall(_DEPTH_METRES, message)) == 1)
+
+
 def uncertain_depth(message: str) -> bool:
     """Avoid turning alternatives, negative instructions and ranges into a chosen depth."""
     if "水深" not in message:
@@ -428,7 +440,8 @@ class ParameterExtractor:
         if task_type_key and "water_depth" in allowed_keys:
             if uncertain_depth(user_message):
                 normalized_candidates = [c for c in normalized_candidates if c["canonical_key"] != "water_depth"]
-                resolver_unresolved.append("水深未修改，请明确指定一个作业水深")
+                if not repeats_current_depth(user_message, current_state.get("water_depth")):
+                    resolver_unresolved.append("水深未修改，请明确指定一个作业水深")
                 literal = None
             else:
                 literal = explicit_depth_metres(user_message)
