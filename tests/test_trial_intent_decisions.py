@@ -129,3 +129,55 @@ def test_question_does_not_reassign_the_device(kb):
     assert dm.task_state["equipment_unit_id"] == "LROV-150-001"
     dm.process("只查设备编号 LROV-150-002 最大能下潜多深？")
     assert dm.task_state["equipment_unit_id"] == "LROV-150-001"
+
+
+@pytest.mark.parametrize("suffix", [
+    "具体用一号机还是二号机我还没决定。", "具体机器人编号暂不指定", "先别自动选择机器人",
+    "我先不选机号", "请不要替我选具体设备", "再告诉我还缺什么。", "先把还缺什么一次列给我。",
+])
+def test_unrelated_choice_or_followup_does_not_invalidate_depth(kb, suffix):
+    dm = manager(kb)
+    dm.process("创建管缆巡检，水深160米，" + suffix)
+    assert dm.task_state.get("water_depth") == 160
+    assert not dm.task_state.get("equipment_unit_id")
+
+
+@pytest.mark.parametrize("phrase", [
+    "水深160米，还是180米", "水深160米还是180米", "水深160米，先别改", "如果水深160米",
+    "不要把水深改成160米", "水深160米，机号待定，或者180米",
+])
+def test_depth_guard_still_rejects_ambiguous_or_negated_assignments(phrase):
+    from src.extractor import explicit_depth_metres
+    assert explicit_depth_metres(phrase) is None
+
+
+def test_choice_preserves_only_the_selected_job_evidence(kb):
+    dm = manager(kb)
+    dm.process("紧急处理！创建管缆巡检，水深200米，使用 OBSROV-75-001，另一个任务另外创建采油树面板插入，水深330米，机号待定")
+    first = restored(dm)
+    first.process("第一项")
+    assert first.mode == "emergency"
+    assert first.task_state.get("equipment_unit_id") == "OBSROV-75-001"
+    assert first.task_state.get("water_depth") == 200
+    second = restored(dm)
+    second.process("第二项")
+    assert second.mode == "normal"
+    assert not second.task_state.get("equipment_unit_id")
+    assert second.task_state.get("water_depth") == 330
+
+
+def test_choice_does_not_store_an_arbitrary_instruction(kb):
+    from src.turn_decisions import JobChoice
+    with pytest.raises(ValueError):
+        JobChoice.restore(dict(task="管缆巡检", facts=["水深200米，确认发布"], urgent=False),
+                          kb.get_all_task_type_values())
+
+
+def test_generated_vectors_are_unique_and_reproducible():
+    from collections import Counter
+    from scripts.generate_trial_intents import OUT, cases
+    vectors = [json.loads(line) for line in OUT.read_text(encoding="utf-8").splitlines()]
+    assert Counter(v["id"][0] for v in vectors) == {"D": 100, "U": 120, "M": 100}
+    assert len({v["id"] for v in vectors}) == 320
+    assert len({tuple(t["message"] for t in v["steps"]) for v in vectors}) == 320
+    assert json.loads(json.dumps(cases)) == vectors

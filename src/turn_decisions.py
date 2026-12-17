@@ -19,7 +19,8 @@ _PICK = re.compile(r"(?:选(?:择)?|先做|先选|就做|我要|处理)?第?([�
 _NUM = {"一": 1, "二": 2, "两": 2, "三": 3, "四": 4}
 # Only store facts explicitly attached to a single task. Never replay arbitrary
 # free text, instructions to publish or a second task from a saved choice.
-_DETAIL = re.compile(r"(?:水深\s*\d{1,5}(?:\.\d+)?\s*(?:米|m)|(?:井口编号|井口|到)?[A-Z]\d{1,4}井?)", re.I)
+_DETAIL = re.compile(r"水深\s*\d{1,5}(?:\.\d+)?\s*(?:米|m)|(?:井口编号|井口|到)[A-Z]\d{1,4}井?"
+                     r"|[A-Z]\d{1,4}井|优先级\s*[0-9](?!\d)|机器人编号 [A-Z]+-\d+-\d+|机号待定", re.I)
 
 
 @dataclass(frozen=True)
@@ -33,7 +34,7 @@ class JobChoice:
 
     @classmethod
     def restore(cls, data, names):
-        if (not isinstance(data, dict) or data.get("task") not in names
+        if (not isinstance(data, dict) or not isinstance(data.get("task"), str) or data["task"] not in names
                 or type(data.get("urgent")) is not bool or not isinstance(data.get("facts"), list)
                 or len(data["facts"]) > 8 or not all(isinstance(x, str) and _DETAIL.fullmatch(x) for x in data["facts"])):
             raise ValueError("Invalid pending task choice")
@@ -67,19 +68,23 @@ def separate_requests(message, names):
             and not requests_execution_control(scoped)):
         parts = {name: [] for name in analysis.detected_task_types}
         current = None
+        leading_urgency = False
         for clause in turn_segments(scoped).values():
             found = analyze_task_request(clause, names).detected_task_types
             if found:
                 current = found[0] if len(found) == 1 else None
             if current:
                 parts[current].append(clause)
+            elif not any(parts.values()) and not found:
+                change = analyze_urgency(clause).change
+                leading_urgency |= bool(change and change.mode)
         jobs = []
         for name, items in parts.items():
             segment = " ".join(items)
-            facts = tuple(m[0] for m in _DETAIL.finditer(segment) if
-                          not re.search(r"不|没|别|如果|还是|或者|暂|约|大概|都|分别|共同", segment))
-            urgent = analyze_urgency(segment).change
-            jobs.append(JobChoice(name, facts if len(facts) <= 8 else (), bool(urgent and urgent.mode)))
+            facts = _choice_facts(segment)
+            change = analyze_urgency(segment).change
+            urgent = change.mode if change else leading_urgency and not jobs
+            jobs.append(JobChoice(name, facts, urgent))
         choices = tuple(jobs)
     return text, unsupported, choices
 
@@ -87,7 +92,7 @@ def separate_requests(message, names):
 _UNIT = re.compile(r"(?<![\w-])([a-z]+-\d+-\d+)(?![a-z0-9-])", re.I | re.ASCII)
 _HOLD = re.compile(
     r"(?:机器人编号|具体机器人|单机|设备编号|机号|具体用哪台|哪台机器|一号机还是二号机)"
-    r"[^，,。；;！？?\n]{0,20}(?:暂缓|暂不|先不|还没|尚未|待定|以后再|稍后再|之后再|先别|再决定)"
+    r"[^，,。；;！？?\n]{0,20}(?:暂缓|暂不|先不|还没|尚未|暂未|待定|以后再|稍后再|之后再|先别|再决定)"
     r"|(?:不要|别|不用|暂不|先不|稍后再|以后再)(?:自动|帮我|替我)?(?:确定|指定|选择|选|绑定)"
     r"(?:具体)?(?:机器人|机号|设备|单机|哪台)"
     r"|\b(?:do not|don't|not yet)\s+(?:select|choose|assign)\s+(?:a |the )?(?:unit|robot)\b", re.I)
@@ -126,6 +131,37 @@ def device_intent(text, kb):
     conflict = len(units) > 1 or bool(units and hold)
     return DeviceIntent(hold or conflict, recommend, bool(_AUTHORIZE.fullmatch(text.strip())),
                         next(iter(units)) if len(units) == 1 and not hold else None, family, conflict)
+
+
+def _choice_facts(segment):
+    # Rebuild only typed, local evidence. A deferral must never be dropped
+    # because a nearby value needs confirmation.
+    hold = bool(_HOLD.search(segment))
+    facts = []
+    if not re.search(r"如果|或者|大概|分别|共同|都用|均为", segment):
+        for part in turn_segments(segment).values():
+            if re.search(r"不|没|别|还是|约|暂|[？?]", part):
+                continue
+            facts.extend(m[0] for m in _DETAIL.finditer(part)
+                         if not m[0].startswith(("机器人编号", "机号")))
+        device = device_intent(segment, None)
+        if device.unit:
+            facts.append("机器人编号 " + device.unit)
+        hold |= device.conflict
+    if len(facts) > 7:
+        facts = []
+    if hold:
+        facts.append("机号待定")
+    return tuple(facts)
+
+
+def independent_of_depth(clause: str) -> bool:
+    """Only ignore complete unrelated choices and missing-field follow-ups."""
+    if re.search(r"水深|深度|米|[0-9]|如果|假如|取消|举例|先别改|不修改|不要改|[“”‘’]", clause):
+        return False
+    return bool(_HOLD.search(clause) or re.fullmatch(
+        r"(?:再|请|先|顺便|把|告诉我|列出|看看)*(?:还缺什么|缺哪些参数)(?:一次列给我)?[？?]?", clause,
+    ))
 
 
 def compatible_units(kb, task_key, state):

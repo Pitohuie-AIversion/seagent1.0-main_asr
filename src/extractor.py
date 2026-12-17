@@ -16,6 +16,7 @@ from .duration_parser import (
 from .english_operation_window import extract_english_window
 from .llm_client import LLMClient
 from .trial_metrics import measure_stage
+from .turn_decisions import independent_of_depth
 from .model_profile import ModelRole, _is_unsupported_role_keyword_error
 from .normalizer import FieldNormalizer
 from .operation_time_evidence import OPERATION_TIME_EVIDENCE, scope_operation_times
@@ -212,7 +213,13 @@ _DEPTH_ASSIGNMENT = re.compile(
 )
 
 
+def _depth_context(message: str) -> str:
+    return "".join(part for part in re.split(r"([,，;；。！!\n])", message)
+                   if not independent_of_depth(part.strip()))
+
+
 def explicit_depth_metres(message: str) -> str | None:
+    message = _depth_context(message)
     if message.count("水深") != 1 or re.search(
         r"[?？“”‘’\"'否不没别勿吗么或]|如果|假设|比如|例如|举例|能否|请问|还是|取消|示例|参考|假如", message
     ):
@@ -233,6 +240,7 @@ def uncertain_depth(message: str) -> bool:
     """Avoid turning alternatives, negative instructions and ranges into a chosen depth."""
     if "水深" not in message:
         return False
+    message = _depth_context(message)
     if re.search(r"(?:请勿|不要|不用|无需|别|不修改|禁止|先不)[^，。；]{0,12}水深|"
                  r"水深.{0,24}(?:先别改|不修改|可能|或者|还是|也许|合适吗|[？?])|"
                  r"(?:例如|举例|假如|假设|如果|同事说).{0,30}水深", message):

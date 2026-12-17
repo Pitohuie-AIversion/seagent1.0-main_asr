@@ -2522,7 +2522,7 @@ class DialogueManager:
                     return self._handle_non_task_route(user_message, route, request_id)
             return self._reply_outside_draft(user_message, off_topic=draft_turn.off_topic)
         user_message = draft_turn.text
-        strict_scope = draft_turn.excluded
+        strict_scope = draft_turn.excluded or chosen is not None
         pending_urgency, self._pending_urgency = self._pending_urgency, None
         urgency = analyze_urgency(user_message)
         mode_before = self.mode
