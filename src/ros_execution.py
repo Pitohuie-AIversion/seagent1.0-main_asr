@@ -56,7 +56,7 @@ def review_scheduled(intent: dict, kb, now: datetime) -> dict:
     if not isinstance(task_state, dict) or not task_state:
         raise ExecutionReviewRequired("历史工单缺少可核验的执行上下文", state="DEFERRED", retry_allowed=False)
     with evaluate_at(now):
-        result = TaskValidator(kb).validate_task(task_state, purpose="runtime_execution")
+        result = TaskValidator(kb).validate_task(task_state, purpose="runtime_execution", require_complete=True)
     violations = [violation.to_dict() for violation in result.violations or []]
     hard = result.overall_status not in {"valid", "warning", "blocked_soft"} or any(
         v["severity"] == "hard" for v in violations
@@ -64,6 +64,7 @@ def review_scheduled(intent: dict, kb, now: datetime) -> dict:
     review = {
         "intent_id": intent["intent_id"],
         "validation_fingerprint": result.validation_fingerprint,
+        "checks": result.checks,
         "state_snapshot": result.state_snapshot,
         "violations": violations,
     }

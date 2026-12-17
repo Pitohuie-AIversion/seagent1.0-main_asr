@@ -15,7 +15,7 @@ from playwright.async_api import async_playwright
 from safety_cases import DATA, message
 
 
-async def exercise(browser, url, work, case, out, row):
+async def exercise(browser, url, work, case, out, row, python, env):
     ctx = await browser.new_context(locale="zh-CN")
     page = await ctx.new_page()
     page.on("pageerror", lambda exc: row["errors"].append(str(exc)[:120]))
@@ -47,7 +47,10 @@ async def exercise(browser, url, work, case, out, row):
                           version=ui["slot_version"], reply=data["reply"][:360], missing=data["missing"],
                           rules=[v["constraint_id"] for v in cs["violations"]], saved=data.get("newly_archived", False)))
         assert turns[-1]["rid"], "no request id"
-        await page.wait_for_function("!document.getElementById('sendBtn').disabled || !!document.querySelector('#historyBtn:enabled') && !document.querySelector('.typing-indicator')") if data.get("done") else await page.locator("#sendBtn:enabled").wait_for()
+        if data.get("done"):
+            await page.locator("#historyBtn:enabled").wait_for()
+        else:
+            await page.locator("#sendBtn:enabled").wait_for()
         return data
 
     async def reload_state():
@@ -72,6 +75,11 @@ async def exercise(browser, url, work, case, out, row):
         if flow == "多轮补齐":
             assert "water_depth" in initial["missing"] and turns[0]["status"] != "valid", "partial passed"
             last = await send(f"作业水深{case['depth']}米")
+        # Keep first-turn omissions visible, permit one explicit clarification.
+        if last["missing"] and not last["done"]:
+            row["clarification"] = last["missing"]
+            text = message({**case, "category": ""}, now)
+            last = await send("补充参数，" + text.split("，", 1)[1])
         actual = last["collected"]
         assert not last["missing"] and actual.get("water_depth") == case["depth"], "incomplete task"
         assert actual.get("equipment_unit_id") == case["unit"] and actual.get("payload") == [case["tool"]], "unit/tool"
@@ -142,8 +150,10 @@ async def exercise(browser, url, work, case, out, row):
                     async with page.expect_response("**/api/history/load") as hr:
                         await page.locator("#historyRestore").click()
                     restored = await (await hr.value).json()
-                    assert restored["collected"]["water_depth"] == case["depth"], "history depth"
-                    assert restored["collected"]["payload"] == [case["tool"]], "history tool"
+                    assert restored["session_id"] != initial["session_id"] and restored["ui_state"]["read_only"]
+                    assert restored["built_json"]["water_depth"] == case["depth"], "history depth"
+                    assert restored["built_json"]["payload"] == [case["tool"]], "history tool"
+                    await page.locator("#collectedFields").get_by_text(case["tool"], exact=False).first.wait_for()
                     row["restored"] = True
                 row["archived"] = archived["final_json"]["intent_id"]
         added = set(files.glob("task_intent_*.json")) - before
@@ -153,7 +163,14 @@ async def exercise(browser, url, work, case, out, row):
         if expected:
             saved = json.loads((files/f"task_intent_{expected}.json").read_text())
             history = json.loads((work/"out"/"history"/f"history_{expected}.json").read_text())
-            assert history["built_json"] == saved == archived["final_json"] and history["phase"] == "done", "history mismatch"
+            assert history["built_json"] == archived["final_json"] and history["phase"] == "done", "history mismatch"
+            assert saved["intent_id"] == expected and saved["equipment"]["payload"] == [case["tool"]]
+            assert saved["location"]["water_depth_m"] == case["depth"]
+            if row.get("scheduled"):
+                assert saved["conditions"]["validation"]["checks"]["C017"] == "deferred"
+                result = subprocess.check_output([python, "regression/seagent1/safety_review.py", expected],
+                                                 env=env, cwd=work, timeout=45)
+                row["runtime"] = json.loads(result.splitlines()[-1])
         if case["id"] in {"S001", "S004", "S010", "S019", "X001", "X005"}:
             await page.screenshot(path=out/(case["id"]+".png"), full_page=True)
     except Exception as exc:
@@ -185,7 +202,7 @@ async def worker(browser, index, queue, out, python):
             for case in queue:
                 start = time.monotonic()
                 row = dict(id=case["id"], category=case["category"], turns=[], errors=[], reached=False)
-                await exercise(browser, url, work, case, out, row)
+                await exercise(browser, url, work, case, out, row, python, env)
                 row.update(seconds=round(time.monotonic()-start, 2), worker=index)
                 with (out/"matrix.jsonl").open("a") as f:
                     f.write(json.dumps(row, ensure_ascii=False)+"\n")

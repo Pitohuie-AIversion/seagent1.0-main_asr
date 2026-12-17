@@ -1730,6 +1730,7 @@ class DialogueManager:
             task_version=task_ver,
             previous_result=prev_res,
             purpose=purpose,
+            require_complete=purpose in ("publish", "runtime_execution"),
         )
         if purpose != "runtime_execution" and self.slot_store.validation_acknowledgements:
             self._refresh_future_notice_ack(prev_res, res)

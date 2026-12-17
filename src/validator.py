@@ -25,7 +25,7 @@ from .knowledge_retriever import (
     RobotSelectionDataError,
     robot_selection_result_contract_error,
 )
-from .safety_checks import missing_inputs, required_rules
+from .safety_checks import admission_gaps, missing_inputs, required_rules
 from .oilfield_linker import OilfieldEntityLinker
 from .simulated_time import get_current_datetime, uses_system_clock
 from .state_info import TELEMETRY_MAX_FUTURE_SKEW_SECONDS
@@ -616,6 +616,7 @@ class TaskValidator:
         task_version: int = 1,
         previous_result: ValidationResult | dict | None = None,
         purpose: str = "interactive",
+        require_complete: bool = False,
     ) -> ValidationResult:
         """
         结构化约束校验服务主入口。
@@ -801,7 +802,7 @@ class TaskValidator:
             else:
                 validation_version = (previous_result.validation_version + 1) if previous_result else 1
 
-            return ValidationResult(
+            result = ValidationResult(
                 overall_status=overall_status, purpose=purpose, checks=checks,
                 validated_at=validated_at,
                 task_version=task_version,
@@ -811,6 +812,11 @@ class TaskValidator:
                 violations=violations,
                 error=error_dict,
             )
+            if require_complete and not error_dict and not any(is_telemetry_readiness(v) for v in violations):
+                gaps = admission_gaps(result, task_state.get("task_type_key"), self.kb.get_constraints())
+                if gaps:
+                    raise ValueError("必要安全检查缺少有效输入：" + "、".join(gaps))
+            return result
 
         except Exception as e:
             err_dict = {"code": "VALIDATOR_EXCEPTION", "message": f"校验流程内部发生未捕获异常: {e}"}

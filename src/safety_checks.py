@@ -7,7 +7,7 @@ from math import isfinite
 
 from .coord_parser import parse_coord_value
 
-# id suffix -> check type. The three task-specific scopes are checked below.
+# id suffix -> check type. The task-specific scopes are checked below.
 REQUIRED = {
     1: "robot_category", 2: "robot_category", 4: "depth_vs_rov_limit",
     8: "forbidden_area", 9: "seabed_compatibility", 10: "dvl_high_risk",
@@ -73,3 +73,20 @@ def missing_inputs(task, rov, state):
     if not state.get("overall_status") or state["overall_status"] == "unknown":
         missing.add("robot_overall_status")
     return missing
+
+def admission_gaps(result, task_type, rules):
+    """A partial validation result must never authorize publication or execution."""
+    required = required_rules(rules, task_type)
+    scheduled = any(v.constraint_id == "C032" and v.check_type == "future_task_runtime_notice"
+                    for v in result.violations) and result.purpose == "publish"
+    incomplete = set()
+    for key in required:
+        outcome = result.checks.get(key)
+        if outcome in ("passed", "soft", "hard", "warning"):
+            continue
+        if outcome == "deferred" and scheduled and 11 <= int(key[1:]) <= 27:
+            continue
+        if outcome == "not_applicable" and key in ("C028", "C029"):
+            continue  # no linked oilfield entity
+        incomplete.add(key)
+    return sorted(incomplete)
