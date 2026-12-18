@@ -157,3 +157,25 @@ def test_frozen_time_matrix():
                     assert task_instant(state[key]) == task_instant(step[key]), case["id"]
                 else:
                     assert not state.get(key), case["id"]
+
+
+def test_pending_duration_requests_only_one_anchor_and_preserves_checklist():
+    from src.dialogue_manager import DialogueManager
+    from src.time_decision import REVIEW, decide
+
+    decision = decide("持续三小时", {}, datetime(2026, 12, 18))
+    dm = DialogueManager.__new__(DialogueManager)
+    dm.slot_store = Mock(
+        unresolved=[{"kind": REVIEW, "seconds": decision.pending_seconds, "message": decision.issue}]
+    )
+    fields = [
+        {"key": "start_time", "label": "任务开始时间"},
+        {"key": "end_time", "label": "任务结束时间"},
+        {"key": "water_depth", "label": "水深"},
+    ]
+    reply = dm._ground_write_reply(
+        "", accepted_updates={}, unresolved_inputs=[decision.issue], missing_fields=fields, classified=True
+    )
+    assert "结束时间将自动计算" in reply and reply.count("结束时间") == 1
+    assert "水深" in reply and "。。" not in reply
+    assert len(fields) == 3

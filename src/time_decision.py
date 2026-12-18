@@ -217,7 +217,9 @@ def _finish(bounds, state, now, text, duration, waiting):
             prior = True
         else:
             return TimeDecision(
-                "wait_start", issue="已保留持续时长，请补充开始时间。", pending_seconds=int(seconds)
+                "wait_start",
+                issue="已保留持续时长，请补充开始时间，结束时间将自动计算。",
+                pending_seconds=int(seconds),
             )
     elif start and old_start and old_end:
         prior = True

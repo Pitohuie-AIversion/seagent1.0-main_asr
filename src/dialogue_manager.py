@@ -4398,6 +4398,11 @@ class DialogueManager:
         # Only partition the presentation. The complete business checklist
         # stays available to validation, the sidebar and the stored receipt.
         covered = _diagnosed_keys(unresolved, aliases) | set(user_visible_updates)
+        # A retained duration needs one anchor. Keep both fields on the business
+        # checklist but never ask for a second value the backend will derive.
+        window = times.review(getattr(getattr(self_obj, "slot_store", None), "unresolved", []))
+        if window and window.get("seconds") and not english_reply:
+            covered.add(times.END)
         prompts = [item for item in missing_fields or [] if item.get("key") not in covered]
 
         suffix_parts: list[str] = []
@@ -4429,7 +4434,7 @@ class DialogueManager:
                     untranslated.append("Some inputs still need clarification. Check the recorded fields below the reply.")
                 suffix_parts.append("Still to clarify: " + "; ".join(untranslated))
             else:
-                suffix_parts.append("⚠️ 未写入或仍需确认：" + "；".join(unresolved) + "。")
+                suffix_parts.append("⚠️ 未写入或仍需确认：" + "；".join(item.rstrip("。") for item in unresolved) + "。")
 
         if missing_fields is not None:
             labels = [

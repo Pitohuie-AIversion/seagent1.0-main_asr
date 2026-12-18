@@ -99,6 +99,11 @@ async def check(browser, url, work, case, out, row, python, env):
         for key in ("start_time", "end_time"):
             assert instant(data.get(key)) == instant(step[key]), (key, data.get(key), step[key])
         if step.get("review"):
+            assert "。。" not in body["reply"], "duplicate punctuation"
+            if not step["start_time"] and not step["end_time"]:
+                assert "结束时间将自动计算" in body["reply"] and body["reply"].count("结束时间") == 1, body[
+                    "reply"
+                ]
             assert (
                 not body["ui_state"]["actions"]["can_publish"] and body["ui_state"]["phase"] != "confirming"
             )
