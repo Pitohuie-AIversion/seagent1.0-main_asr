@@ -4,7 +4,8 @@ from pathlib import Path
 import sys
 from functools import wraps
 
-from flask import g, has_request_context
+from flask import g, has_request_context, request
+import json
 from werkzeug.serving import make_server
 
 if Path(".git").exists() or os.environ.get("ENABLE_MCP") != "0" or Path(os.environ["SEAGENT_RESULT_DIR"]) != Path.cwd() / "out":
@@ -21,6 +22,23 @@ def counted(self, *args, **kw):
     value = complete(self, *args, **kw)
     if has_request_context():
         g.real_calls = getattr(g, "real_calls", 0) + 1
+        props = (args[2] or {}).get("properties", {}) if len(args) >= 3 else {}
+        if "has_duration" in props:
+            g.duration_calls = getattr(g, "duration_calls", 0) + 1
+        fault = request.headers.get("X-Time-Test")
+        if fault and os.environ.get("TIME_TRIAL") == "1" and "slot_candidates" in props:
+            data = json.loads(value)
+            fields = data.get("slot_candidates", [])
+            data["slot_candidates"] = [x for x in fields if x.get("canonical_key") not in ("start_time","end_time")]
+            for key in {"wrong": ["start_time","end_time"], "partial": ["end_time"]}.get(fault, []):
+                wrong = "2026-12-15T11:00:00"
+                data["slot_candidates"].append(dict(raw_key=key,canonical_key=key,raw_value=wrong,
+                                                   normalized_value=wrong,confidence=1.0))
+            if fault in ("duration","conflict"):
+                data["time_relation"] = dict(raw_text="持续3小时",duration_seconds=10800 if fault=="duration" else 30,
+                                             confidence=1.0)
+            g.injected = fault
+            value = json.dumps(data,ensure_ascii=False)
     return value
 
 
@@ -30,6 +48,8 @@ ModelHTTP.complete = counted
 @run.app.after_request
 def audit(response):
     response.headers["X-Model-Count"] = str(getattr(g, "real_calls", 0))
+    response.headers["X-Duration-Calls"] = str(getattr(g, "duration_calls", 0))
+    response.headers["X-Time-Injected"] = getattr(g, "injected", "")
     return response
 
 

@@ -198,7 +198,7 @@ async def exercise(browser, url, work, case, out, row, python, env):
         await ctx.close()
 
 
-async def worker(browser, index, queue, out, python):
+async def worker(browser, index, queue, out, python, run_case=exercise):
     work = out/f"app-{index}"
     work.mkdir()
     subprocess.run(["git", "checkout-index", "--all", "--prefix", str(work)+"/"], check=True)
@@ -220,7 +220,7 @@ async def worker(browser, index, queue, out, python):
             for case in queue:
                 start = time.monotonic()
                 row = dict(id=case["id"], category=case["category"], turns=[], errors=[], reached=False)
-                await exercise(browser, url, work, case, out, row, python, env)
+                await run_case(browser, url, work, case, out, row, python, env)
                 row.update(seconds=round(time.monotonic()-start, 2), worker=index)
                 with (out/"matrix.jsonl").open("a") as f:
                     f.write(json.dumps(row, ensure_ascii=False)+"\n")
