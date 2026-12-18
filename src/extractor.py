@@ -559,7 +559,7 @@ class ParameterExtractor:
             message, re.I,
         )
         phrases.extend(re.findall(
-            r"(?:^|[，,；;。.!！\n])\s*(?:请\s*)?(?:管缆|电缆|管道)类型\s*(?:设置为|为|是|[:：])\s*([^，,；;。.!！\n]+)",
+            r"(?:^|[，,；;。.!！\n])\s*(?:请\s*)?(?:管缆|电缆|管道)类型\s*(?:设置为|为|是|[:：])?\s*([^，,；;。.!！\n]+)",
             message,
         ))
         phrases.extend(re.findall(

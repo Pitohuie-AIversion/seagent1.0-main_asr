@@ -135,3 +135,23 @@ python regression/seagent1/run_suite.py --suite variants \
 在干净的分支检出目录执行 `python scripts/test_pipeline.py --suite browser --output /绝对路径/本次新目录`。使用仓库外独立输出目录。设置 SEAGENT_MODEL_PYTHON 和 SEAGENT_BROWSER_PYTHON 指向模型环境和 Playwright 环境的解释器，通过 PLAYWRIGHT_BROWSERS_PATH 与 CHROME_BIN 指定浏览器。SEAGENT_BROWSER_JOBS 控制并发。使用已有模型服务、隔离数据目录和模拟遥测，关闭 MCP。检查各阶段的 pipeline.json、stage.log 与 browser/ui/matrix.jsonl。
 
 可分别运行 quick、full、gate、real-model、browser，或通过 release 组合发布验收。离线验证使用锁定的 Python 测试环境。仅复验指定场景时，在浏览器环境下运行 `python regression/seagent1/safety_browser.py --python "$SEAGENT_MODEL_PYTHON" --output /绝对路径/本次新目录 --jobs 1 --ids S084 S086`。保留首跑结果，复验使用新目录。
+
+### 作业时间与历史漏填复验
+
+在与正式数据分开的测试副本运行，使用已有的本地真实模型服务，禁用 MCP。浏览器环境应已安装 Playwright 和 Chromium，应用解释器由 `--python` 指定。每组使用新输出目录。
+
+```bash
+export ENABLE_MCP=0
+for group in development holdout serial parallel prior; do
+  jobs=4
+  if [ "$group" = serial ]; then jobs=1; fi
+  "$SEAGENT_BROWSER_PYTHON" regression/seagent1/time_browser.py \
+    --python "$SEAGENT_MODEL_PYTHON" --group "$group" --jobs "$jobs" \
+    --output "../time-$group" || exit 1
+done
+```
+
+- `time_cases.jsonl` 固定 300 条合成场景，开发集 240 条、留出集 60 条。期望时间通过独立的日期运算生成。留出集与开发集共享模板，不能据此推算线上准确率。
+- `time_replays.jsonl` 另存 20 次 X012 原文重放（串行、并发各 10 次）及 17 条历史样本。每例单独开浏览器上下文、按原场景设置业务时钟和模拟设备状态。
+- 逐轮校验实际开始和结束时间、冲突阻断与恢复。联动场景另查发布文件、历史记录与安全约束。30 条故障场景在测试服务收到真实模型响应后再覆盖时间字段。应用服务不提供该测试开关。
+- 输出 `matrix.jsonl` 和关键截图。用 `--group prior --ids R021` 等参数作独立复测，保留原始失败记录。测试输出含原始输入和请求编号，勿用于真实用户数据。

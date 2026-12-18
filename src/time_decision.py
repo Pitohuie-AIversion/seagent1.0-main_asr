@@ -1,4 +1,5 @@
 """Resolve task time evidence before an update enters the draft transaction."""
+
 from dataclasses import dataclass
 from datetime import datetime, timedelta, time
 import re
@@ -18,14 +19,24 @@ POINT = re.compile(rf"(?<![\d.])(?:{ISO}|(?:{DATE}\s*)?{CLOCK})(?![\d:])")
 DURATION = re.compile(rf"(?:(?:{NUM}(?:\.\d+)?个?半?|半个?)(?:小时|钟头|分钟|秒钟|秒|天)(?:{NUM}分钟?)?)")
 START_LABEL = r"开始时间|起始时间|开工时间|开始时刻|开始作业|开工|起始于"
 END_LABEL = r"结束时间|截止时间|完工时间|结束时刻|结束作业|收工"
-NEGATIVE = re.compile(r"假设|假如|如果|要是|举例|例如|仅供参考|暂不|先不|不要|别改|不改|不用|不修改|不调整|不要保存|会怎么样|合适吗|可以吗|[?？]|^(?:查|查看|查询|请问)|\b(?:if|do not|don't|suppose)\b", re.I)
+NEGATIVE = re.compile(
+    r"假设|假如|如果|要是|举例|例如|仅供参考|暂不|先不|不要|别改|不改|不用|不修改|不调整|不要保存|会怎么样|合适吗|可以吗|[?？]|^(?:查|查看|查询|请问)|\b(?:if|do not|don't|suppose)\b",
+    re.I,
+)
 AMBIGUOUS = re.compile(r"或者|还是选|二选一|待定|尚未确定|或(?=\s*(?:\d|明|今|后|上|下))")
-DELTA = re.compile(r"(?P<target>整体|全部|开始时间|结束时间|开始|结束|持续时间|持续时长|时长|作业时间|任务)?"
-                   r"(?:再|比原来|往后|往前)?(?P<op>推迟|延后|提前|延长|缩短|增加|减少|多干|少干|加|减)"
-                   r"(?:了)?(?P<amount>"+DURATION.pattern+r")")
-EXPLICIT_DURATION = re.compile(r"(?:持续(?:时间|时长)?|作业时长|时长|历时|用时|干|工作|作业)"
-                               r"(?:改为|改成|调整为|设为|为|是|共|:|：)?\s*("+DURATION.pattern+r")")
-TIME_HINT = re.compile(r"时间|时长|开始|开工|结束|收工|持续|推迟|提前|延后|延长|缩短|明天|后天|今天|小时|分钟|\d{1,2}:\d\d|[零一二三四五六七八九十\d]点|\b(?:start|end|hour|minute|tomorrow|until)\b", re.I)
+DELTA = re.compile(
+    r"(?P<target>整体|全部|开始时间|结束时间|开始|结束|持续时间|持续时长|时长|作业时间|任务)?"
+    r"(?:再|比原来|往后|往前)?(?P<op>推迟|延后|提前|延长|缩短|增加|减少|多干|少干|加|减)"
+    r"(?:了)?(?P<amount>" + DURATION.pattern + r")"
+)
+EXPLICIT_DURATION = re.compile(
+    r"(?:持续(?:时间|时长)?|作业时长|时长|历时|用时|干|工作|作业)"
+    r"(?:改为|改成|调整为|设为|为|是|共|:|：)?\s*(" + DURATION.pattern + r")"
+)
+TIME_HINT = re.compile(
+    r"时间|时长|开始|开工|结束|收工|持续|推迟|提前|延后|延长|缩短|明天|后天|今天|小时|分钟|\d{1,2}:\d\d|[零一二三四五六七八九十\d]点|\b(?:start|end|hour|minute|tomorrow|until)\b",
+    re.I,
+)
 PROBLEM = "作业时间存在冲突或无法确定，请重新指定开始时间和结束时间。"
 
 
@@ -38,13 +49,23 @@ class TimeDecision:
     inherited: bool = False
 
     def audit(self):
-        return {"operation": self.operation, "sources": {c["canonical_key"]: c["resolution_method"]
-                for c in self.candidates}, "history": self.inherited, "needs_review": bool(self.issue)}
+        return {
+            "operation": self.operation,
+            "sources": {c["canonical_key"]: c["resolution_method"] for c in self.candidates},
+            "history": self.inherited,
+            "needs_review": bool(self.issue),
+        }
 
 
 def _candidate(key, raw, point, method):
-    return dict(canonical_key=key, raw_key=key, raw_value=raw, confidence=1.0,
-                normalized_value=point.isoformat(timespec="seconds"), resolution_method=method)
+    return dict(
+        canonical_key=key,
+        raw_key=key,
+        raw_value=raw,
+        confidence=1.0,
+        normalized_value=point.isoformat(timespec="seconds"),
+        resolution_method=method,
+    )
 
 
 def _problem(message=PROBLEM):
@@ -79,15 +100,30 @@ def _shift(text, delta, state):
         return _problem()
     step = timedelta(seconds=seconds * (-1 if delta["op"] in ("提前", "缩短", "减少", "少干", "减") else 1))
     target = delta["target"] or ""
-    move_window = target.startswith(("整体", "全部", "开始", "作业时间")) or (
-        target in {"", "任务"} and delta["op"] in ("提前", "推迟", "延后") and "结束" not in text)
+    move_window = target.startswith("开始") or (
+        target in {"", "任务", "整体", "全部", "作业时间"}
+        and delta["op"] in ("提前", "推迟", "延后")
+        and "结束" not in text
+    )
+    keep_end = re.search(r"(?:结束|截止|收工)(?:时间)?(?:保持)?不变", text)
+    if keep_end:
+        if (
+            not target.startswith("开始")
+            or not start
+            or not end
+            or task_instant(start + step) >= task_instant(end)
+        ):
+            return _problem()
+        return TimeDecision(
+            "shift_start", (_candidate(START, delta[0], start + step, "start_time_shifted"),), inherited=True
+        )
     if not end or (move_window and not start):
         return _problem("缺少可调整的原作业时间，请指定开始时间和结束时间。")
-    if not move_window and start and task_instant(end+step) <= task_instant(start):
+    if not move_window and start and task_instant(end + step) <= task_instant(start):
         return _problem("调整后结束时间必须晚于开始时间，请重新指定时间。")
-    changes = [_candidate(END, delta[0], end+step, "duration_incremental_arithmetic")]
+    changes = [_candidate(END, delta[0], end + step, "duration_incremental_arithmetic")]
     if move_window:
-        changes.insert(0, _candidate(START, delta[0], start+step, "start_time_shifted"))
+        changes.insert(0, _candidate(START, delta[0], start + step, "start_time_shifted"))
     return TimeDecision("shift_window" if move_window else "shift_end", tuple(changes), inherited=True)
 
 
@@ -95,10 +131,10 @@ def _boundaries(text, points):
     """Use labels and range separators. Never interpret an unlabeled list as a range."""
     bounds = {}
     for i, point in enumerate(points):
-        before = text[points[i-1].end() if i else 0:point.start()]
-        after = text[point.end():points[i+1].start() if i+1<len(points) else len(text)]
+        before = text[points[i - 1].end() if i else 0 : point.start()]
+        after = text[point.end() : points[i + 1].start() if i + 1 < len(points) else len(text)]
         clause = re.split(r"[，,；;。]", before)[-1]
-        labels = list(re.finditer(START_LABEL+"|"+END_LABEL, clause))
+        labels = list(re.finditer(START_LABEL + "|" + END_LABEL, clause))
         if labels:
             key = START if re.fullmatch(START_LABEL, labels[-1][0]) else END
         elif re.match(r"\s*(?:开始|开工|起)", after):
@@ -111,9 +147,9 @@ def _boundaries(text, points):
             key = START
         elif i and re.search(r"不对|改为|改成|更正", before) and bounds:
             key = next(reversed(bounds))
-        elif len(points)==1 and re.search(r"开始|开工|起始|从|时间定在", clause):
+        elif len(points) == 1 and re.search(r"开始|开工|起始|从|时间定在", clause):
             key = START
-        elif len(points)==1 and re.search(r"结束|截止|完工", clause):
+        elif len(points) == 1 and re.search(r"结束|截止|完工", clause):
             key = END
         else:
             return None
@@ -132,11 +168,16 @@ def _finish(bounds, state, now, text, duration, waiting):
     method = "duration_arithmetic"
     if raw_end:
         if start and raw_end.startswith(("次日", "第二天")):
-            end = _point(re.sub(r"^(次日|第二天)", "", raw_end), start+timedelta(days=1))
-            end = end.replace(year=(start+timedelta(days=1)).year, month=(start+timedelta(days=1)).month,
-                              day=(start+timedelta(days=1)).day)
+            tomorrow = start + timedelta(days=1)
+            clock = re.sub(r"^(次日|第二天)", "", raw_end).strip()
+            point = _point(clock, tomorrow)
+            end = datetime.combine(tomorrow.date(), point.time(), start.tzinfo)
         elif start and re.fullmatch(r"\d{1,2}:\d\d(?::\d\d)?", raw_end):
-            end = datetime.combine(start.date(), time.fromisoformat(raw_end.zfill(5)), start.tzinfo)
+            end = datetime.combine(
+                start.date(),
+                time.fromisoformat(raw_end.zfill(5 if raw_end.count(":") == 1 else 8)),
+                start.tzinfo,
+            )
             if end < start:
                 end += timedelta(days=1)
                 method = "range_cross_midnight"
@@ -158,73 +199,81 @@ def _finish(bounds, state, now, text, duration, waiting):
         prior = True
     if start and end:
         # An explicit reversed new window must reach C031, not get silently rolled into tomorrow.
-        if seconds and (task_instant(end)-task_instant(start)).total_seconds() != seconds:
+        if seconds and (task_instant(end) - task_instant(start)).total_seconds() != seconds:
             return _problem("开始时间、持续时间和结束时间不一致，请重新指定作业时间。")
         if (old_start or old_end) and task_instant(end) <= task_instant(start):
             return _problem("结束时间必须晚于开始时间，原时间未修改。")
     elif seconds:
         step = timedelta(seconds=seconds)
         if start:
-            end = start+step
+            end = start + step
         elif end:
-            start = end-step
+            start = end - step
         elif old_start:
-            end = old_start+step
+            end = old_start + step
             prior = True
         elif old_end:
-            start = old_end-step
+            start = old_end - step
             prior = True
         else:
-            return TimeDecision("wait_start", issue="已保留持续时长，请补充开始时间。", pending_seconds=int(seconds))
+            return TimeDecision(
+                "wait_start", issue="已保留持续时长，请补充开始时间。", pending_seconds=int(seconds)
+            )
     elif start and old_start and old_end:
         prior = True
         if re.search(r"(?:结束|截止|收工)(?:时间)?(?:保持)?不变", text):
             end = old_end
             method = "end_time_unchanged"
         else:
-            end = start + (task_instant(old_end)-task_instant(old_start))
+            end = start + (task_instant(old_end) - task_instant(old_start))
     if not (raw_start and raw_end) and (start or old_start) and (end or old_end):
         if task_instant(end or old_end) <= task_instant(start or old_start):
             return _problem("结束时间必须晚于开始时间，请重新指定作业时间。")
     changes = []
-    for key, raw, value in ((START,raw_start,start),(END,raw_end,end)):
+    for key, raw, value in ((START, raw_start, start), (END, raw_end, end)):
         if value:
             how = "cross_day_auto_corrected" if method == "range_cross_midnight" else method
-            if raw and not (key==END and method=="range_cross_midnight"):
-                how = "rule_parser" if re.fullmatch(ISO,raw) else "relative_date_parsed"
+            if raw and not (key == END and method == "range_cross_midnight"):
+                how = "rule_parser" if re.fullmatch(ISO, raw) else "relative_date_parsed"
             changes.append(_candidate(key, raw or duration or raw_start or raw_end, value, how))
-    return TimeDecision("set_window" if len(changes)==2 else "set_boundary", tuple(changes), inherited=prior)
+    return TimeDecision(
+        "set_window" if len(changes) == 2 else "set_boundary", tuple(changes), inherited=prior
+    )
 
 
 def decide(text, state, now, waiting=0):
     """Return None only for a grammar requiring semantic extraction."""
     try:
         points = list(POINT.finditer(text))
-        if NEGATIVE.search(text) and (points or TIME_HINT.search(text)):
+        if (NEGATIVE.search(text) or re.search(r"举个例子|转述|比如|原话是", text)) and (
+            points or TIME_HINT.search(text)
+        ):
             return TimeDecision("hold")
         if AMBIGUOUS.search(text) and (points or TIME_HINT.search(text)):
             return _problem()
         delta = DELTA.search(text)
+        if delta and DELTA.search(text, delta.end()):
+            return _problem()
         if delta and not points:
             return _shift(text, delta, state)
         compact = re.sub(r"\s+", "", text)
         durations = list(EXPLICIT_DURATION.finditer(compact))
-        if len(durations)>1:
+        if len(durations) > 1:
             return _problem()
         duration = durations[0][1] if durations else None
-        if not duration and points and not delta and not re.search(r"提前|推迟|不变|保持|[前后]",text):
+        if not duration and points and not delta and not re.search(r"提前|推迟|不变|保持|[前后]", text):
             durations = list(DURATION.finditer(compact))
             duration = durations[0][0] if len(durations) == 1 else None
         if not points and not duration:
             return None
-        if delta or re.search(r"\b(?:UTC|GMT|CST|EST|PST)\b",text,re.I):
+        if delta or re.search(r"\b(?:UTC|GMT|CST|EST|PST)\b", text, re.I):
             return None
         bounds = _boundaries(text, points)
         if bounds is None:
-            return _problem() if len(points)>1 and re.search(r"开始时间|结束时间",text) else None
-        if bounds and len(bounds)==1:
+            return _problem() if len(points) > 1 and re.search(r"开始时间|结束时间", text) else None
+        if bounds and len(bounds) == 1:
             absent = END_LABEL if START in bounds else START_LABEL
-            if re.search(absent, text) and not re.search(r"(?:结束|开始)(?:时间)?(?:保持)?不变",text):
+            if re.search(absent, text) and not re.search(r"(?:结束|开始)(?:时间)?(?:保持)?不变", text):
                 return _problem()
         return _finish(bounds, state, now, text, duration, waiting)
     except (ValueError, TypeError, OverflowError):
@@ -238,7 +287,9 @@ def review(items):
 
 
 def duration_evidence(text):
-    return bool(DURATION.search(text) or re.search(r"持续|时长|半天|一刻钟|\b(?:hours?|minutes?|days?)\b", text, re.I))
+    return bool(
+        DURATION.search(text) or re.search(r"持续|时长|半天|一刻钟|\b(?:hours?|minutes?|days?)\b", text, re.I)
+    )
 
 
 def grounded_relation(relation, text):
@@ -284,7 +335,11 @@ def standalone_edit(text):
     if NEGATIVE.search(text) or not (POINT.search(text) or DURATION.search(text)):
         return False
     rest = DURATION.sub("", POINT.sub("", text))
-    return bool(re.fullmatch(
-        r"(?:[\s.,，。！!、；;：:]|请|帮我|把|将|设为|调整为|修改为|修改成|修改|改为|改成|改到|改|补充参数|"
-        r"开始|起始|结束|作业|任务|整体|全部|时间|时段|时长|持续|保持|不变|不对|更正|为|从|到|至|"
-        r"或者|或|待定|提前|推迟|延后|延长|缩短|增加|减少|再|收工|开工)+", rest))
+    return bool(
+        re.fullmatch(
+            r"(?:[\s.,，。！!、；;：:]|请|帮我|把|将|设为|调整为|修改为|修改成|修改|改为|改成|改到|改|补充参数|"
+            r"开始|起始|结束|作业|任务|整体|全部|时间|时段|时长|持续|保持|不变|不对|更正|为|从|到|至|"
+            r"或者|或|待定|提前|推迟|延后|延长|缩短|增加|减少|再|收工|开工)+",
+            rest,
+        )
+    )
