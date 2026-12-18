@@ -2796,6 +2796,9 @@ class DialogueManager:
         # Explicit constraints belong to the user, even if planning omitted them.
         pending_answer = pending_urgency is not None and answers_task_question(route_text, named)
         force_write = bool(tool_order or chosen or urgency.change is not None or urgency.conflict or device_order or pending_answer)
+        # A projection of just the first clause can drop "end unchanged" or a conflicting duration.
+        if has_draft and times.standalone_edit(route_text) and not execution_control_requested:
+            force_write = True
         if force_write and not urgency.read_only and not execution_control_requested:
             if not plan or plan.operation != "WRITE" or plan.request_scope in {"off_topic", "reported"}:
                 route = IntentRouteResult("WRITE", 1.0, "explicit_draft_instruction")

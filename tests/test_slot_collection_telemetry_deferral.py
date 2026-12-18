@@ -96,7 +96,7 @@ class TestSlotCollectionTelemetryDeferral(unittest.TestCase):
         self.assertTrue(len(dm._last_missing) > 0)
 
         # Turn 2: 补全所有剩余必填槽位
-        reply_2 = dm.process("使用CRAWLER-1600-001，水深130米，电缆，海洋石油681")
+        reply_2 = dm.process(f"使用CRAWLER-1600-001，水深130米，电缆，海洋石油681，开始时间{start_iso}，结束时间{end_iso}")
         # 验证：槽位全部收集完毕后，触发全量动态遥测校核，切至 blocked_soft 或 confirming 阶段
         self.assertEqual(dm.phase, "blocked_soft")
         self.assertEqual(len(dm._last_missing), 0)

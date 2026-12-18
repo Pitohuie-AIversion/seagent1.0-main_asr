@@ -16,9 +16,10 @@ import time
 
 
 ROOT = Path(__file__).resolve().parents[1]
-QUICK = ("tests/test_safety_admission_contract.py", "tests/test_accumulation_fixtures.py",
+QUICK = ("tests/test_time_decision.py", "tests/test_safety_admission_contract.py", "tests/test_accumulation_fixtures.py",
          "tests/test_issue_14_publish_state_version_race.py", "tests/test_telemetry_observations.py")
 MAINTAINED = (
+    "tests/test_time_decision.py",
     "tests/test_safety_admission_contract.py",
     "regression/seagent1",
     "tests/test_runtime_config.py",

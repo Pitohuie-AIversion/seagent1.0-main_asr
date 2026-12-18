@@ -9,6 +9,7 @@ from flask import jsonify
 import single_trial
 from src.dialogue_manager import DialogueManager
 from src.trial_evidence import TrialEvidence
+from src.slot_store import SlotStore
 from src.simulated_time import evaluate_at
 from src.trial_schedule import plan_beyond_trial, trial_schedule_window
 from src.trial_sessions import TrialRounds
@@ -276,6 +277,7 @@ def test_usage_report_links_older_originals_beyond_the_evidence_list_page(trial_
 
 def test_plan_window_rejects_out_of_round_confirmation_and_feed_link_keeps_lease(trial_setup, monkeypatch):
     manager = DialogueManager.__new__(DialogueManager)
+    manager.slot_store = SlotStore()
     manager.phase = "confirming"
     manager._last_built_json = {"start_time": "2026-12-14T11:00:00"}
     manager._reply_in_english = False

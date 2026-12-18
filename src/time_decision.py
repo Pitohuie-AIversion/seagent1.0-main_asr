@@ -1,6 +1,6 @@
 """Resolve task time evidence before an update enters the draft transaction."""
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, time
 import re
 
 from .duration_parser import parse_duration_spec
@@ -135,6 +135,13 @@ def _finish(bounds, state, now, text, duration, waiting):
             end = _point(re.sub(r"^(次日|第二天)", "", raw_end), start+timedelta(days=1))
             end = end.replace(year=(start+timedelta(days=1)).year, month=(start+timedelta(days=1)).month,
                               day=(start+timedelta(days=1)).day)
+        elif start and re.fullmatch(r"\d{1,2}:\d\d(?::\d\d)?", raw_end):
+            end = datetime.combine(start.date(), time.fromisoformat(raw_end.zfill(5)), start.tzinfo)
+            if end < start:
+                end += timedelta(days=1)
+                method = "range_cross_midnight"
+            elif end == start:
+                return _problem()
         elif start and not re.fullmatch(ISO, raw_end) and not re.match(DATE, raw_end):
             result = parse_time_range(raw_start, None, raw_end, base_dt=now)
             if not result.success:
@@ -270,3 +277,14 @@ def reconcile(decision, previous, slots, original, updates, issues):
     if decision.issue not in issues:
         issues.append(decision.issue)
     return {"kind": REVIEW, "message": decision.issue, "seconds": decision.pending_seconds}
+
+
+def standalone_edit(text):
+    """Recognize a whole time instruction, never expand a mixed or quoted request."""
+    if NEGATIVE.search(text) or not (POINT.search(text) or DURATION.search(text)):
+        return False
+    rest = DURATION.sub("", POINT.sub("", text))
+    return bool(re.fullmatch(
+        r"(?:[\s.,，。！!、；;：:]|请|帮我|把|将|设为|调整为|修改为|修改成|修改|改为|改成|改到|改|补充参数|"
+        r"开始|起始|结束|作业|任务|整体|全部|时间|时段|时长|持续|保持|不变|不对|更正|为|从|到|至|"
+        r"或者|或|待定|提前|推迟|延后|延长|缩短|增加|减少|再|收工|开工)+", rest))

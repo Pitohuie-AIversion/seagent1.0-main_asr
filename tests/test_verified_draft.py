@@ -158,10 +158,13 @@ def test_failed_persist_never_leaks_success(draft_client, monkeypatch):
 
 def test_dropped_explicit_time_not_silently_lost():
     dm = DialogueManager(model(mission()), KnowledgeBase())
-    reply = dm.process("创建管缆巡检，水深300米，开始时间明天上午九点")
+    from datetime import datetime
+    from src.simulated_time import evaluate_at
+    with evaluate_at(datetime.fromisoformat("2026-12-18T08:00:00+08:00")):
+        reply = dm.process("创建管缆巡检，水深300米，开始时间明天上午九点")
     assert dm.last_turn_result["committed"]["water_depth"] == 300
-    assert dm.last_turn_result["outcome"] == "partial"
-    assert "请核对开始时间" in reply
+    assert dm.last_turn_result["committed"]["start_time"] == "2026-12-19T09:00:00"
+    assert "开始时间" in reply and "请核对开始时间" not in reply
 
 
 @pytest.mark.parametrize("value", [0, -5])
