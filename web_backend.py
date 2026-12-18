@@ -5,7 +5,7 @@ web_backend.py - Web 后端主控
 """
 
 from collections import OrderedDict
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 
 from src.trial_diagnostics import timestamp as trial_timestamp
 from src.trial_operations import (
@@ -1895,6 +1895,13 @@ def _execution_error(error: ExecutionReviewRequired):
     return jsonify({"code": 409, "dispatch_state": state, "msg": str(error), "ros2_dispatch": error.details}), 409
 
 
+def _validate_at_current_time(validate, intent):
+    # The beta sampler can write a received_at later than an already captured
+    # clock while validation waits for the snapshot. Read both in one interval.
+    with app.config.get("BETA_SAMPLE_LOCK", nullcontext()):
+        return validate(intent, _shared_kb, _execution_now())
+
+
 def _send_scheduled_intent(bridge, intent: dict, expected_token: str | None, retry_token=None,
                            *, expected_review_id=None) -> int:
     check_review_token(intent, expected_token)
@@ -1903,7 +1910,7 @@ def _send_scheduled_intent(bridge, intent: dict, expected_token: str | None, ret
     def review_intent(original: dict):
         _check_send_operator()
         with system_clock_scope(_live_ros_policy(get_mcp_bridge())):
-            current = review_scheduled(original, _shared_kb, _execution_now())
+            current = _validate_at_current_time(review_scheduled, original)
         if os.environ.get("SEAGENT_TRIAL_EVIDENCE_DIR"):
             # Also called after the journal grants the exclusive send claim, before any write.
             reviewed = journal.plan_review(original)
@@ -2127,7 +2134,7 @@ def _send_finalized_intent(bridge, intent: dict, retry_token=None) -> int:
 def _check_dispatch_window(intent: dict) -> None:
     _check_send_operator()
     with system_clock_scope(_live_ros_policy(get_mcp_bridge())):
-        validate_current_intent(intent, _shared_kb, _execution_now())
+        _validate_at_current_time(validate_current_intent, intent)
 
 
 def _check_send_operator() -> None:
@@ -2174,7 +2181,7 @@ def get_mcp_dispatch_state():
             response["plan_review"] = None
             # Only compare current evidence. Never grant approval or acknowledge risks on GET.
             try:
-                current = review_scheduled(intent, _shared_kb, _execution_now())
+                current = _validate_at_current_time(review_scheduled, intent)
                 response["review_fingerprint"] = _review_fingerprint(current)
                 if os.environ.get("SEAGENT_TRIAL_EVIDENCE_DIR"):
                     saved = journal.plan_review(intent)
@@ -2277,7 +2284,7 @@ def mcp_execution_review():
         if not needs_runtime_validation(intent):
             raise ExecutionReviewRequired("该工单不需要未来任务执行复检", retry_allowed=False)
         check_review_token(intent, data.get("expected_confirmation_token"))
-        result = review_scheduled(intent, _shared_kb, _execution_now())
+        result = _validate_at_current_time(review_scheduled, intent)
         if _live_ros_policy(bridge):
             if bridge is None or not isinstance(bridge.journal, DispatchJournal):
                 raise DispatchPreflightBlocked("实机复检暂时无法访问现场网关配置")

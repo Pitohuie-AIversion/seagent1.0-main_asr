@@ -30,7 +30,7 @@ def wait_until(check, timeout=15):
 def run_smoke(run, verify_usage=False):
     web = run.web_backend
     bridge = web.get_mcp_bridge()
-    sample = simulator_observer(bridge, web._shared_kb.state_info)
+    sample = simulator_observer(bridge, web._shared_kb.state_info, sample_lock=web.app.config["BETA_SAMPLE_LOCK"])
     client = web.app.test_client()
     client.environ_base["HTTP_X_DISPATCH_RECOVERY_TOKEN"] = os.environ["SEAGENT_DISPATCH_RECOVERY_TOKEN"]
     client.environ_base["HTTP_X_ROS_OPERATOR_TOKEN"] = os.environ["SEAGENT_ROS_OPERATOR_TOKEN"]

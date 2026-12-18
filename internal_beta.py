@@ -8,7 +8,7 @@ import logging
 import os
 from pathlib import Path
 import shutil
-from threading import Event, Thread
+from threading import Event, Lock, Thread
 import time
 
 CONFIG = Path(__file__).resolve().parent / "config"
@@ -54,7 +54,7 @@ def isolated_runtime(root: Path):
                     os.environ[name] = value
 
 
-def simulator_observer(bridge, state_info):
+def simulator_observer(bridge, state_info, *, sample_lock=None):
     """Sample the configured synthetic fleet while the local simulator is reporting."""
     import yaml
 
@@ -63,17 +63,20 @@ def simulator_observer(bridge, state_info):
 
     robots = yaml.safe_load((CONFIG / "state.yaml").read_text(encoding="utf-8"))["robots"]
 
+    lock = sample_lock if sample_lock is not None else Lock()
+
     def sample():
         if not bridge.runtime_snapshot()["telemetry_fresh"]:
             return
-        observed_at = get_current_datetime().isoformat()
-        for robot, state in robots.items():
-            for group, fields in GROUP_FIELDS.items():
-                values = {field: state[field] for field in sorted(fields & state.keys())}
-                if REQUIRED_FIELDS[group] <= values.keys():
-                    state_info.set_status(robot, values, observation={
-                        "group": group, "observed_at": observed_at, "source": "internal_beta_simulator",
-                    })
+        with lock:
+            observed_at = get_current_datetime().isoformat()
+            for robot, state in robots.items():
+                for group, fields in GROUP_FIELDS.items():
+                    values = {field: state[field] for field in sorted(fields & state.keys())}
+                    if REQUIRED_FIELDS[group] <= values.keys():
+                        state_info.set_status(robot, values, observation={
+                            "group": group, "observed_at": observed_at, "source": "internal_beta_simulator",
+                        })
 
     return sample
 
@@ -105,6 +108,7 @@ def create_runtime(*, text_only=False):
     import run
 
     run.app.config["INTERNAL_BETA"] = True
+    run.app.config["BETA_SAMPLE_LOCK"] = Lock()
     run.get_simulated_time().start()
     kb = run.start_shared_models(reuse_only=True, enable_asr=not text_only)
     run._init_mcp_service_if_requested(kb, strict_mock=True)
@@ -156,7 +160,8 @@ def main():
         setup_backend_logging()
         run = create_runtime(text_only=args.text_only)
         try:
-            sample = simulator_observer(run.web_backend.get_mcp_bridge(), run.web_backend._shared_kb.state_info)
+            sample = simulator_observer(run.web_backend.get_mcp_bridge(), run.web_backend._shared_kb.state_info,
+                                        sample_lock=run.app.config["BETA_SAMPLE_LOCK"])
             with observation_worker(sample), run.review_event_worker(run.web_backend.scan_due_review_events):
                 serve_runtime(run, args.data_root, args.port, args.supervisor_fd)
         finally:

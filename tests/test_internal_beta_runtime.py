@@ -77,3 +77,73 @@ def test_beta_text_runtime_starts_when_only_asr_is_unavailable(monkeypatch):
     assert len(probe.call_args_list) == 2
     run.ensure_service.assert_not_called()
     assert run.app.test_client().post("/api/asr").status_code == 503
+
+
+@pytest.mark.parametrize("validation", ["review_scheduled", "validate_current_intent"])
+def test_review_clock_follows_inflight_simulator_sample(monkeypatch, validation):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event, Lock
+    from internal_beta import simulator_observer
+    import web_backend as web
+
+    writing, release, waiting = Event(), Event(), Event()
+    clock = [1]
+
+    class SampleLock:
+        def __init__(self):
+            self.lock = Lock()
+
+        def __enter__(self):
+            if self.lock.locked():
+                waiting.set()
+            self.lock.acquire()
+
+        def __exit__(self, *args):
+            self.lock.release()
+
+    lock = SampleLock()
+    monkeypatch.setitem(web.app.config, "BETA_SAMPLE_LOCK", lock)
+    monkeypatch.setattr(web, "_execution_now", lambda: clock[0])
+
+    def write(*args, **kwargs):
+        writing.set()
+        assert release.wait(5)
+        clock[0] += 1
+
+    bridge = Mock()
+    bridge.runtime_snapshot.return_value = {"telemetry_fresh": True}
+    state = Mock()
+    state.set_status.side_effect = write
+    sample = simulator_observer(bridge, state, sample_lock=lock)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        worker = pool.submit(sample)
+        try:
+            assert writing.wait(5)
+            check = Mock(side_effect=lambda intent, kb, now: (now, clock[0]))
+            monkeypatch.setattr(web, validation, check)
+            if validation == "validate_current_intent":
+                monkeypatch.setattr(web, "_check_send_operator", Mock())
+                job = pool.submit(web._check_dispatch_window, {})
+            else:
+                job = pool.submit(web._validate_at_current_time, web.review_scheduled, {})
+            assert waiting.wait(3)
+            check.assert_not_called()
+        finally:
+            release.set()
+        worker.result(timeout=5)
+        job.result(timeout=5)
+        assert check.call_args.args[2] == clock[0] > 1
+
+
+def test_simulator_guard_releases_after_rejected_review(monkeypatch):
+    from threading import Lock
+    import web_backend as web
+    from src.ros_execution import ExecutionReviewRequired
+
+    lock = Lock()
+    monkeypatch.setitem(web.app.config, "BETA_SAMPLE_LOCK", lock)
+    rejected = Mock(side_effect=ExecutionReviewRequired("需重新复检"))
+    with pytest.raises(ExecutionReviewRequired):
+        web._validate_at_current_time(rejected, {})
+    assert not lock.locked()
+    rejected.assert_called_once()
