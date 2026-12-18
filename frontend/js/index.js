@@ -4,14 +4,18 @@
 
   function initFrontend() {
     // 动态检测 API 基础路径（兼容 Jupyter Proxy 代理访问）
+    const adminWorkspace = location.pathname === '/manage/workspace/';
+    const adminHeaders = adminWorkspace
+      ? { 'X-Trial-CSRF': document.querySelector('meta[name="workspace-csrf"]').content } : {};
     const API_BASE = (() => {
+      if (adminWorkspace) return '/manage/workspace';
       const path = window.location.pathname;
       // 匹配 /jupyter/proxy/8890/ 或 /proxy/8890/ 等代理路径
       const proxyMatch = path.match(/^(.*\/proxy\/\d+)\/?/);
       return proxyMatch ? proxyMatch[1] : '';
     })();
 
-    const managedTrial = /^\/trial\/[0-9a-f]{16}\/proxy\/\d+$/.test(API_BASE);
+    const managedTrial = adminWorkspace || /^\/trial\/[0-9a-f]{16}\/proxy\/\d+$/.test(API_BASE);
     const sessionStorageKey = managedTrial ? `seagent_session_id:${API_BASE}` : 'seagent_session_id';
     const trialSession = managedTrial ? import('./trial-session.js') : null;
     if (managedTrial) {
@@ -536,7 +540,7 @@ Please describe your operational requirements directly, or ask the question you 
       try {
         const res = await fetch(API_BASE + '/api/translate', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { ...adminHeaders, 'Content-Type': 'application/json' },
           body: JSON.stringify({ text, target_lang: targetLang }),
           signal: controller.signal
         });
@@ -1862,7 +1866,7 @@ Please describe your operational requirements directly, or ask the question you 
       try {
         const res = await fetch(API_BASE + '/api/time/set', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { ...adminHeaders, 'Content-Type': 'application/json' },
           body: JSON.stringify({ time: timeValue }),
         });
         const data = await res.json();
@@ -1967,6 +1971,7 @@ Please describe your operational requirements directly, or ask the question you 
       try {
         res = await fetch(API_BASE + '/api/asr', {
           method: 'POST',
+          headers: adminHeaders,
           body: formData,
           signal: signal,
         });
@@ -2366,7 +2371,7 @@ Please describe your operational requirements directly, or ask the question you 
     }
 
     function sessionHeaders() {
-      const headers = { 'Content-Type': 'application/json' };
+      const headers = { ...adminHeaders, 'Content-Type': 'application/json' };
       if (managedTrial && trialEpoch !== null) headers['X-Trial-Session-Epoch'] = String(trialEpoch);
       return headers;
     }

@@ -58,9 +58,13 @@ export function installTrialPlans(mount, monitor, bar) {
   }
 
   async function post(path, payload) {
+    const headers = { "Content-Type": "application/json" };
+    if (mount === "/manage/workspace") {
+      headers["X-Trial-CSRF"] = document.querySelector('meta[name="workspace-csrf"]').content;
+    }
     const response = await fetch(mount + path, {
       cache: "no-store", signal: AbortSignal.timeout(20000), method: "POST",
-      headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+      headers, body: JSON.stringify(payload),
     });
     const header = response.headers.get("X-Request-ID");
     const rid = /^req_[a-f0-9]{16}$/.test(header) ? header : null;

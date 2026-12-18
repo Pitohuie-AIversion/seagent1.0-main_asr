@@ -1,5 +1,6 @@
 """One active tester, with independent link and trial lifetimes."""
 
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 import hmac
@@ -101,7 +102,76 @@ class TrialRound:
         }
 
 
-class TrialRounds:
+class SessionSelection:
+    """Shared version and replay rules for a selected conversation."""
+
+    @contextmanager
+    def _selection(self, trial):
+        with self._lock:
+            yield self._require_current(trial.id)
+
+    def session_snapshot(self, trial):
+        with self._selection(trial) as current:
+            return current.session_id, current.session_epoch, current.pending_reset_id
+
+    def check_reset(self, trial, previous, operation, epoch, preserve_return, version=None):
+        """Reject stale resets before forwarding a destructive request to the worker."""
+        with self._selection(trial) as current:
+            last = current.last_reset
+            if operation and last and last[:2] == (operation, previous) and last[2] == current.session_id:
+                return
+            if epoch != current.session_epoch or (operation and current.session_id != previous):
+                raise SessionChanged()
+            if current.pending_reset_id and (current.pending_reset_id != operation
+                                             or current.pending_reset_version != version):
+                raise SessionChanged()
+            if previous and preserve_return and isinstance(operation, str) and re.fullmatch(r"[a-f0-9]{32}", operation):
+                # Retain the operation across a lost worker response and browser reload.
+                current.pending_reset_id = operation
+                current.pending_reset_version = version
+
+    def reject_reset(self, trial, operation, epoch):
+        """Release only a reset known to have failed before any session was removed."""
+        with self._selection(trial) as current:
+            if current.session_epoch == epoch and current.pending_reset_id == operation:
+                current.pending_reset_id = None
+                current.pending_reset_version = None
+
+    def remember_reset(self, trial, previous, replacement, operation, epoch):
+        with self._selection(trial) as current:
+            if operation and current.last_reset == (operation, previous, replacement):
+                if current.session_id != replacement:
+                    raise SessionChanged()
+                return current.session_epoch
+            # Even an empty selection is a precondition: first chat retains the epoch.
+            if (epoch != current.session_epoch or (operation and current.session_id != previous)
+                    or (current.pending_reset_id and current.pending_reset_id != operation)):
+                raise SessionChanged()
+            current.session_id = replacement
+            current.pending_reset_id = None
+            current.pending_reset_version = None
+            current.first_turn_id = None
+            current.session_epoch += 1
+            current.last_reset = (operation, previous, replacement) if operation else None
+            return current.session_epoch
+
+    def remember_session(self, trial, session_id, epoch, previous, first_turn_id=None):
+        with self._selection(trial) as current:
+            if (current.session_epoch != epoch or current.session_id != previous
+                    or (current.pending_reset_id and previous != session_id)):
+                raise SessionChanged()
+            # A pending reset blocks reselection, not the receipt of an existing draft.
+            if previous != session_id:
+                # The first turn can be retried before the browser learns its session id.
+                if previous is not None:
+                    current.session_epoch += 1
+                current.first_turn_id = first_turn_id if previous is None else None
+                current.last_reset = None
+                current.session_id = session_id
+            return current.session_epoch
+
+
+class TrialRounds(SessionSelection):
     def __init__(self, root: Path, *, runtime_factory=TrialRuntime,
                  clock=time.monotonic, wall_clock=utc_now):
         self.root = root
@@ -411,71 +481,6 @@ class TrialRounds:
             if item and item[0].runtime.port == port and token_matches(lease, item[1]):
                 return item[0], item[3]
             return None
-
-    def session_snapshot(self, trial):
-        with self._lock:
-            current = self._require_current(trial.id)
-            return current.session_id, current.session_epoch, current.pending_reset_id
-
-    def check_reset(self, trial, previous, operation, epoch, preserve_return, version=None):
-        """Reject stale resets before forwarding a destructive request to the worker."""
-        with self._lock:
-            current = self._require_current(trial.id)
-            last = current.last_reset
-            if operation and last and last[:2] == (operation, previous) and last[2] == current.session_id:
-                return
-            if epoch != current.session_epoch or (operation and current.session_id != previous):
-                raise SessionChanged()
-            if current.pending_reset_id and (current.pending_reset_id != operation
-                                             or current.pending_reset_version != version):
-                raise SessionChanged()
-            if previous and preserve_return and isinstance(operation, str) and re.fullmatch(r"[a-f0-9]{32}", operation):
-                # Retain the operation across a lost worker response and browser reload.
-                current.pending_reset_id = operation
-                current.pending_reset_version = version
-
-    def reject_reset(self, trial, operation, epoch):
-        """Release only a reset known to have failed before any session was removed."""
-        with self._lock:
-            current = self._require_current(trial.id)
-            if current.session_epoch == epoch and current.pending_reset_id == operation:
-                current.pending_reset_id = None
-                current.pending_reset_version = None
-
-    def remember_reset(self, trial, previous, replacement, operation, epoch):
-        with self._lock:
-            current = self._require_current(trial.id)
-            if operation and current.last_reset == (operation, previous, replacement):
-                if current.session_id != replacement:
-                    raise SessionChanged()
-                return current.session_epoch
-            # Even an empty selection is a precondition: first chat retains the epoch.
-            if (epoch != current.session_epoch or (operation and current.session_id != previous)
-                    or (current.pending_reset_id and current.pending_reset_id != operation)):
-                raise SessionChanged()
-            current.session_id = replacement
-            current.pending_reset_id = None
-            current.pending_reset_version = None
-            current.first_turn_id = None
-            current.session_epoch += 1
-            current.last_reset = (operation, previous, replacement) if operation else None
-            return current.session_epoch
-
-    def remember_session(self, trial, session_id, epoch, previous, first_turn_id=None):
-        with self._lock:
-            current = self._require_current(trial.id)
-            if (current.session_epoch != epoch or current.session_id != previous
-                    or (current.pending_reset_id and previous != session_id)):
-                raise SessionChanged()
-            # A pending reset blocks reselection, not the receipt of an existing draft.
-            if previous != session_id:
-                # The first turn can be retried before the browser learns its session id.
-                if previous is not None:
-                    current.session_epoch += 1
-                current.first_turn_id = first_turn_id if previous is None else None
-                current.last_reset = None
-                current.session_id = session_id
-            return current.session_epoch
 
     def extend(self, trial_id, minutes, operation_id=None, expected_ends_at=None):
         minutes = self._minutes(minutes)

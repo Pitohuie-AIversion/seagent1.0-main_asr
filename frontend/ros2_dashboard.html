@@ -2,6 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
+  <meta name="workspace-csrf" content="{{ workspace_csrf }}">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="light">
   <title>SEAgent 运行监控</title>
@@ -362,14 +363,16 @@
       });
     }
 
-    const proxyBase = location.pathname.match(/^(.*\/proxy\/\d+)\//)?.[1] || '';
-    if (/^\/trial\/[0-9a-f]{16}\/proxy\/\d+$/.test(proxyBase)) {
+    const adminWorkspace = location.pathname === '/manage/workspace/dashboard';
+    const proxyBase = adminWorkspace ? '/manage/workspace' : location.pathname.match(/^(.*\/proxy\/\d+)\//)?.[1] || '';
+    if (adminWorkspace || /^\/trial\/[0-9a-f]{16}\/proxy\/\d+$/.test(proxyBase)) {
       import(`${proxyBase}/static/js/trial-session.js`);
     }
     const directBackend = location.pathname.slice(proxyBase.length) === '/dashboard';
     document.getElementById('conversationLink').hidden = !directBackend;
     document.getElementById('bridgeSource').textContent = directBackend ? window.location.host : 'SEAgent 网关代理';
     const credentials = () => ({
+      ...(adminWorkspace ? {'X-Trial-CSRF': document.querySelector('meta[name="workspace-csrf"]').content} : {}),
       'Content-Type': 'application/json',
       'X-ROS-Operator-Token': document.getElementById('rosOperatorToken').value,
       'X-Dispatch-Recovery-Token': document.getElementById('rosRecoveryToken').value

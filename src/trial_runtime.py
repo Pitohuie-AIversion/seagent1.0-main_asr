@@ -83,6 +83,10 @@ class TrialRuntime:
                 raise RuntimeError("试用进程启动失败，请查阅该场次的 worker.log。")
             if ready_file.is_file():
                 ready = json.loads(ready_file.read_text(encoding="utf-8"))
+                # A persistent workspace may still contain the previous worker's port.
+                if ready.get("pid") != self._process.pid:
+                    time.sleep(0.1)
+                    continue
                 port = ready["port"]
                 if type(port) is not int or not 1 <= port <= 65535:
                     raise RuntimeError("试用进程返回了无效端口。")

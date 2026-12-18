@@ -242,7 +242,7 @@
     setText('dispatchDetail', dispatch?.unavailable ? '' : detail);
     const orderLink = byId('dispatchOrderLink');
     const intentId = dispatchIntent(data);
-    const managed = /^\/trial\/[0-9a-f]{16}\/proxy\/\d+\/$/.test(location.pathname);
+    const managed = location.pathname === "/manage/workspace/" || /^\/trial\/[0-9a-f]{16}\/proxy\/\d+\/$/.test(location.pathname);
     if (orderLink) {
       orderLink.hidden = !managed || !intentId || !dispatch?.state;
       if (!orderLink.hidden) orderLink.href = `dashboard?${new URLSearchParams({ intent_id: intentId })}#trialPlans`;

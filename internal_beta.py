@@ -138,6 +138,7 @@ def serve_runtime(run, root: Path, port: int, supervisor_fd: int | None):
         temporary = ready.with_suffix(".tmp")
         temporary.write_text(json.dumps({
             "port": server.server_port,
+            "pid": os.getpid(),
             "asr_available": run.web_backend.asr_available(),
         }), encoding="utf-8")
         temporary.replace(ready)

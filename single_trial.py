@@ -22,6 +22,7 @@ from urllib.parse import quote
 from flask import Flask, Response, g, jsonify, make_response, render_template, request, url_for
 from werkzeug.exceptions import HTTPException
 
+from src.admin_workspace import AdminWorkspace
 from src.history_manager import recover_history
 from src.trial_diagnostics import TrialDiagnostics
 from src.trial_evidence import ROUTES as EVIDENCE_ROUTES, STORAGE_ERRORS, TRIAL_REQUEST_HEADER, TrialEvidence
@@ -84,8 +85,9 @@ def proxy_to_runtime(runtime, path, request_id=None, *, capture=False):
         forwarded["X-Request-ID"] = request_id
         if capture:
             forwarded[TRIAL_REQUEST_HEADER] = request_id
-    if path == "api/chat" and getattr(g, "trial_ends_at", None):
-        forwarded[TRIAL_END_HEADER] = g.trial_ends_at
+    if path == "api/chat":
+        if getattr(g, "trial_ends_at", None):
+            forwarded[TRIAL_END_HEADER] = g.trial_ends_at
         if getattr(g, "replay_only", False):
             forwarded["X-Trial-Replay-Only"] = "1"
     if path in RECOVERY_ROUTES:
@@ -134,6 +136,9 @@ def create_app(rounds: TrialRounds, admin_token: str, *, http_origin=None):
     lease_cookie_name = COOKIE + suffix
     probe_cookie_name = "seagent_trial_probe" + suffix
     app = Flask(__name__, template_folder=str(TEMPLATES), static_folder=None)
+    app.jinja_loader.searchpath.append(str(TEMPLATES.parent))
+    workspace = AdminWorkspace(rounds.root, rounds.runtime_factory)
+    app.extensions["admin_workspace"] = workspace
     app.config["MAX_CONTENT_LENGTH"] = 26 * 1024 * 1024
     csrf = secrets.token_urlsafe(32)
     diagnostics = TrialDiagnostics()
@@ -354,6 +359,18 @@ def create_app(rounds: TrialRounds, admin_token: str, *, http_origin=None):
         except OSError as exc:
             raise TrialError("场次状态暂时无法保存，请核对最新状态后重试。", 503) from exc
 
+    @app.route("/manage/workspace/", defaults={"path": ""}, methods=["GET", "POST"])
+    @app.route("/manage/workspace/<path:path>", methods=["GET", "POST"])
+    def admin_workspace(path):
+        if path.startswith("_trial/feedback"):
+            raise TrialError("试用反馈仅供限时场次使用。", 404)
+        if path in {"", "dashboard"}:
+            if request.method not in {"GET", "HEAD"}:
+                raise TrialError("请使用工作台页面。", 405)
+            workspace.open()
+            return render_template("index.html" if not path else "ros2_dashboard.html", workspace_csrf=csrf)
+        return serve_workspace(workspace.open(), path, False)
+
     @app.route("/trial/<trial_id>/proxy/<int:port>/", defaults={"path": ""}, methods=["GET", "POST"])
     @app.route("/trial/<trial_id>/proxy/<int:port>/<path:path>", methods=["GET", "POST"])
     def trial_request(trial_id, port, path):
@@ -371,6 +388,9 @@ def create_app(rounds: TrialRounds, admin_token: str, *, http_origin=None):
                 return render_template("join.html", join=False), 410
             else:
                 raise
+        return serve_workspace(trial, path, feedback_only, lease)
+
+    def serve_workspace(trial, path, feedback_only, lease=None):
         if request.method == "POST" and path in {
             "api/chat", "api/history/load", "api/session/resume", "api/reset", "_trial/session/new",
         }:
@@ -386,12 +406,14 @@ def create_app(rounds: TrialRounds, admin_token: str, *, http_origin=None):
                     track(trial.directory, path, REQUEST_STAGES[path])
                     raise SessionChanged() from None
                 # A handoff may have completed between authorization and taking the lock.
-                trial = rounds.authorize(trial_id, port, lease)
+                if trial is not workspace:
+                    trial = rounds.authorize(trial.id, trial.runtime.port, lease)
                 g.browser_generation = trial.browser_generation
                 return handle_request(trial, path, feedback_only)
         return handle_request(trial, path, feedback_only)
 
     def handle_request(trial, path, feedback_only):
+        selection = workspace if trial is workspace else rounds
         if text_only and path == "api/asr":
             raise TrialError("本场仅开放文字输入。", 403)
         if path.startswith("_trial/operations/") and request.method == "GET":
@@ -406,15 +428,16 @@ def create_app(rounds: TrialRounds, admin_token: str, *, http_origin=None):
                     operation = body.get("client_turn_id") or body.get("client_reset_id") or body.get("operation_id")
                     g.operation = (trial.directory, path, stage, operation)
         if path == "_trial/status":
-            sid, epoch, pending = rounds.session_snapshot(trial)
-            return jsonify({"ends_at": trial.ends_at.isoformat(), "server_now": rounds.wall_clock().isoformat(),
-                            "latest_start_at": (trial.ends_at - REVIEW_WINDOW).isoformat(),
+            sid, epoch, pending = selection.session_snapshot(trial)
+            return jsonify({"ends_at": trial.ends_at.isoformat() if trial.ends_at else None,
+                            "server_now": rounds.wall_clock().isoformat(),
+                            "latest_start_at": (trial.ends_at - REVIEW_WINDOW).isoformat() if trial.ends_at else None,
                             "session_id": sid, "session_epoch": epoch, "pending_reset_id": pending,
                             "pending_reset_version": trial.pending_reset_version,
                             "voice_enabled": not text_only,
                             "asr_available": not text_only and getattr(trial.runtime, "asr_available", True)})
         if hasattr(g, "browser_generation"):
-            g.session_before, epoch, pending = rounds.session_snapshot(trial)
+            g.session_before, epoch, pending = selection.session_snapshot(trial)
             payload = request_body()
             supplied = request.headers.get("X-Trial-Session-Epoch")
             if supplied is None:
@@ -435,14 +458,14 @@ def create_app(rounds: TrialRounds, admin_token: str, *, http_origin=None):
                 if expected is not None and expected == g.session_before:
                     if pending or g.session_epoch != epoch or not missing_session(trial.runtime, expected):
                         raise SessionChanged()
-                epoch = rounds.remember_reset(trial, expected, None, operation, g.session_epoch)
+                epoch = selection.remember_reset(trial, expected, None, operation, g.session_epoch)
                 return jsonify(ok=True, reset=True, session_epoch=epoch)
             if path == "api/reset":
                 if not isinstance(payload.get("client_reset_id"), str) or not re.fullmatch(
                     r"[a-f0-9]{32}", payload["client_reset_id"]
                 ) or type(payload.get("expected_slot_version")) is not int:
                     raise TrialError("重置需要操作编号及所见草稿版本，请刷新核对。", 400)
-                rounds.check_reset(trial, payload.get("session_id"), payload.get("client_reset_id"),
+                selection.check_reset(trial, payload.get("session_id"), payload.get("client_reset_id"),
                                    g.session_epoch, payload.get("preserve_return") is True,
                                    payload.get("expected_slot_version"))
             elif g.session_epoch != epoch or pending:
@@ -482,7 +505,7 @@ def create_app(rounds: TrialRounds, admin_token: str, *, http_origin=None):
                     LOGGER.exception("Trial feedback storage unavailable")
                     raise TrialError("暂时无法保存或读取反馈，已保留操作编号，请重试。", 503) from None
             else:
-                response = forward_trial(trial, path, request_id)
+                response = forward_trial(trial, path, request_id, selection)
         except (TrialError, HTTPException) as exc:
             status = exc.status if isinstance(exc, TrialError) else exc.code
             if metrics:
@@ -495,8 +518,8 @@ def create_app(rounds: TrialRounds, admin_token: str, *, http_origin=None):
                            reference=reference)
         return response
 
-    def forward_trial(trial, path, request_id):
-        g.trial_ends_at = trial.ends_at.isoformat()
+    def forward_trial(trial, path, request_id, selection):
+        g.trial_ends_at = trial.ends_at.isoformat() if trial.ends_at else None
         kind = EVIDENCE_ROUTES.get(path) if request.method == "POST" else None
         evidence = None
         if kind:
@@ -523,13 +546,14 @@ def create_app(rounds: TrialRounds, admin_token: str, *, http_origin=None):
             raise
         if (path == "api/reset" and response.status_code in (409, 503) and response.is_json
                 and response.get_json().get("error") in {"HistorySavePending", "DraftVersionChanged"}):
-            rounds.reject_reset(trial, request_body().get("client_reset_id"), g.session_epoch)
+            selection.reject_reset(trial, request_body().get("client_reset_id"), g.session_epoch)
         record_outcome(trace, response.status_code, response)
         if path == "api/mcp/execution-review-events" and response.status_code == 200 and response.is_json:
             feed = response.get_json()
             for event in feed.get("events", []):
-                event["review_url"] = url_for("trial_request", trial_id=trial.id, port=trial.runtime.port,
-                                              path="dashboard", intent_id=event["intent_id"])
+                route = ({"endpoint": "admin_workspace"} if trial is workspace else
+                         {"endpoint": "trial_request", "trial_id": trial.id, "port": trial.runtime.port})
+                event["review_url"] = url_for(**route, path="dashboard", intent_id=event["intent_id"])
             response.set_data(app.json.dumps(feed))
         if evidence:
             result = response.get_json(silent=True) if response.is_json else response.get_data(as_text=True)
@@ -542,7 +566,7 @@ def create_app(rounds: TrialRounds, admin_token: str, *, http_origin=None):
                 if path == "api/reset" and body.get("reset") is True:
                     replacement = body.get("session_id")
                     payload = request_body()
-                    body["session_epoch"] = rounds.remember_reset(
+                    body["session_epoch"] = selection.remember_reset(
                         trial, payload.get("session_id"), replacement if isinstance(replacement, str) else None,
                         payload.get("client_reset_id"), g.session_epoch,
                     )
@@ -551,7 +575,7 @@ def create_app(rounds: TrialRounds, admin_token: str, *, http_origin=None):
                     if getattr(g, "replay_only", False) and body["session_id"] != g.session_before:
                         raise SessionChanged()
                     try:
-                        body["session_epoch"] = rounds.remember_session(
+                        body["session_epoch"] = selection.remember_session(
                             trial, body["session_id"], g.session_epoch, g.session_before,
                             request_body().get("client_turn_id") if path == "api/chat" else None,
                         )
@@ -672,17 +696,20 @@ def main():
         rounds = TrialRounds(root, runtime_factory=partial(TrialRuntime, text_only=args.http_text_only))
         stop = Event()
         expiry = Thread(target=watch_expiry, args=(rounds, stop), name="trial-expiry", daemon=True)
+        app = create_app(rounds, admin, http_origin=http_origin)
         expiry.start()
         watcher = Thread(target=watch_rounds, args=(rounds, stop), name="trial-recovery", daemon=True)
         watcher.start()
         try:
-            app = create_app(rounds, admin, http_origin=http_origin)
             app.run(host=args.bind, port=args.port, ssl_context=ssl_context, threaded=True)
         finally:
             stop.set()
             expiry.join()
             watcher.join()
-            rounds.close()
+            try:
+                rounds.close()
+            finally:
+                app.extensions["admin_workspace"].close()
 
 
 if __name__ == "__main__":

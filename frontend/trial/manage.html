@@ -26,6 +26,7 @@
   <main>
     <h1>SEAgent 1.0 内测管理</h1>
     <nav>
+      <a href="{{ url_for('admin_workspace', path='') }}">管理员对话工作台</a> ·
       <a href="{{ url_for('feedback_list') }}">查看试用反馈</a> ·
       <a href="{{ url_for('evidence_rounds') }}">查看原始记录</a> ·
       <a href="{{ url_for('usage_rounds') }}">查看试用统计</a> ·
@@ -33,6 +34,7 @@
     </nav>
     <section>
       <h2>开启场次</h2>
+      <p>仅试用用户需要场次。管理员可直接进入独立工作台，不受试用时限影响。</p>
       <form id="create">
         <label>领取时限（分钟）<input name="claim_minutes" type="number" min="1" max="1440" value="30" required></label>
         <label>领取后试用时长（分钟）<input name="duration_minutes" type="number" min="1" max="1440" value="120" required></label>

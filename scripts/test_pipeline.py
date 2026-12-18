@@ -31,6 +31,7 @@ MAINTAINED = (
     "tests/test_internal_beta_runtime.py",
     "tests/test_single_trial.py",
     "tests/test_http_text_trial.py",
+    "tests/test_admin_workspace.py",
     "tests/test_trial_feedback.py",
     "tests/test_trial_evidence.py",
     "tests/test_trial_operation_results.py",

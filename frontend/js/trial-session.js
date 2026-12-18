@@ -1,8 +1,9 @@
 /* Keep trial status and authorizations outside the workbench draft. */
-const mount = location.pathname.match(/^\/trial\/[0-9a-f]{16}\/proxy\/\d+(?=\/)/)?.[0];
+const adminWorkspace = location.pathname.startsWith("/manage/workspace/");
+const mount = adminWorkspace ? "/manage/workspace" : location.pathname.match(/^\/trial\/[0-9a-f]{16}\/proxy\/\d+(?=\/)/)?.[0];
 
 export function reportUsage(event) {
-  if (!mount) return;
+  if (!mount || adminWorkspace) return;
   return fetch(`${mount}/_trial/usage`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -91,9 +92,14 @@ if (mount) {
   bar.className = "trial-session-bar";
   status = document.createElement("span");
   status.setAttribute("role", "status");
-  status.textContent = "模拟 ROS · 正在读取试用时限";
+  status.textContent = adminWorkspace ? "管理员工作台 · 模拟 ROS · 无试用时限" : "模拟 ROS · 正在读取试用时限";
   bar.append(status);
-  if (!monitor) {
+  if (adminWorkspace) {
+    const back = document.createElement("a");
+    back.href = "/manage";
+    back.textContent = "返回管理后台";
+    bar.append(back);
+  } else if (!monitor) {
     scheduleNote = document.createElement("span");
     scheduleNote.id = "trialScheduleNote";
     scheduleNote.hidden = true;
@@ -107,8 +113,10 @@ if (mount) {
   style.href = new URL("../css/trial-session.css", import.meta.url).href;
   document.head.append(style);
 
-  reportUsage(monitor ? "monitor_open" : "workspace_open");
-  checkTrial();
-  import("./trial-feedback.js").then(({ installFeedback }) => installFeedback(mount));
+  if (!adminWorkspace) {
+    reportUsage(monitor ? "monitor_open" : "workspace_open");
+    checkTrial();
+    import("./trial-feedback.js").then(({ installFeedback }) => installFeedback(mount));
+  }
   import("./trial-plans.js").then(({ installTrialPlans }) => installTrialPlans(mount, monitor, bar));
 }
