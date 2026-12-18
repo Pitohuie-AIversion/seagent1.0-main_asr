@@ -263,6 +263,7 @@ from .relative_time_parser import TemporalKind, parse_relative_datetime_detail
 from .publication_review import verify_publication_review, verify_warning_review
 from .telemetry_observations import equivalent_resample
 from .simulated_time import get_current_datetime
+from . import time_decision as times
 from .time_context import get_time_context, is_standalone_time_query
 from .coord_parser import parse_coordinate_updates
 from . import coord_parser
@@ -2055,6 +2056,9 @@ class DialogueManager:
 
         if getattr(self, "archive_review_id", None):
             raise ArchiveReviewRequired(self.archive_review_id)
+        window_review = times.review(self.slot_store.unresolved)
+        if window_review:
+            return self._record_urgency_reply(user_message, window_review["message"])
         verify_publication_review(self)
         deadline = plan_beyond_trial(self._last_built_json.get("start_time"))
         if deadline:
@@ -3026,7 +3030,10 @@ class DialogueManager:
         # unresolved is turn-scoped diagnostic state.  Old parse/normalization
         # failures must not be carried into unrelated later turns; durable
         # per-field problems live on Slot.status/validation_error instead.
-        new_unresolved: list = []
+        # A pending operation window is part of the versioned snapshot, unlike ordinary diagnostics.
+        previous_window = times.review(_previous_unresolved)
+        new_unresolved = [previous_window] if previous_window else []
+        time_decision = None
 
         task_type_slot = new_slots.get("task_type_key")
         task_type_key = (
@@ -3242,12 +3249,14 @@ class DialogueManager:
                 task_type_key=task_type_key,
                 task_type_map=self.kb.get_task_type_map(),
                 required=required_field_defs,
+                **({"pending_duration": previous_window["seconds"]} if previous_window and previous_window.get("seconds") else {}),
                 ROV2type=self.kb.ROV2type,
                 conversation_history=self.conversation_history,
                 allow_empty_for_side_effect=has_acknowledge_action,
                 allow_task_type_transition=True,
                 restrict_to_message=strict_scope,
             )
+            time_decision = extraction_res.get("time_decision")
             date_without_time = False
             if ordinary_draft_task:
                 temporal = parse_relative_datetime_detail(user_message)
@@ -3388,6 +3397,7 @@ class DialogueManager:
                         expected_version=expected_version,
                     )
                     return reply_write_without_candidates()
+                time_decision = target_extraction.get("time_decision")
                 extraction_res = self._merge_task_transition_extractions(
                     extraction_res,
                     target_extraction,
@@ -4048,6 +4058,18 @@ class DialogueManager:
                     + payload_editor.describe(saved_tools) + "。",
                 )
 
+        if time_decision or previous_window:
+            new_unresolved = [x for x in new_unresolved if x != previous_window]
+            if transition_state_active:
+                previous_window = None
+            pending = times.reconcile(time_decision, previous_window, new_slots,
+                                      {} if transition_state_active else self.slot_store.slots,
+                                      merged_updates, turn_unresolved)
+            if pending:
+                new_unresolved.append(pending)
+                if pending["message"] not in turn_unresolved:
+                    turn_unresolved.append(pending["message"])
+
         # Auto-generate internal_id (UUIDv4) and task_id inside new_slots BEFORE commit
         if curr_task_type_key:
             internal_id_slot = new_slots.get("internal_id")
@@ -4100,7 +4122,7 @@ class DialogueManager:
         # Preview the proposed schema without changing the visible draft
         # until the SlotStore transaction has committed.
         required_schema = self.builder.get_schema(curr_task_type_key, proposed_mode) if curr_task_type_key else []
-        cand_missing = not curr_task_type_key or any(
+        cand_missing = bool(times.review(new_unresolved)) or not curr_task_type_key or any(
             field["type"] not in ("auto", "fixed")
             and (not (slot := new_slots.get(field["key"])) or slot.status != "valid" or slot.value is None)
             for field in required_schema
@@ -4124,7 +4146,7 @@ class DialogueManager:
 
         if old_phase == "done":
             proposed_phase = "confirming" if not cand_missing else "collecting"
-        elif cand_missing and proposed_mode != mode_before and proposed_phase == "confirming":
+        elif cand_missing and (proposed_mode != mode_before or times.review(new_unresolved)) and proposed_phase == "confirming":
             proposed_phase = "collecting"
         elif not cand_missing and proposed_phase not in ("blocked_hard", "blocked_soft", "confirming", "done"):
             proposed_phase = "confirming"
@@ -4139,6 +4161,10 @@ class DialogueManager:
 
         if old_phase == "done":
             self.final_result = None
+
+        if time_decision:
+            logger.info("[TIME_DECISION] request_id=%s draft_version=%s decision=%s blocked=%s", request_id,
+                        self.slot_store.version, time_decision.audit(), bool(times.review(new_unresolved)))
 
         # Apply proposed instance state AFTER successful commit
         self.mode = proposed_mode
@@ -4251,6 +4277,9 @@ class DialogueManager:
             tool_receipt=(payload_editor.receipt(saved_tools, self.task_state.get("payload") or [])
                           if tool_result is not None and tools.edits and not self._reply_in_english else ""),
         )
+        if time_decision and self.last_turn_result:
+            self.last_turn_result["time_decision"] = dict(
+                time_decision.audit(), blocked=bool(times.review(self.slot_store.unresolved)))
         reply = self._ensure_constraint_details(reply, constraint_context)
 
         if payload_mutation_failed and mutation_failure_result:

@@ -1229,11 +1229,13 @@ class SlotStore:
     ) -> List[Dict[str, Any]]:
         """Return missing fields and optionally fill dynamic allowed values."""
         with self._lock:
+            from .time_decision import review, KEYS
+            pending = review(self.unresolved)
             missing_fields = []
             for field in required_schema:
                 key = field["key"]
                 slot = self.slots.get(key)
-                if slot and slot.status == "valid" and slot.value is not None:
+                if slot and slot.status == "valid" and slot.value is not None and not (pending and key in KEYS):
                     continue
                 missing_fields.append(copy.deepcopy(field))
 

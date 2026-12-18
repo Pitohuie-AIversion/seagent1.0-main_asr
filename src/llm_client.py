@@ -97,9 +97,15 @@ INTERACTION_PLAN_JSON_SCHEMA: dict[str, Any] = {
     "additionalProperties": False,
 }
 
+_TIME_ACTION_FIELDS = {
+    "target": {"type": ["string", "null"], "enum": ["start_time", "end_time", "duration", None]},
+    "action": {"type": ["string", "null"], "enum": ["SET", "ADD", "SUB", None]},
+}
+
 TEMPORAL_RELATION_JSON_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
+        **_TIME_ACTION_FIELDS,
         "has_duration": {"type": "boolean"},
         "duration_seconds": {"type": ["number", "null"], "exclusiveMinimum": 0},
         "raw_text": {"type": ["string", "null"]},
@@ -162,6 +168,7 @@ SLOT_EXTRACTION_JSON_SCHEMA: dict[str, Any] = {
         "time_relation": {
             "type": ["object", "null"],
             "properties": {
+                **_TIME_ACTION_FIELDS,
                 "duration_seconds": {"type": "number", "exclusiveMinimum": 0},
                 "raw_text": {"type": "string"},
                 "confidence": {"type": "number", "minimum": 0, "maximum": 1},

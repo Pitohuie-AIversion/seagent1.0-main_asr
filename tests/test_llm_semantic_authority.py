@@ -1158,7 +1158,7 @@ def test_natural_write_phrase_commits_model_extracted_value() -> None:
     assert "expected_slots" in route_messages[-1]["content"]
 
 
-def test_dedicated_temporal_model_recovers_omitted_duration_relation() -> None:
+def test_explicit_duration_requires_no_secondary_model() -> None:
     llm = MagicMock(spec=LLMClient)
     llm.extract_json.return_value = {
         "slot_candidates": [
@@ -1181,19 +1181,20 @@ def test_dedicated_temporal_model_recovers_omitted_duration_relation() -> None:
     }
     extractor = ParameterExtractor(llm)
 
-    result = extractor.extract_updates(
-        "下午两点开始，持续五小时。",
-        current_state={"task_type_key": "pipeline_inspection"},
-        task_type_key="pipeline_inspection",
-        required=[
-            {"key": "start_time", "type": "datetime"},
-            {"key": "end_time", "type": "datetime"},
-        ],
-    )
+    with evaluate_at(datetime.fromisoformat("2026-08-13T10:00:00+08:00")):
+        result = extractor.extract_updates(
+            "下午两点开始，持续五小时。",
+            current_state={"task_type_key": "pipeline_inspection"},
+            task_type_key="pipeline_inspection",
+            required=[
+                {"key": "start_time", "type": "datetime"},
+                {"key": "end_time", "type": "datetime"},
+            ],
+        )
 
     candidates = {item["canonical_key"]: item for item in result["slot_candidates"]}
-    assert candidates["end_time"]["normalized_value"] == "2026-08-13T19:00:00+08:00"
-    llm.extract_temporal_relation.assert_called_once()
+    assert candidates["end_time"]["normalized_value"] == "2026-08-13T19:00:00"
+    llm.extract_temporal_relation.assert_not_called()
 
 
 def test_duration_relation_derives_end_time_without_text_parsing() -> None:
@@ -1220,22 +1221,23 @@ def test_duration_relation_derives_end_time_without_text_parsing() -> None:
     )
     extractor = ParameterExtractor(llm)
 
-    result = extractor.extract_updates(
-        "时间定在下午两点，五小时左右。",
-        current_state={"task_type_key": "pipeline_inspection"},
-        task_type_key="pipeline_inspection",
-        required=[
-            {"key": "start_time", "type": "datetime"},
-            {"key": "end_time", "type": "datetime"},
-        ],
-    )
+    with evaluate_at(datetime.fromisoformat("2026-08-13T10:00:00+08:00")):
+        result = extractor.extract_updates(
+            "时间定在下午两点，五小时左右。",
+            current_state={"task_type_key": "pipeline_inspection"},
+            task_type_key="pipeline_inspection",
+            required=[
+                {"key": "start_time", "type": "datetime"},
+                {"key": "end_time", "type": "datetime"},
+            ],
+        )
 
     candidates = {
         item["canonical_key"]: item
         for item in result["slot_candidates"]
     }
-    assert candidates["start_time"]["normalized_value"] == "2026-08-13T14:00:00+08:00"
-    assert candidates["end_time"]["normalized_value"] == "2026-08-13T19:00:00+08:00"
+    assert candidates["start_time"]["normalized_value"] == "2026-08-13T14:00:00"
+    assert candidates["end_time"]["normalized_value"] == "2026-08-13T19:00:00"
     assert candidates["end_time"]["resolution_method"] == "duration_arithmetic"
     assert result["unresolved"] == []
 
@@ -1704,7 +1706,7 @@ def test_duration_delta_from_user_text_overrides_misclassified_end_time_candidat
 
         candidates = {item["canonical_key"]: item for item in result["slot_candidates"]}
         assert candidates["end_time"]["normalized_value"] == "2026-08-27T10:45:00"
-        assert candidates["end_time"]["resolution_method"] == "duration_arithmetic"
+        assert candidates["end_time"]["resolution_method"] == "duration_incremental_arithmetic"
         assert result["unresolved"] == []
     finally:
         get_simulated_time().reset()

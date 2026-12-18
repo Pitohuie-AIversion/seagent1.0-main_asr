@@ -19,6 +19,7 @@ from .trial_metrics import measure_stage
 from .turn_decisions import independent_of_depth
 from .model_profile import ModelRole, _is_unsupported_role_keyword_error
 from .normalizer import FieldNormalizer
+from . import time_decision as times
 from .operation_time_evidence import OPERATION_TIME_EVIDENCE, scope_operation_times
 from .task_time import parse_task_datetime
 from .relative_time_parser import parse_relative_datetime, parse_time_range
@@ -280,6 +281,7 @@ class ParameterExtractor:
         allow_empty_for_side_effect: bool = False,
         allow_task_type_transition: bool = False,
         restrict_to_message: bool = False,
+        pending_duration: int = 0,
     ) -> dict:
         from .simulated_time import get_current_datetime
         now = get_current_datetime()
@@ -395,17 +397,29 @@ class ParameterExtractor:
         if {"start_time", "end_time"} <= allowed_keys:
             from .simulated_time import get_business_timezone
             window = extract_english_window(time_message, get_business_timezone())
-        if window is None:
-            time_relation = result.get("time_relation")
-            if time_relation is None and "end_time" in allowed_keys:
-                time_relation = self._extract_temporal_relation(time_message, current_state)
-            if (restrict_to_message or time_message != user_message) and isinstance(time_relation, dict):
-                duration_evidence = str(time_relation.get("raw_text") or "").strip()
-                if not duration_evidence or duration_evidence not in time_message:
-                    time_relation = None
+        decision = None
+        if window is None and times.KEYS <= allowed_keys:
+            decision = times.decide(time_message, current_state, now, pending_duration)
+            if not decision and not times.TIME_HINT.search(time_message) and not times.duration_evidence(time_message):
+                decision = times.TimeDecision("unrelated")
+        if decision:
+            raw_candidates = [c for c in raw_candidates if not isinstance(c, dict)
+                              or c.get("canonical_key") not in times.KEYS]
+            raw_candidates.extend(decision.candidates)
+            time_unresolved = [decision.issue] if decision.issue else []
+        elif window is None:
+            relation = times.grounded_relation(result.get("time_relation"), time_message)
+            if (relation is None and "end_time" in allowed_keys and times.duration_evidence(time_message)
+                    and not times.NEGATIVE.search(time_message)):
+                relation = times.grounded_relation(
+                    self._extract_temporal_relation(time_message, current_state), time_message)
             raw_candidates, time_unresolved = self._materialize_time_relation(
-                raw_candidates, time_relation, current_state, allowed_keys, user_message=time_message,
+                raw_candidates, relation, current_state, allowed_keys, user_message=time_message,
             )
+            if time_unresolved:
+                raw_candidates = [c for c in raw_candidates if not isinstance(c, dict)
+                                  or c.get("canonical_key") not in times.KEYS]
+                decision = times.TimeDecision("clarify", issue=time_unresolved[0])
         else:
             match, points = window
             raw_candidates = [
@@ -426,6 +440,11 @@ class ParameterExtractor:
                         "confidence": 1.0,
                         "resolution_method": "rule_parser",
                     })
+
+        if window is not None:
+            decision = times.TimeDecision("english_window", tuple(
+                c for c in raw_candidates if isinstance(c, dict) and c.get("canonical_key") in times.KEYS
+            ), issue=time_unresolved[0] if time_unresolved else "")
 
         normalized_candidates, resolver_unresolved = self._normalize_candidates(
             raw_candidates,
@@ -516,6 +535,7 @@ class ParameterExtractor:
 
         return {
             "slot_candidates": normalized_candidates,
+            **({"time_decision": decision} if decision and decision.operation != "unrelated" else {}),
             "unresolved": [
                 json.dumps(item, ensure_ascii=False) if isinstance(item, (dict, list)) else str(item).strip()
                 for item in all_unresolved

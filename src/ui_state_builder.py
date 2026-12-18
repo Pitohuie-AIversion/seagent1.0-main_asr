@@ -585,6 +585,12 @@ def _build_frontend_ui_state_locked(manager: "DialogueManager") -> dict:
             logger.warning("build_frontend_ui_state: get_slot_snapshot 失败: %s", exc)
 
         slots = _build_slots(manager, slot_snapshot=slot_snapshot)
+        from .time_decision import KEYS, review
+        pending_window = review(getattr(manager.slot_store, "unresolved", []) or [])
+        if pending_window:
+            for slot in slots:
+                if slot["key"] in KEYS:
+                    slot.update(status="unresolved", validation_error=pending_window["message"])
         constraint_state = _build_constraint_state(manager)
         result = getattr(getattr(manager, "slot_store", None), "validation_result", None)
         if constraint_state["source"] == "validation_result" and result:
@@ -595,6 +601,8 @@ def _build_frontend_ui_state_locked(manager: "DialogueManager") -> dict:
                 and (phase == "collecting" or constraint_state.get("purpose") == "interactive")):
             constraint_state.update(status="missing", overall_status="missing")
         actions = _compute_actions(phase, dialogue_mode)
+        if pending_window:
+            actions = {**actions, "can_publish": False, "can_confirm": False}
         checks = constraint_state.get("checks", {})
         if checks.get("C019") == "passed" and constraint_state["state_snapshot"]:
             constraint_state["telemetry_freshness"] = {"usable": True, "status": "at_validation"}
