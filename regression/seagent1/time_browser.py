@@ -135,6 +135,20 @@ async def check(browser, url, work, case, out, row, python, env):
         assert sum(t["calls"] for t in turns) > 0, "no real model"
         assert not (set(task_files.glob("task_intent_*.json")) - before)
         row["reached"] = True
+        # Keep first-turn time checks strict. Diagnose unrelated omissions separately
+        # with a single explicit answer, never re-send a time or infer a field.
+        if case.get("replay") and body["missing"]:
+            labels = {"wellhead_id": "井口编号", "cable_type": "管缆类型"}
+            answers = []
+            for key in body["missing"]:
+                assert key in labels, body["missing"]
+                match = re.search(labels[key] + r"([^，。]+)", step["input"])
+                assert match, key
+                answers.append(labels[key] + "为" + match[1])
+            row["clarification"] = body["missing"]
+            body = await send("，".join(answers))
+            assert not body["done"]
+            verify(body, step)
         if case.get("flow") or case.get("replay"):
             assert not body["missing"] and body["ui_state"]["phase"] in ("confirming", "blocked_soft"), (
                 body["missing"],

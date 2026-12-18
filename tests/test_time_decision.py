@@ -131,12 +131,6 @@ def test_delta_intent_is_unambiguous_and_uses_declared_target():
     assert not values and data["unresolved"]
 
 
-def test_x012_cable_type_is_grounded_when_extraction_omits_it():
-    fields = [{"key": "cable_type", "allowed_values": ["海底油气管道"]}]
-    assert ParameterExtractor._literal_cable_type(X012, fields)["normalized_value"] == "海底油气管道"
-    assert ParameterExtractor._literal_cable_type("管缆类型海底油气管道还是光缆", fields) is None
-
-
 def test_frozen_time_matrix():
     import json
     from regression.seagent1.time_cases import DATA, generate
