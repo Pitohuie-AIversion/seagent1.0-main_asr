@@ -13,7 +13,7 @@ KEYS = {START, END}
 REVIEW = "operation_window_review"
 ISO = r"\d{4}-\d\d-\d\d[T ]\d{1,2}:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)?"
 NUM = r"[零〇一二两三四五六七八九十百千万\d]+"
-DATE = r"(?:今天|今日|今晚|明早|明晚|明天|后天|大后天|次日|第二天|(?:下|本|这)?周[一二三四五六日天]|(?:\d{4}年)?\d{1,2}月\d{1,2}[日号])"
+DATE = r"(?:今天|今日|今晚|明早|明晚|明天|后天|大后天|次日|第二天|同一天|同日|当天|当日|(?:下|本|这)?周[一二三四五六日天]|(?:\d{4}年)?\d{1,2}月\d{1,2}[日号])"
 CLOCK = rf"(?:凌晨|清晨|早上|上午|中午|下午|傍晚|晚上)?(?:{NUM}[点时](?:半|一刻|三刻|{NUM}分?)?|\d{{1,2}}:\d\d(?::\d\d)?)"
 POINT = re.compile(rf"(?<![\d.])(?:{ISO}|(?:{DATE}\s*)?{CLOCK})(?![\d:])")
 DURATION = re.compile(rf"(?:(?:{NUM}(?:\.\d+)?个?半?|半个?)(?:小时|钟头|分钟|秒钟|秒|天)(?:{NUM}分钟?)?)")
@@ -167,11 +167,17 @@ def _finish(bounds, state, now, text, duration, waiting):
     prior = False
     method = "duration_arithmetic"
     if raw_end:
-        if start and raw_end.startswith(("次日", "第二天")):
-            tomorrow = start + timedelta(days=1)
-            clock = re.sub(r"^(次日|第二天)", "", raw_end).strip()
-            point = _point(clock, tomorrow)
-            end = datetime.combine(tomorrow.date(), point.time(), start.tzinfo)
+        anchor = re.match(r"(同一天|同日|当天|当日|次日|第二天)\s*", raw_end)
+        if anchor:
+            if not start and not old_start:
+                return _problem("请先指定开始日期，再使用同一天或次日。")
+            prior = start is None
+            base = start or old_start
+            if anchor[1] in ("次日", "第二天"):
+                base += timedelta(days=1)
+            clock = raw_end[anchor.end() :]
+            point = _point(clock, base)
+            end = datetime.combine(base.date(), point.time(), base.tzinfo)
         elif start and re.fullmatch(r"\d{1,2}:\d\d(?::\d\d)?", raw_end):
             end = datetime.combine(
                 start.date(),
@@ -184,7 +190,9 @@ def _finish(bounds, state, now, text, duration, waiting):
             elif end == start:
                 return _problem()
         elif start and not re.fullmatch(ISO, raw_end) and not re.match(DATE, raw_end):
-            result = parse_time_range(raw_start, None, raw_end, base_dt=now)
+            # Reuse the resolved instant. Re-parsing a Chinese calendar date here
+            # can reject a valid start just because it lacks a meridiem qualifier.
+            result = parse_time_range(start.isoformat(), None, raw_end, base_dt=now)
             if not result.success:
                 return _problem()
             end = result.end_time.value
@@ -258,7 +266,9 @@ def decide(text, state, now, waiting=0):
             return _problem()
         if delta and not points:
             return _shift(text, delta, state)
-        compact = re.sub(r"\s+", "", text)
+        # Calendar phrases such as "同一天" and "第二天" contain duration
+        # tokens. Only look for elapsed time outside matched endpoints.
+        compact = re.sub(r"\s+", "", POINT.sub("，", text))
         durations = list(EXPLICIT_DURATION.finditer(compact))
         if len(durations) > 1:
             return _problem()

@@ -179,3 +179,22 @@ def test_pending_duration_requests_only_one_anchor_and_preserves_checklist():
     assert "结束时间将自动计算" in reply and reply.count("结束时间") == 1
     assert "水深" in reply and "。。" not in reply
     assert len(fields) == 3
+
+
+@pytest.mark.parametrize("prefix", ["同一天", "同日", "当日", "当天", "", "次日", "第二天"])
+@pytest.mark.parametrize("hour", ["15点", "下午3点", "15:00"])
+def test_chinese_date_and_anchored_clock_are_not_a_duration(prefix, hour):
+    day = "2027-01-01" if prefix in ("次日", "第二天") else "2026-12-31"
+    saved, _, llm = extract(
+        f"开始时间是2026年12月31日10点05分，结束时间是{prefix}{hour}，具体机器人编号OBSROV-75-001。"
+    )
+    assert saved == {"start_time": "2026-12-31T10:05:00", "end_time": day + "T15:00:00"}
+    llm.extract_temporal_relation.assert_not_called()
+
+
+def test_same_day_does_not_roll_forward_or_override_real_duration():
+    message = "开始时间2026年12月31日10点05分，结束时间同一天"
+    assert extract(message + "9点", OLD)[0] == {}
+    assert extract(message + "15点，持续一天", OLD)[0] == {}
+    assert extract("结束时间同一天15点")[0] == {}
+    assert extract("结束时间同一天21点", OLD)[0] == {"end_time": "2026-12-17T21:00:00"}
