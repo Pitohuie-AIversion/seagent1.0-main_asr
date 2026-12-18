@@ -4,7 +4,7 @@ const labels = {
     atRisk: "暂未取得到期后提交权限。请在试用结束前提交，或复制保留文字。",
     grace: "试用已结束。请在北京时间 {deadline} 前提交本条反馈。",
     noGrace: "试用已结束，无法继续提交这条反馈。请复制保留文字。",
-    copy: "复制反馈文字", copied: "已复制", select: "文字已选中，请手动复制",
+    copy: "复制反馈文字", copied: "已复制", select: "文字已选中，请按 Ctrl+C 或使用系统菜单复制",
     title: "反馈", close: "关闭", description: "描述问题", images: "截图（选填）",
     limit: "最多 3 张，每张不超过 5 MB。", note: "系统会附上当前页面、相关请求及脱敏日志。",
     send: "提交反馈", sending: "正在提交…", success: "反馈已提交。编号", progress: "查看处理进度",
@@ -29,7 +29,8 @@ const labels = {
 };
 
 const copy = () => document.documentElement.lang.startsWith("en") ? labels.en : labels.zh;
-const makeNonce = () => crypto.randomUUID().replaceAll("-", "");
+const makeNonce = () => Array.from(crypto.getRandomValues(new Uint8Array(16)),
+  byte => byte.toString(16).padStart(2, "0")).join("");
 
 export function installFeedback(mount) {
   const trigger = document.getElementById("trialFeedback");

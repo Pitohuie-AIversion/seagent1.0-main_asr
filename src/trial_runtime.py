@@ -44,7 +44,8 @@ def lock_trial_root(root: Path):
 
 
 class TrialRuntime:
-    def __init__(self, directory: Path):
+    def __init__(self, directory: Path, *, text_only=False):
+        self.text_only = text_only
         self.directory = directory
         self.recovery_token = secrets.token_urlsafe()
         self.port = None
@@ -66,7 +67,8 @@ class TrialRuntime:
             with (self.directory / "worker.log").open("ab") as output:
                 self._process = subprocess.Popen(
                     [sys.executable, "-u", str(PROJECT_ROOT / "internal_beta.py"),
-                     "--data-root", str(runtime_dir), "--port", "0", "--supervisor-fd", str(child_fd)],
+                     "--data-root", str(runtime_dir), "--port", "0", "--supervisor-fd", str(child_fd)]
+                    + (["--text-only"] if self.text_only else []),
                     cwd=PROJECT_ROOT, env=env, pass_fds=(child_fd,),
                     stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
                 )

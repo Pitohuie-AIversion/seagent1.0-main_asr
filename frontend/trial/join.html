@@ -17,7 +17,7 @@
     <h1>SEAgent 1.0 内测试用</h1>
     <p id="trialMessage" role="status">{% if join %}正在领取试用场次…{% else %}本场试用已结束，请联系内测负责人获取新链接。{% endif %}</p>
     {% if join %}
-    <p>内测期间，已提交的对话和录音会按场次留存，供内测负责人排查问题。</p>
+    <p>内测期间，已提交的对话{% if not text_only %}和录音{% endif %}会按场次留存，供内测负责人排查问题。</p>
     <button id="retryClaim" type="button" hidden>重新进入</button>
     {% endif %}
     <p><a href="{{ url_for('device_check') }}">检查试用终端</a></p>

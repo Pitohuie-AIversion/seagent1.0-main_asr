@@ -26,6 +26,7 @@
     // Issue #31: 并发请求防重控制
     let isSending = false;
     let restoringSession = true;
+    let voiceEnabled = !managedTrial;
     let trialAsrAvailable = true;
     let currentRequestSeq = 0;
     let currentAbortController = null;
@@ -62,6 +63,14 @@
     const messageInput = document.getElementById('messageInput');
     const voiceBtn = document.getElementById('voiceBtn');
     const asrPanel = document.getElementById('asrPanel');
+
+    function configureVoice(enabled) {
+      voiceEnabled = enabled;
+      voiceBtn.hidden = !enabled;
+      asrPanel.hidden = !enabled;
+      document.getElementById('inputHint').dataset.ui = enabled ? 'inputHint' : 'textHint';
+    }
+    configureVoice(voiceEnabled);
     const sendBtn = document.getElementById('sendBtn');
     const resetBtn = document.getElementById('resetBtn');
 
@@ -811,8 +820,8 @@ Please describe your operational requirements directly, or ask the question you 
       const canSend = !!currentActions.can_send && !isSending && !restoringSession && !trialEnded;
       messageInput.disabled = !canSend && !restoringSession;
       sendBtn.disabled = !canSend;
-      voiceBtn.disabled = !canSend || !trialAsrAvailable || Boolean(asrAbortController);
-      voiceBtn.title = trialAsrAvailable ? '' : I18N[currentLang].trialVoiceUnavailable;
+      voiceBtn.disabled = !voiceEnabled || !canSend || !trialAsrAvailable || Boolean(asrAbortController);
+      voiceBtn.title = !voiceEnabled || trialAsrAvailable ? '' : I18N[currentLang].trialVoiceUnavailable;
       isDone = !currentActions.can_send;
       const actionsForDisplay = publicationUncertain ? { ...currentActions, can_publish: false } : currentActions;
       workspace.setInteractionState({ isSending, canSend, actions: actionsForDisplay, readOnly: currentReadOnly });
@@ -2168,7 +2177,7 @@ Please describe your operational requirements directly, or ask the question you 
     }
 
     async function toggleVoiceRecording() {
-      if (restoringSession || !trialAsrAvailable || trialEnded || asrAbortController) return;
+      if (!voiceEnabled || restoringSession || !trialAsrAvailable || trialEnded || asrAbortController) return;
       const wasRecording = isRecording;
       try {
         if (wasRecording) {
@@ -2641,7 +2650,7 @@ Please describe your operational requirements directly, or ask the question you 
       resetBtn.disabled = trialEnded;
       document.getElementById('historyBtn').disabled = trialEnded;
       applyInteractionState(currentActions, currentReadOnly);
-      if (!trialAsrAvailable) setAsrStatus(I18N[currentLang].trialVoiceUnavailable);
+      if (voiceEnabled && !trialAsrAvailable) setAsrStatus(I18N[currentLang].trialVoiceUnavailable);
     }
 
     function startEmptySession() {
@@ -2773,6 +2782,10 @@ Please describe your operational requirements directly, or ask the question you 
         pendingReset = trial.pending_reset_id || null;
         savedSid = trial.session_id;
         if (savedSid !== null && (typeof savedSid !== 'string' || !savedSid.trim())) throw new Error('Invalid trial session');
+        if (voiceEnabled !== (trial.voice_enabled !== false)) {
+          configureVoice(trial.voice_enabled !== false);
+          workspace.setLanguage(currentLang);
+        }
         if (typeof trial.asr_available === 'boolean') trialAsrAvailable = trial.asr_available;
         recoverySessionId = savedSid;
         if (pendingReset && savedSid) {
@@ -2922,7 +2935,7 @@ Please describe your operational requirements directly, or ask the question you 
 
       isSending = false;
       applyInteractionState(RESET_ACTIONS, false);
-      if (!trialAsrAvailable) setAsrStatus(I18N[currentLang].trialVoiceUnavailable);
+      if (voiceEnabled && !trialAsrAvailable) setAsrStatus(I18N[currentLang].trialVoiceUnavailable);
       messageInput.focus();
       return true;
     }

@@ -248,7 +248,7 @@
         message.textContent = "已复制试用链接。";
       } catch {
         link.select();
-        message.textContent = "链接已选中，请复制。";
+        message.textContent = "链接已选中，请按 Ctrl+C 或使用系统菜单复制。";
       }
     });
     document.getElementById("reissue").addEventListener("click", () => {

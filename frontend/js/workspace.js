@@ -5,7 +5,7 @@
     zh: {
       skip: '跳转到输入框', workspace: '对话工作台', monitor: '运行监控', language: '界面语言',
       conversation: '智能交互', latest: '回到最新消息', recording: '正在录音',
-      inputLabel: '作业需求或查询问题', inputHint: '支持自然语言描述与语音输入', keyboardHint: 'Enter 发送 · Shift＋Enter 换行',
+      inputLabel: '作业需求或查询问题', textHint: '请用文字描述任务或提问', inputHint: '支持自然语言描述与语音输入', keyboardHint: 'Enter 发送 · Shift＋Enter 换行',
       worksheet: '任务工作单', emptyTitle: '尚未创建任务', emptyBody: '描述作业需求后，任务参数、待补充信息和校验结果将在这里呈现。',
       emptyNote: '知识查询不会创建或修改任务', confirmTitle: '任务已就绪，等待你的确认',
       confirmBody: '请核对下方参数。确认后归档任务，发送结果将单独显示。', publish: '确认发布', modify: '修改参数',
@@ -34,7 +34,7 @@
     en: {
       skip: 'Skip to message input', workspace: 'Conversation', monitor: 'Monitor', language: 'Interface language',
       conversation: 'Intelligent interaction', latest: 'Latest messages', recording: 'Recording',
-      inputLabel: 'Task description or question', inputHint: 'Describe your task or use voice input', keyboardHint: 'Enter to send · Shift+Enter for a new line',
+      inputLabel: 'Task description or question', textHint: 'Type a task or a question', inputHint: 'Describe your task or use voice input', keyboardHint: 'Enter to send · Shift+Enter for a new line',
       worksheet: 'Task worksheet', emptyTitle: 'No task yet', emptyBody: 'Describe an operation to see its parameters, missing information and validation results here.',
       emptyNote: 'Knowledge queries do not create or modify tasks', confirmTitle: 'Ready for your confirmation',
       confirmBody: 'Review the parameters below. Confirmation archives the task; dispatch is reported separately.', publish: 'Confirm publication', modify: 'Edit parameters',

@@ -100,13 +100,13 @@ def observation_worker(sample):
 
 
 
-def create_runtime():
+def create_runtime(*, text_only=False):
     """Call after isolated_runtime has configured the process, before importing Flask."""
     import run
 
     run.app.config["INTERNAL_BETA"] = True
     run.get_simulated_time().start()
-    kb = run.start_shared_models(reuse_only=True)
+    kb = run.start_shared_models(reuse_only=True, enable_asr=not text_only)
     run._init_mcp_service_if_requested(kb, strict_mock=True)
     bridge = run.web_backend.get_mcp_bridge()
     deadline = time.monotonic() + 5
@@ -148,12 +148,13 @@ def main():
     parser.add_argument("--data-root", type=Path, required=True)
     parser.add_argument("--port", type=int, default=18890)
     parser.add_argument("--supervisor-fd", type=int, default=None, help=argparse.SUPPRESS)
+    parser.add_argument("--text-only", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     with isolated_runtime(args.data_root):
         from backend_logging import setup_backend_logging
 
         setup_backend_logging()
-        run = create_runtime()
+        run = create_runtime(text_only=args.text_only)
         try:
             sample = simulator_observer(run.web_backend.get_mcp_bridge(), run.web_backend._shared_kb.state_info)
             with observation_worker(sample), run.review_event_worker(run.web_backend.scan_due_review_events):

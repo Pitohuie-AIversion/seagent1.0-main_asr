@@ -3,6 +3,7 @@
 import argparse
 from collections import Counter
 from contextlib import ExitStack
+from functools import partial
 import hmac
 import json
 from http.client import HTTPConnection, HTTPException as UpstreamHTTPError
@@ -32,7 +33,7 @@ from src.trial_feedback_routes import (
 from src.trial_metrics import BROWSER_EVENTS, REQUEST_STAGES, TrialMetrics
 from src.trial_metrics_routes import register_usage_admin
 from src.trial_operations import PENDING_DB, operation_result, record_response, recover_operations
-from src.trial_runtime import BROWSER_GENERATION, browser_lock, lock_trial_root
+from src.trial_runtime import BROWSER_GENERATION, TrialRuntime, browser_lock, lock_trial_root
 from src.trial_schedule import REVIEW_WINDOW, TRIAL_END_HEADER
 from src.trial_sessions import TOKEN, SessionChanged, TrialError, TrialRounds
 
@@ -126,7 +127,8 @@ def record_submission(evidence, request_id, kind):
 
 def create_app(rounds: TrialRounds, admin_token: str, *, http_origin=None):
     # The default also covers a loopback worker behind a TLS terminator.
-    secure_cookies = http_origin is None
+    text_only = http_origin is not None
+    secure_cookies = not text_only
     suffix = "" if secure_cookies else "_http"
     join_cookie_name = JOIN_COOKIE + suffix
     lease_cookie_name = COOKIE + suffix
@@ -278,7 +280,7 @@ def create_app(rounds: TrialRounds, admin_token: str, *, http_origin=None):
 
     @app.get("/trial/join")
     def join():
-        response = make_response(render_template("join.html", join=True))
+        response = make_response(render_template("join.html", join=True, text_only=text_only))
         browser = request.cookies.get(join_cookie_name, "")
         if not TOKEN.fullmatch(browser):
             join_cookie(response, secrets.token_urlsafe(32))
@@ -303,7 +305,7 @@ def create_app(rounds: TrialRounds, admin_token: str, *, http_origin=None):
 
     @app.get("/trial/device-check")
     def device_check():
-        response = make_response(render_template("device_check.html"))
+        response = make_response(render_template("device_check.html", text_only=text_only))
         response.set_cookie(probe_cookie_name, secrets.token_urlsafe(32), path=url_for("device_check"),
                             secure=secure_cookies, httponly=True, samesite="Strict", max_age=300)
         return response
@@ -390,6 +392,8 @@ def create_app(rounds: TrialRounds, admin_token: str, *, http_origin=None):
         return handle_request(trial, path, feedback_only)
 
     def handle_request(trial, path, feedback_only):
+        if text_only and path == "api/asr":
+            raise TrialError("本场仅开放文字输入。", 403)
         if path.startswith("_trial/operations/") and request.method == "GET":
             return lookup(trial.directory, path.removeprefix("_trial/operations/"))
         stage = None
@@ -407,7 +411,8 @@ def create_app(rounds: TrialRounds, admin_token: str, *, http_origin=None):
                             "latest_start_at": (trial.ends_at - REVIEW_WINDOW).isoformat(),
                             "session_id": sid, "session_epoch": epoch, "pending_reset_id": pending,
                             "pending_reset_version": trial.pending_reset_version,
-                            "asr_available": getattr(trial.runtime, "asr_available", True)})
+                            "voice_enabled": not text_only,
+                            "asr_available": not text_only and getattr(trial.runtime, "asr_available", True)})
         if hasattr(g, "browser_generation"):
             g.session_before, epoch, pending = rounds.session_snapshot(trial)
             payload = request_body()
@@ -664,7 +669,7 @@ def main():
     logging.basicConfig(level=logging.INFO)
     signal.signal(signal.SIGTERM, shutdown_on_sigterm)
     with lock_trial_root(args.data_root) as root:
-        rounds = TrialRounds(root)
+        rounds = TrialRounds(root, runtime_factory=partial(TrialRuntime, text_only=args.http_text_only))
         stop = Event()
         expiry = Thread(target=watch_expiry, args=(rounds, stop), name="trial-expiry", daemon=True)
         expiry.start()

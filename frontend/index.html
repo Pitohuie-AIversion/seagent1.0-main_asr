@@ -66,11 +66,11 @@
             <label class="sr-only" for="messageInput" data-ui="inputLabel">作业需求或查询问题</label>
             <textarea id="messageInput" rows="2" placeholder="描述您的水下任务..." autocomplete="off" aria-describedby="composerHint"></textarea>
             <div class="composer-actions">
-              <button id="voiceBtn" type="button" class="voice-btn" data-icon="mic" aria-pressed="false" aria-label="开始录音">语音</button>
+              <button id="voiceBtn" hidden type="button" class="voice-btn" data-icon="mic" aria-pressed="false" aria-label="开始录音">语音</button>
               <button id="sendBtn" type="button" data-icon="send" aria-label="发送消息">发送</button>
             </div>
           </div>
-          <div class="composer-hint" id="composerHint"><span data-ui="inputHint">支持自然语言描述与语音输入</span><span data-ui="keyboardHint">Enter 发送 · Shift＋Enter 换行</span></div>
+          <div class="composer-hint" id="composerHint"><span id="inputHint" data-ui="textHint">请用文字描述任务或提问</span><span data-ui="keyboardHint">Enter 发送 · Shift＋Enter 换行</span></div>
         </div>
         <div class="asr-panel" id="asrPanel" role="status" aria-live="polite"></div>
       </section>

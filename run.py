@@ -167,7 +167,7 @@ def _connect_shared_model(service, url, model, key, *, reuse_only):
     return "reused"
 
 
-def start_shared_models(*, reuse_only=False):
+def start_shared_models(*, reuse_only=False, enable_asr=True):
     logger = logging.getLogger(__name__)
     qwen_url = os.environ.get("SEAGENT_MODEL_URL", QWEN_URL)
     qwen_id = os.environ.get("SEAGENT_SERVED_MODEL_NAME", QWEN_ID)
@@ -176,6 +176,10 @@ def start_shared_models(*, reuse_only=False):
     logger.info("Qwen4 service %s at %s", status, qwen_url)
     kb = KnowledgeBase()
     web_backend.init_manager(DialogueManager(LLMClient(remote=ModelHTTP(qwen_url, qwen_id, qwen_key)), kb))
+
+    if not enable_asr:
+        web_backend.init_asr_service(None)
+        return kb
 
     asr_url = os.environ.get("SEAGENT_ASR_URL", ASR_URL)
     asr_id = os.environ.get("SEAGENT_ASR_MODEL_NAME", ASR_ID)

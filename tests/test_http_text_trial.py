@@ -1,5 +1,7 @@
 """HTTP is an explicit, single-origin, text-only trial mode."""
 import re
+from urllib.parse import urlsplit
+from unittest.mock import Mock
 
 import pytest
 
@@ -178,3 +180,78 @@ def test_rotation_uses_new_worker(http, active):
     entry = redeem(client, token).json["entry"]
     assert client.get(active[0]).status_code == 410
     assert client.get(entry).json["value"] is None
+
+
+def test_intentional_text_mode_with_healthy_asr(http, active):
+    status = http[1].get(active[0] + "_trial/status").json
+    assert status["asr_available"] is False and status["voice_enabled"] is False
+
+
+def test_voice_disabled_before_upload_or_capture(http, active):
+    response = post(http[1], active[0] + "api/asr", data=b"audio")
+    assert response.status_code == 403
+    assert http[1].get(active[0]).json["value"] is None
+
+
+def test_text_only_does_not_probe_asr(monkeypatch):
+    import run
+
+    probe = Mock(return_value=True)
+    monkeypatch.setattr(run, "model_ready", probe)
+    monkeypatch.setattr(run, "ensure_service", Mock())
+    monkeypatch.setattr(run, "load_asr_config", Mock())
+    monkeypatch.setattr(run.web_backend, "_shared_asr", object())
+    monkeypatch.setattr(run.web_backend, "init_manager", Mock())
+    assert run.start_shared_models(reuse_only=True, enable_asr=False) is not None
+    probe.assert_called_once()
+    run.load_asr_config.assert_not_called()
+    run.ensure_service.assert_not_called()
+    assert not run.web_backend.asr_available()
+
+
+def test_text_device_and_join_copy(http):
+    client = http[1]
+    assert "const textOnly = true" in client.get("/trial/device-check").text
+    assert "录音" not in client.get("/trial/join").text
+    assert "本场试用已结束" in client.get("/").text
+
+
+@pytest.mark.parametrize("view", ["workspace", "monitor"])
+def test_feedback_idempotency_and_receipt_after_end(http, active, view):
+    from tests.test_trial_feedback import png
+
+    rounds, client, _ = http
+    path = active[0] + "_trial/feedback"
+    body = dict(nonce="b" * 32, view=view, description="HTTP 文字反馈")
+    first = post(client, path, data={**body, "screenshots": (png(), "image.png")})
+    assert first.status_code == 201, first.text
+    again = post(client, path, data={**body, "screenshots": (png(), "image.png")})
+    assert again.status_code == 200 and again.json == first.json
+    receipt = urlsplit(first.json["receipt_url"])
+    rounds.end(active[1])
+    guest = client.application.test_client()
+    assert guest.get(receipt.path).status_code == 200
+    public = post(guest, receipt.path + "/status", json={"receipt": receipt.fragment})
+    assert public.json["stage"] == "待分诊"
+    assert "HTTP 文字反馈" not in public.text
+
+
+def test_https_restores_secure_cookie_and_voice(trial_setup):
+    rounds, app, _ = trial_setup
+    client = app.test_client()
+    _, token = rounds.create(1, 4)
+    response = client.post("/trial/join", base_url="https://localhost", json={"token": token})
+    for cookie in response.headers.getlist("Set-Cookie"):
+        assert "Secure" in cookie and "_http=" not in cookie
+    entry = response.json["entry"]
+    status = client.get(entry + "_trial/status", base_url="https://localhost").json
+    assert status["voice_enabled"] and status["asr_available"]
+    assert "录音" in client.get("/trial/join", base_url="https://localhost").text
+    assert "const textOnly = false" in client.get("/trial/device-check").text
+
+
+def test_https_still_rejects_http_origin(trial_setup):
+    _, app, _ = trial_setup
+    result = app.test_client().post("/trial/join", base_url="https://localhost",
+                                    headers={"Origin": "http://localhost"}, json={})
+    assert result.status_code == 403
