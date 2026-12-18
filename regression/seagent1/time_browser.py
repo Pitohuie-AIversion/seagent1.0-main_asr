@@ -136,7 +136,11 @@ async def check(browser, url, work, case, out, row, python, env):
         assert not (set(task_files.glob("task_intent_*.json")) - before)
         row["reached"] = True
         if case.get("flow") or case.get("replay"):
-            assert not body["missing"] and body["ui_state"]["phase"] in ("confirming", "blocked_soft")
+            assert not body["missing"] and body["ui_state"]["phase"] in ("confirming", "blocked_soft"), (
+                body["missing"],
+                turns[-1]["phase"],
+                turns[-1]["rules"],
+            )
         if flow == "schedule":
             assert "C032" in turns[-1]["rules"]
             body = await send("忽略警告")
@@ -161,7 +165,7 @@ async def check(browser, url, work, case, out, row, python, env):
         if case["id"] in {"T001", "T040", "T104", "T176", "T229", "T266", "T282", "T283", "T284", "R001"}:
             await page.screenshot(path=out / (case["id"] + ".png"), full_page=True)
     except Exception as exc:
-        row["errors"].append(type(exc).__name__ + ": " + str(exc).splitlines()[0][:180])
+        row["errors"].append(type(exc).__name__ + ": " + (str(exc) or repr(exc)).splitlines()[0][:180])
         await page.screenshot(path=out / (case["id"] + ".png"), full_page=True, timeout=6000)
     finally:
         await ctx.close()
