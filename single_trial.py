@@ -6,7 +6,7 @@ from contextlib import ExitStack
 import hmac
 import json
 from http.client import HTTPConnection, HTTPException as UpstreamHTTPError
-from ipaddress import ip_address
+from ipaddress import ip_address, ip_network
 import logging
 import os
 from pathlib import Path
@@ -124,7 +124,13 @@ def record_submission(evidence, request_id, kind):
     evidence.begin(request_id, kind, submission)
 
 
-def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
+def create_app(rounds: TrialRounds, admin_token: str, *, http_origin=None):
+    # The default also covers a loopback worker behind a TLS terminator.
+    secure_cookies = http_origin is None
+    suffix = "" if secure_cookies else "_http"
+    join_cookie_name = JOIN_COOKIE + suffix
+    lease_cookie_name = COOKIE + suffix
+    probe_cookie_name = "seagent_trial_probe" + suffix
     app = Flask(__name__, template_folder=str(TEMPLATES), static_folder=None)
     app.config["MAX_CONTENT_LENGTH"] = 26 * 1024 * 1024
     csrf = secrets.token_urlsafe(32)
@@ -161,6 +167,8 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
 
     @app.before_request
     def protect_routes():
+        if http_origin and request.host_url.rstrip("/") != http_origin:
+            raise TrialError("请使用指定的内网试用地址。", 403)
         if request.path == "/manage" or request.path.startswith("/manage/"):
             auth = request.authorization
             if (not auth or auth.type != "basic" or auth.username != "admin"
@@ -172,10 +180,11 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
                 raise TrialError("管理页面已失效，请刷新后重试。", 403)
         if request.method == "POST":
             origin = request.headers.get("Origin")
-            allowed = {f"https://{request.host}"}
-            if not secure_cookies:
-                allowed.add(f"http://{request.host}")
-            if origin and origin not in allowed:
+            if http_origin:
+                invalid = origin != http_origin
+            else:
+                invalid = origin and origin != f"https://{request.host}"
+            if invalid:
                 raise TrialError("请在试用入口中操作。", 403)
 
             if request.endpoint in {"feedback_followup", "feedback_status"}:
@@ -264,20 +273,20 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
         return render_template("join.html", join=False)
 
     def join_cookie(response, browser):
-        response.set_cookie(JOIN_COOKIE, browser, path=url_for("join"), secure=secure_cookies,
+        response.set_cookie(join_cookie_name, browser, path=url_for("join"), secure=secure_cookies,
                             httponly=True, samesite="Strict", max_age=TRIAL_COOKIE_MAX_AGE)
 
     @app.get("/trial/join")
     def join():
         response = make_response(render_template("join.html", join=True))
-        browser = request.cookies.get(JOIN_COOKIE, "")
+        browser = request.cookies.get(join_cookie_name, "")
         if not TOKEN.fullmatch(browser):
             join_cookie(response, secrets.token_urlsafe(32))
         return response
 
     @app.post("/trial/join")
     def claim():
-        browser = request.cookies.get(JOIN_COOKIE, "")
+        browser = request.cookies.get(join_cookie_name, "")
         if not TOKEN.fullmatch(browser):
             browser = secrets.token_urlsafe(32)
         try:
@@ -287,7 +296,7 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
             raise TrialError("暂时无法保存领取状态，请在当前浏览器重试。", 503) from exc
         g.claim_summary = trial.summary()
         response = jsonify({"entry": trial.entry, "session_id": trial.session_id})
-        response.set_cookie(COOKIE, trial.lease, path=trial.entry, secure=secure_cookies,
+        response.set_cookie(lease_cookie_name, trial.lease, path=trial.entry, secure=secure_cookies,
                             httponly=True, samesite="Strict", max_age=TRIAL_COOKIE_MAX_AGE)
         join_cookie(response, browser)
         return response
@@ -295,14 +304,14 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
     @app.get("/trial/device-check")
     def device_check():
         response = make_response(render_template("device_check.html"))
-        response.set_cookie("seagent_trial_probe", secrets.token_urlsafe(32), path=url_for("device_check"),
+        response.set_cookie(probe_cookie_name, secrets.token_urlsafe(32), path=url_for("device_check"),
                             secure=secure_cookies, httponly=True, samesite="Strict", max_age=300)
         return response
 
     @app.get("/trial/device-check/status")
     def device_check_status():
-        response = jsonify({"cookie": bool(TOKEN.fullmatch(request.cookies.get("seagent_trial_probe", "")))})
-        response.delete_cookie("seagent_trial_probe", path=url_for("device_check"),
+        response = jsonify({"cookie": bool(TOKEN.fullmatch(request.cookies.get(probe_cookie_name, "")))})
+        response.delete_cookie(probe_cookie_name, path=url_for("device_check"),
                                secure=secure_cookies, httponly=True, samesite="Strict")
         return response
 
@@ -346,7 +355,7 @@ def create_app(rounds: TrialRounds, admin_token: str, *, secure_cookies=True):
     @app.route("/trial/<trial_id>/proxy/<int:port>/", defaults={"path": ""}, methods=["GET", "POST"])
     @app.route("/trial/<trial_id>/proxy/<int:port>/<path:path>", methods=["GET", "POST"])
     def trial_request(trial_id, port, path):
-        lease = request.cookies.get(COOKIE)
+        lease = request.cookies.get(lease_cookie_name)
         feedback_only = False
         try:
             trial = rounds.authorize(trial_id, port, lease)
@@ -609,21 +618,44 @@ def shutdown_on_sigterm(_signal, _frame):
     raise SystemExit(0)
 
 
-def main():
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-root", required=True, type=Path)
     parser.add_argument("--bind", default="127.0.0.1")
     parser.add_argument("--port", default=18892, type=int)
     parser.add_argument("--tls-cert", type=Path)
     parser.add_argument("--tls-key", type=Path)
-    args = parser.parse_args()
+    parser.add_argument("--http-text-only", action="store_true",
+                        help="仅在指定内网 IPv4 地址上提供无加密文字试用，禁用语音输入")
+    args = parser.parse_args(argv)
+    try:
+        address = ip_address(args.bind)
+    except ValueError:
+        parser.error("请提供明确的监听 IP 地址。")
+    if bool(args.tls_cert) != bool(args.tls_key):
+        parser.error("TLS 证书和私钥必须同时提供。")
+    if args.http_text_only:
+        if args.tls_cert:
+            parser.error("HTTP 文字模式不能同时配置 TLS 证书。")
+        if not any(address in ip_network(net) for net in
+                   ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8")):
+            parser.error("HTTP 文字模式仅允许绑定指定内网或回环 IPv4 地址。")
+        if not 1 <= args.port <= 65535:
+            parser.error("HTTP 文字模式必须指定有效端口。")
+    elif not address.is_loopback and not args.tls_cert:
+        parser.error("对内网开放时请配置 TLS，或显式指定 --http-text-only。")
+    return args
+
+
+def main():
+    args = parse_args()
     admin = os.environ.get("SEAGENT_TRIAL_ADMIN_TOKEN", "")
     if len(admin) < 16:
         parser.error("请通过 SEAGENT_TRIAL_ADMIN_TOKEN 提供独立管理凭据，至少 16 字符。")
-    if bool(args.tls_cert) != bool(args.tls_key):
-        parser.error("TLS 证书和私钥必须同时提供。")
-    if not ip_address(args.bind).is_loopback and not args.tls_cert:
-        parser.error("对内网开放时请配置 TLS，或让回环入口通过 HTTPS 代理访问。")
+    http_origin = None
+    if args.http_text_only:
+        http_origin = f"http://{args.bind}" + (f":{args.port}" if args.port != 80 else "")
+        LOGGER.warning("已启用未加密 HTTP 文字试用，请仅在受信内网使用独立管理凭据。")
     ssl_context = None
     if args.tls_cert:
         ssl_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -639,7 +671,8 @@ def main():
         watcher = Thread(target=watch_rounds, args=(rounds, stop), name="trial-recovery", daemon=True)
         watcher.start()
         try:
-            create_app(rounds, admin).run(host=args.bind, port=args.port, ssl_context=ssl_context, threaded=True)
+            app = create_app(rounds, admin, http_origin=http_origin)
+            app.run(host=args.bind, port=args.port, ssl_context=ssl_context, threaded=True)
         finally:
             stop.set()
             expiry.join()
