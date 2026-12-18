@@ -255,3 +255,24 @@ def test_https_still_rejects_http_origin(trial_setup):
     result = app.test_client().post("/trial/join", base_url="https://localhost",
                                     headers={"Origin": "http://localhost"}, json={})
     assert result.status_code == 403
+
+
+@pytest.mark.parametrize("mode", [None, "https", "http-text-only"])
+def test_deployment_keeps_mode_outside_project(tmp_path, mode):
+    from scripts.trial_entry import entry
+
+    if mode:
+        (tmp_path / "entry-mode").write_text(mode + "\n")
+    scheme, token, flags = entry(tmp_path, tmp_path / "cert")
+    if mode == "http-text-only":
+        assert scheme == "http" and token.name == "admin-http.token" and flags == [HTTP]
+    else:
+        assert scheme == "https" and token.name == "admin.token" and flags[::2] == TLS[::2]
+
+
+def test_bad_deployment_mode_stops(tmp_path):
+    from scripts.trial_entry import entry
+
+    (tmp_path / "entry-mode").write_text("http")
+    with pytest.raises(SystemExit, match="Unknown entry-mode"):
+        entry(tmp_path, tmp_path)

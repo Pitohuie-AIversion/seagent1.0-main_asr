@@ -106,7 +106,8 @@ def fixture():
                                "trial-session" if mode["value"] in {
                                    "archived", "restore_error", "malformed", "absent", "timeout",
                                } else None),
-                           asr_available=mode["value"] != "text_only")
+                           voice_enabled=mode["value"] != "http_text",
+                           asr_available=mode["value"] not in {"text_only", "http_text"})
         if mode["value"] == "archive_review" and path == "api/session/state":
             return jsonify(ok=True, exists=True, history=[], session_id="trial-session", archive_review_id=INTENT,
                            ui_state={"phase": "confirming", "workflow_phase": "archive_review",
@@ -379,6 +380,14 @@ async def verify(base, state):
         assert await client.eval_js(voice + ".disabled")
         assert await client.eval_js("document.body.textContent.includes('可以继续文字试用')")
         print("PASS text-only workspace with ASR unavailable")
+
+        mode["value"] = "http_text"
+        await client.navigate(base + "/")
+        await client.wait_for_condition(welcome + f" && !{send}.disabled")
+        assert await client.eval_js(voice + ".hidden")
+        assert await client.eval_js("!document.body.innerText.includes('语音')")
+        assert await client.eval_js("document.getElementById('inputHint').innerText.includes('文字')")
+        print("PASS intentionally disabled voice has no control, recording prompt or outage notice")
 
         mode["value"] = "planning"
         await client.eval_js("window.sendMessage('稍后开工')")
