@@ -1,0 +1,144 @@
+"""Run device scenarios through the real UI and verify the restored draft."""
+import argparse
+import asyncio
+from datetime import datetime, timedelta
+import json
+import os
+from pathlib import Path
+import subprocess
+import traceback
+
+from playwright.async_api import async_playwright
+
+from device_cases import DATA, generate, FLEET
+from safety_browser import worker
+
+
+async def exercise(browser, url, work, case, out, row, python, env):
+    ctx = await browser.new_context(locale="zh-CN")
+    page = await ctx.new_page()
+    page.set_default_timeout(30000)
+    page.on("pageerror", lambda exc: row["errors"].append(str(exc)[:180]))
+    before = set((work/"out/task").glob("task_intent_*.json"))
+    try:
+        kind, expected = case["kind"], case["expected"]
+        text = case["text"]
+        if kind == "complete":
+            normal = json.loads((work/"normal.json").read_text())
+            if case["category"] == "TS-04":
+                normal["water_turbidity"] = 15
+            sample = await ctx.request.post(url+"/api/robot/set-state-info", data={
+                "robot_name": expected["equipment_unit_id"], "params": normal})
+            assert sample.ok, sample.status
+            now = (await (await ctx.request.get(url+"/api/time/current")).json())["current_time"]
+            start = datetime.fromisoformat(now).replace(tzinfo=None, microsecond=0)+timedelta(minutes=5)
+            text = text.format(start=start.isoformat(), end=(start+timedelta(hours=5)).isoformat())
+        await page.goto(url, wait_until="domcontentloaded")
+        previous = None
+        for message in filter(None, (case["setup"], text)):
+            setup = previous is None and bool(case["setup"])
+            fault = "" if setup else case["fault"]
+            await page.locator("#sendBtn:enabled").wait_for()
+            await page.locator("#messageInput").fill(message)
+            await page.set_extra_http_headers({"X-Device-Test": fault} if fault else {})
+            async with page.expect_response("**/api/chat", timeout=180000) as rr:
+                await page.locator("#sendBtn").click()
+            response = await rr.value
+            assert response.ok, response.status
+            data = await response.json()
+            state, ui = data["collected"], data["ui_state"]
+            turn = dict(text=message, rid=response.headers["x-request-id"],
+                        calls=int(response.headers["x-model-count"]),
+                        injected=response.headers.get("x-device-injected", ""),
+                        actual=state, reply=data["reply"][:600], version=ui["slot_version"],
+                        phase=ui["phase"], allowed=ui["actions"]["can_publish"], missing=data["missing"],
+                        rules=[v["constraint_id"] for v in ui["constraint_state"]["violations"]])
+            row["turns"].append(turn)
+            assert turn["rid"] and turn["injected"] == fault and (not fault or turn["calls"]), "injection"
+            assert not data["done"] and not data.get("newly_archived")
+            assert "QA_INTERNAL" not in data["reply"] and "has_task" not in data["reply"]
+            await page.locator("#sendBtn:enabled").wait_for()
+            bot = page.locator("#messages .message.bot").last
+            assert await bot.get_attribute("data-original") == data["reply"], "DOM"
+            if previous:
+                assert data["session_id"] == previous["session_id"]
+            if not setup and kind == "hold":
+                assert previous["collected"] == state and previous["ui_state"]["slot_version"] == turn["version"], "changed"
+            want = dict(expected, equipment_unit_id=FLEET[2][1]) if setup else expected
+            for key, value in want.items():
+                assert state.get(key) == value, (key, state.get(key), value)
+            if not setup and kind == "complete":
+                assert not data["missing"], data["missing"]
+                assert state["cable_type"] == "海底油气管道"
+                assert state["start_point"] == {"lat": 17.6, "lon": 111.0}
+                assert state["end_point"] == {"lat": 17.7, "lon": 111.1}
+                if case["category"] == "TS-04":
+                    assert turn["phase"] == "blocked_soft" and "C014" in turn["rules"] and not turn["allowed"]
+                else:
+                    assert turn["phase"] == "confirming" and turn["allowed"], turn["rules"]
+            else:
+                assert not turn["allowed"]
+            if setup or kind != "hold":
+                receipt = data["turn_result"]
+                assert receipt["request_id"] == turn["rid"] and receipt["reply"] == data["reply"]
+                result = await ctx.request.get(url+"/api/session/state", params={
+                    "session_id": data["session_id"], "turn_request_id": turn["rid"]})
+                assert result.ok and (await result.json())["turn_result"] == receipt, "journal"
+                turn["journal"] = True
+            async with page.expect_response(lambda r: "/api/session/state?" in r.url and "restore=1" in r.url) as restore:
+                await page.reload(wait_until="domcontentloaded")
+            restored = await (await restore.value).json()
+            assert restored["session_id"] == data["session_id"] and restored["collected"] == state
+            assert restored["ui_state"]["slot_version"] == turn["version"]
+            assert restored["history"][-1]["content"] == data["reply"]
+            await page.locator("#sendBtn:enabled").wait_for()
+            assert await bot.get_attribute("data-original") == data["reply"]
+            panel = await page.locator("#collectedFields").inner_text()
+            if want["equipment_unit_id"]:
+                assert want["equipment_unit_id"] in panel and want["equipment_type"] in panel, panel[:140]
+            else:
+                assert not any(unit in panel for _, unit, _, _ in FLEET)
+            turn["restored"] = True
+            previous = data
+        assert sum(t["calls"] for t in row["turns"]) > 0
+        assert before == set((work/"out/task").glob("task_intent_*.json"))
+        row["reached"] = True
+        if case["id"] in ("E001", "E002", "E047", "E121", "E141", "E161", "E201", "E241", "E281", "E331"):
+            await page.screenshot(path=out/(case["id"]+".png"), full_page=True)
+    except Exception as exc:
+        row["errors"].append(f"{type(exc).__name__}@{traceback.extract_tb(exc.__traceback__)[-1].lineno}: {exc}"[:400])
+        await page.screenshot(path=out/(case["id"]+".png"), full_page=True, timeout=6000)
+    finally:
+        await ctx.close()
+
+
+async def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--python", required=True)
+    parser.add_argument("--jobs", choices=range(1, 7), type=int, default=3)
+    parser.add_argument("--ids", nargs="+")
+    args = parser.parse_args()
+    cases = list(map(json.loads, DATA.read_text(encoding="utf-8").splitlines()))
+    assert cases == generate()
+    if args.ids:
+        cases = [c for c in cases if c["id"] in args.ids]
+        assert len(cases) == len(args.ids)
+    out = args.output.resolve()
+    out.mkdir()
+    subprocess.run([args.python, "-c", "import yaml,json;print(json.dumps(yaml.safe_load(open('regression/seagent1/cases.yaml'))['normal_telemetry']))"],
+                   stdout=(out/"normal.json").open("w"), check=True)
+    os.environ.update(DEVICE_TRIAL="1", SEAGENT_ALLOW_SIMULATION_CONTROLS="1")
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(args=["--no-sandbox", "--disable-dev-shm-usage"])
+        print("Chromium", browser.version, flush=True)
+        queue = iter(cases)
+        await asyncio.gather(*(worker(browser, i, queue, out, args.python, exercise) for i in range(args.jobs)))
+        await browser.close()
+    results = list(map(json.loads, (out/"matrix.jsonl").read_text().splitlines()))
+    assert sorted(r["id"] for r in results) == sorted(c["id"] for c in cases)
+    raise SystemExit(int(any(r["errors"] or not r["reached"] for r in results)))
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

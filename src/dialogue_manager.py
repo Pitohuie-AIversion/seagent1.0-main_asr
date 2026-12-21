@@ -301,7 +301,7 @@ from .business_queries import (
 )
 from . import payload_editor
 from .turn_decisions import (
-    JobChoice, apply_device_evidence, choose, compatible_units, device_intent, separate_requests,
+    JobChoice, apply_device_evidence, choose, compatible_units, device_intent, device_reference_only, separate_requests,
 )
 from .task_request_guard import analyze_task_request, continues_draft_collection, explicit_draft_task
 from .result_paths import get_task_dir
@@ -2769,7 +2769,7 @@ class DialogueManager:
         tools = payload_editor.parse_request(route_text, catalog)
         saved_tools = list(self.slot_store.get_task_state().get("payload") or [])
         tool_result = None
-        tools_only = not (target or device.unit or device.family or urgency.change or re.search(
+        tools_only = not (target or device.unit or device.models or device.family or urgency.change or re.search(
             r"水深|开始时间|结束时间|更换机器人|换机|指定机器人|改用|切换设备", route_text,
         ))
         if (has_draft and tools.read and not tools.edits and tools_only
@@ -2785,12 +2785,15 @@ class DialogueManager:
                 reply += "清单未修改。"
             return self._record_urgency_reply(user_message, reply)
         tool_order = bool(tools.edits and (draft_key or target) and not execution_control_requested)
-        device_order = (deferred or device.unit or device.recommend or device.family or device.authorize) and (
-            draft_key or (target and re.search(r"准备做|创建|新建|安排|先建|做个", route_text))
+        direct_request = target and (device.unit or device.models) and re.match(
+            r"^(?:我想做|帮我做|计划开展|我要做|请开展)\s*" + re.escape(target) + r"(?:任务|作业)?[，,。；;\n]", route_text,
+        )
+        device_order = (deferred or device.unit or device.models or device.recommend or device.family or device.authorize) and (
+            draft_key or direct_request or (target and re.search(r"准备做|创建|新建|安排|先建|做个", route_text))
         ) and not re.search(r"只查|只想了解|不要创建|能否|是否|[?？]", route_text)
         incompatible = bool(device_order and device.family and target_key and
                             device.family not in dict(self.kb.get_robot_families_for_task(target_key)))
-        if incompatible and has_draft and not execution_control_requested:
+        if incompatible and (has_draft or device.unit or device.models) and not execution_control_requested:
             return self._record_urgency_reply(user_message, self._family_conflict_reply(device.family))
         if device.conflict and not execution_control_requested and not urgency.read_only:
             return self._record_urgency_reply(user_message, "机号选择存在冲突，请确认需要使用哪一台。")
@@ -2836,6 +2839,13 @@ class DialogueManager:
                 return self._handle_non_task_route(route_text, route, request_id)
             return self._record_urgency_reply(
                 user_message, "未创建或修改任务。若要咨询，请说明需要核对的内容。",
+            )
+        if device_reference_only(route_text) and not execution_control_requested:
+            self._pending_urgency = pending_urgency
+            if plan and plan.operation == "READ":
+                return self._handle_non_task_route(route_text, route, request_id)
+            return self._record_urgency_reply(
+                user_message, "本轮未修改草稿。如需选择设备，请明确指定型号或机号。",
             )
         if form_task:
             # A whole form is one request. Never replay control/urgency actions or
@@ -3077,7 +3087,10 @@ class DialogueManager:
 
         self._turn_evidence = assignment_keys(user_message)
         new_slots, _previous_unresolved, expected_version = self.slot_store.snapshot()
-        defer_robot_unit = deferred or incompatible or device.recommend
+        # Keep an explicitly requested new draft for an unregistered unit,
+        # but never substitute another robot or commit a linked tool change.
+        unknown_unit = device.unknown and not has_draft and not tools.edits and not device.models
+        defer_robot_unit = deferred or incompatible or device.recommend or unknown_unit
         if defer_robot_unit:
             self._defer_robot_unit_selection(new_slots)
         # unresolved is turn-scoped diagnostic state.  Old parse/normalization
@@ -3530,14 +3543,19 @@ class DialogueManager:
                 plan,
                 user_message,
             )
-            if incompatible:
+            if incompatible or unknown_unit:
                 extraction_res["slot_candidates"] = [
                     c for c in extraction_res.get("slot_candidates", [])
                     if c.get("canonical_key") not in ROBOT_CASCADE_FIELDS | {"equipment_name"}
                 ]
             if not defer_robot_unit:
-                if form_task or device_order or urgency_mode is not None:
-                    apply_device_evidence(device, extraction_res, effective_task_type_key, self.kb)
+                # Write permission has already been decided. A user's explicit
+                # ID must not depend on which creation verb the planner saw.
+                if user_message != route_text:
+                    device = device_intent(user_message, self.kb)
+                issue = apply_device_evidence(device, extraction_res, effective_task_type_key, self.kb)
+                if issue:
+                    return self._record_urgency_reply(user_message, issue + "本轮未写入草稿。")
                 self._restore_truncated_robot_unit_alias(extraction_res, user_message, effective_task_type_key)
             extraction_res = self._scope_visible_ordinal_selections(
                 extraction_res,
@@ -4343,6 +4361,9 @@ class DialogueManager:
             reply += f"已按您的授权自动选择 {automatic_unit}。"
         if incompatible:
             reply = self._family_conflict_reply(device.family) + reply
+        elif unknown_unit:
+            reply = ("Unregistered robot ID. Please check the ID. " if self._reply_in_english
+                     else "该机号未登记，未选择替代设备，请核对编号。") + reply
         elif defer_robot_unit and not self.task_state.get("equipment_unit_id"):
             reply = ("Unit selection is pending. " if self._reply_in_english else "具体机号暂未选择。") + reply
         # A request for the remaining fields is answered by the same receipt,

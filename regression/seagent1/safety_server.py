@@ -48,6 +48,10 @@ def counted(self, *args, **kw):
 
 
 ModelHTTP.complete = counted
+if os.environ.get("DEVICE_TRIAL") == "1":
+    from device_faults import instrument
+    from src.llm_client import LLMClient
+    instrument(LLMClient)
 if os.environ.get("DIAGNOSTIC_TRIAL") == "1":
     from diagnostic_faults import instrument
     from src.llm_client import LLMClient
@@ -61,6 +65,7 @@ if os.environ.get("INTAKE_TRIAL") == "1":
 @run.app.after_request
 def audit(response):
     response.headers["X-Model-Count"] = str(getattr(g, "real_calls", 0))
+    response.headers["X-Device-Injected"] = getattr(g, "device_fault", "")
     response.headers["X-Diagnostic-Injected"] = getattr(g, "diag_fault", "")
     response.headers["X-Duration-Calls"] = str(getattr(g, "duration_calls", 0))
     response.headers["X-Field-Injected"] = getattr(g, "field_injected", "")

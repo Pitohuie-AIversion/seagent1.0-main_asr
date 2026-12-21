@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from .knowledge_retriever import RobotSelectionDataError
 from .draft_turn import scope_draft_turn, turn_segments
 from .task_request_guard import analyze_task_request
 from .task_urgency import analyze_urgency, requests_execution_control
@@ -89,7 +90,7 @@ def separate_requests(message, names):
     return text, unsupported, choices
 
 
-_UNIT = re.compile(r"(?<![\w-])([a-z]+-\d+-\d+)(?![a-z0-9-])", re.I | re.ASCII)
+_UNIT = re.compile(r"(?<![\w-])([a-z]+-\d+(?:cc)?-\d+)(?![\w-])", re.I | re.ASCII)
 _HOLD = re.compile(
     r"(?:机器人编号|具体机器人|单机|设备编号|机号|具体用哪台|哪台机器|一号机还是二号机)"
     r"[^，,。；;！？?\n]{0,20}(?:暂缓|暂不|先不|还没|尚未|暂未|待定|以后再|稍后再|之后再|先别|再决定)"
@@ -98,7 +99,7 @@ _HOLD = re.compile(
     r"|\b(?:do not|don't|not yet)\s+(?:select|choose|assign)\s+(?:a |the )?(?:unit|robot)\b", re.I)
 _RECOMMEND = re.compile(r"(?:推荐|建议)(?:一台|一个|合适的|适用的|一下|个)*(?:机器人|设备|单机|机号)")
 _AUTHORIZE = re.compile(r"^(?:请|那就|现在)?(?:你|系统)?(?:帮我|替我|自动|自行)(?:自动)?(?:选择|挑选|选|决定)(?:一台|一个)?(?:合适的|可用的)?(?:设备|机器人|单机|机号)?[。！!]*$")
-_NEGATIVE = re.compile(r"不要|不用|别选|不选|暂不|还没|未确定|是否|能否|如果|还是|或者|推荐|[?？]|\b(?:no|not|without|if|or)\b", re.I)
+_NEGATIVE = re.compile(r"不要|不用|别用|别换|不使用|别选|不选|暂不|还没|未确定|是否|能否|如果|还是|或者|推荐|[?？]|\b(?:no|not|without|if|or)\b", re.I)
 
 
 @dataclass(frozen=True)
@@ -109,6 +110,31 @@ class DeviceIntent:
     unit: str | None = None
     family: str | None = None
     conflict: bool = False
+    models: tuple[str, ...] = ()
+    unknown: bool = False
+
+
+_MODEL = re.compile(
+    r"(?:具体)?(?:设备|机器人|机器|^)型号\s*(?:指定为|改为|换成|改成|设为|为|是|[:：])?\s*"
+    r"([^，,；;。！？!?\n]+?)(?=\s*(?:[，,；;。！？!?\n]|(?:具体)?(?:设备编号|机器人编号|机号)|$))"
+)
+_REFERENCE = re.compile(
+    r"只查|查询|查看|比较|对比|介绍|请问|是否|能否|可行|适合吗|多深|怎么样|[？?]|"
+    r"假设|如果|举例|示例|原话|转述|上次的记录|仅供参考|先别改|先不改|暂缓修改|"
+    r"等我确认|暂不创建|不要创建|不创建|不要改|先别建|先不建"
+)
+
+
+def device_reference_only(text):
+    """Do not turn a device mentioned in an example or question into a selection."""
+    if not (_UNIT.search(text) or _MODEL.search(text)):
+        return False
+    parts = turn_segments(text).values()
+    if len(parts) == 1 and re.search(r"(?:别|不要|暂不|先不|不)(?:再)?(?:换成|改用|使用|用|选)", text):
+        return True
+    # An independent request for the remaining fields is not a condition.
+    return any(_REFERENCE.search(part) and not re.search(r"还缺什么|还缺哪些|还需要补充什么", part)
+               for part in parts)
 
 
 def device_intent(text, kb):
@@ -116,8 +142,13 @@ def device_intent(text, kb):
     affirmative = [part for part in clauses if not _NEGATIVE.search(part)
                    and not re.search(r"查询|对比|查看|介绍|能带|适合|多深|参数是什么|能力|能做|说明|怎么样|资料|状态|了解|推荐", part)]
     units = {x.upper() for part in affirmative for x in _UNIT.findall(part)
-             if re.search(r"用|编号|选|指定|设备|机器人|换成|换为|设为|改成|改为|\b(?:use|select|robot|unit)\b", part, re.I)
+             if re.search(r"用|编号|机号|选|指定|设备|机器人|换成|换为|设为|改成|改为|\b(?:use|select|robot|unit)\b", part, re.I)
              or _UNIT.fullmatch(part.strip(" 。.!！"))}
+    models = tuple(m[1].strip() for part in affirmative if (m := _MODEL.search(part)))
+    # Canonical IDs in the fleet can include lower-case specifiers (e.g. 324cc).
+    canonical = {u["unit_id"].upper(): u["unit_id"]
+                 for u in getattr(kb, "robot_fleet", {}).get("fleet_units", [])}
+    units = {canonical.get(code, code) for code in units}
     hold = bool(_HOLD.search(text))
     recommend = bool(_RECOMMEND.search(text))
     family = None
@@ -129,8 +160,12 @@ def device_intent(text, kb):
             family = key
             break
     conflict = len(units) > 1 or bool(units and hold)
-    return DeviceIntent(hold or conflict, recommend, bool(_AUTHORIZE.fullmatch(text.strip())),
-                        next(iter(units)) if len(units) == 1 and not hold else None, family, conflict)
+    return DeviceIntent(
+        hold=hold or conflict, recommend=recommend, authorize=bool(_AUTHORIZE.fullmatch(text.strip())),
+        unit=next(iter(units)) if len(units) == 1 and not hold else None,
+        family=family, conflict=conflict, models=models,
+        unknown=bool(kb and units and not units.issubset(canonical.values())),
+    )
 
 
 def _choice_facts(segment):
@@ -173,16 +208,46 @@ def compatible_units(kb, task_key, state):
 
 
 def apply_device_evidence(intent, extraction, task_key, kb):
-    """Only synthesize an exact catalog ID. Leave arbitrary names to the resolver."""
-    if not intent.unit or not task_key:
+    """Reconcile an authorized update against the catalog before projecting tools.
+
+    Return a blocking message on a source conflict. Never let a model's unit
+    silently disambiguate a model shared by several physical robots.
+    """
+    if not task_key or not (intent.unit or intent.models):
         return
-    known = {unit["unit_id"] for unit in kb.robot_fleet.get("fleet_units", [])}
-    if intent.unit not in known:
+
+    variant = unit = None
+    families = set()
+    try:
+        if intent.unit:
+            unit = kb._resolve_robot_unit_exact(intent.unit, task_key)
+            if not unit:
+                return "该机号未登记或不适用于当前任务，请核对机器人编号。"
+            variant = unit["robot"]
+        for name in intent.models:
+            match = kb._resolve_robot_variant_exact(name)
+            if not match:
+                family = kb.resolve_robot_family_id(name, task_key)
+                if not family:
+                    return "无法确认设备型号，请核对型号和任务类型。"
+                families.add(family)
+                continue
+            if not kb.robot_matches_task(match, task_key):
+                return "设备型号不适用于当前任务，请重新选择。"
+            if variant and variant["variant_id"] != match["variant_id"]:
+                return "设备型号与机号或另一项型号不一致，请核对。"
+            variant = match
+    except RobotSelectionDataError:
+        return "设备信息无法唯一匹配，请核对型号和机号。"
+    if len(families) > 1 or (variant and families and variant["family_id"] not in families):
+        return "设备系列与型号或机号不一致，请核对。"
+    if not variant:
         return
+    key = "equipment_unit_id" if unit else "equipment_type"
+    value = unit["unit_id"] if unit else variant["full_name"]
     candidates = [c for c in extraction["slot_candidates"] if c.get("canonical_key") not in {
         "equipment_unit_id", "equipment_type", "equipment_family", "equipment_class", "equipment_name"
     }]
-    candidates.append(dict(raw_key="equipment_unit_id", canonical_key="equipment_unit_id",
-                           raw_value=intent.unit, normalized_value=intent.unit,
-                           confidence=1.0, resolution_method="canonical_exact"))
+    candidates.append(dict(raw_key=key, canonical_key=key, raw_value=intent.unit or intent.models[0],
+                           normalized_value=value, confidence=1.0, resolution_method="canonical_exact"))
     extraction["slot_candidates"] = candidates
