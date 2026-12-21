@@ -2842,6 +2842,13 @@ class DialogueManager:
             )
         if device_reference_only(route_text) and not execution_control_requested:
             self._pending_urgency = pending_urgency
+            # An explicit pause is already a complete instruction. A READ
+            # prediction must not turn it into an unrelated knowledge query.
+            if (re.search(r"(?:先别改|先不改|暂缓修改|等我确认再改)[。！!\s]*$", route_text)
+                    and not re.search(r"查询|只查|请问|能否|是否|[？?]", route_text)):
+                return self._record_urgency_reply(
+                    user_message, "好的，本轮未修改草稿。等您确认后再调整设备。",
+                )
             if plan and plan.operation == "READ":
                 return self._handle_non_task_route(route_text, route, request_id)
             return self._record_urgency_reply(

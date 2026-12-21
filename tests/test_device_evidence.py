@@ -141,3 +141,17 @@ def test_frozen_device_matrix():
     assert cases == generate()
     assert len({case["id"] for case in cases}) == 360
     assert Counter(case["fault"] for case in cases) == {"": 240, **dict.fromkeys(ROUTES + FIELDS, 10)}
+
+
+@pytest.mark.parametrize("pause", ["先别改", "等我确认再改", "暂缓修改", "先不改"])
+@pytest.mark.parametrize("route", ["READ", "WRITE", "CLARIFY"])
+def test_explicit_device_pause_acknowledges_unchanged_draft(kb, pause, route):
+    dm = manager(kb)
+    dm.process(f"创建管缆巡检，设备编号{LIGHT}，水深300米")
+    before = dm.task_state.copy(), dm.slot_store.version
+    dm.llm.default_plan = make_plan(route)
+    dm.llm.default_extraction = extraction_result(slot_candidate("equipment_unit_id", OBS))
+    reply = dm.process(f"机器人编号{OBS}，{pause}。")
+    assert (dm.task_state, dm.slot_store.version) == before
+    assert "未修改草稿" in reply and "查询" not in reply
+    assert dm.conversation_history[-1]["content"] == reply

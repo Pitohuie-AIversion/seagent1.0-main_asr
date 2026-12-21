@@ -64,6 +64,8 @@ async def exercise(browser, url, work, case, out, row, python, env):
                 assert data["session_id"] == previous["session_id"]
             if not setup and kind == "hold":
                 assert previous["collected"] == state and previous["ui_state"]["slot_version"] == turn["version"], "changed"
+                if message.endswith(("先别改", "等我确认再改")):
+                    assert "未修改草稿" in data["reply"] and "查询" not in data["reply"], "pause reply"
             want = dict(expected, equipment_unit_id=FLEET[2][1]) if setup else expected
             for key, value in want.items():
                 assert state.get(key) == value, (key, state.get(key), value)
