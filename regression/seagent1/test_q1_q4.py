@@ -13,6 +13,17 @@ from src.knowledge_retriever import KnowledgeBase
 from src.output_builder import OutputBuilder
 
 
+def recover_cable_type(message, fields):
+    """Exercise the production extraction boundary with no proposed fields."""
+    llm = SimpleNamespace(extract_json=lambda *a, **kw: {"slot_candidates": []})
+    result = ParameterExtractor(llm).extract_updates(
+        message, {}, "pipeline_inspection", required=fields
+    )
+    cables = [c for c in result["slot_candidates"] if c["canonical_key"] == "cable_type"]
+    assert len(cables) <= 1
+    return cables[0] if cables else None
+
+
 class EnglishMissionTest(unittest.TestCase):
     def test_shared_utc_window_rolls_over_in_the_source_zone(self):
         _, points = extract_english_window(
@@ -70,7 +81,7 @@ class EnglishMissionTest(unittest.TestCase):
             "key": "cable_type", "allowed_values": ["海底油气管道"],
             "alias_mappings": {"subsea oil and gas pipeline": "海底油气管道"},
         }]
-        resolve = ParameterExtractor._literal_cable_type
+        resolve = recover_cable_type
         entry = resolve("Schedule a pipeline inspection. Use a subsea oil and gas pipeline, depth 300 m.", required)
         self.assertEqual(entry["normalized_value"], "海底油气管道")
         self.assertIsNone(resolve("Do not use a subsea oil and gas pipeline.", required))
@@ -81,7 +92,7 @@ class EnglishMissionTest(unittest.TestCase):
         cable = next(field for field in fields if field["key"] == "cable_type")
         alias = "subsea oil and gas pipeline"
         self.assertNotIn(alias, cable["allowed_values"])
-        applied = ParameterExtractor._literal_cable_type(
+        applied = recover_cable_type(
             f"Schedule a pipeline inspection. Use a {alias}, start point (17.60,111.00).",
             fields,
         )
