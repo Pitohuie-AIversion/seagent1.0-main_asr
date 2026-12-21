@@ -1,16 +1,8 @@
-"""
-Coordinate parsing helpers for user supplied task text.
-
-The LLM extractor is still the primary parser. This module is a deterministic
-fallback for common coordinate formats produced by typed input or ASR, such as
-"19.8，113.5" without parentheses.
-"""
-
-# 专做规则校验
-
+"""Parse task coordinates and verify explicit route assignments against their source text."""
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass, field
 from typing import Any
 
 
@@ -115,6 +107,9 @@ def parse_coordinate_updates(
         return {}
 
     current_state = current_state or {}
+    if set(fields).issubset(ROUTE_KEYS):
+        edit = inspect_route(text, current_state)
+        return {k: value for k, value in edit.points.items() if k in fields}
     proposed_updates = proposed_updates or {}
     results: dict[str, dict[str, float]] = {}
 
@@ -435,3 +430,131 @@ def format_slot_display_value(key: str, val: Any) -> str:
 
     return str(val)
 
+
+
+# Route coordinates are a single edit, distinct from oilfield centre lookup.
+ROUTE_KEYS = ("start_point", "end_point")
+_ROUTE_LABEL = re.compile("|".join(
+    f"(?P<{key}>" + "|".join((*FIELD_ALIASES[key], ENGLISH_COORD_ANCHORS[key])) + ")"
+    for key in ROUTE_KEYS
+), re.I)
+_PREFIX = re.compile(
+    r"(?:(?:请|帮我|把|将|本次|本轮|的|再|并|和|以及|同时|重新|设置|设定|填写|补充|补上|更新|修改|更改|调整|位置|坐标|经纬度|为|到|改为|set|and)|[，,；;：:。！!、\s])*",
+    re.I,
+)
+_VALUE_PREFIX = re.compile(
+    r"\s*(?:的)?(?:经纬度|坐标|位置)?\s*(?:修改为|更改为|调整为|设置为|设为|改成|改为|改到|为|是|to|is)?\s*[:：=]?\s*", re.I)
+_AXES = re.compile(
+    rf"(?:纬度|北纬|lat(?:itude)?)\s*[:：=为是]?\s*({_VALUE})\s*°?度?[,，、\s]*"
+    rf"(?:经度|东经|lon(?:gitude)?)\s*[:：=为是]?\s*({_VALUE})\s*°?度?|"
+    rf"(?:经度|东经|lon(?:gitude)?)\s*[:：=为是]?\s*({_VALUE})\s*°?度?[,，、\s]*"
+    rf"(?:纬度|北纬|lat(?:itude)?)\s*[:：=为是]?\s*({_VALUE})\s*°?度?", re.I)
+_REFERENCE_ONLY = re.compile(
+    r"只查|查询|查看|请问|能否|可否|能不能|是否|可行|合理吗|可以吗|[吗？?]|如果|假如|假设|举例|示例|"
+    r"原话|转述|引用|上次的记录|历史记录|稍后再|之后再|等[^。；]{0,16}(?:批准|确认|审批)|说[过：:“]|先别|先不|暂不|暂缓|不要|不用|别改|不改|仅供|等我确认|待确认|"
+    r"待定|还没决定|尚未确定|不修改|不写入|不保存|[“”「」]|\b(?:if|example|don't|do not)\b", re.I)
+_INVALID_ROUTE = "起止坐标未修改。请核对每个点的纬度（-90 至 90）和经度（-180 至 180），例如起点(17.6,111)。"
+
+
+@dataclass(frozen=True)
+class RouteEdit:
+    """Parsed evidence. Only a complete, independent edit may override routing."""
+
+    points: dict[str, dict[str, float]] = field(default_factory=dict)
+    standalone: bool = False
+    issue: str = ""
+    reference: bool = False
+
+    def reconcile(self, extraction, text):
+        if not self.points:
+            # Unrelated numbers and locations do not identify either endpoint.
+            # Preserve legacy handling of non-numeric aliases and invalid input.
+            if not _ROUTE_LABEL.search(text):
+                extraction["slot_candidates"] = [
+                    c for c in extraction.get("slot_candidates", [])
+                    if not isinstance(c, dict) or c.get("canonical_key") not in ROUTE_KEYS
+                ]
+            return
+        # A coordinate-only turn cannot authorize a change to the task, tools
+        # or the other endpoint, even if the model invents extra candidates.
+        if self.standalone:
+            extraction.update(slot_candidates=[], list_mutations=[], unresolved=[])
+        items = [c for c in extraction.get("slot_candidates", [])
+                 if c.get("canonical_key") not in COORD_FIELDS]
+        for key, value in self.points.items():
+            items.append(dict(raw_key=key, canonical_key=key, raw_value=text, normalized_value=value,
+                              confidence=1.0, resolution_method="canonical_exact"))
+        extraction["slot_candidates"] = items
+
+
+def _route_value(text):
+    match = _AXES.match(text)
+    if match:
+        lat, lon, reverse_lon, reverse_lat = match.groups()
+        return _normalize_coord(lat or reverse_lat, lon or reverse_lon), match.end()
+    match = _HEMISPHERE_COORD_RE.match(text) or _PAIR_RE.match(text)
+    if match:
+        return _extract_first_coord(match[0]), match.end()
+    return None, 0
+
+
+def _ordered_route(text, current):
+    """Two unlabelled pairs follow schema order. A single pair needs one open slot."""
+    header = re.match(r"(?:设置)?(?:起止(?:点|坐标)(?:分别)?[为是：:]?|从)\s*", text)
+    if header:
+        text = text[header.end():]
+    first, end = _route_value(text)
+    if not end:
+        return RouteEdit()
+    tail = text[end:].strip(" ，,。；;\n")
+    values = [first]
+    if tail:
+        tail = re.sub(r"^(?:到|至|和)\s*", "", tail)
+        second, used = _route_value(tail)
+        if not used or used != len(tail):
+            return RouteEdit(issue=_INVALID_ROUTE) if header else RouteEdit()
+        values.append(second)
+    if not all(values) or (header and len(values) != 2):
+        return RouteEdit(issue=_INVALID_ROUTE)
+    fields = list(ROUTE_KEYS) if header else [k for k in ROUTE_KEYS if not is_coord_value(current.get(k))]
+    if len(fields) != len(values):
+        return RouteEdit(issue="未修改坐标。请明确标注起点或终点。")
+    return RouteEdit(dict(zip(fields, values)), standalone=True)
+
+
+def inspect_route(text, current):
+    """Bind each literal to its own label. Never borrow numbers from another clause."""
+    anchors = list(_ROUTE_LABEL.finditer(text))
+    if not anchors:
+        return _ordered_route(text.strip(), current)
+
+    if not re.search(r"[0-9（(]|北纬|东经|纬度|经度|NaN|不变|沿用原值|保持原样|不动|待定|还没决定|尚未确定|稍后再", text, re.I):
+        return RouteEdit()
+    if _REFERENCE_ONLY.search(text):
+        return RouteEdit(reference=True)
+    independent = bool(_PREFIX.fullmatch(text[:anchors[0].start()]))
+    points = {}
+    unchanged = set()
+    for i, anchor in enumerate(anchors):
+        key = anchor.lastgroup
+        stop = anchors[i+1].start() if i+1 < len(anchors) else len(text)
+        segment = _VALUE_PREFIX.sub("", text[anchor.end():stop], count=1)
+        if re.fullmatch(r"(?:保持不变|不变|沿用原值|保持原样|不动)[，,；;。！!\s]*", segment):
+            if key in points:
+                return RouteEdit(issue="同一端点同时要求修改和保留，本轮未修改。")
+            unchanged.add(key)
+            continue
+        if key in unchanged:
+            return RouteEdit(issue="同一端点同时要求修改和保留，本轮未修改。")
+        value, end = _route_value(segment)
+        if not value:
+            return RouteEdit(issue=_INVALID_ROUTE)
+        tail = segment[end:]
+        if not _PREFIX.fullmatch(tail):
+            if re.match(r"^[\s,，;；、]*(?:[().（）+\d/-]|北纬|东经|纬度|经度)", tail):
+                return RouteEdit(issue=_INVALID_ROUTE)
+            independent = False
+        if key in points and points[key] != value:
+            return RouteEdit(issue="同一端点出现不同坐标，本轮未修改。请分别给出一个起点和一个终点。")
+        points[key] = value
+    return RouteEdit(points, standalone=independent) if points else RouteEdit(reference=True)

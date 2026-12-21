@@ -268,7 +268,7 @@ from .telemetry_observations import equivalent_resample
 from .simulated_time import get_current_datetime
 from . import time_decision as times
 from .time_context import get_time_context, is_standalone_time_query
-from .coord_parser import parse_coordinate_updates
+from .coord_parser import ROUTE_KEYS, RouteEdit, inspect_route, parse_coordinate_updates
 from . import coord_parser
 from .oilfield_linker import OilfieldEntityLinker, _UNSET
 from . import task_intent_builder as _ti_builder_module
@@ -2821,6 +2821,20 @@ class DialogueManager:
         )
 
         plan = route.interaction_plan
+        route_edit = RouteEdit()
+        if (target_key and not execution_control_requested and old_phase not in {"done", "rejected"}
+                and set(ROUTE_KEYS).issubset(f["key"] for f in self.builder.get_schema(target_key, self.mode))):
+            route_edit = inspect_route(route_text, self.task_state)
+            if route_edit.reference or route_edit.issue:
+                self._pending_urgency = pending_urgency
+                if route_edit.reference and plan and plan.operation == "READ" and has_business_question(route_text):
+                    return self._handle_non_task_route(route_text, route, request_id)
+                return self._record_urgency_reply(user_message, route_edit.issue or "本轮未修改起止坐标。")
+            if (draft_key and route_edit.standalone and original_turn == route_text and not strict_scope
+                    and not urgency.read_only and not urgency.change and not urgency.conflict):
+                route = IntentRouteResult("WRITE", 1.0, "explicit_route_points", source="intake_evidence")
+                plan = None
+                strict_scope = True
         if (has_draft and old_phase == "collecting" and not strict_scope
                 and not execution_control_requested and original_turn == route_text
                 and evidence.standalone_depth(original_turn)):
@@ -3338,6 +3352,10 @@ class DialogueManager:
                 allow_task_type_transition=not form_task,
                 restrict_to_message=strict_scope,
             )
+            if user_message != route_text:
+                route_edit = inspect_route(user_message, self.task_state) if route_edit.points else RouteEdit()
+            if set(ROUTE_KEYS).issubset(f["key"] for f in field_defs):
+                route_edit.reconcile(extraction_res, user_message)
             if form_task:
                 # The task was resolved from the catalog before field extraction.
                 extraction_res["slot_candidates"] = [
