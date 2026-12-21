@@ -184,3 +184,53 @@ def test_repeated_parameter_never_uses_last_depth_to_approve(kb):
     dm = routed(kb, make_plan("READ"))
     reply = dm.process(ORIGINAL + "水深300米，是否可行？")
     assert "核对重复或冲突" in reply and not dm.task_state
+
+
+PIPE_REQUEST = "请准备一条海底油气管道巡检。机器人编号 OBSROV-75-001。"
+
+
+@pytest.mark.parametrize("plan", [make_plan("WRITE"), *BAD_PLANS])
+def test_cable_operation_with_registered_unit_survives_dropped_task(kb, plan):
+    dm = routed(kb, plan)
+    dm.process(PIPE_REQUEST)
+    before = dm.task_state.copy()
+    assert "水深" in dm.process("确认并发布。")
+    assert dm.task_state == before
+    assert dm.task_state.get("task_type") == "管缆巡检"
+    assert dm.task_state.get("cable_type") == "海底油气管道"
+    assert dm.task_state.get("equipment_unit_id") == "OBSROV-75-001"
+    assert not dm.task_state.get("water_depth")
+    assert dm.phase == "collecting"
+
+
+@pytest.mark.parametrize("suffix", ["是否可行？", "先不要创建", "仅作示例", "等我确认再建"])
+def test_cable_operation_does_not_override_questions_or_holds(kb, suffix):
+    dm = routed(kb, make_plan("WRITE"))
+    dm.process(PIPE_REQUEST + suffix)
+    assert not dm.task_state.get("task_type")
+    assert not dm.slot_store.version
+
+
+@pytest.mark.parametrize("text", [
+    "请准备一条海底油气管道巡检。",
+    "请准备一条未知管线巡检。机器人编号 OBSROV-75-001。",
+    PIPE_REQUEST.replace("OBSROV-75-001", "UNREGISTERED-0"),
+    PIPE_REQUEST + "管缆类型电力电缆。",
+    PIPE_REQUEST + "请创建管缆埋设。",
+    "不要" + PIPE_REQUEST,
+    "假设" + PIPE_REQUEST,
+])
+def test_ambiguous_or_incomplete_cable_requests_are_not_forced(kb, text):
+    from src.intake_evidence import inspect_form
+    assert not inspect_form(text, kb).task
+
+
+@pytest.mark.parametrize("operation", ["巡检", "埋设"])
+@pytest.mark.parametrize("cable", ["电力电缆", "光纤通信缆", "海底油气管道"])
+def test_cable_request_uses_catalog_and_independent_assignment(kb, operation, cable):
+    dm = routed(kb, make_plan("READ"))
+    dm.process(f"作业水深210米，请安排一次{cable}{operation}任务。")
+    assert dm.task_state.get("task_type") == "管缆" + operation
+    assert dm.task_state.get("cable_type") == cable
+    assert dm.task_state.get("water_depth") == 210
+    assert dm.phase == "collecting"

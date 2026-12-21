@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from .key_field_evidence import assignment_fact
+from .key_field_evidence import assignment_fact, cable_request
 from .task_request_guard import analyze_task_request, task_aliases
 
 _SPLIT = re.compile(r"[，,；;。！!\n]+")
@@ -58,9 +58,17 @@ def inspect_form(text, kb):
         return IntakeEvidence()
     mapping = kb.get_task_type_map()
     clauses = [p.strip() for p in _SPLIT.split(text) if p.strip()]
-    headers = [(i, name) for i, part in enumerate(clauses)
+    headers = [(i, name, None) for i, part in enumerate(clauses)
                if (match := _HEADER.fullmatch(part))
                for name in mapping if match[1] in task_aliases(name)]
+    # A request like "请准备一条海底油气管道巡检" supplies both the
+    # operation and the cable. It still needs a second, independent field.
+    for i, part in enumerate(clauses):
+        request = cable_request(part)
+        if request and request[1] in mapping:
+            cable_type, task = request
+            headers.append((i, task, cable_type))
+    cable = None
     question, hold = bool(_READ.search(text)), bool(_HOLD.search(text))
     if question and not hold and any(
         re.fullmatch(r"(?:(?:请|帮我|给我|现在|先)\s*)*(?:创建|新建|安排)(?:一项|一个)?(?:任务|作业|草稿)", part)
@@ -69,7 +77,7 @@ def inspect_form(text, kb):
         # An independent, explicit action plus a follow-up is a mixed turn.
         return IntakeEvidence()
     if len(headers) == 1:
-        idx, name = headers[0]
+        idx, name, cable = headers[0]
         clauses.pop(idx)
     elif question or hold:
         # A leading "请问" or "举例：" can be attached to the name.
@@ -82,6 +90,11 @@ def inspect_form(text, kb):
     template = kb.get_task_schema(mapping[name])
     schema = {f["key"]: f for f in template["output_schema"]["normal"]}
     assignments = [fact for part in clauses if (fact := _field(part.rstrip("？?"), schema, kb))]
+    complete = len(assignments) == len(clauses)
+    if cable is not None:
+        if cable not in schema.get("cable_type", {}).get("allowed_values", ()):
+            return IntakeEvidence()
+        assignments.append(("cable_type", cable))
     facts = dict(assignments)
     if len(facts) < 2:
         return IntakeEvidence()
@@ -90,7 +103,7 @@ def inspect_form(text, kb):
             return IntakeEvidence(question=question, hold=hold)
         return IntakeEvidence(question=question, hold=hold, query_key=mapping[name],
                               depth=facts.get("water_depth"), unit=facts.get("equipment_unit_id"))
-    if len(facts) != len(clauses):
+    if not complete or len(facts) != len(assignments):
         return IntakeEvidence()
     return IntakeEvidence(task=name)
 

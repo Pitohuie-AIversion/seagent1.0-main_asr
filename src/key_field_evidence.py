@@ -88,6 +88,20 @@ def assignment_fact(clause, schema):
     return None
 
 
+_CABLE_REQUEST = re.compile(
+    r"(?:请\s*)?(?:准备|安排|发起|开展|创建)\s*(?:一条|一项|一次)?\s*"
+    r"([^，,；;。.!！\n]+?)\s*(巡检|埋设)(?:任务|作业)?"
+)
+
+
+def cable_request(clause):
+    """Parse one complete action clause. Callers verify the type against the catalog."""
+    match = _CABLE_REQUEST.fullmatch(clause.strip())
+    if match:
+        return match[1].strip(), "管缆" + match[2]
+    return None
+
+
 def _implicit_cables(message, catalog):
     if re.search(
         r"[?？]|如果|假如|假设|能否|是否|不要|不是|取消|\b(?:if|maybe|do not|don't|without|instead of|rather than)\b",
@@ -99,11 +113,8 @@ def _implicit_cables(message, catalog):
         r"(?:set\s+the\s+)?(?:cable|pipeline)\s+type\s*(?::|is\b|to\b)\s*)([^,;.!?\n]+)",
         message, re.I,
     )
-    phrases.extend(re.findall(
-        r"(?:^|[，,；;。.!！\n])\s*(?:请\s*)?(?:准备|安排|发起|开展|创建)\s*(?:一条|一项|一次)?\s*"
-        r"([^，,；;。.!！\n]+?)\s*(?:巡检|埋设)(?:任务|作业)?\s*(?=$|[，,；;。.!！\n])",
-        message,
-    ))
+    phrases.extend(request[0] for part in re.split(r"[，,；;。.!！\n]", message)
+                   if (request := cable_request(part)))
 
     return [Evidence(phrase.strip(), catalog[key]) for phrase in phrases
             if (key := FieldNormalizer.make_match_key(phrase)) in catalog]
