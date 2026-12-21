@@ -124,3 +124,27 @@ def test_frozen_intake_expectations():
     assert len(cases) == len({x["text"] for x in cases}) == 500
     assert sum(bool(x["fault"]) for x in cases) == 100
     assert cases[0]["text"] == ORIGINAL
+
+
+@pytest.mark.parametrize("suffix", ["仅作示例", "请勿创建", "仅作参考", "不要建单", "等批准后再建", "勿写入"])
+def test_explicit_hold_gets_a_factual_receipt_even_on_read(kb, suffix):
+    dm = routed(kb, make_plan("READ", query_intent="KNOWLEDGE_QA"))
+    reply = dm.process(ORIGINAL + suffix)
+    assert "未创建或修改任务" in reply
+    assert not dm.llm.chat_calls and not dm.task_state
+
+
+@pytest.mark.parametrize("prefix", ["请勿创建，", "仅供参考，", "别创建，", "请问，"])
+def test_projected_write_cannot_strip_front_qualifier(kb, prefix):
+    dm = routed(kb, dict(make_plan("WRITE"), request_scope="mixed", write_segments=[2, 3, 4, 5]),
+                slot_candidate("task_type", TREE))
+    dm.process(prefix + ORIGINAL)
+    assert not dm.task_state and not dm.llm.extract_calls
+
+
+@pytest.mark.parametrize("task,unit", [("管缆巡检", "OBSROV-75-001"), ("管缆埋设", "CRAWLER-1600-001")])
+def test_explicit_catalog_number_in_form_survives_empty_extraction(kb, task, unit):
+    dm = routed(kb, make_plan("READ"))
+    dm.process(f"{task}，水深212米，管缆类型电力电缆，机器人编号{unit}。")
+    assert dm.task_state.get("equipment_unit_id") == unit
+    assert dm.task_state.get("cable_type") == "电力电缆"

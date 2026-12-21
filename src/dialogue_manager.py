@@ -285,7 +285,7 @@ from .slot_store import (
 
 from .exceptions import ArchiveReviewRequired, TaskPersistenceError, IntentIdConflict, IdReservationError, TaskRollbackError
 from .intent_router import IntentRouter, IntentRouteResult
-from .intake_evidence import inspect_form
+from .intake_evidence import IntakeEvidence, inspect_form
 from .trial_metrics import classify_confirmation, classify_validation, measure_stage
 from .trial_schedule import plan_beyond_trial
 from .draft_turn import (
@@ -2742,11 +2742,10 @@ class DialogueManager:
         #   后续 _already_in_task 检测（用 self.dialogue_mode）永远 False。
         route_text = urgency.text if urgency.scoped and not urgency.read_only else user_message
         form_task = None
-        protect_form = False
+        form = IntakeEvidence()
         if (old_phase not in {"done", "rejected"} and not chosen and not execution_control_requested
                 and not urgency.change and not urgency.conflict and pending_urgency is None):
             form = inspect_form(original_turn, self.kb)
-            protect_form = form.question or form.hold
             if form.task and not strict_scope and not urgency.read_only and original_turn == route_text:
                 if has_draft and form.task != self.task_state.get("task_type"):
                     return self._record_urgency_reply(
@@ -2812,9 +2811,12 @@ class DialogueManager:
         )
 
         plan = route.interaction_plan
-        if protect_form:
+        if form.question or form.hold:
             self._pending_urgency = pending_urgency
+            if form.hold and not form.question:
+                return self._record_urgency_reply(user_message, "已按要求保留原状，未创建或修改任务。")
             if plan and plan.operation == "READ":
+                self._switch_dialogue_mode("knowledge_qa", source=route.source, reason=route.reason)
                 return self._handle_non_task_route(route_text, route, request_id)
             return self._record_urgency_reply(
                 user_message, "未创建或修改任务。若要咨询，请说明需要核对的内容。",
@@ -3511,7 +3513,7 @@ class DialogueManager:
                     if c.get("canonical_key") not in ROBOT_CASCADE_FIELDS | {"equipment_name"}
                 ]
             if not defer_robot_unit:
-                if device_order or urgency_mode is not None:
+                if form_task or device_order or urgency_mode is not None:
                     apply_device_evidence(device, extraction_res, effective_task_type_key, self.kb)
                 self._restore_truncated_robot_unit_alias(extraction_res, user_message, effective_task_type_key)
             extraction_res = self._scope_visible_ordinal_selections(

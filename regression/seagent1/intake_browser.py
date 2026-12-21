@@ -45,6 +45,8 @@ async def exercise(browser, url, work, case, out, row, python, env):
             assert turn["injected"] == fault, ("injection", fault)
             assert not fault or turn["proposed"], "no actual route"
             assert not any(x in turn["reply"] for x in ("has_task=", "INJECTED", "injected router timeout"))
+            if case["category"] in ("示例与转述", "否定与延后", "故障注入·误建"):
+                assert "未创建或修改任务" in turn["reply"], turn["reply"][:100]
             if previous:
                 assert data["session_id"] == previous["session_id"]
                 assert state == previous["collected"] and turn["version"] == previous["ui_state"]["slot_version"]

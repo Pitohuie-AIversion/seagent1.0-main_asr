@@ -17,7 +17,7 @@ _READ = re.compile(
     r"评估|检查一下|什么条件|需要什么|有哪些|有什么|行吗|可以吗|合理吗|靠谱吗|只看|只想了解"
 )
 _HOLD = re.compile(
-    r"(?:不要|不需要|无需|先别|别|暂不|先不|不想|不用|禁止|不许|不能|不)(?:现在|帮我|直接|再)?"
+    r"(?:勿|不要|不需要|无需|先别|别|暂不|先不|不想|不用|禁止|不许|不能|不)(?:现在|帮我|直接|再)?"
     r"(?:创建|新建|建|下单|立项|安排|操作|执行|写入|保存|记录|修改|登记|提交)|"
     r"(?:等|待).{0,20}(?:批准|确认|审批)|暂缓|仅供参考|转述|引述|原话|假设|假如|如果|举例|示例|"
     r"复盘|历史记录|昨天的记录|上次的记录|仅供讨论|仅作参考"
@@ -59,6 +59,12 @@ def inspect_form(text, kb):
                if (match := _HEADER.fullmatch(part))
                for name in mapping if match[1] in task_aliases(name)]
     question, hold = bool(_READ.search(text)), bool(_HOLD.search(text))
+    if question and not hold and any(
+        re.fullmatch(r"(?:(?:请|帮我|给我|现在|先)\s*)*(?:创建|新建|安排)(?:一项|一个)?(?:任务|作业|草稿)", part)
+        for part in clauses
+    ):
+        # An independent, explicit action plus a follow-up is a mixed turn.
+        return IntakeEvidence()
     if len(headers) == 1:
         idx, name = headers[0]
         clauses.pop(idx)
