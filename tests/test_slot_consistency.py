@@ -490,7 +490,7 @@ class SlotConsistencyTest(unittest.TestCase):
             "unresolved": [],
         }
 
-        self.dm.process("管缆类型海底油气管道")
+        self.dm.process("管缆类型待定")
         self.llm.extract_json.assert_called_once()
 
         slot = self.dm.slot_store.slots["cable_type"]

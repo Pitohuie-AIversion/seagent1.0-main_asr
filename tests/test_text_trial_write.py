@@ -20,7 +20,7 @@ def extract(message, candidates=(), required=True, unresolved=()):
 
 @pytest.mark.parametrize("message, expected", [
     ("创建管缆巡检，水深 300 米", 300), ("水深300米。", 300), ("作业水深为 300.5m", 300.5),
-    ("把水深改为260米", 260), ("水深三百米", 300), ("水深从300米改成260米", 260),
+    ("把水深改为260米", 260), ("水深三百米", 300), ("水深300英尺", 91.44), ("水深从300米改成260米", 260),
 ])
 def test_missing_model_candidate(message, expected):
     candidates = extract(message)["slot_candidates"]
@@ -32,7 +32,7 @@ def test_missing_model_candidate(message, expected):
 @pytest.mark.parametrize("message", [
     "水深300米还是400米合适？", "如果水深是300米会怎么样？", "不要把水深改成300米",
     "起点距离300米", "水深大概两三百米", "水深两三百米", "水深300米，水深400米",
-    "水深300米，或者400米", "水深300米，可以吗", "比如，水深300米", "水深300英尺",
+    "水深300米，或者400米", "水深300米，可以吗", "比如，水深300米", "水深300英尺左右",
     "水深300米左右", "水深300米到400米", "水深300米，不要修改", "水深300米？",
 ])
 def test_no_inferred_depth(message):

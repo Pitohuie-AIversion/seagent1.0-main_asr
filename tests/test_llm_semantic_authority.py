@@ -303,7 +303,7 @@ def test_warning_action_cannot_preempt_valid_task_update() -> None:
         return_value="不应处理警告确认"
     )
 
-    reply = dm.process("继续补充任务参数")
+    reply = dm.process("继续补充任务参数，水深五百米")
 
     assert len(llm.extract_calls) == 1
     assert dm.slot_store.version == version_before + 1

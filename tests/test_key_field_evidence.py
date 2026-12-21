@@ -165,3 +165,19 @@ def test_frozen_browser_matrix():
     assert len(samples) == len({s["id"] for s in samples}) == 420
     assert len({tuple(t["text"] for t in s["steps"]) for s in samples}) == len(samples)
     assert sum(bool(t["fault"]) for s in samples for t in s["steps"]) == 40
+
+
+@pytest.mark.parametrize("key,text,bad,field_type", [
+    ("wellhead_id", "井口编号D04", "Z99", "raw"),
+    ("cable_type", "管缆类型海底油气管道", "电力电缆", "string"),
+])
+def test_forged_raw_value_not_treated_as_omission_under_strict_scope(key, text, bad, field_type):
+    from src.extractor import ParameterExtractor
+    ex = ParameterExtractor(model(extraction_result(slot_candidate(key, bad))))
+    field = dict(key=key, type=field_type)
+    if key == "cable_type":
+        field["allowed_values"] = ["海底油气管道", "电力电缆"]
+    output = ex.extract_updates(text, {}, TREE if key == "wellhead_id" else "pipeline_inspection",
+                                required=[field], restrict_to_message=True)
+    assert output["field_review"] == [key]
+    assert not output["slot_candidates"]

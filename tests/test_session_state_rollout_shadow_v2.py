@@ -434,7 +434,7 @@ def GET_SHADOW_CASE_DEFINITIONS() -> list[dict]:
         _process_scripted_read(dm, "什么是DVL？", request_id="req_a06_read")
         version_before = dm.slot_store.version
         _queue_pipeline_write(dm)
-        dm.process("创建一个管缆巡检任务", request_id="req_a06_write")
+        dm.process("创建一个管缆巡检任务，水深300米", request_id="req_a06_write")
         state = dm.slot_store.get_task_state()
         assert dm.slot_store.version > version_before
         assert state.get("task_type_key") == "pipeline_inspection"
@@ -1089,7 +1089,7 @@ class TestSessionStateRolloutShadowV2(unittest.TestCase):
         _queue_pipeline_write(dm)
 
         with patch("src.dialogue_manager.is_session_state_v2_enabled", return_value=True):
-            dm.process("创建一个管缆巡检任务", request_id="req_inv02")
+            dm.process("创建一个管缆巡检任务，水深300米", request_id="req_inv02")
 
         state = dm.slot_store.get_task_state()
         self.assertGreater(dm.slot_store.version, v_before)
@@ -1262,7 +1262,7 @@ class TestSessionStateRolloutShadowV2(unittest.TestCase):
         _queue_pipeline_write(dm)
         with patch("src.dialogue_manager.is_session_state_v2_enabled", return_value=True):
             with patch.object(dm.slot_store, "commit_transaction", wraps=dm.slot_store.commit_transaction) as mock_commit:
-                reply = dm.process("创建一个管缆巡检任务", request_id="req_trace_12345")
+                reply = dm.process("创建一个管缆巡检任务，水深300米", request_id="req_trace_12345")
                 self.assertTrue(isinstance(reply, str) and len(reply) > 0)
                 mock_commit.assert_called_once()
                 _, kwargs = mock_commit.call_args

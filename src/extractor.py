@@ -384,6 +384,9 @@ class ParameterExtractor:
             raw_candidates = [
                 candidate for candidate in raw_candidates
                 if not isinstance(candidate, dict)
+                # Keep conflicting proposals until explicit assignments have
+                # been checked. Unverified values still need literal evidence.
+                or (task_type_key and str(candidate.get("canonical_key")).strip() in evidence.LABELS)
                 or stated_in_draft_text(candidate.get("raw_value"), user_message)
             ]
 
@@ -453,6 +456,7 @@ class ParameterExtractor:
             raw_candidates, blocked, verified = evidence.reconcile(
                 user_message, extraction_required, raw_candidates,
                 literal_depth=explicit_depth_metres(user_message), uncertain=ambiguous_depth,
+                strict_scope=restrict_to_message,
                 implicit_cable=(None if current_state.get("cable_type") else
                                 self._literal_cable_type(user_message, extraction_required)),
             )

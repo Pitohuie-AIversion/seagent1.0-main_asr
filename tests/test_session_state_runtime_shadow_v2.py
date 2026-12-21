@@ -200,7 +200,7 @@ class TestSessionStateRuntimeShadowV2(unittest.TestCase):
         _queue_pipeline_write(dm_enabled)
 
         with patch("src.dialogue_manager.should_run_session_state_shadow", return_value=False):
-            dm_disabled.process("创建一个管缆巡检任务", request_id="req_t04_dis")
+            dm_disabled.process("创建一个管缆巡检任务，水深300米", request_id="req_t04_dis")
             count_disabled = (
                 len(dm_disabled.llm.classify_calls),
                 len(dm_disabled.llm.extract_calls),
@@ -208,7 +208,7 @@ class TestSessionStateRuntimeShadowV2(unittest.TestCase):
             )
 
         with patch("src.dialogue_manager.should_run_session_state_shadow", return_value=True):
-            dm_enabled.process("创建一个管缆巡检任务", request_id="req_t04_en")
+            dm_enabled.process("创建一个管缆巡检任务，水深300米", request_id="req_t04_en")
             count_enabled = (
                 len(dm_enabled.llm.classify_calls),
                 len(dm_enabled.llm.extract_calls),

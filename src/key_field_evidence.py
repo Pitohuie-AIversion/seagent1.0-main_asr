@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 import re
 
+from .draft_turn import stated_in_draft_text
 from .duration_parser import parse_chinese_number
 from .normalizer import FieldNormalizer
 
@@ -104,12 +105,17 @@ def _supported(key, text, candidate, catalog):
                     or re.fullmatch(r"\s*\d+(?:\.\d+)?[。！!]?\s*", text))
     if key == "wellhead_id":
         return bool(value and re.search(r"(?<![A-Za-z0-9-])" + re.escape(value) + r"(?![A-Za-z0-9-])", text, re.I))
+    if raw and raw in text and re.fullmatch(r"第?[一二三四五六七八九十0-9]+(?:个|项)?", raw):
+        # Only the downstream visible-options resolver may accept an ordinal.
+        return True
+    if raw and raw in text and len(raw) >= 2 and {v for v in catalog.values() if raw in v} == {value}:
+        return True
     return bool(value and value in text or raw and raw in text and (
         catalog.get(FieldNormalizer.make_match_key(raw)) == value or re.search(r"[a-zA-Z]", raw)
     ) or re.fullmatch(r"(?:第)?[一二三123](?:个|项)?[。!]?", text))
 
 
-def reconcile(text, required, candidates, *, literal_depth=None, uncertain=False, implicit_cable=None):
+def reconcile(text, required, candidates, *, literal_depth=None, uncertain=False, implicit_cable=None, strict_scope=False):
     """Return canonical candidates, fields needing review and verified keys.
 
     Compare every proposal before the extractor collapses duplicate keys.
@@ -130,17 +136,25 @@ def reconcile(text, required, candidates, *, literal_depth=None, uncertain=False
         if key == "water_depth" and literal_depth:
             found = [Evidence(literal_depth, depth_value(literal_depth))]
         denied = any(_HOLD.search(c) or _ALTERNATIVES.search(c) for c in related)
-        if related and re.search(r"[,，;；]\s*(?:先别改|暂不修改|(?:先)?不要改|或(?:者)?|还是)", text):
+        if related and re.search(r"[,，;；]\s*(?:先别改|暂不修改|(?:先)?不要(?:修改|改)|或(?:者)?|还是|可以吗|合适吗)"
+                                 r"|比如|假如|假设|如果|例如|示例", text):
             denied = True
         if key == "water_depth":
             denied |= uncertain
+            if not literal_depth and found and any(
+                _DEPTH.search(c) for c in clauses if c not in related
+            ):
+                denied = True
         if denied:
             result = [c for c in result if c not in proposals]
             continue
         ambiguous = len(related) > 1 or len({e.value for e in found}) > 1
         if not found and not ambiguous:
             if proposals:
-                result = [c for c in result if c not in proposals or _supported(key, text, c, catalog)]
+                result = [c for c in result if c not in proposals or (
+                    _supported(key, text, c, catalog)
+                    and (not strict_scope or stated_in_draft_text(c.get("raw_value"), text))
+                )]
             continue
         result = [c for c in result if c not in proposals]
         if ambiguous or found[0].value is None or not all(_matches(key, p, found[0], catalog) for p in proposals):
