@@ -234,3 +234,36 @@ def test_cable_request_uses_catalog_and_independent_assignment(kb, operation, ca
     assert dm.task_state.get("cable_type") == cable
     assert dm.task_state.get("water_depth") == 210
     assert dm.phase == "collecting"
+
+
+def restored_pipeline(kb, plan):
+    dm = routed(kb, make_plan("WRITE"), slot_candidate("task_type", "管缆巡检"))
+    dm.process("创建管缆巡检，水深300米")
+    restored = routed(kb, plan)
+    restored.load_snapshot(dm.export_snapshot())
+    assert restored.task_state["water_depth"] == 300
+    return restored
+
+
+@pytest.mark.parametrize("plan", BAD_PLANS)
+def test_dt060_single_depth_on_restored_draft_beats_bad_route(kb, plan):
+    dm = restored_pipeline(kb, plan)
+    version = dm.slot_store.version
+    reply = dm.process("水深210米", request_id="depth-update")
+    assert dm.task_state["water_depth"] == 210
+    assert dm.slot_store.version == version + 1
+    assert dm.last_turn_result["committed"]["water_depth"] == 210
+    assert dm.last_turn_result["request_id"] == "depth-update"
+    assert "210" in reply and "转述" not in reply and dm.phase == "collecting"
+
+
+@pytest.mark.parametrize("text", [
+    "水深210米？", "水深210米合适吗", "如果水深210米", "水深210米，先不要保存",
+    "举例：水深210米", "“水深210米”", "上次水深210米", "水深210米或220米",
+    "据说水深210米", "水深210米，水深220米", "水深210", "210米", "水深210米仅供参考",
+])
+def test_dt060_cannot_upgrade_uncertain_input(kb, text):
+    dm = restored_pipeline(kb, dict(make_plan("READ"), request_scope="reported"))
+    before = dm.task_state.copy()
+    dm.process(text)
+    assert dm.task_state == before

@@ -2818,6 +2818,14 @@ class DialogueManager:
         )
 
         plan = route.interaction_plan
+        if (has_draft and old_phase == "collecting" and not strict_scope
+                and not execution_control_requested and original_turn == route_text
+                and evidence.standalone_depth(original_turn)):
+            # A complete depth edit is not a quotation just because the planner
+            # called it one. Still reconcile the extracted value before commit.
+            route = IntentRouteResult("WRITE", 1.0, "explicit_depth_edit", source="intake_evidence")
+            plan = None
+            strict_scope = True
         if form.question or form.hold:
             self._pending_urgency = pending_urgency
             self._switch_dialogue_mode("knowledge_qa", source="intake_evidence", reason="read_only_form")

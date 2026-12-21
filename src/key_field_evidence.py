@@ -80,6 +80,11 @@ def _assignment(key, clause, catalog):
     return None
 
 
+def standalone_depth(text):
+    """Only a complete labelled value with units is a self-contained depth edit."""
+    return _assignment("water_depth", text.strip().rstrip("。！!").strip(), {}) is not None
+
+
 def assignment_fact(clause, schema):
     """Share exact value and unit parsing with the pre-write intake decision."""
     for key in LABELS:
