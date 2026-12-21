@@ -156,3 +156,12 @@ def test_duplicate_proposals_checked_before_last_value_wins(kb):
                 slot_candidate("wellhead_id", "B07"), task=TREE)
     assert not dm.task_state.get("wellhead_id")
     assert dm.last_turn_result["field_review"] == ["wellhead_id"]
+
+
+def test_frozen_browser_matrix():
+    from regression.seagent1.key_field_cases import DATA, generate
+    samples = list(map(json.loads, DATA.read_text(encoding="utf-8").splitlines()))
+    assert samples == generate()
+    assert len(samples) == len({s["id"] for s in samples}) == 420
+    assert len({tuple(t["text"] for t in s["steps"]) for s in samples}) == len(samples)
+    assert sum(bool(t["fault"]) for s in samples for t in s["steps"]) == 40

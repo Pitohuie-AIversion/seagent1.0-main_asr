@@ -25,6 +25,11 @@ def counted(self, *args, **kw):
         props = (args[2] or {}).get("properties", {}) if len(args) >= 3 else {}
         if "has_duration" in props:
             g.duration_calls = getattr(g, "duration_calls", 0) + 1
+        field_fault = request.headers.get("X-Field-Test")
+        if field_fault and os.environ.get("KEY_FIELD_TRIAL") == "1" and "slot_candidates" in props:
+            from key_field_faults import inject
+            value = inject(value, field_fault)
+            g.field_injected = field_fault
         fault = request.headers.get("X-Time-Test")
         if fault and os.environ.get("TIME_TRIAL") == "1" and "slot_candidates" in props:
             data = json.loads(value)
@@ -49,6 +54,7 @@ ModelHTTP.complete = counted
 def audit(response):
     response.headers["X-Model-Count"] = str(getattr(g, "real_calls", 0))
     response.headers["X-Duration-Calls"] = str(getattr(g, "duration_calls", 0))
+    response.headers["X-Field-Injected"] = getattr(g, "field_injected", "")
     response.headers["X-Time-Injected"] = getattr(g, "injected", "")
     return response
 
