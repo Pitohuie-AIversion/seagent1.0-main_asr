@@ -84,7 +84,10 @@ async def exercise(browser, url, work, case, out, row, python, env):
             assert await bot.get_attribute("data-original") == reply
             clean(await bot.inner_text())
             if expected:
-                assert str(expected["water_depth"]) in await page.locator("#collectedFields").inner_text()
+                depth = page.locator('#collectedFields [data-slot-key="water_depth"] .field-value')
+                displayed = (await depth.inner_text()).strip()
+                match = re.fullmatch(r"(\d+(?:\.\d+)?)\s*米", displayed)
+                assert match and float(match[1]) == expected["water_depth"], (displayed, expected)
             turn["restored"] = True
             previous = data
         assert sum(t["calls"] for t in row["turns"]) > 0
