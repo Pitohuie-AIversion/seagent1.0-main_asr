@@ -199,7 +199,9 @@ def _visible_diagnostics(items, labels, accepted, missing, english, aliases=None
     visible = []
     for item in items:
         text = str(item).strip()
-        if not text or _RETIRED_VESSEL_FIELD_TEXT.search(text) or re.fullmatch(r"(?:0|1)(?:\.\d+)?", text):
+        if not text or _RETIRED_VESSEL_FIELD_TEXT.search(text):
+            continue
+        if not isinstance(item, dict) and not text.startswith("{") and internal_text(text):
             continue
         if isinstance(item, str) and not re.search(r"[{}]|raw_text|raw_value|canonical_key", text):
             text = _INTERNAL_DETAIL.sub(lambda match: labels.get(match[0], match[0]), text)
@@ -285,6 +287,7 @@ from .slot_store import (
 
 from .exceptions import ArchiveReviewRequired, TaskPersistenceError, IntentIdConflict, IdReservationError, TaskRollbackError
 from .intent_router import IntentRouter, IntentRouteResult
+from .public_diagnostics import clarification, internal_text, model_answer
 from .intake_evidence import IntakeEvidence, form_query_reply, inspect_form
 from .trial_metrics import classify_confirmation, classify_validation, measure_stage
 from .trial_schedule import plan_beyond_trial
@@ -1313,15 +1316,17 @@ class DialogueManager:
         role: ModelRole | str | None = None,
     ) -> str:
         if not hasattr(self.llm, "filter_reply"):
-            return str(reply or "")
-        try:
-            return self.llm.filter_reply(reply, role=role)
-        except TypeError as exc:
-            if not _is_unsupported_role_keyword_error(exc):
-                raise
-            return self.llm.filter_reply(reply)
-        except AttributeError:
-            return str(reply or "")
+            filtered = reply
+        else:
+            try:
+                filtered = self.llm.filter_reply(reply, role=role)
+            except TypeError as exc:
+                if not _is_unsupported_role_keyword_error(exc):
+                    raise
+                filtered = self.llm.filter_reply(reply)
+            except AttributeError:
+                filtered = reply
+        return model_answer(filtered, self._reply_in_english)
 
     def _handle_knowledge_query(
         self,
@@ -1690,9 +1695,11 @@ class DialogueManager:
         # 继续走无副作用通用回复，保留 mock/降级环境的基本可用性。
         if plan is not None and plan.reason_code == "OFFLINE_SEMANTIC_MODEL_UNAVAILABLE":
             return self._handle_general_chat(user_message, route)
-        if plan is not None and plan.clarification_reason:
-            return plan.clarification_reason
-        return "我还不能安全判断您是想查询信息还是修改任务，请再说明一下本轮目的。"
+        return clarification(
+            user_message, has_draft=bool(self.task_state.get("task_type_key")),
+            english=self._reply_in_english,
+            failed=bool(plan and plan.reason_code == "LLM_ROUTE_FAILURE_CLARIFY"),
+        )
 
     def _handle_unknown_intent(self, user_message: str, route: IntentRouteResult) -> str:
         return "对不起，我没有完全理解您的意思。请问您是要新建水下任务、修改任务参数，还是查询设备工具与系统功能？"
@@ -3140,7 +3147,11 @@ class DialogueManager:
                 self._decision_revision += 1
                 unresolved = [f"已识别水深{literal}，尚未写入。请单独回复具体任务类型"]
             if not unresolved:
-                unresolved.append("模型没有返回可验证的任务字段候选")
+                unresolved.append(
+                    ("Please specify the field and its value" if task_type_key else "Please specify the task type")
+                    if self._reply_in_english else
+                    ("请说明要修改的参数和具体值" if task_type_key else "请说明要创建的任务类型")
+                )
 
             missing = []
             if task_type_key:
@@ -3178,6 +3189,7 @@ class DialogueManager:
             # Stage 1: Extract task type
             extraction_res = self.extractor.extract_updates(
                 user_message, current_state,
+                internal_notes=new_unresolved,
                 task_type_key=None,
                 task_type_map=self.kb.get_task_type_map(),
                 required=None,
@@ -3287,6 +3299,7 @@ class DialogueManager:
             required_field_defs = self.builder.get_required(task_type_key, working_mode, current_state)
             extraction_res = self.extractor.extract_updates(
                 user_message, current_state,
+                internal_notes=new_unresolved,
                 task_type_key=task_type_key,
                 task_type_map=self.kb.get_task_type_map(),
                 required=required_field_defs,
@@ -3404,6 +3417,7 @@ class DialogueManager:
                 target_extraction = self.extractor.extract_updates(
                     user_message,
                     transition_state,
+                    internal_notes=new_unresolved,
                     task_type_key=pending_task_type_key,
                     task_type_map=self.kb.get_task_type_map(),
                     required=target_required,

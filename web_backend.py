@@ -1177,7 +1177,7 @@ def _process_chat(ticket=None):
             "ok": False,
             "code": 409,
             "error": "SlotVersionConflict",
-            "msg": f"并发版本冲突: {str(svc)}",
+            "msg": "草稿已更新，请刷新后核对最新参数。",
             "request_id": request_id if 'request_id' in locals() else "req_unknown",
             "retryable": True
         }), 409
@@ -1212,7 +1212,7 @@ def _process_chat(ticket=None):
             "ok": False,
             "code": 400,
             "error": "ValidationError",
-            "msg": f"槽位校验失败: {str(ve)}",
+            "msg": "本轮参数校验未通过，请核对输入和当前草稿。",
             "request_id": request_id if 'request_id' in locals() else "req_unknown",
             "retryable": False
         }), 400
@@ -1395,7 +1395,7 @@ def _session_snapshot(sid, refresh_constraints=False, *, restoring=False):
                 constraint_refresh = {
                     "refreshed": False,
                     "reason": "refresh_error",
-                    "message": str(exc),
+                    "message": "暂时无法刷新约束状态，请稍后重新检查。",
                 }
         ui_state = build_frontend_ui_state(mgr)
         return jsonify({

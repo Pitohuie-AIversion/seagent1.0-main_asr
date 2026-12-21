@@ -21,6 +21,7 @@ from .model_profile import ModelRole, _is_unsupported_role_keyword_error
 from .normalizer import FieldNormalizer
 from . import time_decision as times
 from . import key_field_evidence as evidence
+from .public_diagnostics import separate_notes
 from .operation_time_evidence import OPERATION_TIME_EVIDENCE, scope_operation_times
 from .task_time import parse_task_datetime
 from .relative_time_parser import parse_relative_datetime, parse_time_range
@@ -283,6 +284,7 @@ class ParameterExtractor:
         allow_task_type_transition: bool = False,
         restrict_to_message: bool = False,
         pending_duration: int = 0,
+        internal_notes: list | None = None,
     ) -> dict:
         from .simulated_time import get_current_datetime
         now = get_current_datetime()
@@ -390,9 +392,7 @@ class ParameterExtractor:
                 or stated_in_draft_text(candidate.get("raw_value"), user_message)
             ]
 
-        unresolved = result.get("unresolved")
-        if not isinstance(unresolved, list):
-            unresolved = []
+        unresolved = separate_notes(result.get("unresolved"), internal_notes)
 
         time_message = user_message
         if {"start_time", "end_time"} & allowed_keys:

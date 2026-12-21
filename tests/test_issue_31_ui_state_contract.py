@@ -324,7 +324,8 @@ class TestUIStateContract(unittest.TestCase):
 
         result = build_frontend_ui_state(broken_mgr)
         self.assertEqual(result["state_status"], "error")
-        self.assertIn("internal error", result["error_message"])
+        self.assertNotIn("internal error", result["error_message"])
+        self.assertIn("刷新", result["error_message"])
         self.assertTrue(result["read_only"])
         self.assertFalse(result["actions"]["can_send"])
 

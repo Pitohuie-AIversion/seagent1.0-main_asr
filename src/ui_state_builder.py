@@ -644,7 +644,7 @@ def _build_frontend_ui_state_locked(manager: "DialogueManager") -> dict:
         logger.error("build_frontend_ui_state 发生内部错误，fail closed: %s", exc, exc_info=True)
         return {
             "state_status": "error",
-            "error_message": str(exc),
+            "error_message": "暂时无法读取草稿状态，请刷新后重试。",
             "dialogue_mode": "task_collection",
             "mode": "normal",
             "phase": "collecting",
