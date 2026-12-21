@@ -155,3 +155,25 @@ def test_explicit_device_pause_acknowledges_unchanged_draft(kb, pause, route):
     assert (dm.task_state, dm.slot_store.version) == before
     assert "未修改草稿" in reply and "查询" not in reply
     assert dm.conversation_history[-1]["content"] == reply
+
+
+@pytest.mark.parametrize("key,value", [
+    ("equipment_type", LIGHTTYPE), ("equipment_family", "轻型工作级深海机器人"),
+    ("equipment_type", OBSTYPE), ("equipment_model", OBSTYPE),
+])
+def test_superseded_equipment_candidate_cannot_leave_a_warning(kb, key, value):
+    dm = manager(kb, "管缆埋设", (key, value))
+    reply = dm.process(build_burial_task(equipment_model=HEAVYTYPE, unit_id=HEAVY))
+    assert dm.task_state["equipment_unit_id"] == HEAVY
+    assert dm.task_state["equipment_type"] == HEAVYTYPE
+    assert value not in reply and "无法唯一匹配" not in reply
+    assert value not in str(dm.slot_store.snapshot()[1])
+    assert dm.last_turn_result["reply"] == reply
+
+
+def test_device_reconciliation_preserves_unrelated_resolution_issues(kb):
+    dm = manager(kb, "管缆埋设", ("equipment_type", OBSTYPE), ("cable_type", "未登记的管缆"))
+    reply = dm.process(f"创建管缆埋设，设备编号{HEAVY}，管缆类型为未登记的管缆")
+    assert dm.task_state["equipment_unit_id"] == HEAVY
+    assert OBSTYPE not in reply
+    assert "管缆类型" in reply and "未写入" in reply

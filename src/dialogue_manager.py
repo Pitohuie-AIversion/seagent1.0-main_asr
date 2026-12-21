@@ -7188,6 +7188,7 @@ class DialogueManager:
                 candidates.extend(second or first)
         return {
             "slot_candidates": candidates,
+            **({"rejected_device": list(target["rejected_device"])} if target.get("rejected_device") else {}),
             "list_mutations": copy.deepcopy(
                 target.get("list_mutations", [])
                 if isinstance(target.get("list_mutations", []), list)

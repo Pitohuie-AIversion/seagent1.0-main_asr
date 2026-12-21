@@ -464,6 +464,9 @@ class ParameterExtractor:
             ):
                 unresolved.append("水深未修改，请明确指定一个作业水深")
             unresolved.extend(evidence.message(key) for key in blocked)
+        # Retain provenance for resolver diagnostics. A later catalog decision
+        # may replace just the equipment candidates, leaving other issues intact.
+        rejected_device = []
         normalized_candidates, resolver_unresolved = self._normalize_candidates(
             raw_candidates,
             allowed_keys,
@@ -472,6 +475,7 @@ class ParameterExtractor:
             conversation_history or [],
             user_message=user_message,
             time_message=time_message,
+            rejected_device=rejected_device,
         )
 
         raw_mutations = result.get("list_mutations", [])
@@ -512,6 +516,7 @@ class ParameterExtractor:
 
         return {
             "slot_candidates": normalized_candidates,
+            **({"rejected_device": rejected_device} if rejected_device else {}),
             **({"field_review": blocked} if blocked else {}),
             **({"verified_fields": verified} if verified else {}),
             **({"time_decision": decision} if decision and decision.operation != "unrelated" else {}),
@@ -941,6 +946,7 @@ class ParameterExtractor:
         conversation_history: list[dict],
         user_message: str = "",
         time_message: str | None = None,
+        rejected_device: list[str] | None = None,
     ) -> tuple[list[dict], list[str]]:
         """校验候选结构；同一字段多次出现时保留最后一次修正。"""
         aliases = {
@@ -1001,6 +1007,10 @@ class ParameterExtractor:
             if resolved_candidate is None:
                 if unresolved_reason:
                     unresolved.append(unresolved_reason)
+                    if rejected_device is not None and key in {
+                        "equipment_class", "equipment_family", "equipment_type", "equipment_unit_id", "equipment_name"
+                    }:
+                        rejected_device.append(unresolved_reason)
                 continue
 
             canonical_k = resolved_candidate["canonical_key"]

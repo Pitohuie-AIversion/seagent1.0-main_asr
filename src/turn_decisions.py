@@ -251,3 +251,12 @@ def apply_device_evidence(intent, extraction, task_key, kb):
     candidates.append(dict(raw_key=key, canonical_key=key, raw_value=intent.unit or intent.models[0],
                            normalized_value=value, confidence=1.0, resolution_method="canonical_exact"))
     extraction["slot_candidates"] = candidates
+    # Only superseded resolver issues are obsolete. Do not match on the
+    # wording of translated messages or hide unrelated user uncertainties.
+    rejected = extraction.pop("rejected_device", ())
+    if rejected:
+        issues = list(extraction.get("unresolved", []))
+        for reason in rejected:
+            if reason in issues:
+                issues.remove(reason)
+        extraction["unresolved"] = issues

@@ -55,6 +55,8 @@ async def exercise(browser, url, work, case, out, row, python, env):
                         rules=[v["constraint_id"] for v in ui["constraint_state"]["violations"]])
             row["turns"].append(turn)
             assert turn["rid"] and turn["injected"] == fault and (not fault or turn["calls"]), "injection"
+            if fault:
+                assert "无法唯一匹配" not in data["reply"] and "未写入或仍需确认" not in data["reply"], "stale issue"
             assert not data["done"] and not data.get("newly_archived")
             assert "QA_INTERNAL" not in data["reply"] and "has_task" not in data["reply"]
             await page.locator("#sendBtn:enabled").wait_for()
