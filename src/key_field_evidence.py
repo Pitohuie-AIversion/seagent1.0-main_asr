@@ -1,0 +1,173 @@
+"""Reconcile explicit assignments with untrusted proposals inside a scoped WRITE."""
+from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
+import re
+
+from .duration_parser import parse_chinese_number
+from .normalizer import FieldNormalizer
+
+LABELS = {"water_depth": "水深", "cable_type": "管缆类型", "wellhead_id": "井口编号"}
+REVIEW = "key_field_review"
+_SPLIT = re.compile(r"[,，;；。！!\n]")
+_PREFIX = r"(?:请)?(?:把|将)?"
+_SET = r"\s*(?:(?:修改|调整|改|设定|设置|设)[成为]|为|是|[:：])?\s*"
+_DEPTH = re.compile(r"(?P<number>[0-9]{1,7}(?:\.[0-9]+)?|[一二两三四五六七八九十百千零]{1,12})\s*"
+                    r"(?P<unit>千米|公里|km|米|m|英尺|ft|feet)", re.I)
+_FACTORS = {"千米": "1000", "公里": "1000", "km": "1000", "英尺": "0.3048", "feet": "0.3048", "ft": "0.3048"}
+_ASSIGN = {
+    "water_depth": re.compile(_PREFIX + r"(?:作业)?水深" + _SET + r"(.+)"),
+    "cable_type": re.compile(_PREFIX + r"(?:管缆|电缆|管道)类型" + _SET + r"(.+)"),
+    "wellhead_id": re.compile(_PREFIX + r"(?:[一-龥A-Za-z0-9-]{1,25}(?:气田|油田))?井口(?:编号)?" + _SET + r"(.+)"),
+}
+_WELL = re.compile(r"[A-Za-z]{1,5}-?\d{1,6}(?:-[A-Za-z0-9]{1,6})?")
+_HOLD = re.compile(r"不要|别改|先别|暂不|暂缓|不改|不用|无需|不写|不设置|不是|不确定|不超过|不少于|大于|小于|至少|最多|禁止|保持不变|取消|"
+                   r"假如|比如|如果|例如|假设|示例|转述|原话|[？?“”‘’]|或者|还是|也许|可能|待定|能否|是否")
+_ALTERNATIVES = re.compile(r"或|还是|[、~～]|(?:至|到|和)(?=\s*[A-Za-z0-9])")
+
+
+@dataclass(frozen=True)
+class Evidence:
+    raw: str
+    value: object
+
+
+def depth_value(text):
+    """Parse the entire token. A bare normalized number is always in metres."""
+    match = _DEPTH.fullmatch(text)
+    amount = match["number"] if match else text
+    try:
+        if match and not amount[0].isdigit():
+            if re.search(r"[一二两三四五六七八九]{2}", amount):
+                return None
+            amount = str(parse_chinese_number(amount))
+        if not re.fullmatch(r"[0-9]{1,7}(?:\.[0-9]+)?", amount):
+            return None
+        unit = match["unit"].lower() if match else ""
+        number = Decimal(amount) * Decimal(_FACTORS.get(unit, "1"))
+        if unit in ("英尺", "ft", "feet"):
+            number = number.quantize(Decimal("0.01"))
+        return float(number)
+    except (InvalidOperation, ValueError, OverflowError):
+        return None
+
+
+def _catalog(field):
+    allowed = field.get("allowed_values") or []
+    aliases = {**{v: v for v in allowed}, **(field.get("alias_mappings") or {})}
+    return {FieldNormalizer.make_match_key(k): v for k, v in aliases.items() if v in allowed}
+
+
+def _parse(key, raw, catalog):
+    if key == "water_depth":
+        return depth_value(raw)
+    if key == "wellhead_id":
+        return raw.upper() if _WELL.fullmatch(raw) else None
+    return catalog.get(FieldNormalizer.make_match_key(raw))
+
+
+def _assignment(key, clause, catalog):
+    match = _ASSIGN[key].fullmatch(clause)
+    if not match:
+        return None
+    raw = match[1].strip()
+    if key == "water_depth" and not _DEPTH.fullmatch(raw):
+        return None
+    value = _parse(key, raw, catalog)
+    if value is not None:
+        return Evidence(raw, value)
+    return None
+
+
+def _matches(key, proposal, evidence, catalog):
+    value = proposal.get("normalized_value")
+    if isinstance(value, bool) or not isinstance(value, (str, float, int)):
+        return False
+    normalized = _parse(key, str(value).strip(), catalog)
+    if normalized != evidence.value:
+        return False
+    raw = str(proposal.get("raw_value", "")).strip()
+    # A model may return a bare magnitude or a canonical value as its raw span.
+    if key == "water_depth" and not _DEPTH.fullmatch(raw):
+        return True
+    original = _parse(key, raw, catalog)
+    return original is None or original == evidence.value
+
+
+def _supported(key, text, candidate, catalog):
+    """Allow contextual answers, but not an arbitrary field from e.g. a robot ID."""
+    value = str(candidate.get("normalized_value", "")).strip()
+    raw = str(candidate.get("raw_value", "")).strip()
+    if key == "water_depth":
+        if re.search(r"深度|水深|\bdepth\b|下潜", text, re.I):
+            return True
+        return bool(re.search(r"(?:\d|[一二两三四五六七八九十百千])\s*(?:米|公里|英尺|km\b|m\b|ft\b|feet\b|met(?:er|re)s?\b)", text, re.I)
+                    or re.fullmatch(r"\s*\d+(?:\.\d+)?[。！!]?\s*", text))
+    if key == "wellhead_id":
+        return bool(value and re.search(r"(?<![A-Za-z0-9-])" + re.escape(value) + r"(?![A-Za-z0-9-])", text, re.I))
+    return bool(value and value in text or raw and raw in text and (
+        catalog.get(FieldNormalizer.make_match_key(raw)) == value or re.search(r"[a-zA-Z]", raw)
+    ) or re.fullmatch(r"(?:第)?[一二三123](?:个|项)?[。!]?", text))
+
+
+def reconcile(text, required, candidates, *, literal_depth=None, uncertain=False, implicit_cable=None):
+    """Return canonical candidates, fields needing review and verified keys.
+
+    Compare every proposal before the extractor collapses duplicate keys.
+    Only a unique, syntactically complete assignment can repair an omission.
+    """
+    fields = {f["key"]: f for f in required if f.get("key") in LABELS}
+    catalog = _catalog(fields.get("cable_type", {}))
+    clauses = [c.strip() for c in _SPLIT.split(text) if c.strip()]
+    result = list(candidates)
+    blocked, verified = set(), {}
+    for key in fields:
+        proposals = [c for c in result if isinstance(c, dict) and str(c.get("canonical_key")).strip() == key]
+        related = [c for c in clauses if (LABELS[key] in c or
+                   (key == "wellhead_id" and "井口" in c) or (key == "cable_type" and re.search(r"(电缆|管道)类型", c)))]
+        found = [e for c in related if (e := _assignment(key, c, catalog))]
+        if key == "cable_type" and not found and implicit_cable:
+            found = [Evidence(implicit_cable["raw_value"], implicit_cable["normalized_value"])]
+        if key == "water_depth" and literal_depth:
+            found = [Evidence(literal_depth, depth_value(literal_depth))]
+        denied = any(_HOLD.search(c) or _ALTERNATIVES.search(c) for c in related)
+        if related and re.search(r"[,，;；]\s*(?:先别改|暂不修改|(?:先)?不要改|或(?:者)?|还是)", text):
+            denied = True
+        if key == "water_depth":
+            denied |= uncertain
+        if denied:
+            result = [c for c in result if c not in proposals]
+            continue
+        ambiguous = len(related) > 1 or len({e.value for e in found}) > 1
+        if not found and not ambiguous:
+            if proposals:
+                result = [c for c in result if c not in proposals or _supported(key, text, c, catalog)]
+            continue
+        result = [c for c in result if c not in proposals]
+        if ambiguous or found[0].value is None or not all(_matches(key, p, found[0], catalog) for p in proposals):
+            blocked.add(key)
+            continue
+        evidence = found[0]
+        verified[key] = evidence.value
+        result.append(dict(canonical_key=key, raw_key=key, raw_value=evidence.raw,
+                           normalized_value=evidence.value, confidence=1.0, resolution_method="rule_parser"))
+    return result, sorted(blocked), verified
+
+
+def message(key):
+    return f"{LABELS[key]}与原文不一致或有多个值，未修改，请重新确认{LABELS[key]}"
+
+
+def pending(items):
+    return {x["field"] for x in items if isinstance(x, dict) and x.get("kind") == REVIEW
+            and x.get("field") in LABELS}
+
+
+def reviews(previous, blocked, verified, slots):
+    waiting = set(previous) | set(blocked)
+    for key, value in verified.items():
+        slot = slots.get(key)
+        if slot and slot.status == "valid" and slot.value == value:
+            waiting.discard(key)
+        else:
+            waiting.add(key)
+    return [{"kind": REVIEW, "field": key, "message": message(key)} for key in sorted(waiting)]

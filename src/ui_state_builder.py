@@ -586,6 +586,11 @@ def _build_frontend_ui_state_locked(manager: "DialogueManager") -> dict:
 
         slots = _build_slots(manager, slot_snapshot=slot_snapshot)
         from .time_decision import KEYS, review
+        from . import key_field_evidence as evidence
+        pending_keys = evidence.pending(getattr(manager.slot_store, "unresolved", []) or [])
+        for slot in slots:
+            if slot["key"] in pending_keys:
+                slot.update(status="unresolved", validation_error=evidence.message(slot["key"]))
         pending_window = review(getattr(manager.slot_store, "unresolved", []) or [])
         if pending_window:
             for slot in slots:
@@ -601,7 +606,7 @@ def _build_frontend_ui_state_locked(manager: "DialogueManager") -> dict:
                 and (phase == "collecting" or constraint_state.get("purpose") == "interactive")):
             constraint_state.update(status="missing", overall_status="missing")
         actions = _compute_actions(phase, dialogue_mode)
-        if pending_window:
+        if pending_window or pending_keys:
             actions = {**actions, "can_publish": False, "can_confirm": False}
         checks = constraint_state.get("checks", {})
         if checks.get("C019") == "passed" and constraint_state["state_snapshot"]:

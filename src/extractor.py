@@ -20,6 +20,7 @@ from .turn_decisions import independent_of_depth
 from .model_profile import ModelRole, _is_unsupported_role_keyword_error
 from .normalizer import FieldNormalizer
 from . import time_decision as times
+from . import key_field_evidence as evidence
 from .operation_time_evidence import OPERATION_TIME_EVIDENCE, scope_operation_times
 from .task_time import parse_task_datetime
 from .relative_time_parser import parse_relative_datetime, parse_time_range
@@ -446,6 +447,20 @@ class ParameterExtractor:
                 c for c in raw_candidates if isinstance(c, dict) and c.get("canonical_key") in times.KEYS
             ), issue=time_unresolved[0] if time_unresolved else "")
 
+        blocked, verified = [], {}
+        if task_type_key:
+            ambiguous_depth = uncertain_depth(user_message)
+            raw_candidates, blocked, verified = evidence.reconcile(
+                user_message, extraction_required, raw_candidates,
+                literal_depth=explicit_depth_metres(user_message), uncertain=ambiguous_depth,
+                implicit_cable=(None if current_state.get("cable_type") else
+                                self._literal_cable_type(user_message, extraction_required)),
+            )
+            if ambiguous_depth and "water_depth" in allowed_keys and not repeats_current_depth(
+                user_message, current_state.get("water_depth")
+            ):
+                unresolved.append("水深未修改，请明确指定一个作业水深")
+            unresolved.extend(evidence.message(key) for key in blocked)
         normalized_candidates, resolver_unresolved = self._normalize_candidates(
             raw_candidates,
             allowed_keys,
@@ -456,47 +471,6 @@ class ParameterExtractor:
             time_message=time_message,
         )
 
-        if task_type_key and "water_depth" in allowed_keys:
-            if uncertain_depth(user_message):
-                normalized_candidates = [c for c in normalized_candidates if c["canonical_key"] != "water_depth"]
-                if not repeats_current_depth(user_message, current_state.get("water_depth")):
-                    resolver_unresolved.append("水深未修改，请明确指定一个作业水深")
-                literal = None
-            else:
-                literal = explicit_depth_metres(user_message)
-            if literal:
-                verified, _ = self._normalize_candidates(
-                    [{"canonical_key": "water_depth", "raw_value": literal,
-                      "normalized_value": literal, "resolution_method": "rule_parser"}],
-                    allowed_keys, extraction_required, current_state, conversation_history or [],
-                    user_message=user_message,
-                )
-                depth = next((c for c in normalized_candidates if c["canonical_key"] == "water_depth"), None)
-                if verified and depth is None:
-                    normalized_candidates.extend(verified)
-                elif verified and depth is not None:
-                    try:
-                        metres = float(verified[0]["normalized_value"])
-                        # Unit parsing may replace a JSON number with a value parsed from
-                        # raw_value. Check the original proposal too, just as for "79".
-                        proposed = next((
-                            c.get("normalized_value") for c in reversed(raw_candidates)
-                            if isinstance(c, dict) and c.get("canonical_key") == "water_depth"
-                        ), None)
-                        agrees = float(depth["normalized_value"]) == metres
-                        if isinstance(proposed, (int, float)):
-                            agrees = agrees and not isinstance(proposed, bool) and float(proposed) == metres
-                    except (TypeError, ValueError, OverflowError):
-                        agrees = False
-                    if not agrees:
-                        normalized_candidates.remove(depth)
-                        resolver_unresolved.append("水深与原文不一致，请重新确认水深（米）")
-
-        extracted_keys = {candidate["canonical_key"] for candidate in normalized_candidates}
-        if "cable_type" not in extracted_keys and not current_state.get("cable_type"):
-            cable = self._literal_cable_type(user_message, extraction_required)
-            if cable is not None:
-                normalized_candidates.append(cable)
         raw_mutations = result.get("list_mutations", [])
         list_mutations = raw_mutations if isinstance(raw_mutations, list) else []
         mutation_unresolved = []
@@ -535,6 +509,8 @@ class ParameterExtractor:
 
         return {
             "slot_candidates": normalized_candidates,
+            **({"field_review": blocked} if blocked else {}),
+            **({"verified_fields": verified} if verified else {}),
             **({"time_decision": decision} if decision and decision.operation != "unrelated" else {}),
             "unresolved": [
                 json.dumps(item, ensure_ascii=False) if isinstance(item, (dict, list)) else str(item).strip()

@@ -68,6 +68,7 @@ from .normalization_contract import (
 from .task_patch import build_task_patch, task_patch_to_legacy_updates
 from .knowledge_retriever import KnowledgeBase, RobotSelectionDataError
 from .extractor import ParameterExtractor, explicit_depth_metres
+from . import key_field_evidence as evidence
 from .draft_result import assignment_keys, depth_read_reply, draft_result, read_state_fallback, same_depth_assignment
 from .publication_review import draft_version
 from .mission_language import (
@@ -198,7 +199,7 @@ def _visible_diagnostics(items, labels, accepted, missing, english, aliases=None
     visible = []
     for item in items:
         text = str(item).strip()
-        if not text or _RETIRED_VESSEL_FIELD_TEXT.search(text):
+        if not text or _RETIRED_VESSEL_FIELD_TEXT.search(text) or re.fullmatch(r"(?:0|1)(?:\.\d+)?", text):
             continue
         if isinstance(item, str) and not re.search(r"[{}]|raw_text|raw_value|canonical_key", text):
             text = _INTERNAL_DETAIL.sub(lambda match: labels.get(match[0], match[0]), text)
@@ -2056,6 +2057,9 @@ class DialogueManager:
 
         if getattr(self, "archive_review_id", None):
             raise ArchiveReviewRequired(self.archive_review_id)
+        pending_keys = evidence.pending(self.slot_store.unresolved)
+        if pending_keys:
+            return self._record_urgency_reply(user_message, evidence.message(sorted(pending_keys)[0]))
         window_review = times.review(self.slot_store.unresolved)
         if window_review:
             return self._record_urgency_reply(user_message, window_review["message"])
@@ -3034,8 +3038,11 @@ class DialogueManager:
         # failures must not be carried into unrelated later turns; durable
         # per-field problems live on Slot.status/validation_error instead.
         # A pending operation window is part of the versioned snapshot, unlike ordinary diagnostics.
+        previous_fields = evidence.pending(_previous_unresolved)
+        field_review, verified_fields = [], {}
         previous_window = times.review(_previous_unresolved)
         new_unresolved = [previous_window] if previous_window else []
+        new_unresolved.extend(evidence.reviews(previous_fields, (), {}, new_slots))
         time_decision = None
 
         task_type_slot = new_slots.get("task_type_key")
@@ -3260,6 +3267,8 @@ class DialogueManager:
                 restrict_to_message=strict_scope,
             )
             time_decision = extraction_res.get("time_decision")
+            field_review = extraction_res.get("field_review", [])
+            verified_fields = extraction_res.get("verified_fields", {})
             date_without_time = False
             if ordinary_draft_task:
                 temporal = parse_relative_datetime_detail(user_message)
@@ -3401,6 +3410,8 @@ class DialogueManager:
                     )
                     return reply_write_without_candidates()
                 time_decision = target_extraction.get("time_decision")
+                field_review = target_extraction.get("field_review", [])
+                verified_fields = target_extraction.get("verified_fields", {})
                 extraction_res = self._merge_task_transition_extractions(
                     extraction_res,
                     target_extraction,
@@ -4061,6 +4072,14 @@ class DialogueManager:
                     + payload_editor.describe(saved_tools) + "。",
                 )
 
+        if previous_fields or field_review or verified_fields:
+            new_unresolved = [x for x in new_unresolved if not evidence.pending([x])]
+            for review in evidence.reviews(() if transition_state_active else previous_fields,
+                                           field_review, verified_fields, new_slots):
+                new_unresolved.append(review)
+                if review["message"] not in turn_unresolved:
+                    turn_unresolved.append(review["message"])
+
         if time_decision or previous_window:
             new_unresolved = [x for x in new_unresolved if x != previous_window]
             if transition_state_active:
@@ -4125,7 +4144,8 @@ class DialogueManager:
         # Preview the proposed schema without changing the visible draft
         # until the SlotStore transaction has committed.
         required_schema = self.builder.get_schema(curr_task_type_key, proposed_mode) if curr_task_type_key else []
-        cand_missing = bool(times.review(new_unresolved)) or not curr_task_type_key or any(
+        pending_review = bool(times.review(new_unresolved) or evidence.pending(new_unresolved))
+        cand_missing = pending_review or not curr_task_type_key or any(
             field["type"] not in ("auto", "fixed")
             and (not (slot := new_slots.get(field["key"])) or slot.status != "valid" or slot.value is None)
             for field in required_schema
@@ -4149,7 +4169,7 @@ class DialogueManager:
 
         if old_phase == "done":
             proposed_phase = "confirming" if not cand_missing else "collecting"
-        elif cand_missing and (proposed_mode != mode_before or times.review(new_unresolved)) and proposed_phase == "confirming":
+        elif cand_missing and (proposed_mode != mode_before or pending_review) and proposed_phase == "confirming":
             proposed_phase = "collecting"
         elif not cand_missing and proposed_phase not in ("blocked_hard", "blocked_soft", "confirming", "done"):
             proposed_phase = "confirming"
@@ -4233,7 +4253,7 @@ class DialogueManager:
         # 约束处理可能把 blocked_soft/blocked_hard 解除为 collecting。若此时
         # 必填字段已经齐全，必须继续完成本轮状态收敛，不能停在“无缺失但仍收集”。
         if (
-            not missing
+            not missing and not pending_review
             and self.phase == "collecting"
             and constraint_context.get("type") == "none"
         ):
@@ -4324,6 +4344,8 @@ class DialogueManager:
                 diagnostics.append(f"Please confirm {labels[key]}" if english else f"请核对{labels[key]}")
         receipt = draft_result(self, request_id, self._turn_start_version, before, accepted,
                                missing, diagnostics, labels)
+        if pending_keys := evidence.pending(self.slot_store.unresolved):
+            receipt["field_review"] = sorted(pending_keys)
         self.last_turn_result = receipt
         creating = prefix.startswith(("已创建「", "Created a draft for "))
         if creating and set(receipt["committed"]) == {"task_type"}:
