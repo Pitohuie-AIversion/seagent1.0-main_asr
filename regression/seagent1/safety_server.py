@@ -48,6 +48,10 @@ def counted(self, *args, **kw):
 
 
 ModelHTTP.complete = counted
+if os.environ.get("INTAKE_TRIAL") == "1":
+    from intake_faults import instrument
+    from src.llm_client import LLMClient
+    instrument(LLMClient)
 
 
 @run.app.after_request
@@ -56,6 +60,8 @@ def audit(response):
     response.headers["X-Duration-Calls"] = str(getattr(g, "duration_calls", 0))
     response.headers["X-Field-Injected"] = getattr(g, "field_injected", "")
     response.headers["X-Time-Injected"] = getattr(g, "injected", "")
+    response.headers["X-Intake-Injected"] = getattr(g, "intake_injected", "")
+    response.headers["X-Original-Route"] = getattr(g, "real_route", "")
     return response
 
 

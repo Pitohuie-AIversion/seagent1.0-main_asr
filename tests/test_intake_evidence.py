@@ -1,0 +1,126 @@
+"""Task intake must not depend on one lucky model classification."""
+import pytest
+
+from src.dialogue_manager import DialogueManager
+from src.knowledge_retriever import KnowledgeBase
+from tests.interaction_plan_support import make_plan, extraction_result, slot_candidate
+from tests.test_verified_draft import model
+
+TREE = "采油树控制面板插入"
+ORIGINAL = TREE + "，陵水17-2气田井口B07，机器人编号WROV-250-001，作业水深1.2千米。"
+
+
+@pytest.fixture(scope="module")
+def kb():
+    return KnowledgeBase()
+
+
+def routed(kb, plan, *candidates):
+    llm = model(extraction_result(*candidates))
+    if plan == "timeout":
+        def fail(*args, **kwargs):
+            raise TimeoutError("private routing failure")
+        llm.classify_interaction = fail
+    else:
+        llm.default_plan = plan
+    return DialogueManager(llm, kb)
+
+
+BAD_PLANS = [
+    make_plan("CLARIFY", clarification_reason="has_task=false"),
+    make_plan("READ", query_intent="KNOWLEDGE_QA"),
+    dict(make_plan("READ"), request_scope="reported"),
+    dict(make_plan("READ"), request_scope="off_topic"),
+    dict(make_plan("WRITE"), request_scope="mixed", write_segments=[1]),
+    dict(make_plan("WRITE"), request_scope="reported"),
+    make_plan("WRITE", confidence=0.1),
+    make_plan("CONTROL", emergency_action="stop"),
+    {"operation": "invalid"}, None, "timeout",
+]
+
+
+@pytest.mark.parametrize("plan", BAD_PLANS)
+def test_original_int15_uses_entire_request(kb, plan):
+    dm = routed(kb, plan)
+    reply = dm.process(ORIGINAL)
+    assert dm.task_state.get("task_type") == TREE
+    assert dm.task_state["water_depth"] == 1200
+    assert dm.task_state["equipment_unit_id"] == "WROV-250-001"
+    assert dm.task_state["wellhead_id"] == "B07"
+    assert dm.phase == "collecting" and dm.mode == "normal"
+    assert "has_task" not in reply and "private routing" not in reply
+
+
+@pytest.mark.parametrize("task", ["管缆巡检", "管缆埋设", TREE, "采油树控制面板拔出"])
+@pytest.mark.parametrize("sep", ["，", "; ", "\n", "。"])
+def test_exact_operation_and_schema(kb, task, sep):
+    dm = routed(kb, make_plan("READ"))
+    tree = task.startswith("采油树")
+    dm.process(sep.join([task, "水深320米", "井口编号B08" if tree else "管缆类型电力电缆"]))
+    assert dm.task_state.get("task_type") == task
+    assert dm.task_state["water_depth"] == 320
+    assert dm.task_state["wellhead_id" if tree else "cable_type"] == ("B08" if tree else "电力电缆")
+
+
+@pytest.mark.parametrize("fragment", [
+    "只咨询", "请先解释一下", "是否可行", "能不能做", "请评估风险", "合适吗？",
+    "先不要创建", "暂不建单", "不要写入", "等领导批准再建", "仅供参考", "仅作示例",
+    "以上是转述", "这是昨天的记录", "先别安排", "不需要创建", "请比较一下", "仅作假设",
+])
+def test_even_an_incorrect_write_cannot_start_a_read_only_form(kb, fragment):
+    dm = routed(kb, dict(make_plan("WRITE"), write_segments=[1, 2, 3, 4]),
+                slot_candidate("task_type", TREE))
+    reply = dm.process(ORIGINAL.rstrip("。")+"，"+fragment)
+    assert not dm.task_state.get("task_type_key")
+    assert not dm.pending_fields and not dm.llm.extract_calls
+    assert "已记录" not in reply
+
+
+@pytest.mark.parametrize("text", [
+    "假如"+ORIGINAL, "如果"+ORIGINAL, "老板说："+ORIGINAL, "“"+ORIGINAL+"”", "举例："+ORIGINAL,
+    "请问"+ORIGINAL+"可行吗？", ORIGINAL+"以及管缆巡检，水深300米。",
+])
+def test_non_action_or_multiple_operations(kb, text):
+    dm = routed(kb, make_plan("WRITE"), slot_candidate("task_type", TREE))
+    dm.process(text)
+    assert not dm.task_state.get("task_type_key") and not dm.pending_fields
+
+
+@pytest.mark.parametrize("text", [
+    TREE, TREE+"，井口B07", TREE+"，水深1.2千米，水深1200米", TREE+"，井口B07，井口C09",
+    TREE+"，水深300米，管缆类型电力电缆", "管缆巡检，井口B07，水深300米",
+    TREE+"，井口B07，水深约300米", TREE+"，井口B07，机器人编号FAKE-1-123",
+    TREE+"，井口B07，距离300米", TREE+"，井口B07，水深1200米，更多信息稍后确认",
+])
+def test_do_not_upgrade_weak_evidence(kb, text):
+    dm = routed(kb, make_plan("CLARIFY"))
+    dm.process(text)
+    assert not dm.task_state.get("task_type_key") and not dm.pending_fields
+
+
+def test_no_implicit_switch_when_draft_exists(kb):
+    dm = routed(kb, make_plan("WRITE"), slot_candidate("task_type", "管缆巡检"))
+    dm.process("创建管缆巡检，水深300米")
+    before = dm.task_state.copy()
+    assert before["water_depth"] == 300
+    dm.llm.default_plan = make_plan("CLARIFY")
+    dm.process(ORIGINAL)
+    assert dm.task_state == before
+
+
+@pytest.mark.parametrize("wrong", ["管缆巡检", "采油树控制面板拔出"])
+def test_extractor_cannot_redirect_named_operation(kb, wrong):
+    dm = routed(kb, make_plan("READ"), slot_candidate("task_type", wrong))
+    dm.process(ORIGINAL)
+    assert dm.task_state.get("task_type") == TREE
+    assert dm.task_state["water_depth"] == 1200
+
+
+def test_frozen_intake_expectations():
+    import json
+    from regression.seagent1.intake_cases import DATA, generate
+    cases = list(map(json.loads, DATA.read_text(encoding="utf-8").splitlines()))
+    assert cases == generate()
+    assert len(cases) == len({x["text"] for x in cases}) == 500
+    assert sum(bool(x["fault"]) for x in cases) == 100
+    assert cases[0]["text"] == ORIGINAL

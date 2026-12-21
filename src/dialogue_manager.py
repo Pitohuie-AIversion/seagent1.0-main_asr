@@ -285,6 +285,7 @@ from .slot_store import (
 
 from .exceptions import ArchiveReviewRequired, TaskPersistenceError, IntentIdConflict, IdReservationError, TaskRollbackError
 from .intent_router import IntentRouter, IntentRouteResult
+from .intake_evidence import inspect_form
 from .trial_metrics import classify_confirmation, classify_validation, measure_stage
 from .trial_schedule import plan_beyond_trial
 from .draft_turn import (
@@ -2547,6 +2548,7 @@ class DialogueManager:
                 if field is not None:
                     reply = payload_editor.preview(preview_edits, state.get("payload") or [], field, catalog)
                     return self._record_urgency_reply(user_message, reply)
+        original_turn = user_message
         draft_turn = scope_draft_turn(user_message)
         if not draft_turn.text:
             if has_business_question(user_message) or (
@@ -2739,6 +2741,19 @@ class DialogueManager:
         #   会把原本的 task_collection 先覆盖成 knowledge_qa，
         #   后续 _already_in_task 检测（用 self.dialogue_mode）永远 False。
         route_text = urgency.text if urgency.scoped and not urgency.read_only else user_message
+        form_task = None
+        protect_form = False
+        if (old_phase not in {"done", "rejected"} and not chosen and not execution_control_requested
+                and not urgency.change and not urgency.conflict and pending_urgency is None):
+            form = inspect_form(original_turn, self.kb)
+            protect_form = form.question or form.hold
+            if form.task and not strict_scope and not urgency.read_only and original_turn == route_text:
+                if has_draft and form.task != self.task_state.get("task_type"):
+                    return self._record_urgency_reply(
+                        user_message, "当前草稿已保留。要切换任务请明确说明，或在新会话中创建另一项任务。",
+                    )
+                if not has_draft and old_phase == "collecting":
+                    form_task = form.task
         device = device_intent(route_text, self.kb)
         deferred = device.hold or self._user_deferred_robot_unit(route_text)
         named = mentioned_tasks(route_text, self.kb.get_task_type_map())
@@ -2797,6 +2812,19 @@ class DialogueManager:
         )
 
         plan = route.interaction_plan
+        if protect_form:
+            self._pending_urgency = pending_urgency
+            if plan and plan.operation == "READ":
+                return self._handle_non_task_route(route_text, route, request_id)
+            return self._record_urgency_reply(
+                user_message, "未创建或修改任务。若要咨询，请说明需要核对的内容。",
+            )
+        if form_task:
+            # A whole form is one request. Never replay control/urgency actions or
+            # partial model projections on top of its verified operation.
+            route = IntentRouteResult("WRITE", 1.0, "catalog_task_form", source="intake_evidence")
+            plan = None
+            strict_scope = True
         # Explicit constraints belong to the user, even if planning omitted them.
         pending_answer = pending_urgency is not None and answers_task_question(route_text, named)
         force_write = bool(tool_order or chosen or urgency.change is not None or urgency.conflict or device_order or pending_answer)
@@ -2933,9 +2961,9 @@ class DialogueManager:
             )
             return self._record_urgency_reply(user_message, reply)
 
-        ordinary_draft_task = None
+        ordinary_draft_task = form_task
         if (
-            not draft_key and old_phase == "collecting" and urgency_mode is None
+            not form_task and not draft_key and old_phase == "collecting" and urgency_mode is None
             and not urgency.read_only and not current_task_requested
             and route.dialogue_mode != "emergency_intervention" and not requests_execution_control(urgency.text)
         ):
@@ -3132,7 +3160,7 @@ class DialogueManager:
 
         if (device_order or tool_order) and not draft_key and target:
             ordinary_draft_task = target
-        known_task_name = chosen
+        known_task_name = chosen or form_task
         if urgency_mode is not None and len(named_tasks) == 1:
             known_task_name = next(iter(named_tasks))
         if not task_type_key and known_task_name:
@@ -3263,9 +3291,15 @@ class DialogueManager:
                 ROV2type=self.kb.ROV2type,
                 conversation_history=self.conversation_history,
                 allow_empty_for_side_effect=has_acknowledge_action,
-                allow_task_type_transition=True,
+                allow_task_type_transition=not form_task,
                 restrict_to_message=strict_scope,
             )
+            if form_task:
+                # The task was resolved from the catalog before field extraction.
+                extraction_res["slot_candidates"] = [
+                    c for c in extraction_res.get("slot_candidates", [])
+                    if not isinstance(c, dict) or c.get("canonical_key") not in {"task_type_key", "task_type"}
+                ]
             time_decision = extraction_res.get("time_decision")
             field_review = extraction_res.get("field_review", [])
             verified_fields = extraction_res.get("verified_fields", {})

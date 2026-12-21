@@ -80,6 +80,14 @@ def _assignment(key, clause, catalog):
     return None
 
 
+def assignment_key(clause, schema):
+    """Share exact value and unit parsing with the pre-write intake decision."""
+    for key in LABELS:
+        if key in schema and _assignment(key, clause, _catalog(schema[key])):
+            return key
+    return None
+
+
 def _implicit_cables(message, catalog):
     if re.search(
         r"[?？]|如果|假如|假设|能否|是否|不要|不是|取消|\b(?:if|maybe|do not|don't|without|instead of|rather than)\b",
