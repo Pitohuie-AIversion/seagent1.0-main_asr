@@ -285,7 +285,7 @@ from .slot_store import (
 
 from .exceptions import ArchiveReviewRequired, TaskPersistenceError, IntentIdConflict, IdReservationError, TaskRollbackError
 from .intent_router import IntentRouter, IntentRouteResult
-from .intake_evidence import IntakeEvidence, inspect_form
+from .intake_evidence import IntakeEvidence, form_query_reply, inspect_form
 from .trial_metrics import classify_confirmation, classify_validation, measure_stage
 from .trial_schedule import plan_beyond_trial
 from .draft_turn import (
@@ -2813,10 +2813,11 @@ class DialogueManager:
         plan = route.interaction_plan
         if form.question or form.hold:
             self._pending_urgency = pending_urgency
-            if form.hold and not form.question:
-                return self._record_urgency_reply(user_message, "已按要求保留原状，未创建或修改任务。")
+            self._switch_dialogue_mode("knowledge_qa", source="intake_evidence", reason="read_only_form")
+            answer = form_query_reply(form, original_turn, self.kb, self.builder)
+            if answer:
+                return self._record_urgency_reply(user_message, answer)
             if plan and plan.operation == "READ":
-                self._switch_dialogue_mode("knowledge_qa", source=route.source, reason=route.reason)
                 return self._handle_non_task_route(route_text, route, request_id)
             return self._record_urgency_reply(
                 user_message, "未创建或修改任务。若要咨询，请说明需要核对的内容。",

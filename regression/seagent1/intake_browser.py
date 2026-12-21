@@ -47,6 +47,10 @@ async def exercise(browser, url, work, case, out, row, python, env):
             assert not any(x in turn["reply"] for x in ("has_task=", "INJECTED", "injected router timeout"))
             if case["category"] in ("示例与转述", "否定与延后", "故障注入·误建"):
                 assert "未创建或修改任务" in turn["reply"], turn["reply"][:100]
+            if any(keyword in text for keyword in ("是否可行", "评估", "风险", "能不能做", "合适吗", "合理", "可以吗")):
+                assert "未进行完整准入" in turn["reply"] and "未创建或修改任务" in turn["reply"]
+            if "需要什么工具" in text:
+                assert "可选的工具" in turn["reply"] and "未创建或修改任务" in turn["reply"]
             if previous:
                 assert data["session_id"] == previous["session_id"]
                 assert state == previous["collected"] and turn["version"] == previous["ui_state"]["slot_version"]

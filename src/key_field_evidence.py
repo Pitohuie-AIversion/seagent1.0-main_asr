@@ -80,11 +80,11 @@ def _assignment(key, clause, catalog):
     return None
 
 
-def assignment_key(clause, schema):
+def assignment_fact(clause, schema):
     """Share exact value and unit parsing with the pre-write intake decision."""
     for key in LABELS:
-        if key in schema and _assignment(key, clause, _catalog(schema[key])):
-            return key
+        if key in schema and (fact := _assignment(key, clause, _catalog(schema[key]))):
+            return key, fact.value
     return None
 
 

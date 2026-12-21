@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from .key_field_evidence import assignment_key
+from .key_field_evidence import assignment_fact
 from .task_request_guard import analyze_task_request, task_aliases
 
 _SPLIT = re.compile(r"[，,；;。！!\n]+")
@@ -29,20 +29,23 @@ class IntakeEvidence:
     task: str | None = None
     question: bool = False
     hold: bool = False
+    query_key: str | None = None
+    depth: float | None = None
+    unit: str | None = None
 
 
 def _field(clause, schema, kb):
     unit = _UNIT.fullmatch(clause)
     if unit and "equipment_unit_id" in schema:
         if any(row["unit_id"] == unit[1] for row in kb.robot_fleet["fleet_units"]):
-            return "equipment_unit_id"
+            return "equipment_unit_id", unit[1]
         return None
     if "井口" in clause:
         location = clause.partition("井口")[0]
         if location and not any(location in (row["name"], *row.get("aliases", ()))
                                 for row in kb.environment["oil_fields"]):
             return None
-    return assignment_key(clause, schema)
+    return assignment_fact(clause, schema)
 
 
 def inspect_form(text, kb):
@@ -78,12 +81,50 @@ def inspect_form(text, kb):
         return IntakeEvidence()
     template = kb.get_task_schema(mapping[name])
     schema = {f["key"]: f for f in template["output_schema"]["normal"]}
-    keys = [_field(part.rstrip("？?"), schema, kb) for part in clauses]
-    facts = set(keys) - {None}
+    assignments = [fact for part in clauses if (fact := _field(part.rstrip("？?"), schema, kb))]
+    facts = dict(assignments)
     if len(facts) < 2:
         return IntakeEvidence()
     if hold or question:
-        return IntakeEvidence(question=question, hold=hold)
-    if len(facts) != len(keys):
+        if len(facts) != len(assignments):
+            return IntakeEvidence(question=question, hold=hold)
+        return IntakeEvidence(question=question, hold=hold, query_key=mapping[name],
+                              depth=facts.get("water_depth"), unit=facts.get("equipment_unit_id"))
+    if len(facts) != len(clauses):
         return IntakeEvidence()
     return IntakeEvidence(task=name)
+
+
+_FEASIBILITY = re.compile(r"可行|评估|风险|能不能做|合适吗|可以吗|合理吗|是否合理|靠谱吗|能否作业|能否执行")
+
+
+def form_query_reply(form, text, kb, builder):
+    """Give a scoped answer, without treating equipment limits as approval."""
+    if not form.question:
+        return "已按要求保留原状，未创建或修改任务。"
+    if not form.query_key:
+        return "请先核对重复或冲突的参数。未创建或修改任务。"
+    if "需要什么工具" in text:
+        fields = builder.get_required(form.query_key, "normal", {})
+        options = next((f.get("allowed_values") for f in fields if f["key"] == "payload"), None)
+        if options:
+            return ("该任务可选的工具有" + "、".join(options)
+                    + "。具体组合需结合设备及作业要求核对。未创建或修改任务。")
+    if not _FEASIBILITY.search(text):
+        return None
+    summary = "现有信息不足以确认作业可行性。"
+    variants = kb.get_task_allowed_robot_variants(form.query_key)
+    if form.unit:
+        unit = kb.resolve_robot_unit(form.unit, form.query_key)
+        robot = unit and unit["robot"]
+        if not robot or not any(r["variant_id"] == robot["variant_id"] for r in variants):
+            summary = f"{form.unit} 不在该任务的适用设备范围内。"
+        elif form.depth and robot.get("max_depth_m"):
+            limit = robot["max_depth_m"]
+            relation = "超出" if form.depth > limit else "未超出"
+            summary = f"作业水深 {form.depth:g} 米，{relation} {form.unit} 的最大作业水深 {limit:g} 米。"
+    elif form.depth and not re.search(r"机号|设备编号|机器人编号", text):
+        count = sum((r.get("max_depth_m") or 0) >= form.depth for r in variants)
+        summary = f"按 {form.depth:g} 米水深初筛，有 {count} 个适用型号满足水深要求。"
+    return (summary + "尚需核对作业时间、位置、设备状态、携带工具和环境约束。"
+            "本轮未进行完整准入校验，未创建或修改任务。")

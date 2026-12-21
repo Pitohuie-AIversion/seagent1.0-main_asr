@@ -148,3 +148,39 @@ def test_explicit_catalog_number_in_form_survives_empty_extraction(kb, task, uni
     dm.process(f"{task}，水深212米，管缆类型电力电缆，机器人编号{unit}。")
     assert dm.task_state.get("equipment_unit_id") == unit
     assert dm.task_state.get("cable_type") == "电力电缆"
+
+
+@pytest.mark.parametrize("op", ["WRITE", "READ", "CLARIFY", "CONTROL"])
+@pytest.mark.parametrize("question", ["是否可行？", "请评估风险", "能不能做", "这样可以吗？"])
+def test_feasibility_questions_are_read_only_and_bounded(kb, op, question):
+    dm = routed(kb, make_plan(op, emergency_action="stop" if op == "CONTROL" else None))
+    reply = dm.process(ORIGINAL + question)
+    assert not dm.task_state and not dm.llm.extract_calls and not dm.llm.chat_calls
+    assert "1200 米" in reply and "3000 米" in reply
+    assert "未进行完整准入" in reply and "未创建或修改任务" in reply
+
+
+@pytest.mark.parametrize("depth", ["501米", "0.501千米"])
+def test_depth_limit_question_rejects_out_of_range(kb, depth):
+    dm = routed(kb, make_plan("WRITE"))
+    reply = dm.process(f"管缆埋设，管缆类型电力电缆，水深{depth}，机器人编号CRAWLER-1600-001，是否可行？")
+    assert "超出" in reply and "500 米" in reply and not dm.task_state
+
+
+def test_incompatible_unit_cannot_receive_approval(kb):
+    dm = routed(kb, make_plan("READ"))
+    reply = dm.process(ORIGINAL.replace("WROV-250-001", "CRAWLER-1600-001") + "是否可行？")
+    assert "不在" in reply and "未进行完整准入" in reply and not dm.task_state
+
+
+def test_tool_consultation_uses_the_requested_task(kb):
+    dm = routed(kb, make_plan("WRITE"))
+    reply = dm.process(ORIGINAL + "需要什么工具？")
+    assert "液压飞线插拔工具" in reply and "未创建或修改任务" in reply
+    assert not dm.task_state and not dm.llm.extract_calls
+
+
+def test_repeated_parameter_never_uses_last_depth_to_approve(kb):
+    dm = routed(kb, make_plan("READ"))
+    reply = dm.process(ORIGINAL + "水深300米，是否可行？")
+    assert "核对重复或冲突" in reply and not dm.task_state
