@@ -23,7 +23,7 @@ _ASSIGN = {
 }
 _WELL = re.compile(r"[A-Za-z]{1,5}-?\d{1,6}(?:-[A-Za-z0-9]{1,6})?")
 _HOLD = re.compile(r"不要|别改|先别|暂不|暂缓|不改|不用|无需|不写|不设置|不是|不确定|不超过|不少于|大于|小于|至少|最多|禁止|保持不变|取消|"
-                   r"假如|比如|如果|例如|假设|示例|转述|原话|[？?“”‘’]|或者|还是|也许|可能|待定|能否|是否|不填|不变|参考原值|稍后提供|还没想好")
+                   r"假如|比如|如果|例如|假设|示例|转述|原话|[？?“”‘]|或者|还是|也许|可能|待定|能否|是否|不填|不变|参考原值|稍后提供|还没想好")
 _ALTERNATIVES = re.compile(r"或|还是|[、~～]|(?:至|到|和)(?=\s*[A-Za-z0-9])")
 
 
@@ -80,6 +80,27 @@ def _assignment(key, clause, catalog):
     return None
 
 
+def _implicit_cables(message, catalog):
+    if re.search(
+        r"[?？]|如果|假如|假设|能否|是否|不要|不是|取消|\b(?:if|maybe|do not|don't|without|instead of|rather than)\b",
+        message, re.I,
+    ):
+        return []
+    phrases = re.findall(
+        r"(?:^|[,;.!]\s*)\s*(?:use\s+(?:an?\s+|the\s+)?|"
+        r"(?:set\s+the\s+)?(?:cable|pipeline)\s+type\s*(?::|is\b|to\b)\s*)([^,;.!?\n]+)",
+        message, re.I,
+    )
+    phrases.extend(re.findall(
+        r"(?:^|[，,；;。.!！\n])\s*(?:请\s*)?(?:准备|安排|发起|开展|创建)\s*(?:一条|一项|一次)?\s*"
+        r"([^，,；;。.!！\n]+?)\s*(?:巡检|埋设)(?:任务|作业)?\s*(?=$|[，,；;。.!！\n])",
+        message,
+    ))
+
+    return [Evidence(phrase.strip(), catalog[key]) for phrase in phrases
+            if (key := FieldNormalizer.make_match_key(phrase)) in catalog]
+
+
 def _matches(key, proposal, evidence, catalog):
     value = proposal.get("normalized_value")
     if isinstance(value, bool) or not isinstance(value, (str, float, int)):
@@ -106,6 +127,15 @@ def _supported(key, text, candidate, catalog):
             return False
         depth_clauses = [c for c in _SPLIT.split(text) if re.search(r"深度|水深|\bdepth\b|下潜", c, re.I)]
         if depth_clauses:
+            # Preserve the established invalid-input conflict/cancel path.
+            # A non-numeric proposal for an explicit attempted edit must reach
+            # the normalizer, but cannot authorize a new numeric value.
+            if raw and raw in text and not _DEPTH.search(value) and not re.search(
+                r"[-+]?\d+(?:\.\d+)?\s*(?:m|米|公尺)?$", value, re.I
+            ) and re.search(r"水深(?:改为|改成|修改为|调整为)", text):
+                return True
+            if raw and raw in text and _DEPTH.fullmatch(raw) and depth_value(raw) == depth_value(value):
+                return True
             return any(re.search(r"\d|[一二两三四五六七八九十百千零]|\b(?:one|two|three|hundred|thousand)\b",
                                  c, re.I) for c in depth_clauses)
         return bool(re.search(r"(?:\d|[一二两三四五六七八九十百千])\s*(?:米|公里|英尺|km\b|m\b|ft\b|feet\b|met(?:er|re)s?\b)", text, re.I)
@@ -123,7 +153,7 @@ def _supported(key, text, candidate, catalog):
 
 
 def reconcile(text, required, candidates, *, literal_depth=None, uncertain=False,
-              implicit_cable=None, strict_scope=False):
+              allow_implicit_cable=True, strict_scope=False):
     """Return canonical candidates, fields needing review and verified keys.
 
     Compare every proposal before the extractor collapses duplicate keys.
@@ -140,8 +170,8 @@ def reconcile(text, required, candidates, *, literal_depth=None, uncertain=False
                    (key == "water_depth" and re.search(r"\bdepth\b", c, re.I)) or
                    (key == "wellhead_id" and "井口" in c) or (key == "cable_type" and re.search(r"(电缆|管道)类型", c)))]
         found = [e for c in related if (e := _assignment(key, c, catalog))]
-        if key == "cable_type" and not found and implicit_cable:
-            found = [Evidence(implicit_cable["raw_value"], implicit_cable["normalized_value"])]
+        if key == "cable_type" and (allow_implicit_cable or found):
+            found.extend(_implicit_cables(text, catalog))
         if key == "water_depth" and literal_depth:
             found = [Evidence(literal_depth, depth_value(literal_depth))]
         denied = any(_HOLD.search(c) or _ALTERNATIVES.search(c) for c in related)
@@ -157,7 +187,7 @@ def reconcile(text, required, candidates, *, literal_depth=None, uncertain=False
         if denied:
             result = [c for c in result if c not in proposals]
             continue
-        ambiguous = len(related) > 1 and (len(found) != len(related) or len({e.value for e in found}) > 1)
+        ambiguous = len({e.value for e in found}) > 1 or (len(related) > 1 and len(found) < len(related))
         if not found and not ambiguous:
             if proposals:
                 result = [c for c in result if c not in proposals or (

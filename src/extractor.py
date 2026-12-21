@@ -457,8 +457,7 @@ class ParameterExtractor:
                 user_message, extraction_required, raw_candidates,
                 literal_depth=explicit_depth_metres(user_message), uncertain=ambiguous_depth,
                 strict_scope=restrict_to_message,
-                implicit_cable=(None if current_state.get("cable_type") else
-                                self._literal_cable_type(user_message, extraction_required)),
+                allow_implicit_cable=not current_state.get("cable_type"),
             )
             if ambiguous_depth and "water_depth" in allowed_keys and not repeats_current_depth(
                 user_message, current_state.get("water_depth")
@@ -522,49 +521,6 @@ class ParameterExtractor:
                 if str(item).strip()
             ],
             "list_mutations": list_mutations,
-        }
-
-    @staticmethod
-    def _literal_cable_type(message: str, required: list[dict]) -> dict | None:
-        """Recover an omitted catalog cable type from an explicit write request."""
-        field = next((field for field in required if field.get("key") == "cable_type"), None)
-        if not field or re.search(
-            r"[?？]|如果|假如|假设|能否|是否|不要|不是|取消|\b(?:if|maybe|do not|don't|without|instead of|rather than)\b",
-            message, re.I,
-        ):
-            return None
-        phrases = re.findall(
-            r"(?:^|[,;.!]\s*)\s*(?:use\s+(?:an?\s+|the\s+)?|"
-            r"(?:set\s+the\s+)?(?:cable|pipeline)\s+type\s*(?::|is\b|to\b)\s*)([^,;.!?\n]+)",
-            message, re.I,
-        )
-        phrases.extend(re.findall(
-            r"(?:^|[，,；;。.!！\n])\s*(?:请\s*)?(?:管缆|电缆|管道)类型\s*(?:设置为|为|是|[:：])\s*([^，,；;。.!！\n]+)",
-            message,
-        ))
-        phrases.extend(re.findall(
-            r"(?:^|[，,；;。.!！\n])\s*(?:请\s*)?(?:准备|安排|发起|开展|创建)\s*(?:一条|一项|一次)?\s*"
-            r"([^，,；;。.!！\n]+?)\s*(?:巡检|埋设)(?:任务|作业)?\s*(?=$|[，,；;。.!！\n])",
-            message,
-        ))
-
-        allowed = field.get("allowed_values") or []
-        by_alias = {FieldNormalizer.make_match_key(value): value for value in allowed}
-        by_alias.update({
-            FieldNormalizer.make_match_key(alias): value
-            for alias, value in field.get("alias_mappings", {}).items() if value in allowed
-        })
-        matches = {}
-        for phrase in phrases:
-            value = by_alias.get(FieldNormalizer.make_match_key(phrase))
-            if value is not None:
-                matches.setdefault(value, phrase.strip())
-        if len(matches) != 1:
-            return None
-        value, raw = next(iter(matches.items()))
-        return {
-            "canonical_key": "cable_type", "raw_key": "cable_type", "raw_value": raw,
-            "normalized_value": value, "confidence": 1.0, "resolution_method": "rule_parser",
         }
 
     @staticmethod
