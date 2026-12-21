@@ -4073,7 +4073,8 @@ class DialogueManager:
                 )
 
         if previous_fields or field_review or verified_fields:
-            new_unresolved = [x for x in new_unresolved if not evidence.pending([x])]
+            new_unresolved = [x for x in new_unresolved
+                              if not isinstance(x, dict) or x.get("kind") != evidence.REVIEW]
             for review in evidence.reviews(() if transition_state_active else previous_fields,
                                            field_review, verified_fields, new_slots):
                 new_unresolved.append(review)

@@ -177,7 +177,52 @@ def test_forged_raw_value_not_treated_as_omission_under_strict_scope(key, text, 
     field = dict(key=key, type=field_type)
     if key == "cable_type":
         field["allowed_values"] = ["海底油气管道", "电力电缆"]
-    output = ex.extract_updates(text, {}, TREE if key == "wellhead_id" else "pipeline_inspection",
+    output = ex.extract_updates(text, {}, "tree_valve_operation" if key == "wellhead_id" else "pipeline_inspection",
                                 required=[field], restrict_to_message=True)
     assert output["field_review"] == [key]
     assert not output["slot_candidates"]
+
+
+@pytest.mark.parametrize("text", ["管道长度300米", "起点距离300米", "行进距离1.2千米", "距海底100米"])
+def test_distance_is_not_depth_even_if_model_claims_it(kb, text):
+    dm = create(kb, text, slot_candidate("water_depth", 300, raw_value="300米"))
+    assert not dm.task_state.get("water_depth")
+
+
+def test_genuine_publish_guard_on_otherwise_complete_draft(tmp_path):
+    from datetime import datetime
+    from src.simulated_time import evaluate_at
+    from tests.test_slot_consistency import seed_complete_valid_pipeline_task
+    store = KnowledgeBase()
+    llm = model(extraction_result(slot_candidate("water_depth", "1.2", raw_value="1.2千米")))
+    with evaluate_at(datetime.fromisoformat("2026-12-17T19:34:30+08:00")):
+        dm = DialogueManager(llm, store)
+        seed_complete_valid_pipeline_task(dm, store)
+        previous = dm.slot_store.get_task_state()["water_depth"]
+        dm.process("水深改为1.2千米")
+        assert dm.task_state["water_depth"] == previous
+        assert dm.last_turn_result["field_review"] == ["water_depth"]
+        other = DialogueManager(model(), store)
+        other.load_snapshot(dm.export_snapshot())
+        other.refresh_external_state_constraints()
+        assert not build_frontend_ui_state(other)["actions"]["can_publish"]
+        other.process("确认发布")
+        assert not other.final_result
+        other.process("水深改为310米")
+        assert other.task_state["water_depth"] == 310
+        assert not other.last_turn_result.get("field_review")
+        assert other.phase == "confirming"
+
+
+@pytest.mark.parametrize("text", ["水深还没想好", "水深稍后提供", "水深不变", "水深参考原值", "水深不填，机号WROV-250-001"])
+def test_field_label_is_not_a_depth_value(kb, text):
+    dm = create(kb, text, slot_candidate("water_depth", 250))
+    assert not dm.task_state.get("water_depth")
+
+
+def test_no_invented_depth_when_task_alone_requested(kb):
+    dm = DialogueManager(model(extraction_result(slot_candidate("task_type", "管缆巡检")),
+                               extraction_result(slot_candidate("water_depth", 300))), kb)
+    dm.process("创建一个管缆巡检任务")
+    assert not dm.task_state.get("water_depth")
+    assert "water_depth" not in dm.last_turn_result["committed"]

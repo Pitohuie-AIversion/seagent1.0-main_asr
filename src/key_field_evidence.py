@@ -16,13 +16,14 @@ _DEPTH = re.compile(r"(?P<number>[0-9]{1,7}(?:\.[0-9]+)?|[一二两三四五六�
                     r"(?P<unit>千米|公里|km|米|m|英尺|ft|feet)", re.I)
 _FACTORS = {"千米": "1000", "公里": "1000", "km": "1000", "英尺": "0.3048", "feet": "0.3048", "ft": "0.3048"}
 _ASSIGN = {
-    "water_depth": re.compile(_PREFIX + r"(?:作业)?水深" + _SET + r"(.+)"),
-    "cable_type": re.compile(_PREFIX + r"(?:管缆|电缆|管道)类型" + _SET + r"(.+)"),
-    "wellhead_id": re.compile(_PREFIX + r"(?:[一-龥A-Za-z0-9-]{1,25}(?:气田|油田))?井口(?:编号)?" + _SET + r"(.+)"),
+    "water_depth": re.compile(_PREFIX + r"(?:(?:修改|设置|调整)?(?:作业)?水深(?:深度)?|(?:water\s+)?depth)"
+                              + _SET + r"(?:is\s+|to\s+)?(.+)", re.I),
+    "cable_type": re.compile(_PREFIX + r"(?:修改|设置|调整)?(?:管缆|电缆|管道)类型" + _SET + r"(.+)"),
+    "wellhead_id": re.compile(_PREFIX + r"(?:(?:修改|设置|调整)|[一-龥A-Za-z0-9-]{1,25}(?:气田|油田))?井口(?:编号)?" + _SET + r"(.+)"),
 }
 _WELL = re.compile(r"[A-Za-z]{1,5}-?\d{1,6}(?:-[A-Za-z0-9]{1,6})?")
 _HOLD = re.compile(r"不要|别改|先别|暂不|暂缓|不改|不用|无需|不写|不设置|不是|不确定|不超过|不少于|大于|小于|至少|最多|禁止|保持不变|取消|"
-                   r"假如|比如|如果|例如|假设|示例|转述|原话|[？?“”‘’]|或者|还是|也许|可能|待定|能否|是否")
+                   r"假如|比如|如果|例如|假设|示例|转述|原话|[？?“”‘’]|或者|还是|也许|可能|待定|能否|是否|不填|不变|参考原值|稍后提供|还没想好")
 _ALTERNATIVES = re.compile(r"或|还是|[、~～]|(?:至|到|和)(?=\s*[A-Za-z0-9])")
 
 
@@ -99,8 +100,14 @@ def _supported(key, text, candidate, catalog):
     value = str(candidate.get("normalized_value", "")).strip()
     raw = str(candidate.get("raw_value", "")).strip()
     if key == "water_depth":
-        if re.search(r"深度|水深|\bdepth\b|下潜", text, re.I):
-            return True
+        if not re.search(r"水深|下潜|\bdepth\b", text, re.I) and re.search(
+            r"长度|距离|管径|直径|宽度|高度|距海底|离海底|航程|里程|\b(?:distance|length|width|height|diameter)\b", text, re.I
+        ):
+            return False
+        depth_clauses = [c for c in _SPLIT.split(text) if re.search(r"深度|水深|\bdepth\b|下潜", c, re.I)]
+        if depth_clauses:
+            return any(re.search(r"\d|[一二两三四五六七八九十百千零]|\b(?:one|two|three|hundred|thousand)\b",
+                                 c, re.I) for c in depth_clauses)
         return bool(re.search(r"(?:\d|[一二两三四五六七八九十百千])\s*(?:米|公里|英尺|km\b|m\b|ft\b|feet\b|met(?:er|re)s?\b)", text, re.I)
                     or re.fullmatch(r"\s*\d+(?:\.\d+)?[。！!]?\s*", text))
     if key == "wellhead_id":
@@ -110,12 +117,13 @@ def _supported(key, text, candidate, catalog):
         return True
     if raw and raw in text and len(raw) >= 2 and {v for v in catalog.values() if raw in v} == {value}:
         return True
-    return bool(value and value in text or raw and raw in text and (
+    return bool((value and value in text) or (raw and raw in text and (
         catalog.get(FieldNormalizer.make_match_key(raw)) == value or re.search(r"[a-zA-Z]", raw)
-    ) or re.fullmatch(r"(?:第)?[一二三123](?:个|项)?[。!]?", text))
+    )) or re.fullmatch(r"(?:第)?[一二三123](?:个|项)?[。!]?", text))
 
 
-def reconcile(text, required, candidates, *, literal_depth=None, uncertain=False, implicit_cable=None, strict_scope=False):
+def reconcile(text, required, candidates, *, literal_depth=None, uncertain=False,
+              implicit_cable=None, strict_scope=False):
     """Return canonical candidates, fields needing review and verified keys.
 
     Compare every proposal before the extractor collapses duplicate keys.
@@ -129,6 +137,7 @@ def reconcile(text, required, candidates, *, literal_depth=None, uncertain=False
     for key in fields:
         proposals = [c for c in result if isinstance(c, dict) and str(c.get("canonical_key")).strip() == key]
         related = [c for c in clauses if (LABELS[key] in c or
+                   (key == "water_depth" and re.search(r"\bdepth\b", c, re.I)) or
                    (key == "wellhead_id" and "井口" in c) or (key == "cable_type" and re.search(r"(电缆|管道)类型", c)))]
         found = [e for c in related if (e := _assignment(key, c, catalog))]
         if key == "cable_type" and not found and implicit_cable:
@@ -141,14 +150,14 @@ def reconcile(text, required, candidates, *, literal_depth=None, uncertain=False
             denied = True
         if key == "water_depth":
             denied |= uncertain
-            if not literal_depth and found and any(
+            if found and any(
                 _DEPTH.search(c) for c in clauses if c not in related
             ):
                 denied = True
         if denied:
             result = [c for c in result if c not in proposals]
             continue
-        ambiguous = len(related) > 1 or len({e.value for e in found}) > 1
+        ambiguous = len(related) > 1 and (len(found) != len(related) or len({e.value for e in found}) > 1)
         if not found and not ambiguous:
             if proposals:
                 result = [c for c in result if c not in proposals or (
