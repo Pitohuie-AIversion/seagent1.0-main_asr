@@ -531,7 +531,19 @@ def inspect_route(text, current):
     if not re.search(r"[0-9（(]|北纬|东经|纬度|经度|NaN|不变|沿用原值|保持原样|不动|待定|还没决定|尚未确定|稍后再", text, re.I):
         return RouteEdit()
     if _REFERENCE_ONLY.search(text):
+        if re.search(r"请问|能否|是否|可以吗|合理吗|可行|[？?]", text) and re.search(r"[0-9（(]", text):
+            # A hypothetical pair can be parsed but has never gone through
+            # the task validator. Never expose it as an authorized update.
+            preview = _labelled_route(text, anchors)
+            status = preview.issue or "本轮未修改起止坐标。"
+            return RouteEdit(reference=True, issue=(
+                status + "本轮未进行作业可行性校验。请确认要写入的坐标，补齐任务参数后查看校验结果。"
+            ))
         return RouteEdit(reference=True)
+    return _labelled_route(text, anchors)
+
+
+def _labelled_route(text, anchors):
     independent = bool(_PREFIX.fullmatch(text[:anchors[0].start()]))
     points = {}
     unchanged = set()

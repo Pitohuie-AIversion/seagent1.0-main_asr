@@ -216,3 +216,26 @@ def test_delayed_points_do_not_accept_a_model_guess(kb, text):
     before = dm.task_state.copy(), dm.slot_store.version
     dm.process(text)
     assert (dm.task_state, dm.slot_store.version) == before
+
+
+@pytest.mark.parametrize("route", ["READ", "WRITE", "CLARIFY"])
+@pytest.mark.parametrize("prefix,suffix", [("如果", "可以吗？"), ("请问", "合理吗？"), ("", "能否作业？")])
+def test_hypothetical_coordinates_never_certify_feasibility(kb, route, prefix, suffix):
+    dm = draft(kb)
+    inject(dm, route, ("start_point", START), ("end_point", END))
+    before = dm.task_state.copy(), dm.slot_store.version
+    reply = dm.process(prefix + PAIR + suffix)
+    assert (dm.task_state, dm.slot_store.version) == before
+    assert "未修改" in reply and "未进行" in reply and "作业" in reply
+    assert "完全合规" not in reply and "完全可行" not in reply
+    assert dm.conversation_history[-1]["content"] == reply
+
+
+@pytest.mark.parametrize("question", ["如果起点(91,111)，终点(17,112)可以吗？", "请问终点(17,181)合理吗？"])
+def test_invalid_hypothetical_does_not_pass_range_check(kb, question):
+    dm = draft(kb)
+    inject(dm, "READ")
+    before = dm.task_state.copy(), dm.slot_store.version
+    reply = dm.process(question)
+    assert (dm.task_state, dm.slot_store.version) == before
+    assert "未修改" in reply and "核对" in reply and "未进行" in reply

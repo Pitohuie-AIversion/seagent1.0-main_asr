@@ -2564,6 +2564,11 @@ class DialogueManager:
                 route = self.intent_router.route(
                     user_message, self.conversation_history, self.task_state, phase=self.phase,
                 )
+                # Scope filtering can classify a hypothetical route as entirely
+                # non-actionable. It must obey the same validation boundary.
+                preview = inspect_route(user_message, self.task_state)
+                if preview.reference and preview.issue:
+                    return self._record_urgency_reply(user_message, preview.issue)
                 plan = route.interaction_plan
                 if plan and plan.operation == "READ" and (
                     self._read_projection(user_message, route)
@@ -2827,7 +2832,7 @@ class DialogueManager:
             route_edit = inspect_route(route_text, self.task_state)
             if route_edit.reference or route_edit.issue:
                 self._pending_urgency = pending_urgency
-                if route_edit.reference and plan and plan.operation == "READ" and has_business_question(route_text):
+                if not route_edit.issue and plan and plan.operation == "READ" and has_business_question(route_text):
                     return self._handle_non_task_route(route_text, route, request_id)
                 return self._record_urgency_reply(user_message, route_edit.issue or "本轮未修改起止坐标。")
             if (draft_key and route_edit.standalone and original_turn == route_text and not strict_scope

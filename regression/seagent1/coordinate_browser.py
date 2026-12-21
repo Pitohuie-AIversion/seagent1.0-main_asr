@@ -76,6 +76,8 @@ async def exercise(browser, url, work, case, out, row, python, env):
             if number == point_turn and kind in {"invalid", "hold"}:
                 assert previous["collected"] == state and previous["ui_state"]["slot_version"] == turn["version"], "changed"
                 assert "已记录" not in data["reply"]
+                if kind == "hold" and message.endswith("？"):
+                    assert "未修改" in data["reply"] and "未进行作业可行性校验" in data["reply"], turn["reply"]
                 if kind == "invalid":
                     assert "未修改" in data["reply"], turn["reply"]
             elif number == point_turn:
