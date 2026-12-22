@@ -459,6 +459,7 @@ class ParameterExtractor:
             raw_candidates, blocked, verified = evidence.reconcile(
                 user_message, extraction_required, raw_candidates,
                 literal_depth=explicit_depth_metres(user_message), uncertain=ambiguous_depth,
+                current_depth=current_state.get("water_depth"),
                 strict_scope=restrict_to_message,
                 allow_implicit_cable=not current_state.get("cable_type"),
             )

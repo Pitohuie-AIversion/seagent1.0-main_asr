@@ -135,6 +135,16 @@ def _matches(key, proposal, evidence, catalog):
     return original is None or original == evidence.value
 
 
+def _echoes_saved_depth(proposal, saved):
+    """Only discard a complete copy of the prior depth, never a unit conflict."""
+    if saved is None or isinstance(saved, bool):
+        return False
+    value = proposal.get("normalized_value")
+    raw = proposal.get("raw_value")
+    return (depth_value(str(value).strip()) == saved
+            and (raw is None or depth_value(str(raw).strip()) == saved))
+
+
 def _supported(key, text, candidate, catalog):
     """Allow contextual answers, but not an arbitrary field from e.g. a robot ID."""
     value = str(candidate.get("normalized_value", "")).strip()
@@ -171,7 +181,7 @@ def _supported(key, text, candidate, catalog):
     )) or re.fullmatch(r"(?:第)?[一二三123](?:个|项)?[。!]?", text))
 
 
-def reconcile(text, required, candidates, *, literal_depth=None, uncertain=False,
+def reconcile(text, required, candidates, *, literal_depth=None, current_depth=None, uncertain=False,
               allow_implicit_cable=True, strict_scope=False):
     """Return canonical candidates, fields needing review and verified keys.
 
@@ -215,6 +225,11 @@ def reconcile(text, required, candidates, *, literal_depth=None, uncertain=False
                 )]
             continue
         result = [c for c in result if c not in proposals]
+        # A single explicit assignment can supersede a stale model echo.
+        # Keep every other candidate subject to the usual agreement check.
+        if (key == "water_depth" and len(related) == 1 and len(found) == 1
+                and found[0].value != current_depth and _assignment(key, related[0], catalog) == found[0]):
+            proposals = [p for p in proposals if not _echoes_saved_depth(p, current_depth)]
         if ambiguous or found[0].value is None or not all(_matches(key, p, found[0], catalog) for p in proposals):
             blocked.add(key)
             continue

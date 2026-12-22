@@ -302,7 +302,8 @@ from . import payload_editor
 from . import decision_trace
 from .parameter_intent import decide_parameters, device_instruction
 from .turn_decisions import (
-    JobChoice, apply_device_evidence, choose, compatible_units, device_intent, device_reference_only, separate_requests,
+    JobChoice, apply_device_evidence, choose, compatible_units, device_intent, device_mismatch_reply,
+    device_reference_only, separate_requests,
 )
 from .task_request_guard import analyze_task_request, continues_draft_collection, explicit_draft_task
 from .result_paths import get_task_dir
@@ -2811,7 +2812,7 @@ class DialogueManager:
                             device.family not in dict(self.kb.get_robot_families_for_task(target_key)))
         if incompatible and (has_draft or device.unit or device.models) and not execution_control_requested:
             decision_trace.hold("device_incompatible")
-            return self._record_urgency_reply(user_message, self._family_conflict_reply(device.family))
+            return self._record_urgency_reply(user_message, self._family_conflict_reply(device.family, target_key))
         if device.conflict and not execution_control_requested and not urgency.read_only:
             decision_trace.hold("device_conflict")
             return self._record_urgency_reply(user_message, "机号选择存在冲突，请确认需要使用哪一台。")
@@ -4414,7 +4415,7 @@ class DialogueManager:
         if automatic_unit and self.task_state.get("equipment_unit_id") == automatic_unit:
             reply += f"已按您的授权自动选择 {automatic_unit}。"
         if incompatible:
-            reply = self._family_conflict_reply(device.family) + reply
+            reply = self._family_conflict_reply(device.family, target_key) + reply
         elif unknown_unit:
             reply = ("Unregistered robot ID. Please check the ID. " if self._reply_in_english
                      else "该机号未登记，未选择替代设备，请核对编号。") + reply
@@ -5474,9 +5475,9 @@ class DialogueManager:
         result["slot_candidates"] = authorized
         return result
 
-    def _family_conflict_reply(self, family):
+    def _family_conflict_reply(self, family, task_key):
         label = self.kb.robot_fleet["robot_families"][family]["full_name"]
-        return f"{label}不满足该任务的能力要求。未替换为其他设备，请确认设备选择。"
+        return device_mismatch_reply(self.kb, task_key, label)
 
     @staticmethod
     def _user_deferred_robot_unit(message: str) -> bool:

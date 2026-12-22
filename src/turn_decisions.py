@@ -211,6 +211,14 @@ def compatible_units(kb, task_key, state):
             for unit in variant["units"]]
 
 
+def device_mismatch_reply(kb, task_key, label):
+    """Suggest capability-compatible families without promising a specific unit."""
+    families = kb.get_task_allowed_robot_family_names(task_key)
+    guidance = ("请改选" + "、".join(families) + "，并核对机器人编号。"
+                if families else "请核对任务类型和设备能力。")
+    return f"{label}与当前任务不匹配。{guidance}未自动替换设备。"
+
+
 def apply_device_evidence(intent, extraction, task_key, kb):
     """Reconcile an authorized update against the catalog before projecting tools.
 
@@ -224,20 +232,25 @@ def apply_device_evidence(intent, extraction, task_key, kb):
     families = set()
     try:
         if intent.unit:
-            unit = kb._resolve_robot_unit_exact(intent.unit, task_key)
+            unit = kb._resolve_robot_unit_exact(intent.unit)
             if not unit:
-                return "该机号未登记或不适用于当前任务，请核对机器人编号。"
+                return f"机号 {intent.unit} 未登记，请核对机器人编号。"
             variant = unit["robot"]
+            if not kb.robot_matches_task(variant, task_key):
+                label = f"{unit['unit_id']}（{variant['full_name']}）"
+                return device_mismatch_reply(kb, task_key, label)
         for name in intent.models:
             match = kb._resolve_robot_variant_exact(name)
             if not match:
-                family = kb.resolve_robot_family_id(name, task_key)
+                family = kb.resolve_robot_family_id(name)
                 if not family:
                     return "无法确认设备型号，请核对型号和任务类型。"
+                if family not in dict(kb.get_robot_families_for_task(task_key)):
+                    return device_mismatch_reply(kb, task_key, name)
                 families.add(family)
                 continue
             if not kb.robot_matches_task(match, task_key):
-                return "设备型号不适用于当前任务，请重新选择。"
+                return device_mismatch_reply(kb, task_key, match["full_name"])
             if variant and variant["variant_id"] != match["variant_id"]:
                 return "设备型号与机号或另一项型号不一致，请核对。"
             variant = match
