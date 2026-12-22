@@ -9,6 +9,9 @@ import re
 from dataclasses import dataclass
 
 from .slot_store import normalize_payload_match_key as key
+from .visible_selection_provenance import (
+    build_candidate_terms, parse_ordinal_reference, visible_ordinal_matches_candidate,
+)
 
 
 @dataclass(frozen=True)
@@ -29,15 +32,17 @@ class InvalidEdit(ValueError):
     """An entire edit must be declined without publishing a partial list."""
 
 
-_TOOL = r"(?:携带工具(?:清单)?|携带清单|工具(?:清单|列表)?|选配工具|额外工具|载荷)"
-_CLEAR = re.compile(rf"(?:清空|取消全部|移除全部|全部取消|清除|去掉所有)(?:所有|全部|全部的)?{_TOOL}|"
+_TOOL = r"(?:携带工具(?:清单)?|携带清单|工具(?:清单|列表)?|选配工具|额外工具|载荷|负载)"
+_CARD = re.compile(rf"确认选择(?:{_TOOL}|payload)[：:](.+)", re.I)
+_ALL = re.compile(rf"(?:携带|带上|选择|配置|加装)(?:全部|所有)(?:的)?{_TOOL}")
+_CLEAR = re.compile(rf"不需要任何{_TOOL}|(?:清空|取消全部|移除全部|全部取消|清除|去掉所有)(?:所有|全部|全部的)?{_TOOL}|"
                     rf"(?:所有|全部)?{_TOOL}(?:先|暂时)?(?:全都|全部|都)?(?:清空|取消|不要了|去掉)")
 _SET = re.compile(rf"{_TOOL}(?:全部|只)?(?:改为|改成|设为|设置为|重设为|换成|调整为|只保留|只带|仅保留)(.+)")
 _REPLACE = re.compile(rf"(?:{_TOOL})?(?:把|将)?(.+?)(?:替换成|替换为|改成|改为|换成|换为)(.+)")
 _REMOVE = re.compile(rf"(?:把|将)?(.+?)(?:从{_TOOL}(?:中|里)?)?(?:去掉|删除|移除|卸下|拿掉)")
 _ADD = re.compile(rf"(?:在(?:已有|当前|原有)?{_TOOL}(?:里|中)?|{_TOOL}(?:里|中)?)?"
                   rf"(?:再|同时|也|另外|还要|还|继续|额外|只需)*"
-                  rf"(?:(?:选择|选用|选)|配备|携带工具为|携带工具是|携带工具[：:]|携带|带上|加装|添加|追加|增加|加上|补充|带|加|"
+                  rf"(?:(?:选择|选用|选)|配备|配置|{_TOOL}(?:为|是|[：:])|携带|带上|加装|添加|追加|增加|加上|补充|带|加|"
                   rf"(?:carry|bring|add)\s+(?:the\s+)?)(.+)", re.I)
 _PREFIX = re.compile(r"^(?:麻烦|请|帮我|给我|我想|我需要|先|现在|同时|另外|再|还要|然后|并且|并|请你|我想要|\s)*")
 _KEEP = re.compile(r"保持不变|还是留着|不要改|先别|不要|请勿|别把|暂时不要|不需要加|不用加|别清空|暂不|不携带|不加|不带|不删除|不清空|别加|"
@@ -57,12 +62,18 @@ def parse_request(text, catalog):
     names = {key(label) for v in catalog.values() for label in (v.get("name"), *(v.get("aliases") or [])) if label}
 
     def tool(s):
-        return bool(_GENERIC.search(s) or key(s) in names)
+        # Catalog-only names such as TSS and the cutter may occur together.
+        return bool(_GENERIC.search(s) or any(key(item) in names for item in _names(s)))
+
+    # The UI sends the entire selection, including any items it kept.
+    card = _CARD.fullmatch(text.strip())
+    if card:
+        return Request((Edit("set", tuple(card[1].split("、"))),), standalone=True)
 
     edits = []
     read = ""
     standalone = True
-    for raw in re.split(r"[，,；;。！!\n]|\.(?=\s|$)|(?:同时|并且|并)(?=添加|加装|携带|增加|去掉|移除|删除)", text):
+    for raw in re.split(r"[，,；;。！!\n]|\.(?=\s|$)|(?:同时|并且|并)(?=添加|加装|携带|带上|带|增加|去掉|移除|删除)", text):
         part = _PREFIX.sub("", raw).strip().rstrip("吧。.")
         if not part:
             continue
@@ -73,6 +84,10 @@ def parse_request(text, catalog):
             if last.action != "clear":
                 edits[-1] = Edit(last.action, (*last.items, part), last.targets)
                 continue
+        if (edits and edits[-1].action == "remove" and part.startswith("用")
+                and tool(part[1:]) and not _KEEP.search(part)):
+            edits[-1] = Edit("replace", _names(part[1:]), edits[-1].items)
+            continue
         if tool(part):
             if re.search(r"推荐|建议带", part):
                 read = "recommend"
@@ -86,6 +101,9 @@ def parse_request(text, catalog):
             if _KEEP.search(part):
                 read = "keep"
                 continue
+        if _ALL.fullmatch(part):
+            edits.append(Edit("all"))
+            continue
         if _CLEAR.fullmatch(part):
             edits.append(Edit("clear"))
             continue
@@ -139,6 +157,11 @@ def evaluate(edits, original, field, catalog):
     resolve = _resolver(field, catalog)
     result = list(original)
     for edit in edits:
+        if edit.action == "all":
+            result = list(field.get("allowed_values") or [])
+            if not result:
+                raise InvalidEdit("请先确认设备和可选工具")
+            continue
         if edit.action == "clear":
             result = []
             continue
@@ -182,29 +205,75 @@ def receipt(old, new):
     return "；".join(changes) + "。当前携带工具：" + describe(new) + "。"
 
 
-def guard_model_edits(extraction, request, text, *, tools_only, switching_device):
-    """Preserve structurally validated patches for unrelated fields only."""
-    explicit = bool(request.edits or request.read)
-    # A pure tool command cannot authorize a new depth, time or robot.
-    if request.standalone and explicit and tools_only:
+_PROMPT = re.compile(
+    rf"(?:请选|可供选择|可选|补充|还缺|缺少|请选择|需要选择|choose|select|missing|provide)[^。！？!?\n]*?"
+    rf"(?:{_TOOL}|payload|tools)|(?:{_TOOL}|payload|tools)[：:]?\s*(?:可选|请选择|选项|候选|options)", re.I,
+)
+
+
+def is_selection_prompt(previous):
+    return bool(_PROMPT.search(previous or ""))
+
+
+def selection_reply(text, previous, field, catalog):
+    """A short answer must identify an option in the immediately preceding tool prompt."""
+    if not field or not previous:
+        return Request()
+    answer = text.strip().rstrip("。！!.").strip()
+    if _KEEP.search(answer):
+        return Request()
+    reference = parse_ordinal_reference(answer)
+    if reference:
+        if not re.fullmatch(r"(?:请|那就|就)?(?:选(?:择)?|用|要|定)?\s*" + re.escape(reference.raw_text) + r"吧?", answer):
+            return Request()
+        terms = build_candidate_terms(field)
+        matches = [name for name in field.get("allowed_values", [])
+                   if visible_ordinal_matches_candidate(previous, reference, name, terms)]
+        if len(matches) == 1:
+            return Request((Edit("add", tuple(matches)),), standalone=True)
+        return Request()
+    if answer in {"全选", "全部", "所有", "全部带上", "全都要"}:
+        # A short “all” applies only to a complete, unambiguous visible list.
+        # “携带全部工具” is a separate explicit instruction about the whole catalog.
+        prompt = _PROMPT.search(previous)
+        if not prompt:
+            return Request()
+        shown = previous[prompt.end():].lstrip("：: ").split("。", 1)[0].strip()
+        labels = []
+        for line in shown.splitlines():
+            number = re.fullmatch(r"([0-9]+)[.、)）]\s*(.+)", line.strip())
+            if not number or int(number[1]) != len(labels) + 1:
+                if len(shown.splitlines()) != 1:
+                    return Request()
+                labels = _names(shown)
+                break
+            labels.append(number[2])
+        if not labels:
+            return Request()
+    else:
+        labels = _names(answer)
+    try:
+        items = evaluate((Edit("add", tuple(labels)),), [], field, catalog)
+    except InvalidEdit:
+        return Request()
+    return Request((Edit("add", tuple(items)),), standalone=True)
+
+
+def guard_model_edits(extraction, request, *, tools_only):
+    """Only source-derived edits may change payload, including the first selection."""
+    if request.standalone and (request.edits or request.read) and tools_only:
         extraction["slot_candidates"] = []
-    elif explicit or switching_device:
+    else:
         extraction["slot_candidates"] = [
             c for c in extraction["slot_candidates"]
-            if c.get("canonical_key") != "payload"
-            and not (tools_only and c.get("canonical_key", "").startswith("equipment_"))
+            if str(c.get("canonical_key")).strip() != "payload"
+            and not (tools_only and (request.edits or request.read)
+                     and c.get("canonical_key", "").startswith("equipment_"))
         ]
-    changes = []
-    for mutation in extraction.get("list_mutations", []):
-        if isinstance(mutation, dict) and mutation.get("field") == "payload":
-            if explicit or switching_device:
-                continue
-            if mutation.get("operation") == "clear" and not re.search(
-                r"清空|清除|取消全部|全(?:部|都)不要|不要任何|不需要任何|\bclear\b", text, re.I,
-            ):
-                continue
-        changes.append(mutation)
-    extraction["list_mutations"] = changes
+    extraction["list_mutations"] = [
+        change for change in extraction.get("list_mutations", [])
+        if not isinstance(change, dict) or str(change.get("field")).strip() != "payload"
+    ]
 
 
 def hypothetical_edits(message, catalog):

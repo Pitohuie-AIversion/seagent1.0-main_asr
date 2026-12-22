@@ -41,7 +41,7 @@ class TestSlotCollectionTelemetryDeferral(unittest.TestCase):
             "overall_status": "available", "water_current_velocity": 0.3, "water_turbidity": 8,
         })
 
-    def test_telemetry_check_deferred_until_slots_complete(self):
+    def _prepare_draft(self):
         """测试：槽位收集中途不报软警告，收集完毕后统一展示遥测与警告"""
         start_iso = "2026-08-24T09:00:00"
         end_iso = "2026-08-24T17:00:00"
@@ -95,8 +95,42 @@ class TestSlotCollectionTelemetryDeferral(unittest.TestCase):
         self.assertEqual(dm.phase, "collecting")
         self.assertTrue(len(dm._last_missing) > 0)
 
-        # Turn 2: 补全所有剩余必填槽位
-        reply_2 = dm.process(f"使用CRAWLER-1600-001，水深130米，电缆，海洋石油681，开始时间{start_iso}，结束时间{end_iso}")
+        # 各用例显式决定是否在用户原文中补充坐标和工具。
+        details = (f"使用CRAWLER-1600-001，水深130米，电缆，海洋石油681，"
+                   f"开始时间{start_iso}，结束时间{end_iso}")
+        return dm, details
+
+    POINTS = "，起始点(20.8,115.7)，结束点(20.82,115.75)"
+    TOOLS = "，携带机械切割开沟模块和TSS管缆跟踪系统"
+
+    def test_original_incomplete_message_stays_in_collection(self):
+        dm, details = self._prepare_draft()
+        dm.process(details)
+        self.assertEqual(dm.phase, "collecting")
+        self.assertEqual({item["key"] for item in dm._last_missing}, {"payload", "start_point", "end_point"})
+        for key in ("start_point", "end_point", "payload"):
+            self.assertNotIn(key, dm.last_turn_result["committed"])
+            self.assertNotIn(key, dm.task_state)
+
+    def test_missing_coordinates_cannot_be_supplied_by_the_model(self):
+        dm, details = self._prepare_draft()
+        dm.process(details + self.TOOLS)
+        self.assertEqual(dm.phase, "collecting")
+        self.assertNotIn("start_point", dm.task_state)
+        self.assertNotIn("end_point", dm.task_state)
+        self.assertEqual(dm.task_state["payload"], ["机械切割开沟模块", "TSS管缆跟踪系统"])
+
+    def test_missing_tools_cannot_be_supplied_by_the_model(self):
+        dm, details = self._prepare_draft()
+        dm.process(details + self.POINTS)
+        self.assertEqual(dm.phase, "collecting")
+        self.assertEqual({item["key"] for item in dm._last_missing}, {"payload"})
+        self.assertFalse(dm.task_state.get("payload"))
+        self.assertNotIn("payload", dm.last_turn_result["committed"])
+
+    def test_telemetry_check_deferred_until_slots_complete(self):
+        dm, details = self._prepare_draft()
+        dm.process(details + self.POINTS + self.TOOLS)
         # 验证：槽位全部收集完毕后，触发全量动态遥测校核，切至 blocked_soft 或 confirming 阶段
         self.assertEqual(dm.phase, "blocked_soft")
         self.assertEqual(len(dm._last_missing), 0)

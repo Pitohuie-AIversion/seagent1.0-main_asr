@@ -280,7 +280,6 @@ from .slot_store import (
     SlotStore,
     SnapshotValidationError,
     ValidationAcknowledgement,
-    normalize_payload_match_key,
     normalize_slot_value_type,
     reset_slot_to_missing,
 )
@@ -2778,6 +2777,14 @@ class DialogueManager:
         target_key = named.get(target) if target else draft_key
         catalog = self.kb.assets.get("payload_catalog", {})
         tools = payload_editor.parse_request(route_text, catalog)
+        if (draft_key and not tools.edits and not tools.read and self.conversation_history
+                and self.conversation_history[-1].get("role") == "assistant"
+                and payload_editor.is_selection_prompt(self.conversation_history[-1].get("content"))):
+            fields = self.builder.get_required(draft_key, self.mode, self.task_state)
+            field = next((f for f in fields if f["key"] == "payload"), None)
+            tools = payload_editor.selection_reply(
+                route_text, self.conversation_history[-1].get("content", ""), field, catalog,
+            )
         saved_tools = list(self.slot_store.get_task_state().get("payload") or [])
         tool_result = None
         tools_only = not (target or device.unit or device.models or device.family or urgency.change or re.search(
@@ -3661,15 +3668,13 @@ class DialogueManager:
                 extraction_res.setdefault("unresolved", []).append(mention_guidance)
 
             if "payload" in effective_schema_keys:
-                payload_editor.guard_model_edits(
-                    extraction_res, tools, route_text, tools_only=tools_only,
-                    switching_device=bool(saved_tools and device.unit and not transition_state_active
-                                          and device.unit != self.task_state.get("equipment_unit_id")
-                                          and not tools.edits and not tools.read
-                                          and not re.search(r"工具|载荷|携带|加装|带上", route_text)),
-                )
-            if not tools.edits and not tools.read:
-                self._normalize_payload_list_mutations(extraction_res, user_message, new_slots)
+                # A planner-selected fragment may narrow the request, but must
+                # never turn a question or a negation into permission to edit.
+                if user_message != route_text and tools.edits:
+                    scoped = payload_editor.parse_request(user_message, catalog)
+                    if scoped.edits != tools.edits:
+                        tools = payload_editor.Request()
+                payload_editor.guard_model_edits(extraction_res, tools, tools_only=tools_only)
 
             filtered_mutations = []
             for mutation in extraction_res.get("list_mutations", []):
@@ -8392,124 +8397,40 @@ class DialogueManager:
             "confidence": 1.0, "source": "rule_parser",
         })
 
-    @staticmethod
-    def _selected_payload_matches(label: str, payload_slot: Slot, catalog: dict) -> bool:
-        key = normalize_payload_match_key(label)
-        selected = {normalize_payload_match_key(item) for item in payload_slot.value}
-        if key in selected:
-            return True
-        for entry in catalog.values():
-            aliases = {normalize_payload_match_key(name) for name in [entry.get("name"), *(entry.get("aliases") or [])]}
-            if key in aliases and selected & aliases:
-                return True
-        return False
-
     def _normalize_payload_list_mutations(
         self,
         extraction_res: dict,
         user_message: str,
         current_slots: dict,
     ) -> None:
-        """Restore explicit list edits and protect incremental payload updates."""
-        mutations = extraction_res.get("list_mutations")
-        if not isinstance(mutations, list):
-            mutations = []
-            extraction_res["list_mutations"] = mutations
-
-        payload_mutations = [
-            (index, change) for index, change in enumerate(mutations)
-            if isinstance(change, dict) and change.get("field") == "payload"
-        ]
-        msg = str(user_message or "")
-        payload_slot = current_slots.get("payload")
+        """Compatibility for callers limited to one incremental replacement or removal."""
         catalog = self.kb.assets.get("payload_catalog", {})
-        candidates = extraction_res.get("slot_candidates")
-        # Legacy consumers expect one incremental mutation. Never project only
-        # the first step of a compound request into that representation.
-        request = payload_editor.parse_request(msg, catalog)
-        if len(request.edits) == 1 and payload_slot and payload_slot.status == "valid":
-            edit = request.edits[0]
-            targets = edit.targets if edit.action == "replace" else edit.items
-            if (edit.action in {"remove", "replace"} and len(targets) == 1
-                    and DialogueManager._selected_payload_matches(targets[0], payload_slot, catalog)
-                    and (not payload_mutations or (
-                        len(payload_mutations) == 1 and payload_mutations[0][1].get("operation") == "add"
-                    ))):
-                mutation = {
-                    "field": "payload", "operation": edit.action, "target_items": list(edit.targets),
-                    "items": list(edit.items), "raw_text": msg, "confidence": 1.0, "source": "rule_parser",
-                }
-                if payload_mutations:
-                    mutations[payload_mutations[0][0]] = mutation
-                else:
-                    mutations.append(mutation)
-                if isinstance(candidates, list):
-                    extraction_res["slot_candidates"] = [
-                        c for c in candidates if not isinstance(c, dict) or c.get("canonical_key") != "payload"
-                    ]
-                return
-
-        if payload_mutations or not isinstance(candidates, list):
+        request = payload_editor.parse_request(user_message, catalog)
+        incoming = extraction_res.get("list_mutations") or []
+        payload_editor.guard_model_edits(extraction_res, request, tools_only=False)
+        slot = current_slots.get("payload")
+        if len(request.edits) != 1 or not slot or slot.status != "valid":
             return
-
-        payload_cands = [
-            c for c in candidates
-            if isinstance(c, dict) and c.get("canonical_key") == "payload"
-        ]
-        if not payload_cands:
+        edit = request.edits[0]
+        targets = edit.targets if edit.action == "replace" else edit.items
+        if edit.action not in {"remove", "replace"} or len(targets) != 1:
             return
-
-        cand = payload_cands[0]
-        val = cand.get("normalized_value")
-        if val is None:
-            val = cand.get("raw_value")
-        items = val if isinstance(val, list) else ([val] if val is not None else [])
-        if not items:
+        # Only the old target is known here. SlotStore validates the replacement
+        # against the target device's schema when it applies the mutation.
+        try:
+            payload_editor.evaluate(
+                (payload_editor.Edit("remove", targets),), slot.value,
+                {"allowed_values": slot.value}, catalog,
+            )
+        except payload_editor.InvalidEdit:
             return
-
-        add_kws = ("添加", "加装", "增加", "加上", "还要", "补充", "带上", "携带", "配置", "配合", "还要带", "加个")
-        remove_kws = ("删除", "去掉", "移除", "不要", "取消", "别带")
-        replace_kws = ("替换", "改成", "换成", "重置", "覆盖")
-
-        is_add = any(kw in msg for kw in add_kws)
-        is_remove = any(kw in msg for kw in remove_kws)
-        is_replace = any(kw in msg for kw in replace_kws)
-
-        has_existing_payload = bool(
-            payload_slot
-            and payload_slot.status == "valid"
-            and isinstance(payload_slot.value, list)
-            and len(payload_slot.value) > 0
-        )
-
-        if is_add or (has_existing_payload and not is_replace and not is_remove):
-            extraction_res["slot_candidates"] = [
-                c for c in candidates
-                if isinstance(c, dict) and c.get("canonical_key") != "payload"
-            ]
-            mutations.append({
-                "field": "payload",
-                "operation": "add",
-                "items": items,
-                "target_items": [],
-                "raw_text": msg,
-                "confidence": cand.get("confidence", 0.95),
-                "source": "user_input",
-            })
-        elif is_remove:
-            extraction_res["slot_candidates"] = [
-                c for c in candidates
-                if isinstance(c, dict) and c.get("canonical_key") != "payload"
-            ]
-            mutations.append({
-                "field": "payload",
-                "operation": "remove",
-                "items": items,
-                "target_items": [],
-                "raw_text": msg,
-                "confidence": cand.get("confidence", 0.95),
-                "source": "user_input",
-            })
+        mutation = {
+            "field": "payload", "operation": edit.action, "target_items": list(edit.targets),
+            "items": list(edit.items),
+        }
+        if mutation not in incoming:
+            mutation.update(raw_text=user_message, confidence=1.0, source="rule_parser")
+        extraction_res["list_mutations"].append(mutation)
 
     # --------------------------------------------------------------------------
     # 状态查询与重置
