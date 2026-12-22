@@ -3638,6 +3638,11 @@ class DialogueManager:
             if task_type_change_locked:
                 # The rejected task and its dependent choices are one operation.
                 # Independent facts still pass through the active task's schema.
+                turn_unresolved.append(
+                    "The task ID is locked. Task type, robot and tools remain unchanged. Create a new task to switch types."
+                    if self._reply_in_english else
+                    "当前任务编号处于锁定状态，任务类型、设备和携带工具均未更改。如需切换类型，请新建任务。"
+                )
                 tools = payload_editor.Request()
                 device_authorization.discard_device_proposals(extraction_res)
             elif not (unknown_unit or incompatible or device.recommend):

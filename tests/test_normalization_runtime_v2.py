@@ -656,7 +656,12 @@ class TestRuntimeV2Integration(unittest.TestCase):
 
         with patch("src.dialogue_manager.is_task_patch_v2_enabled", return_value=True), \
              patch("src.dialogue_manager.is_normalization_contract_v2_enabled", return_value=True):
-            self.dm.process("改成管缆埋设，水深321米并带高压水射流喷冲埋设模块")
+            reply = self.dm.process("改成管缆埋设，水深321米并带高压水射流喷冲埋设模块")
+
+        self.assertIn("任务编号处于锁定状态", reply)
+        self.assertIn("设备和携带工具均未更改", reply)
+        self.assertEqual(self.dm.last_turn_result["outcome"], "partial")
+        self.assertEqual(self.dm.last_turn_result["committed"]["water_depth"], 321.0)
 
         self.assertEqual(
             self.dm.slot_store.slots["task_type_key"].value,
