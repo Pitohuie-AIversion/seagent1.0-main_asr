@@ -1,0 +1,126 @@
+"""Arbitrate draft parameter instructions before applying a planner projection.
+
+A complete instruction can authorize a WRITE, never a value, publication or
+execution. Values still go through the field-specific transaction validators.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import re
+
+from . import payload_editor, time_decision as times
+from .coord_parser import ROUTE_KEYS, inspect_route
+from .draft_turn import turn_segments
+from .intake_evidence import field_assignment
+from .turn_decisions import is_model_assignment
+
+# Only whole qualifiers veto an otherwise valid edit. A separate instruction
+# such as "设备稍后再选" must not cancel a depth update.
+_PAUSE = re.compile(
+    r"(?:请|先|暂时|现在|本轮|这次)*(?:不要|不用|先别|别|暂不|先不|不|请勿|暂缓)"
+    r"(?:直接|帮我|再)?(?:改|改动|修改|调整|写入|保存|记录|更新|设置)(?:草稿|参数|任务)?(?:了)?"
+    r"|(?:等|待)(?:我|我再|领导)?(?:确认|批准|审批)(?:之后|后)?(?:再(?:改|修改|写入|保存|执行))?"
+    r"|(?:仅供参考|仅作示例|稍后再改|暂缓)"
+)
+# A separate restriction on submission or equipment selection still allows
+# the explicitly named draft fields to be updated.
+_INDEPENDENT = re.compile(
+    r"(?:暂时|现在|先)?(?:不要|不用|别|暂不|不)(?:提交|发布|执行)(?:任务)?"
+    r"|(?:设备|机器人|机号)(?:稍后|以后|之后)再(?:选|指定|决定)"
+)
+_ASK = re.compile(r"(?:这样|这么|这样改|这样设置)?(?:合适|可以|合理|可行|行|对|能用|能执行)吗")
+_CONTEXT = re.compile(r"^(?:如果|假设|假如|举例|比如|例如|示例|原话|转述|只查|只咨询|请问|查询|查看|仅供参考)")
+_DEVICE_COMMAND = re.compile(r"准备做|创建|新建|安排|先建|做个")
+
+
+def device_instruction(text, device, *, target, draft_key, deferred):
+    """Keep catalogue selection and delegation tied to an actual task request."""
+    if not (deferred or device.unit or device.models or device.recommend or device.family or device.authorize):
+        return False
+    if re.search(r"只查|只想了解|不要创建|能否|是否|[?？]", text):
+        return False
+    if draft_key:
+        return True
+    if not target:
+        return False
+    return bool(_DEVICE_COMMAND.search(text) or (
+        (device.unit or device.models) and re.match(
+            r"^(?:我想做|帮我做|计划开展|我要做|请开展)\s*" + re.escape(target) + r"(?:任务|作业)?[，,。；;\n]", text,
+        )
+    ))
+
+
+@dataclass(frozen=True)
+class ParameterDecision:
+    write: bool = False
+    strict: bool = False
+    hold: bool = False
+    fields: frozenset[str] = frozenset()
+
+    def scope_candidates(self, extraction):
+        """Limit extraction to the requested fields. Tool edits use the original text."""
+        if not self.fields:
+            return
+        extraction["slot_candidates"] = [
+            c for c in extraction.get("slot_candidates", [])
+            if not isinstance(c, dict) or c.get("canonical_key") in self.fields
+        ]
+        extraction["list_mutations"] = []
+
+
+def _clauses(text):
+    return [s for part in turn_segments(text).values() if (s := part.strip(" \t\n，,。；;！!？?"))]
+
+
+def _tool_assignment(part, kb):
+    request = payload_editor.parse_request(part, kb.assets.get("payload_catalog", {}))
+    return request.standalone and request.edits and not request.read
+
+
+def _assignments(parts, schema, kb, route_edit, device_order, tool_order):
+    """Accept a compound instruction only when every clause is accounted for."""
+    keys = set()
+    for part in parts:
+        if _INDEPENDENT.fullmatch(part):
+            continue
+        fact = field_assignment(part, schema, kb)
+        if fact:
+            keys.add(fact[0])
+        elif device_order and is_model_assignment(part):
+            keys.add("equipment_type")
+        elif tool_order and _tool_assignment(part, kb):
+            keys.add("payload")
+        elif route_edit.points and (point := inspect_route(part, {})).standalone:
+            keys.update(point.points)
+        elif times.KEYS <= schema.keys() and times.standalone_edit(part):
+            keys.update(times.KEYS)
+        else:
+            return frozenset()
+    return frozenset(keys)
+
+
+def decide_parameters(text, schema, kb, *, active, whole, form_task, route_edit,
+                      device_order, tool_order, context_write, protected):
+    """Resolve precedence once, before any model-selected text can be applied."""
+    if protected:
+        return ParameterDecision()
+    parts = _clauses(text)
+    if active and parts:
+        # Qualifiers may be outside the model's proposed write_segments.
+        if (any(_PAUSE.fullmatch(p) or _ASK.fullmatch(p) for p in parts)
+                or _CONTEXT.match(text) and not re.search(r"[,，;；。]\s*(?:再|现在|另|请|帮我|把|将)", text)):
+            if (device_order or tool_order or route_edit.points or
+                    re.search(r"水深|井口|(?:管缆|管道|电缆)类型|开始时间|结束时间|作业时长", text)):
+                return ParameterDecision(hold=True)
+    if form_task:
+        return ParameterDecision(write=True, strict=True)
+    if active and whole and not context_write:
+        if route_edit.standalone:
+            return ParameterDecision(write=True, strict=True, fields=frozenset(ROUTE_KEYS))
+        if times.KEYS <= schema.keys() and times.standalone_edit(text):
+            return ParameterDecision(write=True, fields=frozenset(times.KEYS))
+        if not re.search(r"[？?]", text):
+            fields = _assignments(parts, schema, kb, route_edit, device_order, tool_order)
+            if fields:
+                return ParameterDecision(write=True, strict=True, fields=fields)
+    return ParameterDecision(write=bool(tool_order or device_order or context_write))

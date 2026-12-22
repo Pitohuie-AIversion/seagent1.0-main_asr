@@ -34,14 +34,14 @@ class IntakeEvidence:
     unit: str | None = None
 
 
-def _field(clause, schema, kb):
+def field_assignment(clause, schema, kb):
     unit = _UNIT.fullmatch(clause)
     if unit and "equipment_unit_id" in schema:
         if any(row["unit_id"] == unit[1] for row in kb.robot_fleet["fleet_units"]):
             return "equipment_unit_id", unit[1]
         return None
     if "井口" in clause:
-        location = clause.partition("井口")[0]
+        location = re.sub(r"^(?:请)?(?:把|将)?(?:修改|设置|调整)?", "", clause.partition("井口")[0])
         if location and not any(location in (row["name"], *row.get("aliases", ()))
                                 for row in kb.environment["oil_fields"]):
             return None
@@ -89,7 +89,7 @@ def inspect_form(text, kb):
         return IntakeEvidence()
     template = kb.get_task_schema(mapping[name])
     schema = {f["key"]: f for f in template["output_schema"]["normal"]}
-    assignments = [fact for part in clauses if (fact := _field(part.rstrip("？?"), schema, kb))]
+    assignments = [fact for part in clauses if (fact := field_assignment(part.rstrip("？?"), schema, kb))]
     complete = len(assignments) == len(clauses)
     if cable is not None:
         if cable not in schema.get("cable_type", {}).get("allowed_values", ()):

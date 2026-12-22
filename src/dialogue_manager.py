@@ -300,6 +300,7 @@ from .business_queries import (
     device_depth_answer, grounded_project_answer, is_read_depth_context, task_key_for_query, task_status_question,
 )
 from . import payload_editor
+from .parameter_intent import decide_parameters, device_instruction
 from .turn_decisions import (
     JobChoice, apply_device_evidence, choose, compatible_units, device_intent, device_reference_only, separate_requests,
 )
@@ -2790,12 +2791,9 @@ class DialogueManager:
                 reply += "清单未修改。"
             return self._record_urgency_reply(user_message, reply)
         tool_order = bool(tools.edits and (draft_key or target) and not execution_control_requested)
-        direct_request = target and (device.unit or device.models) and re.match(
-            r"^(?:我想做|帮我做|计划开展|我要做|请开展)\s*" + re.escape(target) + r"(?:任务|作业)?[，,。；;\n]", route_text,
+        device_order = device_instruction(
+            route_text, device, target=target, draft_key=draft_key, deferred=deferred,
         )
-        device_order = (deferred or device.unit or device.models or device.recommend or device.family or device.authorize) and (
-            draft_key or direct_request or (target and re.search(r"准备做|创建|新建|安排|先建|做个", route_text))
-        ) and not re.search(r"只查|只想了解|不要创建|能否|是否|[?？]", route_text)
         incompatible = bool(device_order and device.family and target_key and
                             device.family not in dict(self.kb.get_robot_families_for_task(target_key)))
         if incompatible and (has_draft or device.unit or device.models) and not execution_control_requested:
@@ -2827,27 +2825,15 @@ class DialogueManager:
 
         plan = route.interaction_plan
         route_edit = RouteEdit()
-        if (target_key and not execution_control_requested and old_phase not in {"done", "rejected"}
-                and set(ROUTE_KEYS).issubset(f["key"] for f in self.builder.get_schema(target_key, self.mode))):
+        schema = {f["key"]: f for f in self.builder.get_schema(target_key, self.mode)} if target_key else {}
+        if (not execution_control_requested and old_phase not in {"done", "rejected"}
+                and set(ROUTE_KEYS).issubset(schema)):
             route_edit = inspect_route(route_text, self.task_state)
             if route_edit.reference or route_edit.issue:
                 self._pending_urgency = pending_urgency
                 if not route_edit.issue and plan and plan.operation == "READ" and has_business_question(route_text):
                     return self._handle_non_task_route(route_text, route, request_id)
                 return self._record_urgency_reply(user_message, route_edit.issue or "本轮未修改起止坐标。")
-            if (draft_key and route_edit.standalone and original_turn == route_text and not strict_scope
-                    and not urgency.read_only and not urgency.change and not urgency.conflict):
-                route = IntentRouteResult("WRITE", 1.0, "explicit_route_points", source="intake_evidence")
-                plan = None
-                strict_scope = True
-        if (has_draft and old_phase == "collecting" and not strict_scope
-                and not execution_control_requested and original_turn == route_text
-                and evidence.standalone_depth(original_turn)):
-            # A complete depth edit is not a quotation just because the planner
-            # called it one. Still reconcile the extracted value before commit.
-            route = IntentRouteResult("WRITE", 1.0, "explicit_depth_edit", source="intake_evidence")
-            plan = None
-            strict_scope = True
         if form.question or form.hold:
             self._pending_urgency = pending_urgency
             self._switch_dialogue_mode("knowledge_qa", source="intake_evidence", reason="read_only_form")
@@ -2873,22 +2859,28 @@ class DialogueManager:
             return self._record_urgency_reply(
                 user_message, "本轮未修改草稿。如需选择设备，请明确指定型号或机号。",
             )
-        if form_task:
-            # A whole form is one request. Never replay control/urgency actions or
-            # partial model projections on top of its verified operation.
-            route = IntentRouteResult("WRITE", 1.0, "catalog_task_form", source="intake_evidence")
-            plan = None
-            strict_scope = True
-        # Explicit constraints belong to the user, even if planning omitted them.
         pending_answer = pending_urgency is not None and answers_task_question(route_text, named)
-        force_write = bool(tool_order or chosen or urgency.change is not None or urgency.conflict or device_order or pending_answer)
-        # A projection of just the first clause can drop "end unchanged" or a conflicting duration.
-        if has_draft and times.standalone_edit(route_text) and not execution_control_requested:
-            force_write = True
-        if force_write and not urgency.read_only and not execution_control_requested:
-            if not plan or plan.operation != "WRITE" or plan.request_scope in {"off_topic", "reported"}:
-                route = IntentRouteResult("WRITE", 1.0, "explicit_draft_instruction")
-                plan = None
+        decision = decide_parameters(
+            route_text, schema, self.kb,
+            active=bool(draft_key and draft_key == target_key),
+            whole=not strict_scope and original_turn == route_text,
+            form_task=form_task, route_edit=route_edit, device_order=device_order, tool_order=tool_order,
+            context_write=bool(chosen or urgency.change is not None or urgency.conflict or pending_answer),
+            protected=execution_control_requested or urgency.read_only or old_phase in {"done", "rejected"},
+        )
+        if decision.hold:
+            self._pending_urgency = pending_urgency
+            if plan and plan.operation == "READ" and (
+                has_business_question(route_text) or re.match(r"只查|只咨询|请问|查询|查看", route_text)
+            ):
+                return self._handle_non_task_route(route_text, route, request_id)
+            return self._record_urgency_reply(user_message, "本轮未修改草稿。请确认后再指定要更新的参数。")
+        force_write = decision.write
+        if force_write and (decision.strict or decision.fields or not plan or plan.operation != "WRITE"
+                            or plan.request_scope in {"off_topic", "reported"}):
+            route = IntentRouteResult("WRITE", 1.0, "explicit_parameter_instruction", source="intake_evidence")
+            plan = None
+            strict_scope = strict_scope or decision.strict
         request_scope = plan.request_scope if plan else None
         edit_ids = explicit_current_draft_edits(route_text)
         followup_plan = None
@@ -3354,9 +3346,10 @@ class DialogueManager:
                 ROV2type=self.kb.ROV2type,
                 conversation_history=self.conversation_history,
                 allow_empty_for_side_effect=has_acknowledge_action,
-                allow_task_type_transition=not form_task,
+                allow_task_type_transition=not (form_task or decision.fields),
                 restrict_to_message=strict_scope,
             )
+            decision.scope_candidates(extraction_res)
             if user_message != route_text:
                 route_edit = inspect_route(user_message, self.task_state) if route_edit.points else RouteEdit()
             if set(ROUTE_KEYS).issubset(f["key"] for f in field_defs):

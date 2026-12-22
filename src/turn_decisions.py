@@ -125,6 +125,10 @@ _REFERENCE = re.compile(
 )
 
 
+def is_model_assignment(clause):
+    return _MODEL.fullmatch(clause) is not None
+
+
 def device_reference_only(text):
     """Do not turn a device mentioned in an example or question into a selection."""
     if not (_UNIT.search(text) or _MODEL.search(text)):
