@@ -67,7 +67,7 @@ from .normalization_contract import (
 )
 from .task_patch import build_task_patch, task_patch_to_legacy_updates
 from .knowledge_retriever import KnowledgeBase, RobotSelectionDataError
-from .extractor import ParameterExtractor, explicit_depth_metres
+from .extractor import TASK_SELECTION_FIELDS, ParameterExtractor, explicit_depth_metres
 from . import key_field_evidence as evidence
 from .draft_result import assignment_keys, depth_read_reply, draft_result, read_state_fallback, same_depth_assignment
 from .publication_review import draft_version
@@ -3269,16 +3269,31 @@ class DialogueManager:
                 extraction_res, user_message, urgency.scoped or change is not None,
                 strict_scope=strict_scope,
             )
-            candidates = extraction_res.get("slot_candidates") or []
-            if ordinary_draft_task and not any(
-                isinstance(candidate, dict) and candidate.get("canonical_key") in {"task_type", "task_type_key"}
-                for candidate in candidates
-            ):
+            # Enforce the same boundary even for alternate extractors. Only
+            # selectors may seed the transaction or the next model's context.
+            candidates = [
+                c for c in extraction_res.get("slot_candidates") or []
+                if isinstance(c, dict) and isinstance(c.get("canonical_key"), str)
+                and c["canonical_key"] in TASK_SELECTION_FIELDS
+            ]
+            extraction_res = {
+                "slot_candidates": candidates,
+                "unresolved": extraction_res.get("unresolved", []),
+                "list_mutations": [],
+            }
+            selectors, selector_error = self._task_selector_updates_from_extraction(extraction_res)
+            if not selector_error:
+                _, _, _, selector_error = self._resolve_task_type_update_context(selectors, new_slots)
+            if selector_error:
+                # A conflicting schema cannot own even a pending depth.
+                reply = self._receipt_reply(request_id, state_before_turn, {}, [selector_error], [])
+                return self._record_urgency_reply(user_message, reply)
+            if ordinary_draft_task and not candidates:
                 # A direct request names one supported task. Use that catalog
                 # type when the extractor cannot supply a structured candidate.
                 catalog_key = self.kb.get_task_type_map()[ordinary_draft_task]
                 extraction_res = {
-                    "slot_candidates": candidates + [
+                    "slot_candidates": [
                         {
                             "raw_key": field,
                             "canonical_key": field,
@@ -3295,8 +3310,7 @@ class DialogueManager:
                     "unresolved": [], "list_mutations": [],
                 }
             if is_task_patch_v2_enabled():
-                allowed_stage1 = {"task_type", "task_type_key"}
-                patch = build_task_patch(extraction_res, allowed_keys=allowed_stage1)
+                patch = build_task_patch(extraction_res, allowed_keys=TASK_SELECTION_FIELDS)
                 stage1_updates, _, patch_unresolved = task_patch_to_legacy_updates(patch)
                 for u in patch_unresolved:
                     if u not in turn_unresolved:
@@ -7259,7 +7273,7 @@ class DialogueManager:
             if not isinstance(candidate, dict):
                 continue
             key = candidate.get("canonical_key")
-            if key not in {"task_type", "task_type_key"}:
+            if key not in TASK_SELECTION_FIELDS:
                 continue
             value = candidate.get("normalized_value")
             if not isinstance(value, str) or not value.strip():

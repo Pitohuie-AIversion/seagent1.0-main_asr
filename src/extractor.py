@@ -26,6 +26,7 @@ from .operation_time_evidence import OPERATION_TIME_EVIDENCE, scope_operation_ti
 from .task_time import parse_task_datetime
 from .relative_time_parser import parse_relative_datetime, parse_time_range
 
+TASK_SELECTION_FIELDS = frozenset({"task_type", "task_type_key"})
 MAX_EXTRACTION_USER_HISTORY = 6
 FULL_TURN_EXTRACTION_MAX_TOKENS = 1600
 CANDIDATE_RESOLUTION_JSON_SCHEMA = {
@@ -56,7 +57,7 @@ EXTRACTION_TASK = """\
 - 必须严格遵守以下输出 JSON 结构。
 - 可能提供的最近历史消息用于理解上下文；编号选择只能引用紧邻上一条 assistant 消息中明确展示的有序候选，不能利用 required/allowed_values 的后台顺序；只有最新 user 消息能授权本轮字段更新。
 - 用户本轮明确接受上一轮助手给出的单一推荐时，可以从紧邻的上一条 assistant 消息复制被接受的推荐值；助手之前自行提到的值不能在没有本轮用户授权时写入。
-- 上游计划已判定本轮包含任务状态变更；必须输出候选、列表变更、时长关系之一，无法落实时必须说明 unresolved，禁止四者同时为空。
+- 本阶段仅识别任务类型。无法确定任务时请说明 unresolved。list_mutations 固定为空列表，time_relation 固定为 null。
 
 【输出格式】
 {{
@@ -317,7 +318,7 @@ class ParameterExtractor:
                 ROV2type=ROV2type,
             )
 
-        if allow_empty_for_side_effect:
+        if allow_empty_for_side_effect and task_type_key is not None:
             system_prompt += (
                 "\n\n【同轮次级动作探测】上游计划还声明了一个非字段副作用。"
                 "仍须优先抽取最新用户消息中的全部任务字段；若确实没有任何任务字段，"
@@ -482,7 +483,7 @@ class ParameterExtractor:
             rejected_device=rejected_device,
         )
 
-        raw_mutations = result.get("list_mutations", [])
+        raw_mutations = result.get("list_mutations", []) if task_type_key is not None else []
         list_mutations = raw_mutations if isinstance(raw_mutations, list) else []
         mutation_unresolved = []
         if restrict_to_message:
@@ -501,7 +502,7 @@ class ParameterExtractor:
         selector_values: dict[str, object] = {}
         for candidate in normalized_candidates:
             key = candidate.get("canonical_key")
-            if key not in {"task_type", "task_type_key"}:
+            if key not in TASK_SELECTION_FIELDS:
                 continue
             value = candidate.get("normalized_value")
             if key in selector_values and selector_values[key] != value:
@@ -909,18 +910,7 @@ class ParameterExtractor:
     ) -> set[str]:
         """根据当前抽取阶段生成字段白名单。"""
         if task_type_key is None:
-            return {
-                "task_type",
-                "task_type_key",
-                "equipment_class",
-                "equipment_family",
-                "equipment_type",
-                "equipment_unit_id",
-                "equipment_name",
-                "rov_description",
-                "raw_oilfield_name",
-                "oilfield_name",
-            }
+            return set(TASK_SELECTION_FIELDS)
 
         keys = {
             str(field.get("key"))
@@ -1018,7 +1008,7 @@ class ParameterExtractor:
                 continue
 
             canonical_k = resolved_candidate["canonical_key"]
-            if canonical_k in {"task_type", "task_type_key"}:
+            if canonical_k in TASK_SELECTION_FIELDS:
                 selector_value = resolved_candidate.get("normalized_value")
                 if canonical_k not in task_selector_values:
                     task_selector_values[canonical_k] = selector_value
