@@ -1,0 +1,141 @@
+"""Ground device selections in user text and in the last visible set of choices."""
+from __future__ import annotations
+
+import re
+
+from .visible_selection_provenance import parse_ordinal_reference, visible_ordinal_matches_candidate
+
+DEVICE_FIELDS = frozenset({
+    "equipment_class", "equipment_family", "equipment_type", "equipment_model",
+    "equipment_unit_id", "equipment_name", "rov_description",
+})
+_ASSIGN = re.compile(
+    r"^(?:(?:现在|请|这次|本次|这趟|那就|先|就|我想|我要|我|把|将|作业|具体|使用的|用的|请帮我|帮我|改为|改用|换成|改成|"
+    r"切换到|采用|选用|使用|配备|选择|指定|换为|设为|设置为|定为|用|选|定|机器人|设备|单机|机器|型号|系列|类别|编号|机号|为|是|[:：])\s*)+"
+)
+_ACCEPT = re.compile(
+    r"(?:好的?[，, ]*)?(?:那就|就|确认|同意|请)?(?:采用|用|接受|选|使用)(?:你|您)?(?:刚才|上面|刚刚)?"
+    r"(?:推荐|建议)(?:的)?(?:那台|这台|那一个|那个|这个|设备|机器人|方案)?[。！!]*"
+    r"|(?:好的?[，, ]*)?(?:就用这个推荐|确认采用该选择|确认采用|接受推荐|(?:那就)?按你刚才推荐的选)[。！!]*"
+)
+_MENU = "可供确认的设备编号"
+_CHOICE = re.compile(r"(?:那就|请|我|就)?(?:选用|选择|选|用|使用)?(?:倒数)?(?:第|最后)?[一二三四五六七八九十两\d]+(?:台|个|项|号)?(?:机器人|设备)?[吧。！!]*")
+
+
+def exact_variant(term, kb):
+    """Accept catalog spellings and a unique explicit power specification."""
+    variant = kb._resolve_robot_variant_exact(term)
+    if variant:
+        return variant
+    spec = re.fullmatch(r"(.*?)(\d+\s*(?:HP|CC))(?:机器人)?", term, re.I)
+    if not spec:
+        return None
+    prefix = spec[1].strip()
+    rating = spec[2].replace(" ", "").upper()
+    matches = []
+    for item in kb.get_all_rovs():
+        if item["full_name"].split()[-1].upper() != rating:
+            continue
+        family = item["family_full_name"]
+        if not prefix or prefix == family.removesuffix("深海机器人") or kb.resolve_robot_family_id(prefix) == item["family_id"]:
+            matches.append(item)
+    return matches[0] if len(matches) == 1 else None
+
+
+def named_devices(clauses, kb):
+    """Resolve complete catalog terms, never a substring of an ID, question or tool."""
+    units, models, families, classes = set(), set(), set(), set()
+    if kb is None:
+        return units, models, families, classes
+    fleet = kb.robot_fleet
+    for clause in clauses:
+        text = clause.strip(" ，,。；;！!.\n")
+        term = _ASSIGN.sub("", re.split(r"并(?:携带|带上|带|搭载)", text, 1)[0]).strip()
+        if not term:
+            continue
+        unit = kb._resolve_robot_unit_exact(term)
+        if unit:
+            units.add(unit["unit_id"])
+            continue
+        variant = exact_variant(term, kb)
+        if variant:
+            models.add(variant["full_name"])
+            continue
+        family = kb.resolve_robot_family_id(term)
+        if not family:
+            family = next((key for key, cfg in fleet["robot_families"].items()
+                           if term == cfg["full_name"].removesuffix("深海机器人")), None)
+        if family:
+            families.add(family)
+            continue
+        for key, cfg in fleet["robot_classes"].items():
+            if term in (cfg["full_name"], *cfg.get("aliases", ())):
+                classes.add(key)
+    return units, models, families, classes
+
+
+def discard_device_proposals(extraction):
+    """Discard untrusted selection values and claimed provenance together."""
+    extraction["slot_candidates"] = [
+        c for c in extraction.get("slot_candidates", [])
+        if c.get("canonical_key") not in DEVICE_FIELDS
+    ]
+    issues = extraction.get("unresolved", [])
+    for reason in extraction.pop("rejected_device", ()):
+        if reason in issues:
+            issues.remove(reason)
+
+
+def menu(options):
+    if not options:
+        return "暂无可选设备。未修改设备。"
+    lines = [f"{i}. {unit}" for i, unit in enumerate(options, 1)]
+    return "\n".join([_MENU + "：", *lines, "未修改设备，请按序号或机号明确选择。"])
+
+
+def menu_choice(message, previous, options):
+    """Resolve only the immediately preceding server-rendered menu, then recheck eligibility."""
+    text = message.strip()
+    accepts = _ACCEPT.fullmatch(text)
+    ordinal = ordinal_choice(text)
+    if not accepts and not ordinal:
+        return None, None
+    if not previous.startswith(_MENU + "："):
+        if ordinal and "台" in text:
+            return None, "上一轮没有可用的设备列表，请明确指定机号。"
+        return None, None
+    rows = re.findall(r"^\d+\. (\S+)$", previous, re.M)
+    if rows and previous == menu(rows):
+        if accepts and len(rows) == 1 and rows[0] in options:
+            return rows[0], None
+        if ordinal:
+            terms = {unit: {unit} for unit in rows}
+            for unit in rows:
+                if unit in options and visible_ordinal_matches_candidate(previous, ordinal, unit, terms):
+                    return unit, None
+    return None, "无法从上一轮选项中唯一确定设备，请明确指定机号。"
+
+
+def acceptance(message):
+    return bool(_ACCEPT.fullmatch(message.strip()))
+
+
+def accepts_recommendation(message, previous):
+    accepted = acceptance(message) or message.strip().rstrip("。！!") == "确认"
+    return accepted and recommended_value(previous) is not None
+
+
+def ordinal_choice(message):
+    text = message.strip()
+    return parse_ordinal_reference(text) if _CHOICE.fullmatch(text) else None
+
+
+def recommended_value(previous):
+    """Only an explicit, single recommendation, never another mention on the same page."""
+    matches = re.findall(
+        r"(?:明确推荐(?:作业设备型号|设备型号|机器人系列|机器人类别)?|推荐选项为)"
+        r"(?:【([^】\n]+)】|([^。；，,\n]+))", previous,
+    )
+    if len(matches) == 1:
+        return (matches[0][0] or matches[0][1]).strip()
+    return None

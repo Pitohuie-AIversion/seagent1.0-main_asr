@@ -5,6 +5,7 @@ import re
 from dataclasses import dataclass
 
 from .knowledge_retriever import RobotSelectionDataError
+from .device_authorization import exact_variant, named_devices
 from .draft_turn import scope_draft_turn, turn_segments
 from .task_request_guard import analyze_task_request
 from .task_urgency import analyze_urgency, requests_execution_control
@@ -92,7 +93,7 @@ def separate_requests(message, names):
 
 _UNIT = re.compile(r"(?<![\w-])([a-z]+-\d+(?:cc)?-\d+)(?![\w-])", re.I | re.ASCII)
 _HOLD = re.compile(
-    r"(?:机器人编号|具体机器人|单机|设备编号|机号|具体用哪台|哪台机器|一号机还是二号机)"
+    r"(?:机器人|设备)暂时不确定|(?:机器人编号|具体机器人|单机|设备编号|机号|具体用哪台|哪台机器|一号机还是二号机)"
     r"[^，,。；;！？?\n]{0,20}(?:暂缓|暂不|先不|还没|尚未|暂未|待定|以后再|稍后再|之后再|先别|再决定)"
     r"|(?:不要|别|不用|暂不|先不|稍后再|以后再)(?:自动|帮我|替我)?(?:确定|指定|选择|选|绑定)"
     r"(?:具体)?(?:机器人|机号|设备|单机|哪台)"
@@ -109,9 +110,14 @@ class DeviceIntent:
     authorize: bool = False
     unit: str | None = None
     family: str | None = None
+    robot_class: str | None = None
     conflict: bool = False
     models: tuple[str, ...] = ()
     unknown: bool = False
+
+    @property
+    def has_selection(self):
+        return bool(self.unit or self.family or self.models or self.robot_class)
 
 
 _MODEL = re.compile(
@@ -129,9 +135,9 @@ def is_model_assignment(clause):
     return _MODEL.fullmatch(clause) is not None
 
 
-def device_reference_only(text):
+def device_reference_only(text, intent=None):
     """Do not turn a device mentioned in an example or question into a selection."""
-    if not (_UNIT.search(text) or _MODEL.search(text)):
+    if not (_UNIT.search(text) or _MODEL.search(text) or (intent and intent.has_selection)):
         return False
     parts = turn_segments(text).values()
     if len(parts) == 1 and re.search(r"(?:别|不要|暂不|先不|不)(?:再)?(?:换成|改用|使用|用|选)", text):
@@ -148,26 +154,27 @@ def device_intent(text, kb):
     units = {x.upper() for part in affirmative for x in _UNIT.findall(part)
              if re.search(r"用|编号|机号|选|指定|设备|机器人|换成|换为|设为|改成|改为|\b(?:use|select|robot|unit)\b", part, re.I)
              or _UNIT.fullmatch(part.strip(" 。.!！"))}
+    try:
+        aliases, variants, families, classes = named_devices(
+            [part for part in affirmative if not _REFERENCE.search(part)], kb,
+        )
+    except RobotSelectionDataError:
+        return DeviceIntent(hold=True, conflict=True)
+    units.update(code.upper() for code in aliases)
     models = tuple(m[1].strip() for part in affirmative if (m := _MODEL.search(part)))
+    models = tuple(dict.fromkeys((*models, *sorted(variants))))
     # Canonical IDs in the fleet can include lower-case specifiers (e.g. 324cc).
     canonical = {u["unit_id"].upper(): u["unit_id"]
                  for u in getattr(kb, "robot_fleet", {}).get("fleet_units", [])}
     units = {canonical.get(code, code) for code in units}
     hold = bool(_HOLD.search(text))
     recommend = bool(_RECOMMEND.search(text))
-    family = None
-    for key, config in getattr(kb, "robot_fleet", {}).get("robot_families", {}).items():
-        labels = [config["full_name"], *config.get("aliases", [])]
-        if any(label.endswith("工作级机器人") for label in labels):
-            labels.append(config["full_name"].removesuffix("深海机器人"))
-        if any(len(v) >= 4 and v in s for v in labels for s in affirmative):
-            family = key
-            break
-    conflict = len(units) > 1 or bool(units and hold)
+    family = next(iter(families), None)
+    conflict = len(units) > 1 or len(families) > 1 or len(classes) > 1 or bool(units and hold)
     return DeviceIntent(
         hold=hold or conflict, recommend=recommend, authorize=bool(_AUTHORIZE.fullmatch(text.strip())),
         unit=next(iter(units)) if len(units) == 1 and not hold else None,
-        family=family, conflict=conflict, models=models,
+        family=family, robot_class=next(iter(classes), None), conflict=conflict, models=models,
         unknown=bool(kb and units and not units.issubset(canonical.values())),
     )
 
@@ -225,11 +232,11 @@ def apply_device_evidence(intent, extraction, task_key, kb):
     Return a blocking message on a source conflict. Never let a model's unit
     silently disambiguate a model shared by several physical robots.
     """
-    if not task_key or not (intent.unit or intent.models):
+    if not task_key or not intent.has_selection:
         return
 
     variant = unit = None
-    families = set()
+    families = {intent.family} if intent.family else set()
     try:
         if intent.unit:
             unit = kb._resolve_robot_unit_exact(intent.unit)
@@ -240,7 +247,7 @@ def apply_device_evidence(intent, extraction, task_key, kb):
                 label = f"{unit['unit_id']}（{variant['full_name']}）"
                 return device_mismatch_reply(kb, task_key, label)
         for name in intent.models:
-            match = kb._resolve_robot_variant_exact(name)
+            match = exact_variant(name, kb)
             if not match:
                 family = kb.resolve_robot_family_id(name)
                 if not family:
@@ -258,22 +265,22 @@ def apply_device_evidence(intent, extraction, task_key, kb):
         return "设备信息无法唯一匹配，请核对型号和机号。"
     if len(families) > 1 or (variant and families and variant["family_id"] not in families):
         return "设备系列与型号或机号不一致，请核对。"
-    if not variant:
-        return
-    key = "equipment_unit_id" if unit else "equipment_type"
-    value = unit["unit_id"] if unit else variant["full_name"]
-    candidates = [c for c in extraction["slot_candidates"] if c.get("canonical_key") not in {
-        "equipment_unit_id", "equipment_type", "equipment_family", "equipment_class", "equipment_name"
-    }]
-    candidates.append(dict(raw_key=key, canonical_key=key, raw_value=intent.unit or intent.models[0],
-                           normalized_value=value, confidence=1.0, resolution_method="canonical_exact"))
-    extraction["slot_candidates"] = candidates
-    # Only superseded resolver issues are obsolete. Do not match on the
-    # wording of translated messages or hide unrelated user uncertainties.
-    rejected = extraction.pop("rejected_device", ())
-    if rejected:
-        issues = list(extraction.get("unresolved", []))
-        for reason in rejected:
-            if reason in issues:
-                issues.remove(reason)
-        extraction["unresolved"] = issues
+    family_id = next(iter(families), None)
+    family = kb.robot_fleet["robot_families"].get(family_id)
+    if family and family_id not in dict(kb.get_robot_families_for_task(task_key)):
+        return device_mismatch_reply(kb, task_key, family["full_name"])
+    selected_class = (variant or family or {}).get("robot_class")
+    if intent.robot_class and selected_class and intent.robot_class != selected_class:
+        return "设备类别与型号或机号不一致，请核对。"
+    if unit:
+        key, value = "equipment_unit_id", unit["unit_id"]
+    elif variant:
+        key, value = "equipment_type", variant["full_name"]
+    elif family:
+        key, value = "equipment_family", family["full_name"]
+    else:
+        key, value = "equipment_class", intent.robot_class
+    extraction["slot_candidates"].append(dict(
+        raw_key=key, canonical_key=key, raw_value=intent.unit or (intent.models[0] if intent.models else value),
+        normalized_value=value, confidence=1.0, resolution_method="canonical_exact",
+    ))

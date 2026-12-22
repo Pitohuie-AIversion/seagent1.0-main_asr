@@ -35,7 +35,7 @@ _DEVICE_COMMAND = re.compile(r"准备做|创建|新建|安排|先建|做个")
 
 def device_instruction(text, device, *, target, draft_key, deferred):
     """Keep catalogue selection and delegation tied to an actual task request."""
-    if not (deferred or device.unit or device.models or device.recommend or device.family or device.authorize):
+    if not (deferred or device.has_selection or device.recommend or device.authorize):
         return False
     if re.search(r"只查|只想了解|不要创建|能否|是否|[?？]", text):
         return False

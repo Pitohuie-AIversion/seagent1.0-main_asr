@@ -298,7 +298,7 @@ from .draft_turn import (
 from .business_queries import (
     device_depth_answer, grounded_project_answer, is_read_depth_context, task_key_for_query, task_status_question,
 )
-from . import payload_editor
+from . import payload_editor, device_authorization
 from . import decision_trace
 from .parameter_intent import decide_parameters, device_instruction
 from .turn_decisions import (
@@ -2771,6 +2771,20 @@ class DialogueManager:
                     )
                 if not has_draft and old_phase == "collecting":
                     form_task = form.task
+        previous_reply = (
+            self.conversation_history[-1]["content"] if self.conversation_history
+            and self.conversation_history[-1].get("role") == "assistant" else ""
+        )
+        if draft_key and not execution_control_requested and not urgency.read_only and (
+                device_authorization.ordinal_choice(route_text) or device_authorization.acceptance(route_text)):
+            chosen_unit, issue = device_authorization.menu_choice(
+                route_text, previous_reply, compatible_units(self.kb, draft_key, self.task_state),
+            )
+            if issue:
+                decision_trace.hold("device_recommendation")
+                return self._record_urgency_reply(user_message, issue)
+            if chosen_unit:
+                user_message = route_text = "指定机器人编号 " + chosen_unit
         device = device_intent(route_text, self.kb)
         deferred = device.hold or self._user_deferred_robot_unit(route_text)
         named = mentioned_tasks(route_text, self.kb.get_task_type_map())
@@ -2788,7 +2802,7 @@ class DialogueManager:
             )
         saved_tools = list(self.slot_store.get_task_state().get("payload") or [])
         tool_result = None
-        tools_only = not (target or device.unit or device.models or device.family or urgency.change or re.search(
+        tools_only = not (target or device.has_selection or urgency.change or re.search(
             r"水深|开始时间|结束时间|更换机器人|换机|指定机器人|改用|切换设备", route_text,
         ))
         if (has_draft and tools.read and not tools.edits and tools_only
@@ -2819,8 +2833,7 @@ class DialogueManager:
         if device.recommend and has_draft and not device.unit and not execution_control_requested:
             decision_trace.hold("device_recommendation")
             options = compatible_units(self.kb, draft_key, self.task_state)
-            summary = "可供确认的设备编号：" + "、".join(options) if options else "暂无可选设备"
-            return self._record_urgency_reply(user_message, summary + "。未修改设备，请明确指定机号。")
+            return self._record_urgency_reply(user_message, device_authorization.menu(options))
         automatic_unit = None
         if device.authorize and draft_key:
             decision_trace.hold("device_recommendation")
@@ -2866,7 +2879,7 @@ class DialogueManager:
             return self._record_urgency_reply(
                 user_message, "未创建或修改任务。若要咨询，请说明需要核对的内容。",
             )
-        if device_reference_only(route_text) and not execution_control_requested:
+        if device_reference_only(route_text, device) and not execution_control_requested:
             decision_trace.hold("device_reference")
             self._pending_urgency = pending_urgency
             # An explicit pause is already a complete instruction. A READ
@@ -3137,7 +3150,9 @@ class DialogueManager:
         # but never substitute another robot or commit a linked tool change.
         unknown_unit = device.unknown and not has_draft and not tools.edits and not device.models
         defer_robot_unit = deferred or incompatible or device.recommend or unknown_unit
-        if defer_robot_unit:
+        # A task template may have just one compatible unit. This alone
+        # does not authorize assigning it on a new draft.
+        if defer_robot_unit or (not draft_key and not device.has_selection):
             self._defer_robot_unit_selection(new_slots)
         # unresolved is turn-scoped diagnostic state.  Old parse/normalization
         # failures must not be carried into unrelated later turns; durable
@@ -3603,42 +3618,36 @@ class DialogueManager:
                     transition_state.pop(touched_key, None)
                 transition_state.update(transition_updates)
 
-            extraction_res = self._scope_confirmed_recommendation(
-                extraction_res,
-                plan,
-                user_message,
-            )
-            if incompatible or unknown_unit:
-                extraction_res["slot_candidates"] = [
-                    c for c in extraction_res.get("slot_candidates", [])
-                    if c.get("canonical_key") not in ROBOT_CASCADE_FIELDS | {"equipment_name"}
-                ]
-            if not defer_robot_unit:
-                # Write permission has already been decided. A user's explicit
-                # ID must not depend on which creation verb the planner saw.
-                if user_message != route_text:
-                    device = device_intent(user_message, self.kb)
+            # Only backend-verified evidence may reach either tool projection
+            # or the transaction. Model-provided provenance is not authority.
+            if user_message != route_text:
+                device = device_intent(user_message, self.kb)
+            ordinal = device_authorization.ordinal_choice(user_message)
+            if ordinal and not defer_robot_unit:
+                for candidate in extraction_res["slot_candidates"]:
+                    if candidate.get("canonical_key") in device_authorization.DEVICE_FIELDS:
+                        candidate["raw_value"] = ordinal.raw_text
+                        candidate.pop("resolution_method", None)
+            else:
+                device_authorization.discard_device_proposals(extraction_res)
+            if not defer_robot_unit and device_authorization.accepts_recommendation(user_message, previous_reply):
+                extraction_res = self._scope_confirmed_recommendation(extraction_res, plan, user_message)
+            if not (unknown_unit or incompatible or device.recommend):
                 issue = apply_device_evidence(device, extraction_res, effective_task_type_key, self.kb)
                 if issue:
                     decision_trace.hold("device_invalid")
                     return self._record_urgency_reply(user_message, issue + "本轮未写入草稿。")
-                self._restore_truncated_robot_unit_alias(extraction_res, user_message, effective_task_type_key)
             extraction_res = self._scope_visible_ordinal_selections(
                 extraction_res,
                 user_message,
-                self.builder.get_required(
-                    effective_task_type_key,
-                    working_mode,
-                    transition_state,
-                ),
+                self.builder.get_required(effective_task_type_key, working_mode, transition_state),
             )
-            unit_slot = new_slots.get("equipment_unit_id")
-            if defer_robot_unit or (
-                not transition_state_active and unit_slot and unit_slot.source == DEFERRED_UNIT_SOURCE
-            ):
-                self._scope_deferred_robot_unit(
-                    extraction_res, user_message, effective_task_type_key, defer_robot_unit,
-                )
+            if ordinal:
+                extraction_res["slot_candidates"] = [
+                    c for c in extraction_res["slot_candidates"]
+                    if c.get("canonical_key") not in device_authorization.DEVICE_FIELDS
+                    or c.get("resolution_method") == "visible_ordinal_selection"
+                ]
             field_defs = self.builder.get_schema(effective_task_type_key, working_mode)
             effective_schema_keys = {
                 str(field.get("key"))
@@ -3955,7 +3964,7 @@ class DialogueManager:
 
             if transition_state_active:
                 self._clear_non_inherited_transition_slots(new_slots)
-                if defer_robot_unit:
+                if defer_robot_unit or not device.has_selection:
                     self._defer_robot_unit_selection(new_slots)
             raw_linked = self._link_oilfield_update_in_transaction({k: v.get("value") if isinstance(v, dict) else v for k, v in stage2_updates.items()}, new_slots, user_message=user_message)
             if "oilfield_name" in stage2_updates and "oilfield_name" not in raw_linked:
@@ -4503,21 +4512,22 @@ class DialogueManager:
         lines = [prefix] if prefix else []
         if tool_receipt:
             lines.append(tool_receipt)
-        for key, previous in receipt["previous"].items():
+        display = self._get_committed_update_display_values(receipt["committed"])
+        previous_display = self._get_committed_update_display_values(receipt["previous"])
+        for key in receipt["previous"]:
             if tool_receipt and key == "payload":
                 continue
-            new = receipt["committed"][key]
-            old = coord_parser.format_slot_display_value(key, previous)
+            old, value = previous_display[key], display[key]
+            if key == "equipment_class" and old == value:
+                continue
             if not english:
-                value = coord_parser.format_slot_display_value(key, new)
                 lines.append(f"✅ 已记录：{labels[key]}已从{old}改为{value}。")
             else:
-                lines.append(f"{labels[key]} changed from {previous} to {new}.")
-        for key, value in receipt["unchanged"].items():
+                lines.append(f"{labels[key]} changed from {old} to {value}.")
+        for key, rendered in self._get_committed_update_display_values(receipt["unchanged"]).items():
             if tool_receipt and key == "payload":
                 continue
-            rendered = coord_parser.format_slot_display_value(key, value)
-            lines.append(f"{labels[key]} unchanged: {value}." if english
+            lines.append(f"{labels[key]} unchanged: {rendered}." if english
                          else f"{labels[key]}未变化，仍为{rendered}。")
         for key in receipt["removed"]:
             if tool_receipt and key == "payload":
@@ -4527,7 +4537,7 @@ class DialogueManager:
             "", accepted_updates=receipt["committed"], unresolved_inputs=diagnostics,
             missing_fields=missing or ([] if self.task_state.get("task_type_key") else None),
             list_all_missing=self.mode == "emergency", urgency_changed=urgency_changed or bool(lines),
-            display_updates=self._get_committed_update_display_values(receipt["committed"]),
+            display_updates=display,
             described=set(receipt["previous"]) | ({"payload"} if tool_receipt else set()) | (
                 {"task_type"} if creating and len(receipt["committed"]) > 1 else set()
             ),
@@ -5291,130 +5301,30 @@ class DialogueManager:
         plan: Any,
         user_message: str,
     ) -> dict:
-        """接受推荐时只授权同一机器人层级，其他字段仍按正常抽取处理。"""
-        if (
-            plan is None
-            or plan.operation != "WRITE"
-            or plan.relation != "recommend"
-        ):
-            return extraction_result
-        if parse_ordinal_reference(user_message) is not None:
-            # 编号候选由通用可见来源门禁处理，不能套用机器人单一推荐协议。
-            return extraction_result
-
-        result = copy.deepcopy(extraction_result or {})
-        result.setdefault("slot_candidates", [])
-        result.setdefault("list_mutations", [])
-        result.setdefault("unresolved", [])
-
-        target_key = RECOMMENDATION_FIELD_BY_SUBJECT.get(plan.subject_type or "")
-        if not target_key:
-            return extraction_result
-        selected = plan.subject_text
-        field_def = self._missing_field_definition(target_key or "")
-        allowed_values = list((field_def or {}).get("allowed_values") or [])
-        if not allowed_values and target_key:
-            task_key = self.task_state.get("task_type_key")
-            allowed_values = list(
-                self.builder.resolve_allowed_values(
-                    field_def or {"key": target_key},
-                    task_key,
-                    self.task_state,
-                )
-                or []
-            )
-        semantic_field_def = dict(field_def or {})
-        task_key = self.task_state.get("task_type_key")
-        if target_key and task_key:
-            required = self.builder.get_required(
-                task_key,
-                self.mode,
-                self.task_state,
-            )
-            authoritative = next(
-                (
-                    item
-                    for item in required
-                    if isinstance(item, dict) and item.get("key") == target_key
-                ),
-                {},
-            )
-            if authoritative.get("alias_mappings"):
-                semantic_field_def["alias_mappings"] = authoritative.get("alias_mappings")
-        semantic_field_def["allowed_values"] = allowed_values
-        resolved_selected = (
-            ParameterExtractor._match_allowed_value(selected, allowed_values)
-            or ParameterExtractor._match_alias_value(selected, semantic_field_def)
-            if selected
-            else None
+        """Only the value shown in an explicit recommendation can be accepted."""
+        previous = (
+            self.conversation_history[-1].get("content", "") if self.conversation_history
+            and self.conversation_history[-1].get("role") == "assistant" else ""
         )
-
-        previous_assistant = (
-            self.conversation_history[-1].get("content", "")
-            if self.conversation_history
-            and self.conversation_history[-1].get("role") == "assistant"
-            else ""
-        )
-
-        candidate_terms = {selected} if selected else set()
-        if resolved_selected:
-            candidate_terms.add(resolved_selected)
-        raw_mention = getattr(plan, "raw_mention", None)
-        if raw_mention:
-            candidate_terms.add(raw_mention)
-        if user_message:
-            candidate_terms.add(user_message.strip())
-
-        kb_inst = getattr(self, "kb", None) or getattr(getattr(self, "validator", None), "kb", None)
-        alias_map = getattr(kb_inst, "alias_map", {}) if kb_inst else {}
-        for k, v in alias_map.items():
-            if k in candidate_terms or v in candidate_terms:
-                candidate_terms.add(k)
-                candidate_terms.add(v)
-
-        if kb_inst and hasattr(kb_inst, "get_aliases_for_term"):
-            for term in list(candidate_terms):
-                aliases = kb_inst.get_aliases_for_term(term)
-                if aliases:
-                    candidate_terms.update(aliases)
-
-        in_allowed = not allowed_values or any(t in allowed_values for t in candidate_terms if t)
-        in_previous = any(t in previous_assistant for t in candidate_terms if t and len(t) > 1)
-
-        valid_provenance = bool(
-            target_key
-            and selected
-            and in_allowed
-            and in_previous
-        )
-
-        if not valid_provenance:
-            # 来源校验失败时，不清空 extractor 已抽取的 robot cascade candidates，
-            # 让后续正常的 _handle_equipment_updates_in_transaction 流程继续处理。
-            # 记录 unresolved 以便告知用户但不阻断写入。
-            result["unresolved"].append(
-                "无法验证所接受的推荐与紧邻上一轮助手建议及当前合法候选一致"
-            )
-            return result
-
-        # valid_provenance 通过：才清除 extractor 可能产生的其他 robot cascade candidates，
-        # 改用推荐协议注入唯一授权候选，防止 extractor 和推荐协议产生冲突写入。
-        result["slot_candidates"] = [
-            candidate
-            for candidate in result["slot_candidates"]
-            if candidate.get("canonical_key") not in ROBOT_CASCADE_FIELDS
-        ]
-
-        result["slot_candidates"].append(
-            {
-                "raw_key": "上一轮明确推荐",
-                "canonical_key": target_key,
-                "raw_value": user_message,
-                "normalized_value": resolved_selected or selected,
-                "confidence": plan.confidence,
-                "resolution_method": "assistant_recommendation",
-            }
-        )
+        result = copy.deepcopy(extraction_result)
+        selected = device_authorization.recommended_value(previous)
+        if selected and device_authorization.accepts_recommendation(user_message, previous):
+            task = self.task_state.get("task_type_key")
+            fields = {f["key"]: f for f in self.builder.get_required(task, self.mode, self.task_state)} if task else {}
+            for key in ("equipment_family", "equipment_type"):
+                field = fields.get(key) or self._missing_field_definition(key) or {}
+                values = field.get("allowed_values")
+                if selected not in (values or []):
+                    continue
+                device_authorization.discard_device_proposals(result)
+                result["slot_candidates"].append(dict(
+                    raw_key="上一轮明确推荐", canonical_key=key, raw_value=user_message,
+                    normalized_value=selected, confidence=1.0, resolution_method="assistant_recommendation",
+                ))
+                return result
+        if (plan and plan.operation == "WRITE" and plan.relation == "recommend"
+                and not device_intent(user_message, getattr(self, "kb", None)).family):
+            result.setdefault("unresolved", []).append("无法验证所接受的推荐与紧邻上一轮助手建议及当前合法候选一致")
         return result
 
     def _scope_visible_ordinal_selections(
@@ -5511,77 +5421,6 @@ class DialogueManager:
         reset_slot_to_missing(unit, source=DEFERRED_UNIT_SOURCE)
         if "equipment_name" in slots:
             reset_slot_to_missing(slots["equipment_name"])
-
-    @staticmethod
-    def _affirmative_robot_selection_clauses(message: str) -> list[str]:
-        return [
-            clause for clause, question in re.findall(r"([^，,。；;！!？?\n]+)([？?]?)", message)
-            if not question and not re.search(
-                r"别选|不要|不用|不使用|不选|不指定|暂不|还没|未确定|是否|能否|如果|还是|或者|"
-                r"\b(?:no|not|without|if|or)\b", clause, re.I,
-            )
-        ]
-
-    def _restore_truncated_robot_unit_alias(self, extraction: dict, message: str, task_type_key: str) -> None:
-        candidates = [
-            candidate for candidate in extraction.get("slot_candidates", [])
-            if isinstance(candidate, dict) and candidate.get("canonical_key") == "equipment_unit_id"
-            and re.fullmatch(r"(?:第)?[一二两三四五六七八九十零\d]+号机", str(candidate.get("normalized_value", "")))
-        ]
-        if len(candidates) != 1:
-            return
-        matched = {}
-        for clause in self._affirmative_robot_selection_clauses(message):
-            mention = re.fullmatch(
-                r"\s*(?:(?:机器人|设备|单机|这趟|本次)\s*)?(?:就用|使用|用|选用|选择|指定为)\s*(.+?)\s*",
-                clause,
-            )
-            if mention is None:
-                continue
-            alias = mention[1]
-            try:
-                unit = self.kb._resolve_robot_unit_exact(alias, task_type_key)
-            except RobotSelectionDataError:
-                return
-            if unit:
-                matched[unit["unit_id"]] = alias
-        if len(matched) == 1:
-            unit_id, alias = next(iter(matched.items()))
-            candidates[0].update(raw_value=alias, normalized_value=unit_id, resolution_method="alias_exact")
-
-    def _scope_deferred_robot_unit(
-        self, extraction: dict, message: str, task_type_key: str, deferred_this_turn: bool,
-    ) -> None:
-        affirmative_clauses = self._affirmative_robot_selection_clauses(message)
-
-        def has_explicit_unit(candidate: dict) -> bool:
-            if candidate.get("resolution_method") in {"assistant_recommendation", "visible_ordinal_selection"}:
-                return True
-            try:
-                value = candidate.get("normalized_value")
-                if not isinstance(value, str):
-                    return False
-                selection = self.kb._resolve_robot_unit_exact(value, task_type_key)
-                if not selection:
-                    return False
-                for term in (selection["unit_id"], candidate.get("raw_value"), value):
-                    if not isinstance(term, str) or not term.strip():
-                        continue
-                    pattern = rf"(?<![A-Za-z0-9-]){re.escape(term.strip())}(?![A-Za-z0-9-])"
-                    if not any(re.search(pattern, clause, re.I) for clause in affirmative_clauses):
-                        continue
-                    mentioned = self.kb._resolve_robot_unit_exact(term, task_type_key)
-                    if mentioned and mentioned["unit_id"] == selection["unit_id"]:
-                        return True
-            except RobotSelectionDataError:
-                return False
-            return False
-
-        extraction["slot_candidates"] = [
-            candidate for candidate in extraction.get("slot_candidates", [])
-            if candidate.get("canonical_key") not in {"equipment_unit_id", "equipment_name"}
-            or (not deferred_this_turn and has_explicit_unit(candidate))
-        ]
 
     @staticmethod
     def _apply_slot_update_in_transaction(
