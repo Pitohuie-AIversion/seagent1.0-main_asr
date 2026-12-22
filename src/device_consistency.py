@@ -1,0 +1,68 @@
+"""Reconcile the authorized projection with the actual, normalized draft before commit."""
+from dataclasses import dataclass
+
+from . import payload_editor
+from .knowledge_retriever import RobotSelectionDataError
+
+
+@dataclass(frozen=True)
+class Selection:
+    task: str
+    unit: str | None
+    model: str | None
+    family: str | None
+    robot_class: str | None
+    tools: tuple[str, ...]
+
+    @classmethod
+    def projected(cls, state, tools, *, requested_unit=None, deferred=False):
+        # Never retain a reference to the mutable list passed into the slot handlers.
+        return cls(state["task_type_key"], None if deferred else requested_unit or state.get("equipment_unit_id"),
+                   state.get("equipment_type"), state.get("equipment_family"),
+                   state.get("equipment_class"), tuple(tools))
+
+    def check(self, slots, kb, builder, mode, catalog):
+        """Return a private reason. The caller discards the whole working copy on failure."""
+        state = {k: s.value for k, s in slots.items() if s.status == "valid" and s.value is not None}
+        if state.get("task_type_key") != self.task or state.get("equipment_unit_id") != self.unit:
+            return "device_selection"
+        for key, expected in (("equipment_type", self.model), ("equipment_family", self.family)):
+            if state.get(key) != expected and (expected or slots[key].source != "auto"):
+                return "device_selection"
+        payload = state.get("payload", [])
+        if not isinstance(payload, list) or tuple(payload) != self.tools:
+            return "device_payload"
+        try:
+            actual_class = state.get("equipment_class")
+            if kb._resolve_class_key(self.robot_class) != kb._resolve_class_key(actual_class):
+                if self.robot_class or slots["equipment_class"].source != "auto":
+                    return "device_selection"
+            # Re-resolve against the task, including the display name which is
+            # not a selector. Depth violations remain visible through C004.
+            resolved = kb.validate_robot_selection_from_task_state(state, require_unit=bool(self.unit)) or {}
+            if state.get("equipment_name") != resolved.get("unit_display_name"):
+                return "device_lineage"
+            if self.unit and (not state.get("equipment_class")
+                              or state.get("equipment_family") != resolved.get("family_name")
+                              or state.get("equipment_type") != resolved.get("equipment_type")):
+                return "device_lineage"
+            if payload:
+                fields = builder.get_required(self.task, mode, state)
+                field = next((f for f in fields if f["key"] == "payload"), None)
+                if not field or payload_editor.evaluate((), payload, field, catalog) != payload:
+                    return "device_payload"
+        except RobotSelectionDataError:
+            return "device_lineage"
+        except payload_editor.InvalidEdit:
+            return "device_payload"
+        return None
+
+
+def failure_reply(reason, original):
+    guidance = {
+        "device_payload": "携带工具未通过最终校验，请核对设备支持的工具。",
+        "device_unavailable": "设备校验暂时不可用，请稍后重试。",
+    }.get(reason, "设备信息未通过最终校验，请核对机器人编号和型号后重试。")
+    unit = original.get("equipment_unit_id") or "未指定"
+    tools = payload_editor.describe(original.get("payload"))
+    return f"操作失败：{guidance}本轮未写入草稿。原机号：{unit}，原携带工具：{tools}。"

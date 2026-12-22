@@ -298,12 +298,12 @@ from .draft_turn import (
 from .business_queries import (
     device_depth_answer, grounded_project_answer, is_read_depth_context, task_key_for_query, task_status_question,
 )
-from . import payload_editor, device_authorization
+from . import payload_editor, device_authorization, device_consistency
 from . import decision_trace
 from .parameter_intent import decide_parameters, device_instruction
 from .turn_decisions import (
     JobChoice, apply_device_evidence, choose, compatible_units, device_intent, device_mismatch_reply,
-    device_reference_only, separate_requests,
+    device_change_declined, device_reference_only, separate_requests,
 )
 from .task_request_guard import analyze_task_request, continues_draft_collection, explicit_draft_task
 from .result_paths import get_task_dir
@@ -2802,6 +2802,7 @@ class DialogueManager:
             )
         saved_tools = list(self.slot_store.get_task_state().get("payload") or [])
         tool_result = None
+        selection = None
         tools_only = not (target or device.has_selection or urgency.change or re.search(
             r"水深|开始时间|结束时间|更换机器人|换机|指定机器人|改用|切换设备", route_text,
         ))
@@ -2882,6 +2883,8 @@ class DialogueManager:
         if device_reference_only(route_text, device) and not execution_control_requested:
             decision_trace.hold("device_reference")
             self._pending_urgency = pending_urgency
+            if device_change_declined(route_text):
+                return self._record_urgency_reply(user_message, "好的，本轮未修改设备和草稿。")
             # An explicit pause is already a complete instruction. A READ
             # prediction must not turn it into an unrelated knowledge query.
             if (re.search(r"(?:先别改|先不改|暂缓修改|等我确认再改)[。！!\s]*$", route_text)
@@ -3632,7 +3635,12 @@ class DialogueManager:
                 device_authorization.discard_device_proposals(extraction_res)
             if not defer_robot_unit and device_authorization.accepts_recommendation(user_message, previous_reply):
                 extraction_res = self._scope_confirmed_recommendation(extraction_res, plan, user_message)
-            if not (unknown_unit or incompatible or device.recommend):
+            if task_type_change_locked:
+                # The rejected task and its dependent choices are one operation.
+                # Independent facts still pass through the active task's schema.
+                tools = payload_editor.Request()
+                device_authorization.discard_device_proposals(extraction_res)
+            elif not (unknown_unit or incompatible or device.recommend):
                 issue = apply_device_evidence(device, extraction_res, effective_task_type_key, self.kb)
                 if issue:
                     decision_trace.hold("device_invalid")
@@ -3754,7 +3762,7 @@ class DialogueManager:
                 try:
                     if payload_field is None:
                         raise payload_editor.InvalidEdit("该任务不支持选配工具")
-                    if device.unit and effective_state.get("equipment_unit_id") != device.unit:
+                    if not task_type_change_locked and device.unit and effective_state.get("equipment_unit_id") != device.unit:
                         raise payload_editor.InvalidEdit("设备编号未确认，请先核对机号")
                     tool_result = payload_editor.evaluate(tools.edits, prior_tools, payload_field, catalog)
                 except payload_editor.InvalidEdit as exc:
@@ -4070,6 +4078,12 @@ class DialogueManager:
                                 if k in stage2_updates:
                                     del stage2_updates[k]
 
+            selection = device_consistency.Selection.projected(
+                {"task_type_key": effective_task_type_key} if incompatible else effective_state,
+                tool_result if tool_result is not None else prior_tools,
+                requested_unit=None if task_type_change_locked else device.unit,
+                deferred=defer_robot_unit and not state_before_turn.get("equipment_unit_id"),
+            )
             if apply_plan is not None:
                 self._apply_normalized_plan_in_transaction(
                     apply_plan,
@@ -4207,21 +4221,37 @@ class DialogueManager:
             # safely keep the V2 single-normalization fast path.
             dynamic_keys = self._dynamic_allowed_schema_keys(field_defs)
             skip_keys = set(apply_plan.normalized_schema_keys) - dynamic_keys
-        self._normalize_and_validate_in_transaction(new_slots, curr_task_type_key, skip_schema_keys=skip_keys,
-                                                    mode=proposed_mode)
+        try:
+            # Some older schemas omit the derived name, and a unique
+            # descendant can be selected without an explicit unit update.
+            unit = new_slots.get("equipment_unit_id")
+            name = new_slots.get("equipment_name")
+            if (selection and selection.unit and unit and unit.status == "valid"
+                    and unit.value == selection.unit and (not name or name.status == "missing")):
+                info = self.kb._resolve_robot_unit_exact(selection.unit, curr_task_type_key)
+                if info:
+                    new_slots["equipment_name"] = Slot(
+                        "equipment_name", value=info["display_name"], status="valid", source="auto",
+                    )
+            self._normalize_and_validate_in_transaction(
+                new_slots, curr_task_type_key, skip_schema_keys=skip_keys, mode=proposed_mode,
+            )
+            failure = selection and selection.check(new_slots, self.kb, self.builder, proposed_mode, catalog)
+        except (RobotSelectionDataError, OSError):
+            if selection is None:
+                raise
+            logger.warning("Device validation interrupted", exc_info=True)
+            failure = "device_unavailable"
+        if failure:
+            decision_trace.hold(failure)
+            reply = device_consistency.failure_reply(failure, state_before_turn)
+            self.last_turn_result = draft_result(
+                self, request_id, self._turn_start_version, state_before_turn, {},
+                self._last_missing or [], [reply], FIELD_LABELS,
+            )
+            return self._record_urgency_reply(user_message, reply)
 
         curr_task_type_key = new_slots.get("task_type_key").value if (new_slots.get("task_type_key") and new_slots.get("task_type_key").status == "valid") else None
-
-        if tool_result is not None:
-            final_tools = new_slots.get("payload")
-            final_value = final_tools.value if final_tools and final_tools.status == "valid" else []
-            final_unit = new_slots.get("equipment_unit_id")
-            if (final_value != tool_result or device.unit and (
-                    not final_unit or final_unit.status != "valid" or final_unit.value != device.unit)):
-                return self._record_urgency_reply(
-                    user_message, "操作失败：设备和携带工具未通过最终校验，原清单未修改。当前携带工具："
-                    + payload_editor.describe(saved_tools) + "。",
-                )
 
         decision_trace.checked(
             verified_fields, field_review, device=None if defer_robot_unit else device,

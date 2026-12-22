@@ -135,6 +135,13 @@ def is_model_assignment(clause):
     return _MODEL.fullmatch(clause) is not None
 
 
+def device_change_declined(text):
+    return bool(re.fullmatch(
+        r"\s*(?:请|先|请先)?(?:别|不要|暂不|先不|不)(?:再)?(?:换成|改用|使用|用|选)\s*"
+        r"(?:设备|机器人|机号|编号)*\s*" + _UNIT.pattern + r"[。！!\s]*", text, _UNIT.flags,
+    ))
+
+
 def device_reference_only(text, intent=None):
     """Do not turn a device mentioned in an example or question into a selection."""
     if not (_UNIT.search(text) or _MODEL.search(text) or (intent and intent.has_selection)):
@@ -223,7 +230,7 @@ def device_mismatch_reply(kb, task_key, label):
     families = kb.get_task_allowed_robot_family_names(task_key)
     guidance = ("请改选" + "、".join(families) + "，并核对机器人编号。"
                 if families else "请核对任务类型和设备能力。")
-    return f"{label}与当前任务不匹配。{guidance}未自动替换设备。"
+    return f"{label}与当前任务不匹配，设备能力不满足作业要求。{guidance}未自动替换设备。"
 
 
 def apply_device_evidence(intent, extraction, task_key, kb):
