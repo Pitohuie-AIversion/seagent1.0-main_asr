@@ -10,6 +10,7 @@ import re
 import sqlite3
 from tempfile import NamedTemporaryFile
 
+from src import decision_trace
 from src.draft_journal import StorageFailure
 from src.trial_diagnostics import timestamp
 
@@ -21,7 +22,7 @@ PAGE_SIZE = 50
 LOGGER = logging.getLogger(__name__)
 STORAGE_ERRORS = (OSError, sqlite3.Error, TypeError, ValueError)
 DRAFT_COLUMNS = {"before": "draft_before", "after": "draft_after"}
-PATCH_FIELDS = {"finished_at", "status", "result", *DRAFT_COLUMNS.values()}
+PATCH_FIELDS = {"finished_at", "status", "result", "decision", *DRAFT_COLUMNS.values()}
 
 
 # Cursors are advisory. Recovery is safe to repeat after a concurrent scan or restart.
@@ -84,7 +85,8 @@ class TrialEvidence:
                     status INTEGER,
                     result TEXT,
                     draft_before TEXT,
-                    draft_after TEXT
+                    draft_after TEXT,
+                    decision TEXT
                 )
             """)
             yield connection
@@ -101,10 +103,18 @@ class TrialEvidence:
     def _update(connection, request_id, values):
         if not values or any(key not in PATCH_FIELDS for key in values):
             raise ValueError("invalid evidence patch")
+        # Old archives stay readable without a write. Migrate only when a
+        # decision arrives, including when recovering a staged record.
+        if "decision" in values and not TrialEvidence._has_decision(connection):
+            connection.execute("ALTER TABLE turns ADD COLUMN decision TEXT")
         assignments = ", ".join(f"{key} = ?" for key in values)
         return connection.execute(
             f"UPDATE turns SET {assignments} WHERE request_id = ?", (*values.values(), request_id),
         ).rowcount
+
+    @staticmethod
+    def _has_decision(connection):
+        return any(row[1] == "decision" for row in connection.execute("PRAGMA table_info(turns)"))
 
     def _json_write(self, request_id, chunk, value):
         atomic_bytes(self.pending / request_id / chunk, json.dumps(value, ensure_ascii=False).encode())
@@ -158,13 +168,22 @@ class TrialEvidence:
         for field in ("submission", "result", "draft_before", "draft_after"):
             if isinstance(record.get(field), str):
                 record[field] = json.loads(record[field])
+        if isinstance(record.get("decision"), str):
+            try:
+                record["decision"] = json.loads(record["decision"])
+            except ValueError:
+                LOGGER.warning("Malformed trial decision for %s", record.get("request_id"))
+                record["decision"] = None
+        trace = record.get("decision")
+        if trace is not None and (not isinstance(trace, dict) or trace.get("request_id") != record["request_id"]):
+            record["decision"] = None
         return record
 
     def _parts(self, request_id):
         path = self.pending / request_id
         original = self._json_read(path / "input.json")
         chunks = {}
-        for name in ("result.json", "before.json", "after.json"):
+        for name in ("result.json", "before.json", "after.json", "decision.json"):
             value = self._json_read(path / name)
             if value is not None:
                 chunks[name] = value
@@ -268,9 +287,10 @@ class TrialEvidence:
             try:
                 with closing(self.connect()) as connection:
                     connection.row_factory = sqlite3.Row
-                    row = connection.execute("""
+                    decision = "decision" if self._has_decision(connection) else "NULL AS decision"
+                    row = connection.execute(f"""
                         SELECT request_id, kind, received_at, submission, audio IS NOT NULL AS has_audio, status,
-                               finished_at, result, draft_before, draft_after
+                               finished_at, result, draft_before, draft_after, {decision}
                         FROM turns WHERE request_id = ?
                     """, (request_id,)).fetchone()
                 record = dict(row) if row is not None else None
@@ -321,11 +341,20 @@ def capture_trial_draft(directory, request_id, manager, session_id):
             LOGGER.error("Trial draft evidence missing (%s) for %s", phase, request_id)
 
     before = capture("before")
-    rolled_back = False
-    try:
-        yield
-    except StorageFailure:
-        rolled_back = True
-        raise
-    finally:
-        capture("after", rolled_back=rolled_back)
+    previous = decision_trace.snapshot(manager)
+    failure = "failed"
+    with decision_trace.observe(request_id, manager) as trace:
+        try:
+            yield
+            failure = None
+        except StorageFailure:
+            failure = "rolled_back"
+            raise
+        finally:
+            capture("after", rolled_back=failure == "rolled_back")
+            try:
+                decision_trace.finish(trace, manager, previous, failure)
+                evidence._write_patch(request_id, "decision.json", {"decision": json.dumps(trace)})
+            except Exception as exc:
+                # A diagnostic cannot undo a committed edit or mask the primary error.
+                LOGGER.error("Decision unavailable for %s (%s)", request_id, type(exc).__name__)

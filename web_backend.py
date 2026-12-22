@@ -35,7 +35,7 @@ import tempfile
 
 from session import Session
 from src.dialogue_manager import DialogueManager
-from src import control_receipt, draft_journal
+from src import control_receipt, decision_trace, draft_journal
 from src.dispatch_journal import (
     ControlNotSent, DispatchArchiveUnconfirmed, DispatchJournal, DispatchOutcomeUnknown,
     DispatchPreflightBlocked, DispatchStateError,
@@ -1064,6 +1064,7 @@ def _process_chat(ticket=None):
                         "previous": getattr(mgr, "_previous_session_id", None),
                         "last_turn_result": result,
                     }, ticket, result, proof)
+                    decision_trace.saved()
                 except draft_journal.StorageFailure:
                     if mgr.phase == "done":
                         # The archive owns a completed publication. Never report it as a retryable edit.

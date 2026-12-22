@@ -300,6 +300,7 @@ from .business_queries import (
     device_depth_answer, grounded_project_answer, is_read_depth_context, task_key_for_query, task_status_question,
 )
 from . import payload_editor
+from . import decision_trace
 from .parameter_intent import decide_parameters, device_instruction
 from .turn_decisions import (
     JobChoice, apply_device_evidence, choose, compatible_units, device_intent, device_reference_only, separate_requests,
@@ -2539,6 +2540,7 @@ class DialogueManager:
         if has_draft and self.phase not in {"done", "rejected"}:
             read_reply = depth_read_reply(user_message, self.slot_store.get_task_state(), self._reply_in_english)
             if read_reply:
+                decision_trace.hold("hold")
                 return self._record_urgency_reply(user_message, read_reply)
         conditional = select_current_draft_condition(user_message, has_draft)
         if conditional is not None:
@@ -2554,11 +2556,13 @@ class DialogueManager:
                 schema = self.builder.get_required(state["task_type_key"], self.mode, state)
                 field = next((f for f in schema if f["key"] == "payload"), None)
                 if field is not None:
+                    decision_trace.hold("tools_read")
                     reply = payload_editor.preview(preview_edits, state.get("payload") or [], field, catalog)
                     return self._record_urgency_reply(user_message, reply)
         original_turn = user_message
         draft_turn = scope_draft_turn(user_message)
         if not draft_turn.text:
+            decision_trace.hold("outside_draft")
             if has_business_question(user_message) or (
                 not draft_turn.off_topic and re.search(r"[？?]$", user_message.strip())
             ):
@@ -2569,6 +2573,7 @@ class DialogueManager:
                 # non-actionable. It must obey the same validation boundary.
                 preview = inspect_route(user_message, self.task_state)
                 if preview.reference and preview.issue:
+                    decision_trace.hold("coordinate_reference")
                     return self._record_urgency_reply(user_message, preview.issue)
                 plan = route.interaction_plan
                 if plan and plan.operation == "READ" and (
@@ -2780,6 +2785,7 @@ class DialogueManager:
         ))
         if (has_draft and tools.read and not tools.edits and tools_only
                 and not execution_control_requested and self.phase not in {"done", "rejected"}):
+            decision_trace.hold("tools_read")
             reply = "当前携带工具：" + payload_editor.describe(saved_tools) + "。"
             if tools.read == "recommend":
                 options = self.builder.get_required(draft_key, self.mode, self.task_state)
@@ -2797,15 +2803,19 @@ class DialogueManager:
         incompatible = bool(device_order and device.family and target_key and
                             device.family not in dict(self.kb.get_robot_families_for_task(target_key)))
         if incompatible and (has_draft or device.unit or device.models) and not execution_control_requested:
+            decision_trace.hold("device_incompatible")
             return self._record_urgency_reply(user_message, self._family_conflict_reply(device.family))
         if device.conflict and not execution_control_requested and not urgency.read_only:
+            decision_trace.hold("device_conflict")
             return self._record_urgency_reply(user_message, "机号选择存在冲突，请确认需要使用哪一台。")
         if device.recommend and has_draft and not device.unit and not execution_control_requested:
+            decision_trace.hold("device_recommendation")
             options = compatible_units(self.kb, draft_key, self.task_state)
             summary = "可供确认的设备编号：" + "、".join(options) if options else "暂无可选设备"
             return self._record_urgency_reply(user_message, summary + "。未修改设备，请明确指定机号。")
         automatic_unit = None
         if device.authorize and draft_key:
+            decision_trace.hold("device_recommendation")
             options = compatible_units(self.kb, draft_key, self.task_state)
             if len(options) != 1:
                 return self._record_urgency_reply(user_message, "当前无法唯一确定可用设备，请明确指定机号。")
@@ -2823,6 +2833,7 @@ class DialogueManager:
             expected_slot_options=expected_slot_options,
         )
 
+        decision_trace.routed(route)
         plan = route.interaction_plan
         route_edit = RouteEdit()
         schema = {f["key"]: f for f in self.builder.get_schema(target_key, self.mode)} if target_key else {}
@@ -2830,11 +2841,13 @@ class DialogueManager:
                 and set(ROUTE_KEYS).issubset(schema)):
             route_edit = inspect_route(route_text, self.task_state)
             if route_edit.reference or route_edit.issue:
+                decision_trace.hold("coordinate_reference" if route_edit.reference else "coordinate_invalid")
                 self._pending_urgency = pending_urgency
                 if not route_edit.issue and plan and plan.operation == "READ" and has_business_question(route_text):
                     return self._handle_non_task_route(route_text, route, request_id)
                 return self._record_urgency_reply(user_message, route_edit.issue or "本轮未修改起止坐标。")
         if form.question or form.hold:
+            decision_trace.hold("form_reference")
             self._pending_urgency = pending_urgency
             self._switch_dialogue_mode("knowledge_qa", source="intake_evidence", reason="read_only_form")
             answer = form_query_reply(form, original_turn, self.kb, self.builder)
@@ -2846,6 +2859,7 @@ class DialogueManager:
                 user_message, "未创建或修改任务。若要咨询，请说明需要核对的内容。",
             )
         if device_reference_only(route_text) and not execution_control_requested:
+            decision_trace.hold("device_reference")
             self._pending_urgency = pending_urgency
             # An explicit pause is already a complete instruction. A READ
             # prediction must not turn it into an unrelated knowledge query.
@@ -2869,6 +2883,7 @@ class DialogueManager:
             protected=execution_control_requested or urgency.read_only or old_phase in {"done", "rejected"},
         )
         if decision.hold:
+            decision_trace.hold("hold")
             self._pending_urgency = pending_urgency
             if plan and plan.operation == "READ" and (
                 has_business_question(route_text) or re.match(r"只查|只咨询|请问|查询|查看", route_text)
@@ -2876,6 +2891,8 @@ class DialogueManager:
                 return self._handle_non_task_route(route_text, route, request_id)
             return self._record_urgency_reply(user_message, "本轮未修改草稿。请确认后再指定要更新的参数。")
         force_write = decision.write
+        if force_write:
+            decision_trace.write(decision.fields, form=form_task, device=device_order, tools=tool_order)
         if force_write and (decision.strict or decision.fields or not plan or plan.operation != "WRITE"
                             or plan.request_scope in {"off_topic", "reported"}):
             route = IntentRouteResult("WRITE", 1.0, "explicit_parameter_instruction", source="intake_evidence")
@@ -3021,8 +3038,10 @@ class DialogueManager:
             route = IntentRouteResult("QUERY", 1.0, "reported_or_read_only_urgency",
                                       query_intent="KNOWLEDGE_QA", dialogue_mode="knowledge_qa")
         elif urgency_mode is not None and route.interaction_type != "WRITE":
+            decision_trace.write((), reason="urgency")
             route = IntentRouteResult("WRITE", 1.0, "explicit_task_urgency")
         elif ordinary_draft_task and route.interaction_type != "WRITE":
+            decision_trace.write((), reason="draft_collection")
             route = IntentRouteResult("WRITE", 1.0, "explicit_draft_collection")
         if urgency.scoped and not urgency.read_only:
             user_message = urgency.text
@@ -3036,6 +3055,7 @@ class DialogueManager:
         )
 
         if urgency.read_only:
+            decision_trace.hold("urgency_read")
             return self._handle_non_task_route(user_message, route, request_id)
 
         plan = route.interaction_plan
@@ -3578,6 +3598,7 @@ class DialogueManager:
                     device = device_intent(user_message, self.kb)
                 issue = apply_device_evidence(device, extraction_res, effective_task_type_key, self.kb)
                 if issue:
+                    decision_trace.hold("device_invalid")
                     return self._record_urgency_reply(user_message, issue + "本轮未写入草稿。")
                 self._restore_truncated_robot_unit_alias(extraction_res, user_message, effective_task_type_key)
             extraction_res = self._scope_visible_ordinal_selections(
@@ -3708,6 +3729,7 @@ class DialogueManager:
                         raise payload_editor.InvalidEdit("设备编号未确认，请先核对机号")
                     tool_result = payload_editor.evaluate(tools.edits, prior_tools, payload_field, catalog)
                 except payload_editor.InvalidEdit as exc:
+                    decision_trace.hold("payload_invalid")
                     return self._record_urgency_reply(
                         user_message, f"操作失败：{exc}。设备和工具均未修改。当前携带工具："
                         + payload_editor.describe(saved_tools) + "。",
@@ -4172,6 +4194,10 @@ class DialogueManager:
                     + payload_editor.describe(saved_tools) + "。",
                 )
 
+        decision_trace.checked(
+            verified_fields, field_review, device=None if defer_robot_unit else device,
+            points=route_edit.points, timing=time_decision, tools=tool_result is not None,
+        )
         if previous_fields or field_review or verified_fields:
             new_unresolved = [x for x in new_unresolved
                               if not isinstance(x, dict) or x.get("kind") != evidence.REVIEW]

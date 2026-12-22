@@ -19,7 +19,7 @@ from .trial_metrics import measure_stage
 from .turn_decisions import independent_of_depth
 from .model_profile import ModelRole, _is_unsupported_role_keyword_error
 from .normalizer import FieldNormalizer
-from . import time_decision as times
+from . import decision_trace, time_decision as times
 from . import key_field_evidence as evidence
 from .public_diagnostics import separate_notes
 from .operation_time_evidence import OPERATION_TIME_EVIDENCE, scope_operation_times
@@ -336,7 +336,8 @@ class ParameterExtractor:
             {"role": "user", "content": user_message},
         ]
 
-        if task_type_key and answers_water_depth_question(user_message, conversation_history or []):
+        direct_depth = task_type_key and answers_water_depth_question(user_message, conversation_history or [])
+        if direct_depth:
             value = user_message.strip().rstrip("。！!").strip()
             result = {
                 "slot_candidates": [{
@@ -382,6 +383,8 @@ class ParameterExtractor:
                     for key, value in result.items() if key in allowed_keys
                 ]
 
+        if not direct_depth:
+            decision_trace.candidates(raw_candidates)
         if restrict_to_message:
             raw_candidates = [
                 candidate for candidate in raw_candidates

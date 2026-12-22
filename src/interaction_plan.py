@@ -369,5 +369,5 @@ def validate_interaction_plan(
             pending_action=pending_action,
         )
     except (TypeError, ValueError) as exc:
-        logger.warning("[validate_interaction_plan] 协议校验失败: %s", exc)
+        logger.warning("[validate_interaction_plan] 协议校验失败: %s", type(exc).__name__)
         return build_clarify_fallback_plan(str(exc))

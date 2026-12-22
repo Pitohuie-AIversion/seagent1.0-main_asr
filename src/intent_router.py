@@ -11,6 +11,7 @@ import logging
 import re
 from typing import Any
 
+from . import decision_trace
 from .draft_turn import answers_water_depth_question, asks_for_selection_advice, turn_segments
 from .interaction_plan import (
     build_clarify_fallback_plan,
@@ -264,12 +265,13 @@ class IntentRouter:
                 expected_slot_options=expected_slot_options or [],
             )
         except IntentRoutingError as exc:
-            logger.warning(
-                "[IntentRouter] 模型规划失败，安全降级为澄清: %s",
-                exc,
+            failure = "timeout" if isinstance(exc.__cause__, TimeoutError) else (
+                "unavailable" if exc.__cause__ else "invalid"
             )
+            decision_trace.planner(failure)
+            logger.warning("[IntentRouter] 模型规划失败，安全降级为澄清: %s", failure)
             return build_clarify_fallback_plan(
-                reason=f"暂时无法可靠理解本轮意图，请用户澄清: {exc}",
+                reason="暂时无法可靠理解本轮意图，请用户澄清",
                 reason_code="LLM_ROUTE_FAILURE_CLARIFY",
                 confidence=0.5,
             ).to_intent_route_result()
@@ -349,6 +351,7 @@ class IntentRouter:
 
         plan = validate_interaction_plan(candidate)
 
+        decision_trace.planner("invalid" if plan.reason_code == "VALIDATION_FALLBACK_CLARIFY" else plan.operation)
         if plan.operation == "WRITE" and asks_for_selection_advice(user_message):
             candidate.update(operation="READ", query_intent="DEVICE_CAPABILITY",
                              reason_code="DEVICE_ADVICE_WITHOUT_SELECTION")
@@ -381,8 +384,7 @@ class IntentRouter:
             if bare_expected_alias or expected_list_selection:
                 logger.info(
                     "[IntentRouter] Correcting route to WRITE because user "
-                    "selected an expected slot alias in: %s",
-                    user_message,
+                    "selected an expected slot alias",
                 )
                 candidate["operation"] = "WRITE"
                 candidate["dialogue_mode"] = "task_collection"
@@ -397,8 +399,5 @@ class IntentRouter:
                 plan = validate_interaction_plan(candidate)
 
         if plan.reason_code == "VALIDATION_FALLBACK_CLARIFY":
-            logger.warning(
-                "[IntentRouter] InteractionPlan 协议非法: %s",
-                plan.clarification_reason,
-            )
+            logger.warning("[IntentRouter] InteractionPlan 协议非法")
         return plan.to_intent_route_result()

@@ -10,7 +10,7 @@ import sqlite3
 
 from flask import jsonify, render_template, request, send_file, url_for
 
-from src.trial_evidence import TrialEvidence
+from src.trial_evidence import REQUEST_ID, TrialEvidence
 from src.trial_feedback import FeedbackChanged, TRIAL_ID, feedback_context
 from src.trial_followup import ACTIONS, ACTION_FIELDS, AVAILABLE, FIELDS, PRIORITIES, STAGES, regression_candidate, workflow
 from src.trial_operations import operation_commits, operation_result
@@ -248,8 +248,15 @@ def register_evidence_admin(app, root):
                 field for field in sorted(previous.keys() | current.keys())
                 if field not in previous or field not in current or previous[field] != current[field]
             ]
+        # A retry returns the original receipt. Never present it as another decision.
+        result = record.get("result")
+        receipt = result.get("turn_result") if isinstance(result, dict) and result.get("replayed") else None
+        original = receipt.get("request_id") if isinstance(receipt, dict) else None
+        if not isinstance(original, str) or not REQUEST_ID.fullmatch(original) or original == request_id:
+            original = None
         proofs, unavailable = operation_commits(root / trial_id, [request_id])
         return render_template("trial_turns.html", trial_id=trial_id, record=record, changed_fields=changed_fields,
+                               original_request=original,
                                proof=proofs.get(request_id), proof_unavailable=bool(unavailable),
                                voice=voice if voice and voice["kind"] == "asr" else None)
 

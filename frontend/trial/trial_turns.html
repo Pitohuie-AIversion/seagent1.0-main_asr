@@ -34,6 +34,33 @@
     {% if record.submission.message is string %}<pre>{{ record.submission.message }}</pre>{% endif %}
     <details><summary>提交详情</summary><pre>{{ record.submission | tojson(indent=2) }}</pre></details>
   </section>
+  {% if original_request %}
+  <section>本次重试沿用原结果。<a href="{{ url_for('evidence_detail', trial_id=trial_id, request_id=original_request) }}">查看原请求 {{ original_request }}</a></section>
+  {% elif record.decision %}
+  {% set d = record.decision %}
+  {% set reasons = {
+    'outside_draft':'引用或非操作内容', 'tools_read':'工具查询或预览', 'device_recommendation':'仅推荐或等待选择',
+    'urgency_read':'仅咨询紧急程度', 'explicit_parameters':'明确参数指令', 'hold':'用户要求暂缓或先核对', 'task_form':'完整任务表单',
+    'device':'明确设备指令', 'tools':'明确工具指令', 'device_and_tools':'设备和工具联动',
+    'device_reference':'设备咨询或暂缓', 'device_invalid':'设备目录核验未通过',
+    'device_incompatible':'设备与任务不兼容', 'device_conflict':'设备选择冲突',
+    'coordinate_reference':'坐标咨询或暂缓', 'coordinate_invalid':'坐标核验未通过',
+    'payload_invalid':'工具与设备未通过组合校验', 'form_reference':'表单咨询或暂缓',
+    'router':'沿用路由判断', 'direct_answer':'直接回答待填字段', 'draft_context':'草稿上下文',
+    'urgency':'调整紧急程度', 'draft_collection':'明确要求收集参数', 'not_routed':'未进入参数路由'
+  } %}
+  <section>
+    <h2>参数决策</h2>
+    <p>模型规划 {{ d.planner }} → 参数处理 {{ d.effective }} · {{ reasons.get(d.reason, '未分类') }}</p>
+    <p>草稿版本 {{ d.before }} → {{ d.after if d.after is not none else '未核实' }} ·
+      {{ {'saved':'草稿检查点已保存','rolled_back':'草稿写入已回滚','failed':'处理失败'}.get(d.checkpoint, '未确认持久化') }}</p>
+    {% for label, keys in [('指令范围', d.requested), ('模型候选', d.candidates), ('核验通过', d.verified),
+                            ('待核对', d.review), ('冲突', d.rejected), ('值未变', d.unchanged), ('实际变化', d.changed)] %}
+    {% if keys %}<p>{{ label }} · {{ keys | join('、') }}</p>{% endif %}
+    {% endfor %}
+    <details><summary>查看内部诊断</summary><pre>{{ d | tojson(indent=2) }}</pre></details>
+  </section>
+  {% endif %}
   <section>
     <h2>处理结果</h2>
     {% if proof and (proof.business_outcome or proof.control_outcome) %}<p>业务结果 · {{ draft_outcome(proof) }}</p>
