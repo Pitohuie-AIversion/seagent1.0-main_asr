@@ -18,9 +18,12 @@ FIELD_ALIASES: dict[str, tuple[str, ...]] = {
     "end_point": ("结束点", "终止点", "终点", "结束坐标", "终止坐标", "结束位置", "终止端"),
     "oilfield_coordinates": ("油田经纬度坐标", "油田经纬度", "油田坐标", "油田位置"),
 }
+# In "change the start point to (...)" the named endpoint owns "to".
+# Between two literals ("from (...) to (...)") it still labels the end.
+_ENGLISH_POINT = r"(?:point|coordinates?|position)\b(?:\s+to\b)?"
 ENGLISH_COORD_ANCHORS = {
-    "start_point": r"\b(?:start(?:ing)?\s+(?:point|coordinates?|position)|from(?=\s*\())\b",
-    "end_point": r"\b(?:end(?:ing)?\s+(?:point|coordinates?|position)|to(?=\s*\())\b",
+    "start_point": rf"\b(?:start(?:ing)?\s+{_ENGLISH_POINT}|from\b(?=\s*[(（]))",
+    "end_point": rf"\b(?:end(?:ing)?\s+{_ENGLISH_POINT}|to\b(?=\s*[(（]))",
     "oilfield_coordinates": r"\boilfield\s+(?:coordinates?|location)\b",
 }
 
@@ -439,7 +442,7 @@ _ROUTE_LABEL = re.compile("|".join(
     for key in ROUTE_KEYS
 ), re.I)
 _PREFIX = re.compile(
-    r"(?:(?:请|帮我|把|将|本次|本轮|的|再|并|和|以及|同时|重新|设置|设定|填写|补充|补上|更新|修改|更改|调整|位置|坐标|经纬度|为|到|改为|set|and)|[，,；;：:。！!、\s])*",
+    r"(?:(?:请|帮我|把|将|本次|本轮|的|再|并|和|以及|同时|重新|设置|设定|填写|补充|补上|更新|修改|更改|调整|位置|坐标|经纬度|为|到|改为|(?:please\s+)?(?:change|set|update)(?:\s+the)?\b|and\b)|[，,；;：:。！!、\s])*",
     re.I,
 )
 _VALUE_PREFIX = re.compile(
@@ -543,6 +546,15 @@ def inspect_route(text, current):
     return _labelled_route(text, anchors)
 
 
+# A date starts a separate field. Recognize the boundary only, leaving
+# calendar validation and the original text to the time parser.
+_DATE_AFTER_POINT = re.compile(
+    r"(?:[，,；;。\s]+)\d{4}(?:年\d{1,2}月\d{1,2}[日号]|"
+    r"-\d{1,2}-\d{1,2}(?![\d./-])|/\d{1,2}/\d{1,2}(?![\d./-]))"
+)
+_EXTRA_COORD = re.compile(r"[\s,，;；、。]*(?:[().（）+\d/-]|北纬|东经|纬度|经度)")
+
+
 def _labelled_route(text, anchors):
     independent = bool(_PREFIX.fullmatch(text[:anchors[0].start()]))
     points = {}
@@ -562,8 +574,11 @@ def _labelled_route(text, anchors):
         if not value:
             return RouteEdit(issue=_INVALID_ROUTE)
         tail = segment[end:]
+        # Consume one sentence stop only after a complete literal. A
+        # fractional remainder like ".2" is still competing numeric evidence.
+        tail = re.sub(r"^\s*\.(?=\s|$)", "", tail, count=1)
         if not _PREFIX.fullmatch(tail):
-            if re.match(r"^[\s,，;；、]*(?:[().（）+\d/-]|北纬|东经|纬度|经度)", tail):
+            if _EXTRA_COORD.match(tail) and not _DATE_AFTER_POINT.match(tail):
                 return RouteEdit(issue=_INVALID_ROUTE)
             independent = False
         if key in points and points[key] != value:
