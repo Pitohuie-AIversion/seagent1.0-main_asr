@@ -3432,6 +3432,7 @@ class DialogueManager:
                 allow_empty_for_side_effect=has_acknowledge_action,
                 allow_task_type_transition=not (form_task or decision.fields),
                 restrict_to_message=strict_scope,
+                **({"depth_binding": decision.depth} if decision.depth else {}),
                 **({"excluded_depths": background_depths(original_turn, draft_turn.text)}
                    if draft_turn.excluded else {}),
             )

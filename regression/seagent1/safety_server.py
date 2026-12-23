@@ -50,7 +50,8 @@ if os.environ.get("KEY_FIELD_TRIAL") == "1":
 if os.environ.get("DEPTH_EDIT_TRIAL") == "1":
     from depth_edit_trial import instrument
     from src.llm_client import LLMClient
-    instrument(LLMClient, units=os.environ.get("DEPTH_UNIT_TRIAL") == "1")
+    instrument(LLMClient, units=os.environ.get("DEPTH_UNIT_TRIAL") == "1",
+               decisions=os.environ.get("DEPTH_DECISION_TRIAL") == "1")
 if os.environ.get("POINT_TRIAL") == "1":
     from coordinate_faults import instrument
     from src.llm_client import LLMClient

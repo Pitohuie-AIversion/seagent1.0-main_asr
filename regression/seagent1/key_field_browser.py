@@ -30,7 +30,10 @@ async def exercise(browser, url, work, case, out, row, python, env):
         for step in case["steps"]:
             await page.locator("#sendBtn:enabled").wait_for()
             await page.locator("#messageInput").fill(step["text"])
-            await page.set_extra_http_headers({"X-Field-Test": step["fault"]} if step["fault"] else {})
+            headers = {"X-Field-Test": step["fault"]} if step["fault"] else {}
+            if step.get("route"):
+                headers["X-Intake-Test"] = step["route"]
+            await page.set_extra_http_headers(headers)
             async with page.expect_response("**/api/chat", timeout=165000) as rr:
                 await page.locator("#sendBtn").click()
             r = await rr.value
@@ -47,12 +50,32 @@ async def exercise(browser, url, work, case, out, row, python, env):
                         injected=r.headers.get("x-field-injected", ""),
                         skipped=r.headers.get("x-field-skipped", ""), reply=data["reply"][:680],
                         done=data["done"], can_publish=ui["actions"]["can_publish"])
+            if case["id"].startswith("DA"):
+                turn.update(model_proposals=json.loads(r.headers.get("x-depth-proposals", "null")),
+                            original_route=r.headers.get("x-original-route", ""),
+                            injected_route=r.headers.get("x-intake-injected", ""))
             row["turns"].append(turn)
             assert turn["rid"] and not data["done"] and not data.get("newly_archived"), "unexpected completion"
             assert not sid or data["session_id"] == sid
             sid = data["session_id"]
             assert turn["injected"] == step["fault"] and (not step["fault"] or calls > 0), (
                 turn["skipped"] or "fault did not reach model")
+            if case["id"].startswith("DA"):
+                assert turn["injected_route"] == step["route"]
+                if step["route"]:
+                    assert calls and turn["original_route"]
+                if len(row["turns"]) > 1:
+                    previous = row["turns"][-2]
+                    if step["expected"] != previous["actual"]:
+                        assert calls and turn["model_proposals"] is not None, "no real extraction"
+                        assert turn["committed"] == step["expected"] and turn["version"] == previous["version"] + 1
+                        assert str(step["expected"]["water_depth"]) in data["reply"] and "已记录" in data["reply"]
+                    else:
+                        assert not turn["committed"] and "已记录" not in data["reply"]
+                        if step["review"]:
+                            assert "重新确认" in data["reply"]
+                        else:
+                            assert turn["version"] == previous["version"], "read-only draft version changed"
             assert actual == step["expected"], (actual, step["expected"])
             assert state.get("task_type") == step.get("task", case["task"]), state.get("task_type")
             assert turn["review"] == step["review"], turn["review"]
@@ -85,7 +108,7 @@ async def exercise(browser, url, work, case, out, row, python, env):
             restored = await (await rr.value).json()
             assert restored["session_id"] == sid and restored["ui_state"]["slot_version"] == turn["version"]
             assert projection(restored["collected"]) == actual
-            if case["id"].startswith(("WD", "DU")):
+            if case["id"].startswith(("WD", "DU", "DA")):
                 assert restored["collected"] == state
             if step["review"]:
                 assert not restored["ui_state"]["actions"]["can_publish"]
@@ -94,14 +117,15 @@ async def exercise(browser, url, work, case, out, row, python, env):
             for key, value in actual.items():
                 if key not in step["review"]:
                     assert str(value).removesuffix(".0") in panel, (value, panel[:120])
-            if case["id"].startswith("DU"):
+            if case["id"].startswith(("DU", "DA")):
                 assert await page.locator("#messages .message.bot").last.get_attribute("data-original") == data["reply"]
                 turn["panel"] = panel
             turn["restored"] = True
         assert sum(t["calls"] for t in row["turns"]) > 0, "no real model calls"
         assert before == set(archive.glob("task_intent_*.json")), "unexpected archive"
         row["reached"] = True
-        if case["id"] in ("DU001", "DU002", "DU003", "DU050", "DU073", "DU091", "K004", "K104", "K180", "K227", "K312", "K382", "K385"):
+        if case["id"] in ("DA001", "DA002", "DA003", "DA021", "DA041", "DA071", "DA142", "DA170",
+                          "DU001", "DU002", "DU003", "DU050", "DU073", "DU091", "K004", "K104", "K180", "K227", "K312", "K382", "K385"):
             await page.screenshot(path=out/(case["id"]+".png"), full_page=True)
     except Exception as exc:
         row["errors"].append(type(exc).__name__+": "+str(exc)[:240])
@@ -118,9 +142,13 @@ async def main():
     parser.add_argument("--ids", nargs="+")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--depth-edits", action="store_true")
+    group.add_argument("--depth-decisions", action="store_true")
     group.add_argument("--depth-units", action="store_true")
     args = parser.parse_args()
-    if args.depth_units:
+    if args.depth_decisions:
+        from depth_decision_cases import browser_cases
+        cases = list(browser_cases())
+    elif args.depth_units:
         from depth_unit_cases import browser_cases
         cases = list(browser_cases())
     elif args.depth_edits:
@@ -135,7 +163,9 @@ async def main():
     out = args.output.resolve()
     out.mkdir()
     (out/"normal.json").write_text("{}")
-    depth = args.depth_edits or args.depth_units
+    depth = args.depth_edits or args.depth_units or args.depth_decisions
+    if args.depth_decisions:
+        os.environ.update(DEPTH_DECISION_TRIAL="1", INTAKE_TRIAL="1")
     os.environ.update(KEY_FIELD_TRIAL="0" if depth else "1",
                       DEPTH_UNIT_TRIAL="1" if args.depth_units else "0",
                       DEPTH_EDIT_TRIAL="1" if depth else "0",

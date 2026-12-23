@@ -12,6 +12,7 @@ def corrupt(fault):
         "clarify": dict(operation="CLARIFY", clarification_reason="has_task=false"),
         "read": dict(operation="READ", query_intent="KNOWLEDGE_QA"),
         "reported": dict(operation="READ", query_intent="GENERAL_CHAT", request_scope="reported"),
+        "second": dict(operation="WRITE", request_scope="mixed", write_segments=[2]),
         "partial": dict(operation="WRITE", request_scope="mixed", write_segments=[1]),
         "control": dict(operation="CONTROL", emergency_action="stop"),
         "invalid": dict(operation="INVALID"),

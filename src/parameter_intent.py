@@ -12,7 +12,7 @@ from . import payload_editor, time_decision as times
 from .coord_parser import ROUTE_KEYS, inspect_route
 from .draft_turn import turn_segments
 from .intake_evidence import field_assignment
-from .key_field_evidence import depth_only_edit
+from . import depth_decision
 from .turn_decisions import is_model_assignment
 
 # Only whole qualifiers veto an otherwise valid edit. A separate instruction
@@ -57,6 +57,7 @@ class ParameterDecision:
     strict: bool = False
     hold: bool = False
     fields: frozenset[str] = frozenset()
+    depth: depth_decision.Binding | None = None
 
     def scope_candidates(self, extraction):
         """Limit extraction to the requested fields. Tool edits use the original text."""
@@ -121,9 +122,11 @@ def decide_parameters(text, schema, kb, *, active, whole, form_task, route_edit,
         if times.KEYS <= schema.keys() and times.standalone_edit(text):
             return ParameterDecision(write=True, fields=frozenset(times.KEYS))
         if not re.search(r"[？?]", text):
-            if "water_depth" in schema and depth_only_edit(text):
-                return ParameterDecision(write=True, strict=True, fields=frozenset({"water_depth"}))
+            if "water_depth" in schema and (binding := depth_decision.instruction(text)):
+                return ParameterDecision(write=True, strict=True, fields=frozenset({"water_depth"}), depth=binding)
             fields = _assignments(parts, schema, kb, route_edit, device_order, tool_order)
             if fields:
                 return ParameterDecision(write=True, strict=True, fields=fields)
+        if "water_depth" in schema and depth_decision.guarded(text):
+            return ParameterDecision(hold=True)
     return ParameterDecision(write=bool(tool_order or device_order or context_write))

@@ -34,10 +34,13 @@ def cases():
             yield dict(id=row["id"], category=row["group"], task="管缆巡检", steps=steps)
 
 
-def instrument(client, *, units=False):
+def instrument(client, *, units=False, decisions=False):
     from flask import g, has_request_context, request
     original = client.extract_json
-    if units:
+    if decisions:
+        from depth_decision_cases import generate as decision_rows, proposals as decision_candidates
+        faults = {c["id"]: decision_candidates(c) for c in decision_rows() if c["fault"]}
+    elif units:
         from depth_unit_cases import generate as unit_rows, proposal
         faults = {c["id"]: [proposal(c)] for c in unit_rows() if c["inject"]}
     else:
@@ -51,7 +54,7 @@ def instrument(client, *, units=False):
             return result
         if not isinstance(result, dict) or not isinstance(result.get("slot_candidates"), list):
             return result
-        if units:
+        if units or decisions:
             g.depth_proposals = [[c.get("raw_value"), c.get("normalized_value")]
                                  for c in result["slot_candidates"]
                                  if isinstance(c, dict) and c.get("canonical_key") == "water_depth"]

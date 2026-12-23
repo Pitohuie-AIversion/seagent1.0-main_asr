@@ -16,7 +16,7 @@ from .duration_parser import (
 from .english_operation_window import extract_english_window
 from .llm_client import LLMClient
 from .trial_metrics import measure_stage
-from .turn_decisions import independent_of_depth
+from .depth_decision import Binding, explicit_depth_metres, repeats_current_depth, uncertain_depth
 from .model_profile import ModelRole, _is_unsupported_role_keyword_error
 from .normalizer import FieldNormalizer
 from . import decision_trace, time_decision as times
@@ -207,66 +207,6 @@ def _build_task_type_rules(task_type_map: dict[str, str]) -> str:
     return "\n".join(lines)
 
 
-# Only an explicit, standalone assignment in this WRITE turn can fill an
-# omission. In particular, a distance, an example or a range is not evidence.
-_DEPTH_METRES = r"(?:[0-9]{1,7}(?:\.[0-9]+)?|[一二两三四五六七八九十百千零]{1,12})\s*[米mM]"
-_DEPTH_ASSIGNMENT = re.compile(
-    rf"(?:请)?(?:把|将)?(?:作业)?水深\s*"
-    rf"(?:(?:从\s*{_DEPTH_METRES}\s*)?(?:修改|调整|改|设定|设置|设)[成为]|为|是|[:：])?"
-    rf"\s*(?P<value>{_DEPTH_METRES})"
-)
-
-
-def _depth_context(message: str) -> str:
-    return "".join(part for part in re.split(r"([,，;；。！!\n])", message)
-                   if not independent_of_depth(part.strip()))
-
-
-def explicit_depth_metres(message: str) -> str | None:
-    message = _depth_context(message)
-    if message.count("水深") != 1 or re.search(
-        r"[?？“”‘’\"'否不没别勿吗么或]|如果|假设|比如|例如|举例|能否|请问|还是|取消|示例|参考|假如", message
-    ):
-        return None
-    clauses = re.split(r"[,，;；。！!\n]", message)
-    if any(re.search(_DEPTH_METRES, part) for part in clauses if "水深" not in part):
-        return None
-    for clause in clauses:
-        match = _DEPTH_ASSIGNMENT.fullmatch(clause.strip())
-        if match:
-            value = match["value"]
-            if not re.search(r"[一二两三四五六七八九]{2}", value):
-                return value
-    return None
-
-
-def repeats_current_depth(message: str, current) -> bool:
-    """“水深还是300米” can preserve an existing value, never establish a new one."""
-    if (not isinstance(current, (int, float)) or message.count("水深") != 1
-            or message.count("还是") != 1 or re.search(r"或者|假如|如果|假设|[?？]", message)):
-        return False
-    match = re.search(
-        r"(?:^|[,，;；。！!\n])\s*(?:作业)?水深\s*还是\s*([0-9]+(?:\.[0-9]+)?)\s*[米mM]"
-        r"\s*(?=$|[,，;；。！!\n])", message,
-    )
-    return bool(match and float(match[1]) == current and len(re.findall(_DEPTH_METRES, message)) == 1)
-
-
-def uncertain_depth(message: str) -> bool:
-    """Avoid turning alternatives, negative instructions and ranges into a chosen depth."""
-    if "水深" not in message:
-        return False
-    message = _depth_context(message)
-    if re.search(r"(?:请勿|不要|不用|无需|别|不修改|禁止|先不)[^，。；]{0,12}水深|"
-                 r"水深.{0,24}(?:先别改|不修改|可能|或者|还是|也许|合适吗|[？?])|"
-                 r"(?:例如|举例|假如|假设|如果|同事说).{0,30}水深", message):
-        return True
-    return bool(re.search(
-        rf"水深\s*(?:为|是)?\s*(?:[一二两三四五六七八九]{{2}}[百千]米|"
-        rf"{_DEPTH_METRES}\s*(?:到|至|或|和|、|[-~～]|[，,]\s*)\s*{_DEPTH_METRES})", message
-    ))
-
-
 class ParameterExtractor:
     def __init__(self, llm: LLMClient):
         self.llm = llm
@@ -286,6 +226,7 @@ class ParameterExtractor:
         restrict_to_message: bool = False,
         pending_duration: int = 0,
         internal_notes: list | None = None,
+        depth_binding: Binding | None = None,
         excluded_depths: frozenset[float] | set[float] = frozenset(),
     ) -> dict:
         from .simulated_time import get_current_datetime
@@ -457,10 +398,11 @@ class ParameterExtractor:
 
         blocked, verified = [], {}
         if task_type_key:
-            ambiguous_depth = uncertain_depth(user_message)
+            ambiguous_depth = depth_binding is None and uncertain_depth(user_message)
             raw_candidates, blocked, verified = evidence.reconcile(
                 user_message, extraction_required, raw_candidates,
-                literal_depth=explicit_depth_metres(user_message), uncertain=ambiguous_depth,
+                depth_binding=depth_binding, uncertain=ambiguous_depth,
+                literal_depth=None if depth_binding else explicit_depth_metres(user_message),
                 current_depth=current_state.get("water_depth"),
                 strict_scope=restrict_to_message, excluded_depths=excluded_depths,
                 allow_implicit_cable=not current_state.get("cable_type"),
