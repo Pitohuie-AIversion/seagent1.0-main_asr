@@ -113,6 +113,35 @@ def test_depth_limit_does_not_cancel_an_independent_edit(drafts, text, review, p
     assert dm.slot_store.version == version + 1
 
 
+@pytest.mark.parametrize("text,proposed,want", [
+    ("作业水深明确改为310米。", 310, 310),
+    ("作业水深明确改为310米。", None, 310),
+    ("请把水深明确设置成310米。", 310, 310),
+    ("作业水深明确改为310米。", 500, 260),
+    ("水深考虑310米。", 310, 260),
+    ("作业水深明确改为310米，或者400米。", 310, 260),
+])
+@pytest.mark.parametrize("patch", [False, True])
+def test_followup_cannot_write_and_leave_the_same_depth_under_review(drafts, text, proposed, want, patch, monkeypatch):
+    monkeypatch.setattr("src.dialogue_manager.is_task_patch_v2_enabled", lambda: patch)
+    dm = restored(drafts[260])
+    send(dm, CHOICE, FIRST, depth(350))
+    dm = restored(dm)
+    reply, receipt = send(dm, text, WRITE, *([] if proposed is None else [depth(proposed)]))
+    other = restored(dm)
+    assert other.task_state["water_depth"] == want, reply
+    pending = want == 260
+    if receipt:
+        assert bool(receipt.get("field_review")) == pending, reply
+    assert receipt.get("committed", {}) == ({} if pending else {"water_depth": 310})
+    if pending:
+        assert "已记录" not in reply
+    else:
+        assert "310" in reply and "未修改" not in reply
+    slot = next(x for x in build_frontend_ui_state(other)["slots"] if x["key"] == "water_depth")
+    assert slot["status"] == ("unresolved" if pending else "valid")
+
+
 def test_alternatives_block_publication_until_resolved(drafts):
     with evaluate_at(datetime.fromisoformat("2026-12-17T19:34:30+08:00")):
         dm = manager(drafts[260].kb)

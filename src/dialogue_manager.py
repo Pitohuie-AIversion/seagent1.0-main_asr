@@ -3746,7 +3746,13 @@ class DialogueManager:
                 active_task_type_key=task_type_key,
             )
             extraction_res["slot_candidates"] = projected_candidates
-            if decision.depth_limit:
+            # A contextual model candidate cannot resolve a pending conflict.
+            # Keep the saved value until the new depth is independently verified.
+            block_depth = bool(decision.depth_limit) or (
+                not transition_state_active and "water_depth" in previous_fields
+                and "water_depth" not in verified_fields
+            )
+            if block_depth:
                 # All candidate paths, including alternate extractors, meet
                 # here before both legacy and V2 build their update sets.
                 extraction_res["slot_candidates"] = [
@@ -4113,7 +4119,7 @@ class DialogueManager:
             if not is_ambiguous_global_confirm:
                 for k, slot in list(new_slots.items()):
                     # Tool proposals require explicit source authorization and catalog validation.
-                    if k == "payload" or (k == "water_depth" and decision.depth_limit):
+                    if k == "payload" or (k == "water_depth" and block_depth):
                         continue
                     if slot.status == "conflict" and slot.candidate_value is not None:
                         raw_ext = stage2_updates.get(k)
