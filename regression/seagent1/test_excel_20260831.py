@@ -131,9 +131,11 @@ def test_x14_x19_area_assignment_requires_complete_in_range_evidence(kb, text):
     assert not manager(kb).oilfield_linker.explicit_area(text)
 
 
-@pytest.mark.parametrize("text", ["请帮我创建水下婚纱摄影任务。", "帮我订两张明天去北京的机票"])
-def test_x17_redirect_outside_templates(kb, text):
-    dm = manager(kb, dict(make_plan("READ"), request_scope="off_topic"))
+@pytest.mark.parametrize("text", ["请帮我创建水下婚纱摄影任务。", "帮我订两张明天去北京的机票",
+                                 "新建一项海底旅拍任务", "给我预订一张高铁票"])
+@pytest.mark.parametrize("operation", ["READ", "WRITE"])
+def test_x17_redirect_outside_templates(kb, text, operation):
+    dm = manager(kb, make_plan(operation))
     answer = dm.process(text)
     assert "水下" in answer and "请描述" in answer
     assert not dm.task_state.get("task_type_key")
@@ -154,3 +156,17 @@ def test_excel_register_covers_every_row():
         for name in files.split():
             path = f"tests/test_{name}.py"
             assert path in MAINTAINED and (root / path).is_file()
+
+
+def test_x14_later_non_location_edit_preserves_explicit_point(kb):
+    dm = manager(kb)
+    dm.process("创建采油树控制面板插入任务。")
+    dm.process("油田为流花11-1油田，坐标(20.812,115.732)。")
+    point = {"lat": 20.812, "lon": 115.732}
+    assert dm.task_state["oilfield_coordinates"] == point
+    dm = restored(dm)
+    dm.process("水深改为300米。")
+    assert dm.task_state["water_depth"] == 300
+    assert dm.task_state["oilfield_coordinates"] == point
+    dm.process("油田改为陵水17-2气田。")
+    assert dm.task_state["oilfield_coordinates"] == {"lat": 17.525, "lon": 110.15}

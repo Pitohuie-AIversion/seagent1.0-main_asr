@@ -11,10 +11,10 @@
 11|时间加减|归一化、跨日、偏移、持续时长及歧义|time_decision relative_start_window
 12|首选推荐|只列可行设备，多个候选不擅自选择|grounded_recommendation trial_intent_decisions
 13|环境与机器人状态|收集时不提前拦截，发布前校验水流和设备状态|slot_collection_telemetry_deferral pre_publish_environment_and_robot_state_validation
-14|油田和自定义坐标|标准名和别名取默认坐标，自定义区域保留用户坐标|oilfield_coordinate_auto_mapping oilfield_linker
+14|油田和自定义坐标|标准名和别名取默认坐标，自定义区域保留用户坐标|oilfield_coordinate_auto_mapping oilfield_linker oilfield_context_fail_closed
 15|历史清理和恢复|无关文件不显示，损坏记录隔离，恢复无副作用|frontend_history_closeout history_writer_lock
 16|对话节奏|问候和能力问答最多一次分类，不额外生成或抽取|trial_reported_queries
-17|模板外请求|拒绝并引导回支持范围，不新建草稿|trial_intent_decisions intake_evidence
+17|模板外请求|拒绝并引导回支持范围，不新建草稿|trial_intent_decisions intake_evidence non_template_slot_rejection
 18|已有载荷|区分固有配置与选配，按类别替换或增减|grouped_payloads payload_editor
 19|收集词库|口语、别名、中文数字、否定和条件句|oilfield_linker parameter_intent trial_intent_decisions
 20|载荷卡片|侧栏显示固有载荷，修改可重开卡片并回显原选择|frontend_integrity payload_authorization

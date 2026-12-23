@@ -56,6 +56,12 @@ def check_area(page, send, reload_draft, check_time):
     result = send("创建采油树控制面板插入任务，油田为陵水17-2气田。")
     assert result["collected"]["oilfield_name"] == "陵水17-2气田"
     assert result["collected"]["oilfield_coordinates"] == {"lat": 17.525, "lon": 110.15}
+    result = send("油田为流花11-1油田，坐标(20.812,115.732)。")
+    assert result["collected"]["oilfield_coordinates"] == {"lat": 20.812, "lon": 115.732}
+    reload_draft(result)
+    result = send("水深改为300米。")
+    assert result["collected"]["water_depth"] == 300
+    assert result["collected"]["oilfield_coordinates"] == {"lat": 20.812, "lon": 115.732}
     result = send("海域改为试验海域，油田经纬度为(17.89,111.45)。")
     assert result["collected"]["oilfield_name"] == "试验海域"
     assert result["collected"]["oilfield_coordinates"] == {"lat": 17.89, "lon": 111.45}
@@ -68,3 +74,64 @@ def check_area(page, send, reload_draft, check_time):
         assert datetime.fromisoformat(moved["collected"][field]) == (
             datetime.fromisoformat(result["collected"][field]) + timedelta(minutes=5))
     assert not send("确认发布")["ui_state"]["actions"]["can_publish"]
+
+
+def main():
+    """Use the private model-backed server launched by isolated_http.run."""
+    import os
+    from time import monotonic
+    from playwright.sync_api import sync_playwright
+
+    url = os.environ["SEAGENT_BASE_URL"]
+    if urlparse(url).hostname != "127.0.0.1" or os.environ.get("ENABLE_MCP") != "0":
+        raise SystemExit("Only an isolated loopback simulator is supported")
+    errors = []
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.environ.get("CHROME_BIN"))
+        for scenario in ("equipment", "area"):
+            page = browser.new_page()
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.on("dialog", lambda dialog: dialog.accept())
+            page.goto(url)
+            button = page.locator("#sendBtn:enabled")
+
+            def send(text):
+                button.wait_for()
+                page.locator("#messageInput").fill(text)
+                start = monotonic()
+                with page.expect_response("**/api/chat", timeout=180000) as response:
+                    button.click()
+                data = response.value.json()
+                print(scenario, text, round(monotonic() - start, 2), response.value.headers.get("x-request-id"))
+                assert response.value.ok and not data.get("done") and not data.get("newly_archived")
+                button.wait_for()
+                return data
+
+            def restore(result):
+                with page.expect_response(lambda r: "/api/session/state?" in r.url and "restore=1" in r.url) as rr:
+                    page.reload(wait_until="domcontentloaded")
+                state = rr.value.json()
+                assert state["session_id"] == result["session_id"]
+                assert state["ui_state"]["slot_version"] == result["ui_state"]["slot_version"]
+                assert state["collected"] == result["collected"]
+                button.wait_for()
+
+            def check_time(result, offset, span):
+                a, b = (datetime.fromisoformat(result["collected"][k]) for k in ("start_time", "end_time"))
+                now = datetime.fromisoformat(page.request.get(url + "/api/time/current").json()["current_time"])
+                assert offset - 180 <= (a - now).total_seconds() <= offset + 1
+                assert (b - a).total_seconds() == span
+
+            if scenario == "equipment":
+                check_welcome(page, send)
+                send("创建管缆巡检任务，水深300米。")
+                check_equipment(page, send, restore)
+            else:
+                check_area(page, send, restore, check_time)
+            page.context.close()
+        assert not errors, errors
+        browser.close()
+
+
+if __name__ == "__main__":
+    main()

@@ -4270,9 +4270,16 @@ class DialogueManager:
                     if u not in new_unresolved:
                         new_unresolved.append(u)
 
-        # 强制保障：当油田已标准识别且用户未输入显式坐标时，强制使用油田权威基准坐标，消除大模型幻觉坐标
+        # 同一油田、同一点位时，后续修改其他参数不能重置用户已经确认的坐标。
         of_id_slot = new_slots.get("oilfield_entity_id")
-        if of_id_slot and of_id_slot.status == "valid" and of_id_slot.value:
+        point = new_slots.get("oilfield_coordinates")
+        old_entity = self.slot_store.slots.get("oilfield_entity_id")
+        retained_point = (
+            old_entity and of_id_slot and old_entity.value == of_id_slot.value
+            and point and point.status == "valid" and point.value is not None
+            and point.value == state_before_turn.get("oilfield_coordinates")
+        )
+        if of_id_slot and of_id_slot.status == "valid" and of_id_slot.value and not retained_point:
             has_explicit_coord = False
             if user_message:
                 kw = ["北纬", "南纬", "东经", "西经", "纬度", "经度", "坐标", "lat", "lon", "coord"]

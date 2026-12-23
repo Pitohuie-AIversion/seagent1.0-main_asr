@@ -47,24 +47,25 @@ suite02_titles:
   EM-19: {cases: [INT-URG-QUOTE-NEW, INT-URG-QUOTE-EXISTING, INT-URG-REPORT, INT-URG-TARGET]}
   EM-20: {cases: [INT-URG-RETRO-NEW, INT-URG-RETRO-KEEP]}
 
+# 逐条验收判据、测试模块和浏览器运行方法见 README.md。
 excel:
-  "01": {cases: [INT-14, E2E-01, E2E-16], pending: 单机编号已覆盖，仍需补分层歧义输入}
-  "02": {pending: 设计载荷增删替换及失败保留原值的现行样例}
-  "03": {pending: 等设备和油田数据对账范围确认后添加}
-  "04": {cases: [E2E-24, E2E-01]}
-  "05": {pending: 补充浏览器渲染断言}
-  "06": {pending: 补充系统能力问询的验收样例}
-  "07": {pending: 补充中英文开场白的界面断言}
-  "08": {cases: [ADM-10, ADM-24, ADM-25]}
-  "09": {cases: [INT-14, INT-25, E2E-16], pending: 后端槽位与产物已覆盖，侧栏渲染待补}
-  "10": {cases: [ADM-10], pending: 遥测时效已覆盖，更新并发和版本冲突待补}
-  "11": {pending: 使用固定时钟补齐时长、跨日和日期归一化样例}
-  "12": {pending: 补充推荐依据和候选不足的判据}
-  "13": {cases: [ADM-03, ADM-04, ADM-05, ADM-07, ADM-24, ADM-25]}
-  "14": {pending: 补充自动回填、保留自定义区域和冲突确认的独立用例}
-  "15": {pending: 补充正式发布后的历史列表、恢复和清理用例}
-  "16": {pending: 当前记录每例耗时，形成明确样例和性能阈值后再设判据}
-  "17": {cases: [INT-18, INT-20]}
-  "18": {pending: 补充固有载荷不重复添加，以及可选载荷替换和增删}
-  "19": {pending: 按需扩充现行词库及反例}
-  "20": {pending: 补充浏览器载荷卡片和修改后重开卡片}
+  "01": {cases: [INT-14, E2E-01, E2E-16], register: excel_20260831.txt#01}
+  "02": {register: excel_20260831.txt#02}
+  "03": {register: excel_20260831.txt#03}
+  "04": {cases: [E2E-24, E2E-01], register: excel_20260831.txt#04}
+  "05": {register: excel_20260831.txt#05}
+  "06": {register: excel_20260831.txt#06}
+  "07": {register: excel_20260831.txt#07}
+  "08": {cases: [ADM-10, ADM-24, ADM-25], register: excel_20260831.txt#08}
+  "09": {cases: [INT-14, INT-25, E2E-16], register: excel_20260831.txt#09}
+  "10": {cases: [ADM-10], register: excel_20260831.txt#10}
+  "11": {register: excel_20260831.txt#11}
+  "12": {register: excel_20260831.txt#12}
+  "13": {cases: [ADM-03, ADM-04, ADM-05, ADM-07, ADM-24, ADM-25], register: excel_20260831.txt#13}
+  "14": {register: excel_20260831.txt#14}
+  "15": {register: excel_20260831.txt#15}
+  "16": {register: excel_20260831.txt#16}
+  "17": {cases: [INT-18, INT-20], register: excel_20260831.txt#17}
+  "18": {register: excel_20260831.txt#18}
+  "19": {register: excel_20260831.txt#19}
+  "20": {register: excel_20260831.txt#20}

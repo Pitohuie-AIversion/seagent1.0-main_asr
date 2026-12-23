@@ -6,6 +6,23 @@
 
 [cases.yaml](cases.yaml) 保存固定时钟、遥测、输入和断言。[coverage.yaml](coverage.yaml) 对照三份资料，记录已覆盖、部分覆盖及待确定的条目。TS-09 当前软警告与文档禁止发布的要求有冲突，严重度待确认。TS-13 的软底阻断入集，补测硬底恢复需要先确定硬底数据。
 
+## 2026-08-31 Excel 回归
+
+[逐项登记表](excel_20260831.txt) 按《SEAgent1.0debug记录 20260831.xlsx》“新工作簿”第 3 至 22 行编号，依次列出问题、判据和测试模块。原文件 SHA-256 为 `f302e0e3780b61612301825a34c4bef9dd3ff7ca54abd71342b825ccdc677b16`。第 3 项对照当前目录，不能替代外部实物台账。第 15 项隔离无关和损坏文件，不删除用户历史。第 16 项限制多余请求并记录耗时，原表未指定秒数。第 19 项持续增加自然语言和否定反例。
+
+在项目根目录运行。日常 maintained 测试自动读取登记表，发布检查 field_gate.txt 包含跨轮对话用例。单独复跑这两部分可使用
+
+```bash
+python -m pytest -q regression/seagent1/test_excel_20260831.py $(python -c 'from scripts.test_pipeline import EXCEL_TESTS; print(*EXCEL_TESTS)')
+```
+
+浏览器检查使用已暂存或已提交的代码、共享模型和临时回环服务。使用安装了 Playwright 和 Chromium 的 Python 执行下列命令，APP_PYTHON 指向服务端解释器，CHROME_BIN 可指定浏览器路径。
+
+```bash
+export ENABLE_MCP=0 DISABLE_HOT_RELOAD=1 SEAGENT_MODEL_BACKEND=shared
+python -c 'import os,tempfile,sys; from regression.seagent1.isolated_http import run; sys.exit(run("excel",os.environ["APP_PYTHON"],tempfile.mkdtemp(prefix="excel-qa-")))'
+```
+
 ## 应用路径与测试入口
 
 ~~~mermaid
