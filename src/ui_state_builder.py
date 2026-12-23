@@ -13,6 +13,7 @@ from contextlib import nullcontext
 import logging
 from typing import TYPE_CHECKING, Any
 from . import coord_parser
+from .knowledge_retriever import RobotSelectionDataError
 from .publication_review import draft_version
 from .mission_language import EN_CONSTRAINT_MESSAGES
 
@@ -166,6 +167,16 @@ def _build_slots(
         pass
 
     result = []
+    # Older drafts can store registry IDs instead of Chinese display names.
+    # Only display a verified identity. Leave the historical values intact.
+    labels = {}
+    if any(_valid_slot_value(slot_snapshot, key) for key in ("equipment_family", "equipment_type")):
+        try:
+            device = manager.kb.validate_robot_selection_from_task_state(manager.task_state) or {}
+            labels = {"equipment_family": device.get("family_name"), "equipment_type": device.get("equipment_type")}
+        except (AttributeError, RobotSelectionDataError):
+            logger.debug("Device labels unavailable for current selection")
+
     for field_def in schema_fields:
         key = field_def.get("key", "")
         ftype = field_def.get("type", "string")
@@ -197,6 +208,8 @@ def _build_slots(
 
         slot_val = slot_data.get("value")
         display_val = slot_data.get("display_value")
+        if slot_data.get("status") == "valid" and isinstance(labels.get(key), str):
+            display_val = labels[key]
         if display_val is None and slot_val is not None:
             display_val = coord_parser.format_slot_display_value(key, slot_val)
 

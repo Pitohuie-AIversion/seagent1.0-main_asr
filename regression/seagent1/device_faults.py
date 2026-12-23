@@ -3,8 +3,8 @@ from functools import wraps
 
 from flask import g, has_request_context, request
 
-from device_cases import FIELDS, ROUTES
-from intake_faults import corrupt
+from regression.seagent1.device_cases import FIELDS, ROUTES
+from regression.seagent1.intake_faults import corrupt
 
 
 def corrupt_fields(result, fault):

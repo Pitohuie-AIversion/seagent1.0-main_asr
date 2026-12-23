@@ -22,23 +22,49 @@ _MENU = "可供确认的设备编号"
 _CHOICE = re.compile(r"(?:那就|请|我|就)?(?:选用|选择|选|用|使用)?(?:倒数)?(?:第|最后)?[一二三四五六七八九十两\d]+(?:台|个|项|号)?(?:机器人|设备)?[吧。！!]*")
 
 
+_RATING = re.compile(r"([0-9]+)\s*(HP|CC|马力|匹)", re.I)
+
+
+def _family_term(term, kb):
+    """Match a whole family name or a catalog stem with a generic suffix."""
+    family = kb._resolve_family_key(term)
+    if family:
+        return family
+    stem = term.removesuffix("机器人").strip()
+    if stem and stem != term:
+        family = kb._resolve_family_key(stem)
+        if family:
+            return family
+    matches = [key for key, cfg in kb.robot_fleet["robot_families"].items()
+               if stem == cfg["full_name"].removesuffix("深海机器人")]
+    return matches[0] if len(matches) == 1 else None
+
+
 def exact_variant(term, kb):
-    """Accept catalog spellings and a unique explicit power specification."""
+    """Resolve a catalog spelling or one rating adjacent to a complete family."""
     variant = kb._resolve_robot_variant_exact(term)
     if variant:
         return variant
-    spec = re.fullmatch(r"(.*?)(\d+\s*(?:HP|CC))(?:机器人)?", term, re.I)
-    if not spec:
+    specs = list(_RATING.finditer(term))
+    if len(specs) != 1:
         return None
-    prefix = spec[1].strip()
-    rating = spec[2].replace(" ", "").upper()
-    matches = []
-    for item in kb.get_all_rovs():
-        if item["full_name"].split()[-1].upper() != rating:
-            continue
-        family = item["family_full_name"]
-        if not prefix or prefix == family.removesuffix("深海机器人") or kb.resolve_robot_family_id(prefix) == item["family_id"]:
-            matches.append(item)
+    spec = specs[0]
+    left, right = term[:spec.start()].strip(), term[spec.end():].strip()
+    if right == "机器人":
+        right = ""
+    if left and right:
+        return None
+    family = None
+    if left or right:
+        name = left.removesuffix("的") if left else right.removeprefix("的")
+        family = _family_term(name.strip(), kb)
+        if not family:
+            return None
+    unit = "HP" if spec[2] in ("马力", "匹") else spec[2].upper()
+    rating = spec[1] + unit
+    matches = [item for item in kb.get_all_rovs()
+               if (not family or family == item["family_id"])
+               and item["full_name"].split()[-1].upper() == rating]
     return matches[0] if len(matches) == 1 else None
 
 
@@ -61,10 +87,7 @@ def named_devices(clauses, kb):
         if variant:
             models.add(variant["full_name"])
             continue
-        family = kb.resolve_robot_family_id(term)
-        if not family:
-            family = next((key for key, cfg in fleet["robot_families"].items()
-                           if term == cfg["full_name"].removesuffix("深海机器人")), None)
+        family = _family_term(term, kb)
         if family:
             families.add(family)
             continue

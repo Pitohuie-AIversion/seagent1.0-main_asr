@@ -60,6 +60,21 @@ if os.environ.get("DEVICE_TRIAL") == "1":
     from device_faults import instrument
     from src.llm_client import LLMClient
     instrument(LLMClient)
+if os.environ.get("DEVICE_IDENTITY_TRIAL") == "1":
+    from regression.seagent1.device_identity_cases import generate, restore_history
+    from src.dialogue_manager import DialogueManager
+    histories = {c["id"]: c for c in generate() if c["historical"]}
+    original_process = DialogueManager.process
+
+    @wraps(original_process)
+    def with_history(self, *args, **kwargs):
+        case_id = request.headers.get("X-History-Case") if has_request_context() else None
+        if case_id:
+            restore_history(self, histories[case_id])
+            g.history_case = case_id
+        return original_process(self, *args, **kwargs)
+
+    DialogueManager.process = with_history
 if os.environ.get("DIAGNOSTIC_TRIAL") == "1":
     from diagnostic_faults import instrument
     from src.llm_client import LLMClient
@@ -74,6 +89,7 @@ if os.environ.get("INTAKE_TRIAL") == "1":
 def audit(response):
     response.headers["X-Model-Count"] = str(getattr(g, "real_calls", 0))
     response.headers["X-Point-Injected"] = getattr(g, "point_fault", "")
+    response.headers["X-History-Case"] = getattr(g, "history_case", "")
     response.headers["X-Device-Injected"] = getattr(g, "device_fault", "")
     response.headers["X-Diagnostic-Injected"] = getattr(g, "diag_fault", "")
     response.headers["X-Duration-Calls"] = str(getattr(g, "duration_calls", 0))

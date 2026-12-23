@@ -26,25 +26,28 @@ class Selection:
         state = {k: s.value for k, s in slots.items() if s.status == "valid" and s.value is not None}
         if state.get("task_type_key") != self.task or state.get("equipment_unit_id") != self.unit:
             return "device_selection"
-        for key, expected in (("equipment_type", self.model), ("equipment_family", self.family)):
-            if state.get(key) != expected and (expected or slots[key].source != "auto"):
-                return "device_selection"
         payload = state.get("payload", [])
         if not isinstance(payload, list) or tuple(payload) != self.tools:
             return "device_payload"
         try:
-            actual_class = state.get("equipment_class")
-            if kb._resolve_class_key(self.robot_class) != kb._resolve_class_key(actual_class):
-                if self.robot_class or slots["equipment_class"].source != "auto":
-                    return "device_selection"
-            # Re-resolve against the task, including the display name which is
-            # not a selector. Depth violations remain visible through C004.
+            # Both sides must describe a legal lineage. A historical selector
+            # can retain its original spelling without changing the device.
+            projected = dict(task_type_key=self.task, equipment_class=self.robot_class,
+                             equipment_family=self.family, equipment_type=self.model,
+                             equipment_unit_id=self.unit)
+            expected = kb.validate_robot_selection_from_task_state(projected) or {}
             resolved = kb.validate_robot_selection_from_task_state(state, require_unit=bool(self.unit)) or {}
+            for key, identity in (("equipment_class", "robot_class"), ("equipment_family", "family_id"),
+                                  ("equipment_type", "variant_id")):
+                if projected[key] is not None:
+                    if key not in state or expected[identity] != resolved[identity]:
+                        return "device_selection"
+                elif key in state and slots[key].source != "auto":
+                    return "device_selection"
             if state.get("equipment_name") != resolved.get("unit_display_name"):
                 return "device_lineage"
-            if self.unit and (not state.get("equipment_class")
-                              or state.get("equipment_family") != resolved.get("family_name")
-                              or state.get("equipment_type") != resolved.get("equipment_type")):
+            if self.unit and not all(state.get(key) for key in
+                                     ("equipment_class", "equipment_family", "equipment_type")):
                 return "device_lineage"
             if payload:
                 fields = builder.get_required(self.task, mode, state)

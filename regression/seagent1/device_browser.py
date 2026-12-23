@@ -40,7 +40,10 @@ async def exercise(browser, url, work, case, out, row, python, env):
             fault = "" if setup else case["fault"]
             await page.locator("#sendBtn:enabled").wait_for()
             await page.locator("#messageInput").fill(message)
-            await page.set_extra_http_headers({"X-Device-Test": fault} if fault else {})
+            headers = {"X-Device-Test": fault} if fault else {}
+            if not setup and case.get("historical"):
+                headers["X-History-Case"] = case["id"]
+            await page.set_extra_http_headers(headers)
             async with page.expect_response("**/api/chat", timeout=180000) as rr:
                 await page.locator("#sendBtn").click()
             response = await rr.value
@@ -69,8 +72,24 @@ async def exercise(browser, url, work, case, out, row, python, env):
                 if message.endswith(("先别改", "等我确认再改")):
                     assert "未修改草稿" in data["reply"] and "查询" not in data["reply"], "pause reply"
             want = dict(expected, equipment_unit_id=FLEET[2][1]) if setup else expected
-            for key, value in want.items():
-                assert state.get(key) == value, (key, state.get(key), value)
+            if kind == "identity":
+                from regression.seagent1.device_identity_cases import check_state
+                want = state
+                if setup and not case["historical"] and not case["unchanged"]:
+                    assert state["water_depth"] == 300 and not state.get("equipment_type")
+                else:
+                    check_state(case, state, before_edit=setup and bool(case["historical"]))
+                if not setup:
+                    assert case["hint"] in data["reply"] and "最终校验" not in data["reply"]
+                    if case["unchanged"]:
+                        assert previous["collected"] == state and previous["ui_state"]["slot_version"] == turn["version"]
+                    if case["historical"]:
+                        turn["fixture"] = response.headers["x-history-case"]
+                        assert turn["fixture"] == case["id"]
+                        assert previous["ui_state"]["slot_version"] < turn["version"]
+            else:
+                for key, value in want.items():
+                    assert state.get(key) == value, (key, state.get(key), value)
             if not setup and kind == "complete":
                 assert not data["missing"], data["missing"]
                 assert state["cable_type"] == "海底油气管道"
@@ -82,7 +101,8 @@ async def exercise(browser, url, work, case, out, row, python, env):
                     assert turn["phase"] == "confirming" and turn["allowed"], turn["rules"]
             else:
                 assert not turn["allowed"]
-            if setup or kind != "hold":
+            if (setup or (kind != "hold" and not case.get("unchanged"))
+                    or (kind == "identity" and (data.get("turn_result") or {}).get("request_id") == turn["rid"])):
                 receipt = data["turn_result"]
                 assert receipt["request_id"] == turn["rid"] and receipt["reply"] == data["reply"]
                 result = await ctx.request.get(url+"/api/session/state", params={
@@ -98,7 +118,13 @@ async def exercise(browser, url, work, case, out, row, python, env):
             await page.locator("#sendBtn:enabled").wait_for()
             assert await bot.get_attribute("data-original") == data["reply"]
             panel = await page.locator("#collectedFields").inner_text()
-            if want["equipment_unit_id"]:
+            if kind == "identity" and state.get("equipment_type"):
+                assert expected["equipment_type"] in panel, panel[:280]
+                if case["historical"]:
+                    assert not any(token in panel for token in ("_rov", "_robot")), panel[:280]
+                    turn["display"] = expected["equipment_type"]
+                assert all((unit in panel) == (unit == expected["equipment_unit_id"]) for _, unit, _, _ in FLEET)
+            elif want.get("equipment_unit_id"):
                 assert want["equipment_unit_id"] in panel and want["equipment_type"] in panel, panel[:140]
             else:
                 assert not any(unit in panel for _, unit, _, _ in FLEET)
@@ -107,7 +133,7 @@ async def exercise(browser, url, work, case, out, row, python, env):
         assert sum(t["calls"] for t in row["turns"]) > 0
         assert before == set((work/"out/task").glob("task_intent_*.json"))
         row["reached"] = True
-        if case["id"] in ("E001", "E002", "E047", "E121", "E141", "E161", "E201", "E241", "E281", "E331"):
+        if case["id"] in ("DI001", "DI042", "DI061", "DI098", "DI111", "DI133", "E001", "E002", "E047", "E121", "E141", "E161", "E201", "E241", "E281", "E331"):
             await page.screenshot(path=out/(case["id"]+".png"), full_page=True)
     except Exception as exc:
         row["errors"].append(f"{type(exc).__name__}@{traceback.extract_tb(exc.__traceback__)[-1].lineno}: {exc}"[:400])
@@ -122,9 +148,14 @@ async def main():
     parser.add_argument("--python", required=True)
     parser.add_argument("--jobs", choices=range(1, 7), type=int, default=3)
     parser.add_argument("--ids", nargs="+")
+    parser.add_argument("--identity", action="store_true")
     args = parser.parse_args()
     cases = list(map(json.loads, DATA.read_text(encoding="utf-8").splitlines()))
     assert cases == generate()
+    if args.identity:
+        from regression.seagent1.device_identity_cases import generate as identities
+        cases = [dict(case, kind="identity") for case in identities()]
+        os.environ["DEVICE_IDENTITY_TRIAL"] = "1"
     if args.ids:
         cases = [c for c in cases if c["id"] in args.ids]
         assert len(cases) == len(args.ids)
