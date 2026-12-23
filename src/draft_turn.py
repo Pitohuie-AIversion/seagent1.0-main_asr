@@ -139,6 +139,12 @@ def has_business_question(message: str) -> bool:
     ))
 
 
+def conditional_qualifier(clause: str) -> bool:
+    """A trailing condition qualifies the preceding request, not a new example."""
+    return bool(re.fullmatch(r"(?:如果|假如|若|倘若)(?:可以|可行|合适|允许|没问题)(?:的话)?",
+                             clause.strip(" \t\n，,。；;！!？?")))
+
+
 def scope_draft_turn(message: str) -> DraftTurn:
     """Exclude recognizable non-action clauses without guessing valid field values."""
     actions = []
@@ -173,6 +179,8 @@ def scope_draft_turn(message: str) -> DraftTurn:
                 actions.append(f"{action}：{value}。")
                 reported_values.clear()
                 in_background = background_closed = False
+            elif not in_background and len(actions) > sentence_start and conditional_qualifier(surface):
+                actions.append(clause)
             elif is_off_topic or _REPORTED.search(surface):
                 if (
                     is_off_topic and len(actions) > sentence_start
@@ -324,11 +332,22 @@ def asks_for_selection_advice(message: str) -> bool:
     )
 
 
-def answers_water_depth_question(message: str, history: list[dict]) -> bool:
-    """A bare length is actionable when the immediately preceding turn asks for water depth."""
+def _asked_for_water_depth(history: list[dict]) -> bool:
     return bool(
         history
         and history[-1].get("role") == "assistant"
         and _DEPTH_QUESTION.fullmatch(str(history[-1].get("content", "")).strip())
-        and _DEPTH_ANSWER.fullmatch(message.strip())
     )
+
+
+def answers_water_depth_question(message: str, history: list[dict]) -> bool:
+    """A bare length is actionable when the immediately preceding turn asks for water depth."""
+    return _asked_for_water_depth(history) and bool(_DEPTH_ANSWER.fullmatch(message.strip()))
+
+
+def depth_answer_segments(message: str, history: list[dict]) -> frozenset[int]:
+    """Identify possible answers for veto checks only. Never authorize a value here."""
+    if not _asked_for_water_depth(history):
+        return frozenset()
+    return frozenset(i for i, part in turn_segments(message).items()
+                     if _DEPTH_ANSWER.fullmatch(part.strip(" \t\n，,。；;！!")))

@@ -122,7 +122,8 @@ def _supported(key, text, candidate, catalog):
 
 
 def reconcile(text, required, candidates, *, literal_depth=None, current_depth=None, uncertain=False,
-              allow_implicit_cable=True, strict_scope=False, excluded_depths=frozenset(), depth_binding=None):
+              allow_implicit_cable=True, strict_scope=False, excluded_depths=frozenset(), depth_binding=None,
+              depth_limit=None):
     """Return canonical candidates, fields needing review and verified keys.
 
     Compare every proposal before the extractor collapses duplicate keys.
@@ -137,9 +138,11 @@ def reconcile(text, required, candidates, *, literal_depth=None, current_depth=N
         clauses = original
         proposals = [c for c in result if isinstance(c, dict) and str(c.get("canonical_key")).strip() == key]
         if key == "water_depth":
-            depth = depth_decision.decide(text, proposals, saved=current_depth, bound=depth_binding,
-                                          strict=strict_scope, excluded=excluded_depths if strict_scope else (),
-                                          literal=literal_depth, uncertain=uncertain)
+            depth = depth_limit or depth_decision.decide(
+                text, proposals, saved=current_depth, bound=depth_binding,
+                strict=strict_scope, excluded=excluded_depths if strict_scope else (),
+                literal=literal_depth, uncertain=uncertain,
+            )
             result = [c for c in result if c not in proposals]
             if depth.binding or proposals or depth.status != "unrelated":
                 decision_trace.depth(depth.reason)
@@ -185,7 +188,7 @@ def reconcile(text, required, candidates, *, literal_depth=None, current_depth=N
 
 def message(key):
     if key == "water_depth":
-        return "水深数值或单位存在冲突，未修改。请重新确认水深，单独给出一个数值和单位。"
+        return "水深数值或单位存在冲突，未修改。请明确给出一个数值和单位，重新确认水深。"
     return f"{LABELS[key]}与原文不一致或有多个值，未修改，请重新确认{LABELS[key]}"
 
 

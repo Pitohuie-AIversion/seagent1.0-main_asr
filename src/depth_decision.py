@@ -180,6 +180,47 @@ def instruction(text):
     return None
 
 
+_DENY = r"(?:先|暂时|现在)?(?:不要|不用|无需|别|暂不|不|请勿|禁止)(?:再)?(?:改动|修改|调整|更新|设置|改|动|写入|填)"
+_DEPTH_HOLD = re.compile(_DENY + r"(?:一下)?" + _LABEL
+                         + r"|" + _LABEL + r"\s*(?:" + _DENY + r"|保持原值|照旧|还没想好|稍后提供)")
+_ALTERNATIVE = re.compile(r"(?:或(?:者)?|还是|、|到|至|和|[-~～])\s*(?:" + _LABEL + r")?" + _SET)
+
+
+def restriction(clauses, depth_answers):
+    """Negative evidence belongs to the whole turn, even if extraction sees one clause.
+
+    Count depth assignments and their alternatives only. A labelled pipeline
+    length, a device ID or a time cannot resolve or create a depth conflict.
+    """
+    values = set()
+    for index, part in clauses.items():
+        if _DEPTH_HOLD.search(part) or _REJECTED.fullmatch(part):
+            return DepthDecision("hold", "held")
+        if fact := assignment(part):
+            values.add(fact.value)
+        elif index in depth_answers and (value := depth_value(part)) is not None:
+            values.add(value)
+        elif values and (prefix := _ALTERNATIVE.match(part)):
+            # An omitted unit can invalidate a choice, never supply a write.
+            match = _RESPONSE.fullmatch(part[prefix.end():])
+            if match and (value := depth_value(match["amount"].strip())) is not None:
+                values.add(value)
+        elif re.search(_LABEL, part):
+            spans = list(measurements(part))
+            for first, second in zip(spans, spans[1:]):
+                if _ALTERNATIVE.fullmatch(part[first.end:second.start].strip()):
+                    values.update((first.metres, second.metres))
+            if len(values) < 2 and _GUARD.search(part):
+                return DepthDecision("hold", "held")
+        elif index - 1 in clauses and (answer := _response(clauses[index - 1], part)):
+            values.add(answer.value)
+        elif values and (other := _binding(part)):
+            values.add(other.value)
+    if len(values) > 1:
+        return DepthDecision("ambiguous", "ambiguous")
+    return None
+
+
 def guarded(text):
     """A planner selecting only the number cannot erase a pause or a different length."""
     if not re.search(_LABEL, text):

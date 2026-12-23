@@ -293,6 +293,7 @@ from .intake_evidence import IntakeEvidence, form_query_reply, inspect_form
 from .trial_metrics import classify_confirmation, classify_validation, measure_stage
 from .trial_schedule import plan_beyond_trial
 from .draft_turn import (
+    depth_answer_segments,
     evidence_text, explicit_current_draft_edits, has_business_question, requires_existing_draft, scope_draft_turn,
     select_current_draft_condition, select_turn_segments, stated_in_draft_text, turn_segments,
     write_projection,
@@ -2831,7 +2832,8 @@ class DialogueManager:
             return self._record_urgency_reply(user_message, "请明确要确认还是取消哪项修改。本轮未修改草稿。")
         tool_result = None
         selection = None
-        tools_only = not (target or device.has_selection or urgency.change or re.search(
+        depth_answers = depth_answer_segments(route_text, self.conversation_history) if draft_key else frozenset()
+        tools_only = not (target or device.has_selection or urgency.change or depth_answers or re.search(
             r"水深|开始时间|结束时间|更换机器人|换机|指定机器人|改用|切换设备", route_text,
         ))
         if (has_draft and tools.read and not tools.edits and tools_only
@@ -2928,6 +2930,7 @@ class DialogueManager:
         pending_answer = pending_urgency is not None and answers_task_question(route_text, named)
         decision = decide_parameters(
             route_text, schema, self.kb,
+            depth_answers=depth_answers,
             active=bool(draft_key and draft_key == target_key),
             whole=not strict_scope and original_turn == route_text,
             form_task=form_task, route_edit=route_edit, device_order=device_order, tool_order=tool_order,
@@ -2944,6 +2947,11 @@ class DialogueManager:
             return self._record_urgency_reply(user_message, "本轮未修改草稿。请确认后再指定要更新的参数。")
         if resolution:
             decision = replace(decision, write=True, strict=True, fields=frozenset({"payload"}))
+        if (decision.depth_limit and decision.depth_limit.status == "ambiguous"
+                and (not plan or plan.operation != "WRITE")):
+            # A misclassified draft edit still needs a durable review. Never
+            # widen an existing WRITE projection to the rest of the message.
+            decision = replace(decision, write=True, strict=True)
         force_write = decision.write
         if force_write:
             decision_trace.write(decision.fields, form=form_task, device=device_order, tools=tool_order)
@@ -3255,6 +3263,8 @@ class DialogueManager:
                 return reply
 
             unresolved = list(turn_unresolved)
+            if decision.depth_limit and decision.depth_limit.status == "hold" and not unresolved:
+                return self._record_urgency_reply(user_message, "好的，本轮未修改水深。")
             literal = explicit_depth_metres(user_message) if task_type_key is None else None
             if literal:
                 self.pending_fields = {"water_depth": literal}
@@ -3435,9 +3445,10 @@ class DialogueManager:
                 ROV2type=self.kb.ROV2type,
                 conversation_history=self.conversation_history,
                 allow_empty_for_side_effect=has_acknowledge_action,
-                allow_task_type_transition=not (form_task or decision.fields),
+                allow_task_type_transition=not (form_task or decision.fields or decision.depth_limit),
                 restrict_to_message=strict_scope,
                 **({"depth_binding": decision.depth} if decision.depth else {}),
+                **({"depth_limit": decision.depth_limit} if decision.depth_limit else {}),
                 **({"excluded_depths": background_depths(original_turn, draft_turn.text)}
                    if draft_turn.excluded else {}),
             )
@@ -3723,6 +3734,13 @@ class DialogueManager:
                 active_task_type_key=task_type_key,
             )
             extraction_res["slot_candidates"] = projected_candidates
+            if decision.depth_limit:
+                # All candidate paths, including alternate extractors, meet
+                # here before both legacy and V2 build their update sets.
+                extraction_res["slot_candidates"] = [
+                    c for c in projected_candidates if c.get("canonical_key") != "water_depth"
+                ]
+                verified_fields.pop("water_depth", None)
             if filter_unresolved:
                 extraction_res.setdefault("unresolved", []).extend(filter_unresolved)
 
@@ -4083,7 +4101,7 @@ class DialogueManager:
             if not is_ambiguous_global_confirm:
                 for k, slot in list(new_slots.items()):
                     # Tool proposals require explicit source authorization and catalog validation.
-                    if k == "payload":
+                    if k == "payload" or (k == "water_depth" and decision.depth_limit):
                         continue
                     if slot.status == "conflict" and slot.candidate_value is not None:
                         raw_ext = stage2_updates.get(k)

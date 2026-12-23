@@ -22,3 +22,8 @@ tests/test_depth_decision.py::test_excluding_unit_only_authorizes_the_independen
 tests/test_depth_decision.py::test_exclusion_is_not_permission_for_an_ambiguous_edit
 tests/test_depth_decision.py::test_exclusion_does_not_bypass_mismatched_depth_evidence
 tests/test_depth_decision.py::test_unit_exclusion_in_a_question_does_not_create_a_task
+tests/test_draft_depth_authorization.py
+regression/seagent1/batch0_baseline.py::test_draft[W01-first-empty]
+regression/seagent1/batch0_baseline.py::test_draft[W01-first-350]
+regression/seagent1/batch0_baseline.py::test_draft[W02-first-empty]
+regression/seagent1/batch0_baseline.py::test_draft[W02-first-350]

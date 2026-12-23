@@ -10,7 +10,7 @@ import re
 
 from . import payload_editor, time_decision as times
 from .coord_parser import ROUTE_KEYS, inspect_route
-from .draft_turn import turn_segments
+from .draft_turn import conditional_qualifier, turn_segments
 from .intake_evidence import field_assignment
 from . import depth_decision
 from .turn_decisions import device_change_declined, is_model_assignment
@@ -58,6 +58,7 @@ class ParameterDecision:
     hold: bool = False
     fields: frozenset[str] = frozenset()
     depth: depth_decision.Binding | None = None
+    depth_limit: depth_decision.DepthDecision | None = None
 
     def scope_candidates(self, extraction):
         """Limit extraction to the requested fields. Tool edits use the original text."""
@@ -71,7 +72,7 @@ class ParameterDecision:
 
 
 def _clauses(text):
-    return [s for part in turn_segments(text).values() if (s := part.strip(" \t\n，,。；;！!？?"))]
+    return {i: s for i, part in turn_segments(text).items() if (s := part.strip(" \t\n，,。；;！!？?"))}
 
 
 def _depth_instruction(text, parts, kb):
@@ -112,20 +113,32 @@ def _assignments(parts, schema, kb, route_edit, device_order, tool_order):
 
 
 def decide_parameters(text, schema, kb, *, active, whole, form_task, route_edit,
-                      device_order, tool_order, context_write, protected):
+                      device_order, tool_order, context_write, protected, depth_answers=frozenset()):
     """Resolve precedence once, before any model-selected text can be applied."""
     if protected:
         return ParameterDecision()
-    parts = _clauses(text)
+    clauses = _clauses(text)
+    parts = list(clauses.values())
+    if len(parts) == 1 and re.search(r"水深|深度", text) and re.search(r"吗[？?]?$", text):
+        return ParameterDecision(hold=True)
     if active and parts:
         # Qualifiers may be outside the model's proposed write_segments.
-        if (any(_PAUSE.fullmatch(p) or _ASK.fullmatch(p) for p in parts)
+        if (any(_PAUSE.fullmatch(p) or _ASK.fullmatch(p) or conditional_qualifier(p) for p in parts)
                 or _CONTEXT.match(text) and not re.search(r"[,，;；。]\s*(?:再|现在|另|请|帮我|把|将)", text)):
-            if (device_order or tool_order or route_edit.points or
-                    re.search(r"水深|井口|(?:管缆|管道|电缆)类型|开始时间|结束时间|作业时长", text)):
+            if (device_order or tool_order or route_edit.points or depth_answers or
+                    re.search(r"水深|深度|井口|(?:管缆|管道|电缆)类型|开始时间|结束时间|作业时长", text)):
                 return ParameterDecision(hold=True)
     if form_task:
         return ParameterDecision(write=True, strict=True)
+    if active and "water_depth" in schema and parts:
+        # A complete correction may supersede a rejected *different* value.
+        # Otherwise the model can narrow the evidence, never drop a veto.
+        limit = depth_decision.restriction(clauses, depth_answers)
+        if limit and not depth_decision.instruction(text):
+            if any(device_change_declined(p, kb=kb) for p in parts) or re.search(r"[？?]", text):
+                return ParameterDecision(hold=True)
+            return ParameterDecision(write=bool(tool_order or device_order or context_write),
+                                     depth_limit=limit)
     if active and whole and not context_write:
         if route_edit.standalone:
             return ParameterDecision(write=True, strict=True, fields=frozenset(ROUTE_KEYS))

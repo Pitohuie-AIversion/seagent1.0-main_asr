@@ -16,7 +16,7 @@ from .duration_parser import (
 from .english_operation_window import extract_english_window
 from .llm_client import LLMClient
 from .trial_metrics import measure_stage
-from .depth_decision import Binding, explicit_depth_metres, repeats_current_depth, uncertain_depth
+from .depth_decision import Binding, DepthDecision, explicit_depth_metres, repeats_current_depth, uncertain_depth
 from .model_profile import ModelRole, _is_unsupported_role_keyword_error
 from .normalizer import FieldNormalizer
 from . import decision_trace, time_decision as times
@@ -227,6 +227,7 @@ class ParameterExtractor:
         pending_duration: int = 0,
         internal_notes: list | None = None,
         depth_binding: Binding | None = None,
+        depth_limit: DepthDecision | None = None,
         excluded_depths: frozenset[float] | set[float] = frozenset(),
     ) -> dict:
         from .simulated_time import get_current_datetime
@@ -398,11 +399,11 @@ class ParameterExtractor:
 
         blocked, verified = [], {}
         if task_type_key:
-            ambiguous_depth = depth_binding is None and uncertain_depth(user_message)
+            ambiguous_depth = not (depth_binding or depth_limit) and uncertain_depth(user_message)
             raw_candidates, blocked, verified = evidence.reconcile(
                 user_message, extraction_required, raw_candidates,
-                depth_binding=depth_binding, uncertain=ambiguous_depth,
-                literal_depth=None if depth_binding else explicit_depth_metres(user_message),
+                depth_binding=depth_binding, depth_limit=depth_limit, uncertain=ambiguous_depth,
+                literal_depth=None if depth_binding or depth_limit else explicit_depth_metres(user_message),
                 current_depth=current_state.get("water_depth"),
                 strict_scope=restrict_to_message, excluded_depths=excluded_depths,
                 allow_implicit_cable=not current_state.get("cable_type"),
