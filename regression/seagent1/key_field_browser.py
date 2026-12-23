@@ -44,13 +44,15 @@ async def exercise(browser, url, work, case, out, row, python, env):
             turn = dict(rid=r.headers["x-request-id"], text=step["text"], calls=calls, expected=step["expected"],
                         actual=actual, task=state.get("task_type"), version=ui["slot_version"],
                         committed=projection(receipt.get("committed", {})), review=receipt.get("field_review", []),
-                        injected=r.headers.get("x-field-injected", ""), reply=data["reply"][:680],
+                        injected=r.headers.get("x-field-injected", ""),
+                        skipped=r.headers.get("x-field-skipped", ""), reply=data["reply"][:680],
                         done=data["done"], can_publish=ui["actions"]["can_publish"])
             row["turns"].append(turn)
             assert turn["rid"] and not data["done"] and not data.get("newly_archived"), "unexpected completion"
             assert not sid or data["session_id"] == sid
             sid = data["session_id"]
-            assert turn["injected"] == step["fault"], "fault did not reach model"
+            assert turn["injected"] == step["fault"] and (not step["fault"] or calls > 0), (
+                turn["skipped"] or "fault did not reach model")
             assert actual == step["expected"], (actual, step["expected"])
             assert state.get("task_type") == step.get("task", case["task"]), state.get("task_type")
             assert turn["review"] == step["review"], turn["review"]

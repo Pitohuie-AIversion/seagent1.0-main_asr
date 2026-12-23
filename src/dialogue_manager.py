@@ -70,7 +70,7 @@ from .knowledge_retriever import KnowledgeBase, RobotSelectionDataError
 from .extractor import TASK_SELECTION_FIELDS, ParameterExtractor, explicit_depth_metres
 from . import key_field_evidence as evidence
 from .draft_result import assignment_keys, depth_read_reply, draft_result, read_state_fallback, same_depth_assignment
-from .publication_review import draft_version
+from .publication_review import draft_version, has_conflict
 from .mission_language import (
     EN_FIELD_LABELS,
     EN_MISSION_VALUES,
@@ -2067,6 +2067,10 @@ class DialogueManager:
 
         if getattr(self, "archive_review_id", None):
             raise ArchiveReviewRequired(self.archive_review_id)
+        if has_conflict(self):
+            return self._record_urgency_reply(
+                user_message, "草稿仍有待确认的修改，请先核对携带工具或其他冲突字段，再确认发布。",
+            )
         pending_keys = evidence.pending(self.slot_store.unresolved)
         if pending_keys:
             return self._record_urgency_reply(user_message, evidence.message(sorted(pending_keys)[0]))
@@ -2800,7 +2804,25 @@ class DialogueManager:
             tools = payload_editor.selection_reply(
                 route_text, self.conversation_history[-1].get("content", ""), field, catalog,
             )
-        saved_tools = list(self.slot_store.get_task_state().get("payload") or [])
+        tool_slot = self.slot_store.slots.get("payload")
+        pending_tools = tool_slot is not None and tool_slot.status == "conflict"
+        saved_tools = list(tool_slot.value) if (
+            tool_slot and tool_slot.status in ("valid", "conflict") and isinstance(tool_slot.value, list)
+        ) else []
+        resolution = payload_editor.conflict_action(original_turn) if has_draft else None
+        if resolution and not execution_control_requested and self.phase not in {"done", "rejected"}:
+            if not pending_tools:
+                return self._record_urgency_reply(user_message, "当前没有待确认的工具修改。当前携带工具：" +
+                                                  payload_editor.describe(saved_tools) + "。")
+            try:
+                tools = payload_editor.conflict_request(resolution, tool_slot)
+            except payload_editor.InvalidEdit as exc:
+                return self._record_urgency_reply(user_message, str(exc) + "。本轮未修改草稿。")
+        else:
+            resolution = None
+        if (pending_tools and not resolution and not execution_control_requested
+                and payload_editor.mentions_unresolved_change(original_turn)):
+            return self._record_urgency_reply(user_message, "请明确要确认还是取消哪项修改。本轮未修改草稿。")
         tool_result = None
         selection = None
         tools_only = not (target or device.has_selection or urgency.change or re.search(
@@ -2914,6 +2936,8 @@ class DialogueManager:
             ):
                 return self._handle_non_task_route(route_text, route, request_id)
             return self._record_urgency_reply(user_message, "本轮未修改草稿。请确认后再指定要更新的参数。")
+        if resolution:
+            decision = replace(decision, write=True, strict=True, fields=frozenset({"payload"}))
         force_write = decision.write
         if force_write:
             decision_trace.write(decision.fields, form=form_task, device=device_order, tools=tool_order)
@@ -3176,6 +3200,8 @@ class DialogueManager:
         had_task_type_key_at_turn_start = task_type_key is not None
         current_state = self.slot_store.get_task_state()
         state_before_turn = dict(current_state)
+        if pending_tools and tools.edits:
+            state_before_turn["payload"] = saved_tools
 
         if task_type_key:
             schema = self.builder.get_schema(task_type_key, working_mode)
@@ -3704,7 +3730,7 @@ class DialogueManager:
             if "payload" in effective_schema_keys:
                 # A planner-selected fragment may narrow the request, but must
                 # never turn a question or a negation into permission to edit.
-                if user_message != route_text and tools.edits:
+                if user_message != route_text and tools.edits and not resolution:
                     scoped = payload_editor.parse_request(user_message, catalog)
                     if scoped.edits != tools.edits:
                         tools = payload_editor.Request()
@@ -3757,6 +3783,11 @@ class DialogueManager:
                 effective_state.get(k) != self.task_state.get(k)
                 for k in ROBOT_CASCADE_FIELDS
             )
+            if pending_tools and projected_change and not tools.edits and not transition_state_active:
+                decision_trace.hold("payload_conflict")
+                return self._record_urgency_reply(
+                    user_message, "携带工具仍有待确认的修改，请先确认或取消工具修改，再更换设备。本轮未修改草稿。",
+                )
             prior_tools = [] if transition_state_active else saved_tools
             if "payload" in effective_schema_keys and (
                 tools.edits or (projected_change and prior_tools and not extraction_res.get("list_mutations"))
@@ -3773,7 +3804,7 @@ class DialogueManager:
                         user_message, f"操作失败：{exc}。设备和工具均未修改。当前携带工具："
                         + payload_editor.describe(saved_tools) + "。",
                     )
-                if (tools.standalone and tools_only and tools.edits and has_draft
+                if (not pending_tools and tools.standalone and tools_only and tools.edits and has_draft
                         and not transition_state_active and tool_result == saved_tools
                         and self.phase == "collecting" and not self._reply_in_english):
                     # Different wording of a repeated add must not change the
@@ -4042,6 +4073,9 @@ class DialogueManager:
 
             if not is_ambiguous_global_confirm:
                 for k, slot in list(new_slots.items()):
+                    # Tool proposals require explicit source authorization and catalog validation.
+                    if k == "payload":
+                        continue
                     if slot.status == "conflict" and slot.candidate_value is not None:
                         raw_ext = stage2_updates.get(k)
                         extracted_cand_v = raw_ext.get("value") if isinstance(raw_ext, dict) else raw_ext
@@ -4082,6 +4116,7 @@ class DialogueManager:
             selection = device_consistency.Selection.projected(
                 {"task_type_key": effective_task_type_key} if incompatible else effective_state,
                 tool_result if tool_result is not None else prior_tools,
+                pending_payload=tool_slot if pending_tools and tool_result is None and not transition_state_active else None,
                 requested_unit=None if task_type_change_locked else device.unit,
                 deferred=defer_robot_unit and not state_before_turn.get("equipment_unit_id"),
             )
@@ -4245,7 +4280,7 @@ class DialogueManager:
             failure = "device_unavailable"
         if failure:
             decision_trace.hold(failure)
-            reply = device_consistency.failure_reply(failure, state_before_turn)
+            reply = device_consistency.failure_reply(failure, dict(state_before_turn, payload=saved_tools))
             self.last_turn_result = draft_result(
                 self, request_id, self._turn_start_version, state_before_turn, {},
                 self._last_missing or [], [reply], FIELD_LABELS,
@@ -4331,7 +4366,8 @@ class DialogueManager:
         # Preview the proposed schema without changing the visible draft
         # until the SlotStore transaction has committed.
         required_schema = self.builder.get_schema(curr_task_type_key, proposed_mode) if curr_task_type_key else []
-        pending_review = bool(times.review(new_unresolved) or evidence.pending(new_unresolved))
+        pending_review = bool(times.review(new_unresolved) or evidence.pending(new_unresolved)
+                              or any(slot.status == "conflict" for slot in new_slots.values()))
         cand_missing = pending_review or not curr_task_type_key or any(
             field["type"] not in ("auto", "fixed")
             and (not (slot := new_slots.get(field["key"])) or slot.status != "valid" or slot.value is None)
@@ -4487,7 +4523,8 @@ class DialogueManager:
             request_id, state_before_turn, accepted_updates, turn_unresolved, missing,
             prefix=reply, urgency_changed=self.mode != mode_before,
             asks_missing=asks_missing,
-            tool_receipt=(payload_editor.receipt(saved_tools, self.task_state.get("payload") or [])
+            tool_receipt=(("已取消工具修改，候选清单未写入任务状态。" if resolution == "cancel" else "")
+                          + payload_editor.receipt(saved_tools, self.task_state.get("payload") or [])
                           if tool_result is not None and tools.edits and not self._reply_in_english else ""),
         )
         if time_decision and self.last_turn_result:

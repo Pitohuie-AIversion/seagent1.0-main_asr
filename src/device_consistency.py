@@ -1,4 +1,5 @@
 """Reconcile the authorized projection with the actual, normalized draft before commit."""
+from copy import deepcopy
 from dataclasses import dataclass
 
 from . import payload_editor
@@ -13,13 +14,15 @@ class Selection:
     family: str | None
     robot_class: str | None
     tools: tuple[str, ...]
+    pending_payload: dict | None = None
 
     @classmethod
-    def projected(cls, state, tools, *, requested_unit=None, deferred=False):
+    def projected(cls, state, tools, *, requested_unit=None, deferred=False, pending_payload=None):
         # Never retain a reference to the mutable list passed into the slot handlers.
         return cls(state["task_type_key"], None if deferred else requested_unit or state.get("equipment_unit_id"),
                    state.get("equipment_type"), state.get("equipment_family"),
-                   state.get("equipment_class"), tuple(tools))
+                   state.get("equipment_class"), tuple(tools),
+                   deepcopy(pending_payload.to_dict()) if pending_payload is not None else None)
 
     def check(self, slots, kb, builder, mode, catalog):
         """Return a private reason. The caller discards the whole working copy on failure."""
@@ -27,6 +30,13 @@ class Selection:
         if state.get("task_type_key") != self.task or state.get("equipment_unit_id") != self.unit:
             return "device_selection"
         payload = state.get("payload", [])
+        slot = slots.get("payload")
+        if self.pending_payload is not None:
+            if slot is None or slot.to_dict() != self.pending_payload:
+                return "device_payload"
+            payload = slot.value
+        elif slot and slot.status == "missing" and slot.value not in (None, []):
+            return "device_payload"
         if not isinstance(payload, list) or tuple(payload) != self.tools:
             return "device_payload"
         try:

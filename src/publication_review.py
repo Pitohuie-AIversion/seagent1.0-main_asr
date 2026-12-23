@@ -23,7 +23,14 @@ def draft_version(manager):
     return manager.slot_store.version + (decisions if type(decisions) is int else 0)
 
 
+def has_conflict(manager):
+    slots = getattr(getattr(manager, "slot_store", None), "slots", {})
+    return any(slot.status == "conflict" for slot in slots.values())
+
+
 def publication_token(manager, session_id):
+    if has_conflict(manager):
+        return None
     if isinstance(getattr(manager, "archive_review_id", None), str):
         return None
     if manager.phase == "blocked_soft":

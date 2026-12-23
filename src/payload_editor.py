@@ -57,6 +57,38 @@ def _names(text):
                  for t in _SPLIT.split(text))
 
 
+_CHANGE = rf"(?:这次|本次|刚才的)?{_TOOL}(?:的)?(?:修改|变更|调整)"
+_CANCEL_CHANGE = re.compile(rf"(?:取消|放弃|撤销){_CHANGE}|保留原(?:来(?:的)?|有的?)?{_TOOL}")
+_ACCEPT_CHANGE = re.compile(rf"(?:确认|确定|接受){_CHANGE}|(?:采用|确认|接受)候选{_TOOL}")
+
+
+def conflict_action(text):
+    """Only a complete instruction can authorize resolving a stored proposal."""
+    term = _PREFIX.sub("", text.strip()).rstrip("。！! ")
+    if _CANCEL_CHANGE.fullmatch(term):
+        return "cancel"
+    if _ACCEPT_CHANGE.fullmatch(term):
+        return "accept"
+    return None
+
+
+def mentions_unresolved_change(text):
+    """A reference or an ambiguous answer cannot select a pending tool list."""
+    term = _PREFIX.sub("", text.strip()).rstrip("。！! ")
+    return bool(re.fullmatch(r"(?:确认|确定)(?:这个|这次|本次)?修改", term)
+                or _CANCEL_CHANGE.search(term) or _ACCEPT_CHANGE.search(term))
+
+
+def conflict_request(action, slot):
+    """Use the stored list, never a proposal supplied by the current extractor."""
+    items = slot.value if action == "cancel" else slot.candidate_value
+    if not isinstance(items, list) or any(not isinstance(x, str) or not x.strip() for x in items):
+        raise InvalidEdit("无法核对携带工具清单，请重新指定工具")
+    if action == "accept" and not items:
+        raise InvalidEdit("候选清单为空，如需移除所有工具请明确说“清空携带工具”")
+    return Request((Edit("set", tuple(items)),), standalone=True)
+
+
 def parse_request(text, catalog):
     """Keep names attached to their own verbs. Never make a question an edit."""
     names = {key(label) for v in catalog.values() for label in (v.get("name"), *(v.get("aliases") or [])) if label}

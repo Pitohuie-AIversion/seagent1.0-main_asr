@@ -25,11 +25,6 @@ def counted(self, *args, **kw):
         props = (args[2] or {}).get("properties", {}) if len(args) >= 3 else {}
         if "has_duration" in props:
             g.duration_calls = getattr(g, "duration_calls", 0) + 1
-        field_fault = request.headers.get("X-Field-Test")
-        if field_fault and os.environ.get("KEY_FIELD_TRIAL") == "1" and "slot_candidates" in props:
-            from key_field_faults import inject
-            value = inject(value, field_fault)
-            g.field_injected = field_fault
         fault = request.headers.get("X-Time-Test")
         if fault and os.environ.get("TIME_TRIAL") == "1" and "slot_candidates" in props:
             data = json.loads(value)
@@ -48,6 +43,10 @@ def counted(self, *args, **kw):
 
 
 ModelHTTP.complete = counted
+if os.environ.get("KEY_FIELD_TRIAL") == "1":
+    from key_field_faults import instrument
+    from src.llm_client import LLMClient
+    instrument(LLMClient)
 if os.environ.get("DEPTH_EDIT_TRIAL") == "1":
     from depth_edit_trial import instrument
     from src.llm_client import LLMClient
@@ -60,13 +59,20 @@ if os.environ.get("DEVICE_TRIAL") == "1":
     from device_faults import instrument
     from src.llm_client import LLMClient
     instrument(LLMClient)
-if os.environ.get("DEVICE_IDENTITY_TRIAL") == "1" or os.environ.get("UNIT_SELECTION_TRIAL") == "1":
+if os.environ.get("PAYLOAD_CONFLICT_TRIAL") == "1":
+    from payload_conflict_cases import generate, restore_conflict as restore_history
+    histories = {c["id"]: c for c in generate()}
+elif os.environ.get("DEVICE_IDENTITY_TRIAL") == "1" or os.environ.get("UNIT_SELECTION_TRIAL") == "1":
     if os.environ.get("UNIT_SELECTION_TRIAL") == "1":
         from regression.seagent1.unit_selection_cases import generate, restore_history
     else:
         from regression.seagent1.device_identity_cases import generate, restore_history
-    from src.dialogue_manager import DialogueManager
     histories = {c["id"]: c for c in generate() if c["historical"] is not None}
+else:
+    histories = {}
+
+if histories:
+    from src.dialogue_manager import DialogueManager
     original_process = DialogueManager.process
 
     @wraps(original_process)
@@ -75,7 +81,7 @@ if os.environ.get("DEVICE_IDENTITY_TRIAL") == "1" or os.environ.get("UNIT_SELECT
         if case_id:
             restore_history(self, histories[case_id])
             g.history_case = case_id
-            if histories[case_id].get("unchanged"):
+            if histories[case_id].get("unchanged") or histories[case_id].get("action") == "keep":
                 before = self.slot_store.export_snapshot()
                 reply = original_process(self, *args, **kwargs)
                 assert self.slot_store.export_snapshot() == before, "read-only turn mutated the draft"
@@ -101,6 +107,7 @@ def audit(response):
     response.headers["X-Device-Injected"] = getattr(g, "device_fault", "")
     response.headers["X-Diagnostic-Injected"] = getattr(g, "diag_fault", "")
     response.headers["X-Duration-Calls"] = str(getattr(g, "duration_calls", 0))
+    response.headers["X-Field-Skipped"] = getattr(g, "field_skipped", "")
     response.headers["X-Field-Injected"] = getattr(g, "field_injected", "")
     response.headers["X-Time-Injected"] = getattr(g, "injected", "")
     response.headers["X-Intake-Injected"] = getattr(g, "intake_injected", "")

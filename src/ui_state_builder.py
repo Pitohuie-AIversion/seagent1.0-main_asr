@@ -14,7 +14,7 @@ import logging
 from typing import TYPE_CHECKING, Any
 from . import coord_parser
 from .knowledge_retriever import RobotSelectionDataError
-from .publication_review import draft_version
+from .publication_review import draft_version, has_conflict
 from .mission_language import EN_CONSTRAINT_MESSAGES
 
 if TYPE_CHECKING:
@@ -623,7 +623,7 @@ def _build_frontend_ui_state_locked(manager: "DialogueManager") -> dict:
                 and (phase == "collecting" or constraint_state.get("purpose") == "interactive")):
             constraint_state.update(status="missing", overall_status="missing")
         actions = _compute_actions(phase, dialogue_mode)
-        if pending_window or pending_keys:
+        if pending_window or pending_keys or has_conflict(manager):
             actions = {**actions, "can_publish": False, "can_confirm": False}
         checks = constraint_state.get("checks", {})
         if checks.get("C019") == "passed" and constraint_state["state_snapshot"]:
