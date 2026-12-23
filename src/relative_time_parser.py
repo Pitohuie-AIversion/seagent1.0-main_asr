@@ -223,7 +223,7 @@ def _preprocess_colloquial_clock(text: str) -> str:
     t = text
     # "点一刻/时一刻" / "点半" / "点三刻" —— 口语化分数替换
     t = re.sub(r"点一刻|时一刻|(?<!\d)1刻", "点15分", t)
-    t = re.sub(r"点半|时半", "点30分", t)
+    t = re.sub(r"点半|(?<!小)时半", "点30分", t)
     t = re.sub(r"点三刻|时三刻|(?<!\d)3刻", "点45分", t)
     return t
 
@@ -394,8 +394,27 @@ def _extract_explicit_date_ira(text: str, base_dt: datetime, ira: TemporalIR) ->
 # 阶段二：时刻抽取（小时:分钟[:秒] 或 "3点"、"3点半"、"3点15分"等）
 # ============================================================================
 
+# Match the entire elapsed amount so "两个半小时" cannot become just half
+# an hour and "一小时三十分钟" cannot lose its first component.
+_QUANTITY = r"[零〇一二两三四五六七八九十百千万\d]+(?:\.\d+)?"
+ELAPSED_OFFSET = re.compile(
+    rf"(?<![\d.负+-])(?P<after_prefix>(?:再)?过\s*)?"
+    rf"(?P<amount>(?:(?:{_QUANTITY}\s*个?\s*半?|半\s*个?)\s*(?:小时|钟头)"
+    rf"(?:\s*(?:半|{_QUANTITY}\s*分钟?))?|{_QUANTITY}\s*分钟?))"
+    r"(?(after_prefix)(?:\s*(?:之|以)?后)?|\s*(?:之|以)?后)"
+)
+
+
 def _extract_explicit_time_ira(text: str, base_dt: datetime, ira: TemporalIR) -> None:
     norm = text
+    if offset := ELAPSED_OFFSET.fullmatch(norm):
+        seconds = parse_duration_spec(re.sub(r"\s+", "", offset["amount"])).total_seconds
+        if seconds and seconds % 60 == 0:
+            hours, minutes = divmod(int(seconds // 60), 60)
+            ira.hour_offset = hours or None
+            ira.minute_offset = minutes or None
+            ira.resolution_method = "offset_hours_later" if hours else "offset_minutes_later"
+        return
     # "现在/当前/立即/此时" 作为即时词
     if re.search(r"现在|当前|立即|此时|此刻|马上|立刻", norm):
         ira.is_now = True
@@ -577,8 +596,7 @@ def _materialize_ira(ira: TemporalIR, base_dt: datetime) -> tuple[Optional[date]
             tmp += timedelta(hours=ira.hour_offset)
         if ira.minute_offset:
             tmp += timedelta(minutes=ira.minute_offset)
-        if target_date is None:
-            target_date = tmp.date()
+        target_date = tmp.date()
         target_time = tmp.time()
         # 防止重复再加偏移：已经应用过了
 

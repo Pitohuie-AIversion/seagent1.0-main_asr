@@ -20,6 +20,55 @@ _DEPTH_READ_CONTEXT = re.compile(
     re.I,
 )
 _CABLE_COMPARISON = re.compile(r"区别|比较|对比|\b(?:compare|difference)\b", re.I)
+_GREETING = r"(?:你好|您好|嗨|哈喽|早上好|上午好|下午好|晚上好)(?:呀|啊|哇)?"
+_RATING = re.compile(
+    rf"(?:{_GREETING}[，,！!]?)?(?:请问|麻烦|请|帮我|我想知道|我想了解|顺便|说一下|查一下|查询|告诉我|看看|[，,])*"
+    r"(?P<name>[^，,。！？?；;]{1,64}?)的?"
+    r"(?:(?:最大|额定|极限)(?:作业|工作|下潜)?(?:水深|深度)|(?:作业|工作)?水深上限|"
+    r"(?:最多|最深)?能(?:下潜|潜)(?:到)?(?:多深|多少米))"
+    r"(?:(?:是|为|有)?(?:多少米?|多深))?(?:呢|啊)?[。！？?]*"
+)
+
+
+def rating_subject(text):
+    """Only a standalone equipment specification is independent of draft admission."""
+    match = _RATING.fullmatch(re.sub(r"\s+", "", text))
+    if not match:
+        return None
+    name = match["name"]
+    if re.search(r"任务|草稿|本次|当前|现在|准入|适合|推荐|巡检|选择|改为|使用|创建|油田|海域", name):
+        return None
+    return name
+
+
+def standalone_read_answer(kb, text):
+    """Answer complete read requests before any draft edit or model-generated claims."""
+    compact = re.sub(r"\s+", "", text)
+    if (re.fullmatch(_GREETING + r"[。！!？?]*", compact)
+            or re.fullmatch(rf"(?:{_GREETING}[，,！!]?)?(?:请问)?(?:你|您|系统)"
+                            r"(?:能做什么|有什么功能|具备什么样的能力|有哪些能力)[？?。！!]*", compact)):
+        from .prompts import PUBLIC_IDENTITY_REPLY
+        return PUBLIC_IDENTITY_REPLY
+    subject = rating_subject(text)
+    if not subject:
+        return None
+    evidence = kb.execute_typed_query("DEVICE_CAPABILITY", text)
+    alias = evidence.get("matched_alias")
+    if not alias:
+        if subject.endswith("号机"):
+            return "设备目录中未匹配到该机号，请核对设备名称或编号。"
+        return None
+    if subject.casefold() != alias.replace(" ", "").casefold():
+        return None
+    if evidence.get("reason") == "ambiguous_device_alias":
+        return "该名称对应多种设备，请补充型号或机号。"
+    lines = [
+        f"{device['full_name']}的最大作业水深为 {device['max_depth_m']:g} 米。"
+        for device in evidence["results"] if device.get("max_depth_m") is not None
+    ]
+    if lines:
+        return f"【{alias}】" + "\n".join(lines)
+    return f"设备目录中没有【{alias}】的最大作业水深记录。"
 
 
 def scenario_depths(text: str) -> list[float]:

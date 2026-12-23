@@ -68,7 +68,8 @@ def test_no_raw_model_echo_when_nothing_written(kb,noise):
 def test_read_diagnostics_are_not_an_answer(kb,noise):
     llm=ScriptedLLM(default_plan=make_plan("READ",query_intent="GENERAL_CHAT"),default_reply=noise)
     dm=DialogueManager(llm,kb)
-    reply=dm.process("你好")
+    reply=dm.process("请解释一下水下作业数据")
+    assert llm.chat_calls
     assert_clean(dm,reply)
     assert reply.strip() and reply!=noise
 
@@ -78,7 +79,8 @@ def test_read_diagnostics_are_not_an_answer(kb,noise):
 def test_domain_values_are_not_redacted(kb,text):
     llm=ScriptedLLM(default_plan=make_plan("READ",query_intent="GENERAL_CHAT"),default_reply=text)
     dm=DialogueManager(llm,kb)
-    assert text in dm.process("你好")
+    assert text in dm.process("请解释一下水下作业数据")
+    assert llm.chat_calls
 
 
 def test_clarification_on_existing_draft_names_field_without_edit(kb):

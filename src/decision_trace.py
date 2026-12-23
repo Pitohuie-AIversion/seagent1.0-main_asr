@@ -66,6 +66,12 @@ def depth(reason):
         trace["depth_evidence"] = reason
 
 
+def direct_read():
+    trace = _current.get()
+    if trace is not None:
+        trace.update(effective="READ", reason="direct_answer")
+
+
 def hold(reason):
     trace = _current.get()
     if trace is not None:

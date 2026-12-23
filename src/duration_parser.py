@@ -245,7 +245,7 @@ def parse_duration_with_detail(text: Optional[str]) -> DurationParseResult:
         return result
 
     p_hour_half2 = re.compile(
-        r"([0-9]+(?:\.[0-9]+)?|[零一二两三四五六七八九十百千万亿点贰叁肆伍陆柒捌玖两佰仟万亿]+)\s*(?:小时|钟头)\s*半",
+        r"([0-9]+(?:\.[0-9]+)?|[零一二两三四五六七八九十百千万亿点贰叁肆伍陆柒捌玖两佰仟万亿]+)\s*(?:个)?\s*(?:小时|钟头)\s*半",
         re.IGNORECASE,
     )
     val = _try_pattern(p_hour_half2, 3600.0)

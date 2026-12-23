@@ -267,7 +267,7 @@ from .task_intent_builder import TaskIntentBuilder
 from .relative_time_parser import TemporalKind, parse_relative_datetime_detail
 from .publication_review import verify_publication_review, verify_warning_review
 from .telemetry_observations import equivalent_resample
-from .simulated_time import get_current_datetime
+from .simulated_time import evaluate_at, get_current_datetime
 from . import time_decision as times
 from .time_context import get_time_context, is_standalone_time_query
 from .coord_parser import ROUTE_KEYS, RouteEdit, inspect_route, parse_coordinate_updates
@@ -299,6 +299,7 @@ from .draft_turn import (
     write_projection,
 )
 from .business_queries import (
+    standalone_read_answer,
     device_depth_answer, grounded_project_answer, is_read_depth_context, task_key_for_query, task_status_question,
 )
 from . import payload_editor, device_authorization, device_consistency
@@ -611,7 +612,13 @@ class DialogueManager:
                 urgency = analyze_urgency(user_message)
                 history_start = len(self.conversation_history)
                 before_mode = self.mode
-                reply = self._process_requests(user_message, request_id)
+                if times.ELAPSED_OFFSET.search(user_message) and not requests_execution_control(user_message):
+                    # Keep the user's reference instant stable across planning,
+                    # extraction and draft validation. Dispatch uses its own clock.
+                    with evaluate_at(get_current_datetime()):
+                        reply = self._process_requests(user_message, request_id)
+                else:
+                    reply = self._process_requests(user_message, request_id)
                 # A repeated explicit value can be classified as a status query.
                 # Still acknowledge that exact value without claiming a new write.
                 depth = self.slot_store.get_task_state().get("water_depth")
@@ -715,7 +722,7 @@ class DialogueManager:
         # Only the free-form handlers at the end require claim verification.
         plan = route.interaction_plan
         key = self.task_state.get("task_type_key")
-        facts = grounded_project_answer(self.kb, message, key)
+        facts = standalone_read_answer(self.kb, message) or grounded_project_answer(self.kb, message, key)
         if facts:
             return facts
         query_task = task_key_for_query(self.kb, message, key)
@@ -2887,6 +2894,11 @@ class DialogueManager:
 
         decision_trace.routed(route)
         plan = route.interaction_plan
+        if answer := standalone_read_answer(self.kb, route_text):
+            decision_trace.direct_read()
+            self._pending_urgency = pending_urgency
+            self._switch_dialogue_mode("knowledge_qa", source="catalogue", reason="standalone_read")
+            return self._record_urgency_reply(user_message, answer)
         route_edit = RouteEdit()
         schema = {f["key"]: f for f in self.builder.get_schema(target_key, self.mode)} if target_key else {}
         if (not execution_control_requested and old_phase not in {"done", "rejected"}

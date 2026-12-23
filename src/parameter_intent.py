@@ -125,7 +125,7 @@ def decide_parameters(text, schema, kb, *, active, whole, form_task, route_edit,
         # Qualifiers may be outside the model's proposed write_segments.
         if (any(_PAUSE.fullmatch(p) or _ASK.fullmatch(p) or conditional_qualifier(p) for p in parts)
                 or _CONTEXT.match(text) and not re.search(r"[,，;；。]\s*(?:再|现在|另|请|帮我|把|将)", text)):
-            if (device_order or tool_order or route_edit.points or depth_answers or
+            if (device_order or tool_order or route_edit.points or depth_answers or times.ELAPSED_OFFSET.search(text) or
                     re.search(r"水深|深度|井口|(?:管缆|管道|电缆)类型|开始时间|结束时间|作业时长", text)):
                 return ParameterDecision(hold=True)
     if form_task:
@@ -140,6 +140,14 @@ def decide_parameters(text, schema, kb, *, active, whole, form_task, route_edit,
             return ParameterDecision(write=bool(tool_order or device_order or context_write),
                                      depth_limit=limit)
     if active and whole and not context_write:
+        # A user may separate labelled depth and the time window with spaces
+        # instead of punctuation. Both sides must be complete instructions.
+        if times.KEYS <= schema.keys() and "water_depth" in schema and (offset := times.ELAPSED_OFFSET.search(text)):
+            prefix = text[:offset.start()].strip(" ，,。；;\n")
+            binding = depth_decision.assignment(prefix)
+            if binding and times.standalone_edit(text[offset.start():]):
+                return ParameterDecision(write=True, strict=True, fields=frozenset(times.KEYS | {"water_depth"}),
+                                         depth=binding)
         if route_edit.standalone:
             return ParameterDecision(write=True, strict=True, fields=frozenset(ROUTE_KEYS))
         if times.KEYS <= schema.keys() and times.standalone_edit(text):

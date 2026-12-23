@@ -5,8 +5,8 @@ from datetime import datetime, timedelta, time
 import re
 
 from .duration_parser import parse_duration_spec
-from .relative_time_parser import parse_relative_datetime, parse_time_range
-from .task_time import task_instant
+from .relative_time_parser import ELAPSED_OFFSET, parse_relative_datetime, parse_time_range
+from .task_time import BEIJING_TZ, task_instant
 
 START, END = "start_time", "end_time"
 KEYS = {START, END}
@@ -15,15 +15,15 @@ ISO = r"\d{4}-\d\d-\d\d[T ]\d{1,2}:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)?"
 NUM = r"[零〇一二两三四五六七八九十百千万\d]+"
 DATE = r"(?:今天|今日|今晚|明早|明晚|明天|后天|大后天|次日|第二天|同一天|同日|当天|当日|(?:下|本|这)?周[一二三四五六日天]|(?:\d{4}年)?\d{1,2}月\d{1,2}[日号])"
 CLOCK = rf"(?:凌晨|清晨|早上|上午|中午|下午|傍晚|晚上)?(?:{NUM}[点时](?:半|一刻|三刻|{NUM}分?)?|\d{{1,2}}:\d\d(?::\d\d)?)"
-POINT = re.compile(rf"(?<![\d.])(?:{ISO}|(?:{DATE}\s*)?{CLOCK})(?![\d:])")
-DURATION = re.compile(rf"(?:(?:{NUM}(?:\.\d+)?个?半?|半个?)(?:小时|钟头|分钟|秒钟|秒|天)(?:{NUM}分钟?)?)")
+POINT = re.compile(rf"(?<![\d.])(?:{ISO}|(?:{DATE}\s*)?{CLOCK})(?![\d:])|{ELAPSED_OFFSET.pattern}")
+DURATION = re.compile(rf"(?:(?:{NUM}(?:\.\d+)?个?半?|半个?)(?:(?:小时|钟头)半?|分钟|秒钟|秒|天)(?:{NUM}分钟?)?)")
 START_LABEL = r"开始时间|起始时间|开工时间|开始时刻|开始作业|开工|起始于"
 END_LABEL = r"结束时间|截止时间|完工时间|结束时刻|结束作业|收工"
 NEGATIVE = re.compile(
     r"假设|假如|如果|要是|举例|例如|仅供参考|暂不|先不|不要|别改|不改|不用|不修改|不调整|不要保存|会怎么样|合适吗|可以吗|[?？]|^(?:查|查看|查询|请问)|\b(?:if|do not|don't|suppose)\b",
     re.I,
 )
-AMBIGUOUS = re.compile(r"或者|还是选|二选一|待定|尚未确定|或(?=\s*(?:\d|明|今|后|上|下))")
+AMBIGUOUS = re.compile(r"或者|还是选|二选一|待定|尚未确定|还没定|或(?=\s*(?:\d|明|今|后|上|下))")
 DELTA = re.compile(
     r"(?P<target>整体|全部|开始时间|结束时间|开始|结束|持续时间|持续时长|时长|作业时间|任务)?"
     r"(?:再|比原来|往后|往前)?(?P<op>推迟|延后|提前|延长|缩短|增加|减少|多干|少干|加|减)"
@@ -38,6 +38,26 @@ TIME_HINT = re.compile(
     re.I,
 )
 PROBLEM = "作业时间存在冲突或无法确定，请重新指定开始时间和结束时间。"
+_START_AFTER = re.compile(r"\s*(?:再|正式|准时)?(?:开始|开工|启动)")
+_START_BEFORE = re.compile(r"(?:开始|起始|开工)(?:时间|时刻)?\s*(?:改为|改成|调整为|设为|定在|为|是|[:：])?\s*$")
+
+
+def _points(text):
+    """Only bind an offset to an explicit operation start, never to a reminder."""
+    for point in POINT.finditer(text):
+        if not point["amount"] or _START_AFTER.match(text[point.end():]) or _START_BEFORE.search(text[:point.start()]):
+            yield point
+
+
+def _without_points(text, points):
+    # Do not concatenate adjacent numbers when removing an endpoint.
+    fragments = []
+    cursor = 0
+    for point in points:
+        fragments.append(text[cursor:point.start()])
+        cursor = point.end()
+    fragments.append(text[cursor:])
+    return re.sub(r"\s+", "", "，".join(fragments))
 
 
 @dataclass(frozen=True)
@@ -135,7 +155,9 @@ def _boundaries(text, points):
         after = text[point.end() : points[i + 1].start() if i + 1 < len(points) else len(text)]
         clause = re.split(r"[，,；;。]", before)[-1]
         labels = list(re.finditer(START_LABEL + "|" + END_LABEL, clause))
-        if labels:
+        if point["amount"]:
+            key = START
+        elif labels:
             key = START if re.fullmatch(START_LABEL, labels[-1][0]) else END
         elif re.match(r"\s*(?:开始|开工|起)", after):
             key = START
@@ -161,6 +183,9 @@ def _boundaries(text, points):
 
 def _finish(bounds, state, now, text, duration, waiting):
     raw_start, raw_end = bounds.get(START), bounds.get(END)
+    if (not raw_start and duration and re.search(r"开始|开工|起始", text)
+            and not re.search(r"(?:开始|开工|起始)(?:时间)?(?:保持)?不变", text)):
+        return _problem("未能确定本次开始时间，请明确开工时间和持续时长。")
     old_start, old_end = _old(state, START), _old(state, END)
     start = _point(raw_start, now) if raw_start else None
     end = None
@@ -254,7 +279,11 @@ def _finish(bounds, state, now, text, duration, waiting):
 def decide(text, state, now, waiting=0):
     """Return None only for a grammar requiring semantic extraction."""
     try:
-        points = list(POINT.finditer(text))
+        if now.utcoffset() is not None:
+            now = now.astimezone(BEIJING_TZ)
+        points = list(_points(text))
+        if not points and ELAPSED_OFFSET.search(text) and re.search(r"提醒|通知|叫我", text):
+            return TimeDecision("hold")
         if (NEGATIVE.search(text) or re.search(r"举个例子|转述|比如|原话是", text)) and (
             points or TIME_HINT.search(text)
         ):
@@ -262,18 +291,20 @@ def decide(text, state, now, waiting=0):
         if AMBIGUOUS.search(text) and (points or TIME_HINT.search(text)):
             return _problem()
         delta = DELTA.search(text)
+        if delta and any(p["amount"] for p in points):
+            return _problem()
         if delta and DELTA.search(text, delta.end()):
             return _problem()
         if delta and not points:
             return _shift(text, delta, state)
         # Calendar phrases such as "同一天" and "第二天" contain duration
         # tokens. Only look for elapsed time outside matched endpoints.
-        compact = re.sub(r"\s+", "", POINT.sub("，", text))
+        compact = _without_points(text, points)
         durations = list(EXPLICIT_DURATION.finditer(compact))
         if len(durations) > 1:
             return _problem()
         duration = durations[0][1] if durations else None
-        if not duration and points and not delta and not re.search(r"提前|推迟|不变|保持|[前后]", text):
+        if not duration and points and not delta and not re.search(r"提前|推迟|不变|保持|[前后]", compact):
             durations = list(DURATION.finditer(compact))
             duration = durations[0][0] if len(durations) == 1 else None
         if not points and not duration:
@@ -315,6 +346,10 @@ def grounded_relation(relation, text):
 
 def reconcile(decision, previous, slots, original, updates, issues):
     """Require the entire proposed edit to survive projection and field validation."""
+    if previous and not decision and KEYS.intersection(updates):
+        # A model-only proposal cannot both commit endpoints and leave the
+        # previous review on the checklist. Keep the pending duration intact.
+        decision = TimeDecision("clarify", issue=previous.get("message") or PROBLEM, pending_seconds=previous.get("seconds", 0))
     if not decision or decision.operation == "hold":
         return previous
     expected = {c["canonical_key"]: c["normalized_value"] for c in decision.candidates}
@@ -344,14 +379,16 @@ def reconcile(decision, previous, slots, original, updates, issues):
 
 def standalone_edit(text):
     """Recognize a whole time instruction, never expand a mixed or quoted request."""
-    if NEGATIVE.search(text) or not (POINT.search(text) or DURATION.search(text)):
+    points = list(_points(text))
+    remaining = _without_points(text, points)
+    if NEGATIVE.search(text) or not (points or DURATION.search(remaining)):
         return False
-    rest = DURATION.sub("", POINT.sub("", text))
+    rest = DURATION.sub("", remaining)
     return bool(
         re.fullmatch(
             r"(?:[\s.,，。！!、；;：:]|请|帮我|把|将|设为|调整为|修改为|修改成|修改|改为|改成|改到|改|补充参数|"
-            r"开始|起始|结束|作业|任务|整体|全部|时间|时段|时长|持续|保持|不变|不对|更正|为|从|到|至|"
-            r"或者|或|待定|提前|推迟|延后|延长|缩短|增加|减少|再|收工|开工)+",
+            r"开始|起始|结束|作业|任务|整体|全部|时间|时段|时长|持续|保持|不变|不对|更正|为|从|到|至|过|正式|准时|启动|"
+            r"或者|或|待定|还没定|一小会儿|一会儿|稍后|提前|推迟|延后|延长|缩短|增加|减少|再|收工|开工)+",
             rest,
         )
     )

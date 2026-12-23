@@ -13,7 +13,7 @@ from pathlib import Path
 import re
 from typing import Any
 from zoneinfo import ZoneInfo
-from .business_queries import scenario_depths
+from .business_queries import rating_subject, scenario_depths
 from .constraint_config import validate_constraints
 from .environment_info import EnvironmentInfo
 from .simulated_time import get_current_datetime
@@ -2845,6 +2845,13 @@ class KnowledgeBase:
         response["depth_condition"] = depth_condition
 
         matched_alias, entity_targets = self._find_query_entity_targets(user_message)
+        if entity_targets and (subject := rating_subject(user_message)):
+            # A catalogue rating is independent of the current task's eligible fleet.
+            if _norm(subject) == _norm(matched_alias):
+                task_type_key = None
+            elif subject.endswith("号机"):
+                response.update(reason="device_not_resolved", query_mode="device_check")
+                return response
         if not entity_targets:
             context_selector = context.get("equipment_type")
             if context_selector:

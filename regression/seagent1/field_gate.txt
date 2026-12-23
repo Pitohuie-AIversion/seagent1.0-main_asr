@@ -27,3 +27,11 @@ regression/seagent1/batch0_baseline.py::test_draft[W01-first-empty]
 regression/seagent1/batch0_baseline.py::test_draft[W01-first-350]
 regression/seagent1/batch0_baseline.py::test_draft[W02-first-empty]
 regression/seagent1/batch0_baseline.py::test_draft[W02-first-350]
+tests/test_trial_reported_queries.py
+regression/seagent1/test_segmented_write_evidence.py::test_strong_depth_instruction_survives_read_only_plan
+tests/test_relative_start_window.py
+regression/seagent1/batch0_baseline.py::test_draft[T01-relative-empty]
+regression/seagent1/batch0_baseline.py::test_draft[T01-relative-correct]
+regression/seagent1/batch0_baseline.py::test_draft[T02-relative-empty]
+regression/seagent1/batch0_baseline.py::test_draft[T02-relative-correct]
+regression/seagent1/batch0_baseline.py::test_draft[T02-relative-old]

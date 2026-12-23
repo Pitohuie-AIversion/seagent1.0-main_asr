@@ -50,7 +50,7 @@ class Phase19RegressionGuardTest(unittest.TestCase):
             request_id="req_phase19_read",
         )
 
-        self.assertTrue(reply)
+        self.assertIn("500 米", reply)
         self.assertEqual(len(self.llm.classify_calls), 1)
         self.assertEqual(self.llm.extract_calls, [])
         self.assertEqual(self.dm.slot_store.export_snapshot(), before_snapshot)
