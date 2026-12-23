@@ -41,7 +41,7 @@ async def exercise(browser, url, work, case, out, row, python, env):
             await page.locator("#sendBtn:enabled").wait_for()
             await page.locator("#messageInput").fill(message)
             headers = {"X-Device-Test": fault} if fault else {}
-            if not setup and case.get("historical"):
+            if not setup and case.get("historical") is not None:
                 headers["X-History-Case"] = case["id"]
             await page.set_extra_http_headers(headers)
             async with page.expect_response("**/api/chat", timeout=180000) as rr:
@@ -72,7 +72,23 @@ async def exercise(browser, url, work, case, out, row, python, env):
                 if message.endswith(("先别改", "等我确认再改")):
                     assert "未修改草稿" in data["reply"] and "查询" not in data["reply"], "pause reply"
             want = dict(expected, equipment_unit_id=FLEET[2][1]) if setup else expected
-            if kind == "identity":
+            if kind == "unit":
+                from regression.seagent1.unit_selection_cases import check_state
+                turn["mode"] = ui["mode"]
+                check_state(case, state, ui["mode"], setup)
+                assert data["emergency"] == (ui["mode"] == "emergency")
+                assert "最终校验" not in data["reply"]
+                want = state
+                if not setup:
+                    if case["historical"] is not None:
+                        turn["fixture"] = response.headers["x-history-case"]
+                        assert turn["fixture"] == case["id"]
+                    prior_version = previous["ui_state"]["slot_version"]
+                    if case["unchanged"]:
+                        assert prior_version == turn["version"]
+                    else:
+                        assert prior_version < turn["version"]
+            elif kind == "identity":
                 from regression.seagent1.device_identity_cases import check_state
                 want = state
                 if setup and not case["historical"] and not case["unchanged"]:
@@ -102,7 +118,7 @@ async def exercise(browser, url, work, case, out, row, python, env):
             else:
                 assert not turn["allowed"]
             if (setup or (kind != "hold" and not case.get("unchanged"))
-                    or (kind == "identity" and (data.get("turn_result") or {}).get("request_id") == turn["rid"])):
+                    or (kind in ("identity", "unit") and (data.get("turn_result") or {}).get("request_id") == turn["rid"])):
                 receipt = data["turn_result"]
                 assert receipt["request_id"] == turn["rid"] and receipt["reply"] == data["reply"]
                 result = await ctx.request.get(url+"/api/session/state", params={
@@ -118,7 +134,10 @@ async def exercise(browser, url, work, case, out, row, python, env):
             await page.locator("#sendBtn:enabled").wait_for()
             assert await bot.get_attribute("data-original") == data["reply"]
             panel = await page.locator("#collectedFields").inner_text()
-            if kind == "identity" and state.get("equipment_type"):
+            if kind == "unit":
+                assert restored["ui_state"]["mode"] == turn["mode"]
+                assert all((unit in panel) == (unit == state.get("equipment_unit_id")) for _, unit, _, _ in FLEET)
+            elif kind == "identity" and state.get("equipment_type"):
                 assert expected["equipment_type"] in panel, panel[:280]
                 if case["historical"]:
                     for key, label in (("equipment_type", expected["equipment_type"]),
@@ -136,7 +155,7 @@ async def exercise(browser, url, work, case, out, row, python, env):
         assert sum(t["calls"] for t in row["turns"]) > 0
         assert before == set((work/"out/task").glob("task_intent_*.json"))
         row["reached"] = True
-        if case["id"] in ("DI001", "DI042", "DI061", "DI098", "DI111", "DI133", "E001", "E002", "E047", "E121", "E141", "E161", "E201", "E241", "E281", "E331"):
+        if case["id"] in ("UA001", "UA027", "UA065", "UA082", "UA099", "UA119", "DI001", "DI042", "DI061", "DI098", "DI111", "DI133", "E001", "E002", "E047", "E121", "E141", "E161", "E201", "E241", "E281", "E331"):
             await page.screenshot(path=out/(case["id"]+".png"), full_page=True)
     except Exception as exc:
         row["errors"].append(f"{type(exc).__name__}@{traceback.extract_tb(exc.__traceback__)[-1].lineno}: {exc}"[:400])
@@ -151,7 +170,9 @@ async def main():
     parser.add_argument("--python", required=True)
     parser.add_argument("--jobs", choices=range(1, 7), type=int, default=3)
     parser.add_argument("--ids", nargs="+")
-    parser.add_argument("--identity", action="store_true")
+    suite = parser.add_mutually_exclusive_group()
+    suite.add_argument("--identity", action="store_true")
+    suite.add_argument("--unit-selection", action="store_true")
     args = parser.parse_args()
     cases = list(map(json.loads, DATA.read_text(encoding="utf-8").splitlines()))
     assert cases == generate()
@@ -159,6 +180,10 @@ async def main():
         from regression.seagent1.device_identity_cases import generate as identities
         cases = [dict(case, kind="identity") for case in identities()]
         os.environ["DEVICE_IDENTITY_TRIAL"] = "1"
+    if args.unit_selection:
+        from regression.seagent1.unit_selection_cases import generate as selections
+        cases = [dict(case, kind="unit") for case in selections()]
+        os.environ["UNIT_SELECTION_TRIAL"] = "1"
     if args.ids:
         cases = [c for c in cases if c["id"] in args.ids]
         assert len(cases) == len(args.ids)

@@ -60,10 +60,13 @@ if os.environ.get("DEVICE_TRIAL") == "1":
     from device_faults import instrument
     from src.llm_client import LLMClient
     instrument(LLMClient)
-if os.environ.get("DEVICE_IDENTITY_TRIAL") == "1":
-    from regression.seagent1.device_identity_cases import generate, restore_history
+if os.environ.get("DEVICE_IDENTITY_TRIAL") == "1" or os.environ.get("UNIT_SELECTION_TRIAL") == "1":
+    if os.environ.get("UNIT_SELECTION_TRIAL") == "1":
+        from regression.seagent1.unit_selection_cases import generate, restore_history
+    else:
+        from regression.seagent1.device_identity_cases import generate, restore_history
     from src.dialogue_manager import DialogueManager
-    histories = {c["id"]: c for c in generate() if c["historical"]}
+    histories = {c["id"]: c for c in generate() if c["historical"] is not None}
     original_process = DialogueManager.process
 
     @wraps(original_process)
@@ -72,6 +75,11 @@ if os.environ.get("DEVICE_IDENTITY_TRIAL") == "1":
         if case_id:
             restore_history(self, histories[case_id])
             g.history_case = case_id
+            if histories[case_id].get("unchanged"):
+                before = self.slot_store.export_snapshot()
+                reply = original_process(self, *args, **kwargs)
+                assert self.slot_store.export_snapshot() == before, "read-only turn mutated the draft"
+                return reply
         return original_process(self, *args, **kwargs)
 
     DialogueManager.process = with_history

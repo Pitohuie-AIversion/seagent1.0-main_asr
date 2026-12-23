@@ -3153,10 +3153,7 @@ class DialogueManager:
         # but never substitute another robot or commit a linked tool change.
         unknown_unit = device.unknown and not has_draft and not tools.edits and not device.models
         defer_robot_unit = deferred or incompatible or device.recommend or unknown_unit
-        # A task template may have just one compatible unit. This alone
-        # does not authorize assigning it on a new draft.
-        if defer_robot_unit or (not draft_key and not device.has_selection):
-            self._defer_robot_unit_selection(new_slots)
+        self._prepare_unit_selection(new_slots, deferred=defer_robot_unit, selecting=device.has_selection)
         # unresolved is turn-scoped diagnostic state.  Old parse/normalization
         # failures must not be carried into unrelated later turns; durable
         # per-field problems live on Slot.status/validation_error instead.
@@ -3977,8 +3974,7 @@ class DialogueManager:
 
             if transition_state_active:
                 self._clear_non_inherited_transition_slots(new_slots)
-                if defer_robot_unit or not device.has_selection:
-                    self._defer_robot_unit_selection(new_slots)
+                self._prepare_unit_selection(new_slots, deferred=defer_robot_unit, selecting=device.has_selection)
             raw_linked = self._link_oilfield_update_in_transaction({k: v.get("value") if isinstance(v, dict) else v for k, v in stage2_updates.items()}, new_slots, user_message=user_message)
             if "oilfield_name" in stage2_updates and "oilfield_name" not in raw_linked:
                 stage2_updates.pop("oilfield_name", None)
@@ -5447,6 +5443,19 @@ class DialogueManager:
             r"\s*(?=$|[，,。；;！!\n])",
             message,
         ))
+
+    @classmethod
+    def _prepare_unit_selection(cls, slots: dict, *, deferred: bool, selecting: bool) -> None:
+        """Apply the same pending-unit policy before projection and after a task reset."""
+        if deferred:
+            cls._defer_robot_unit_selection(slots)
+        elif not selecting:
+            # Older drafts may lack the marker set on new unassigned drafts.
+            # A unique compatible unit alone cannot authorize a physical assignment.
+            # Preserve existing choices, conflicts, and any evidence of a broken lineage.
+            unit = slots.setdefault("equipment_unit_id", Slot("equipment_unit_id"))
+            if unit.status == "missing" and unit.value is None:
+                unit.source = DEFERRED_UNIT_SOURCE
 
     @staticmethod
     def _defer_robot_unit_selection(slots: dict) -> None:
