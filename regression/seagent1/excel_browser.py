@@ -1,6 +1,7 @@
 """Playwright assertions for fresh, isolated simulator workspaces. No live task dispatch."""
 from datetime import datetime, timedelta
 from urllib.parse import urlparse
+from zoneinfo import ZoneInfo
 
 from playwright.sync_api import expect
 
@@ -117,8 +118,12 @@ def main():
                 button.wait_for()
 
             def check_time(result, offset, span):
-                a, b = (datetime.fromisoformat(result["collected"][k]) for k in ("start_time", "end_time"))
-                now = datetime.fromisoformat(page.request.get(url + "/api/time/current").json()["current_time"])
+                def local_time(raw):
+                    value = datetime.fromisoformat(raw)
+                    return value if value.tzinfo else value.replace(tzinfo=ZoneInfo("Asia/Shanghai"))
+
+                a, b = (local_time(result["collected"][k]) for k in ("start_time", "end_time"))
+                now = local_time(page.request.get(url + "/api/time/current").json()["current_time"])
                 assert offset - 180 <= (a - now).total_seconds() <= offset + 1
                 assert (b - a).total_seconds() == span
 
