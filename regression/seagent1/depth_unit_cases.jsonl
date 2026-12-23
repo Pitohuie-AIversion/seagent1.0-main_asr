@@ -1,0 +1,96 @@
+{"id": "DU001", "category": "空格与标点", "text": "如果有当前草稿，请只改水深为440米；如果没有请告诉我，先不新建。620米是举例。", "expected": 440, "source_metres": 440, "raw": "440 米", "normalized": 440, "inject": false, "review": false}
+{"id": "DU002", "category": "空格与标点", "text": "把当前草稿的水深改成432米。顺便查一下还缺哪些字段。", "expected": 432, "source_metres": 432, "raw": "432 米", "normalized": 432, "inject": false, "review": false}
+{"id": "DU003", "category": "空格与标点", "text": "别把水深设置成620米；把当前草稿的水深改成441米。其余字段保持原值。", "expected": 441, "source_metres": 441, "raw": "441 米", "normalized": 441, "inject": false, "review": false}
+{"id": "DU004", "category": "空格与标点", "text": "请只改水深为315米。", "expected": 315, "source_metres": 315, "raw": "315 米", "normalized": 315, "inject": false, "review": false}
+{"id": "DU005", "category": "空格与标点", "text": "把当前草稿的水深改为316 米", "expected": 316, "source_metres": 316, "raw": "316 米", "normalized": 316, "inject": false, "review": false}
+{"id": "DU006", "category": "空格与标点", "text": "请将水深改为 317米", "expected": 317, "source_metres": 317, "raw": "317 米", "normalized": 317, "inject": false, "review": false}
+{"id": "DU007", "category": "空格与标点", "text": "水深改成318  米。", "expected": 318, "source_metres": 318, "raw": "318 米", "normalized": 318, "inject": false, "review": false}
+{"id": "DU008", "category": "空格与标点", "text": "水深：319米", "expected": 319, "source_metres": 319, "raw": "319 米", "normalized": 319, "inject": false, "review": false}
+{"id": "DU009", "category": "空格与标点", "text": "水深: 320 m", "expected": 320, "source_metres": 320, "raw": "320 米", "normalized": 320, "inject": false, "review": false}
+{"id": "DU010", "category": "空格与标点", "text": "作业水深为321 M", "expected": 321, "source_metres": 321, "raw": "321 米", "normalized": 321, "inject": false, "review": false}
+{"id": "DU011", "category": "空格与标点", "text": "水深改为322.00米", "expected": 322, "source_metres": 322, "raw": "322 米", "normalized": 322, "inject": false, "review": false}
+{"id": "DU012", "category": "空格与标点", "text": "作业水深设置为 323.50 米", "expected": 323.5, "source_metres": 323.5, "raw": "323.5 米", "normalized": 323.5, "inject": false, "review": false}
+{"id": "DU013", "category": "空格与标点", "text": "水深改成324m！", "expected": 324, "source_metres": 324, "raw": "324 米", "normalized": 324, "inject": false, "review": false}
+{"id": "DU014", "category": "空格与标点", "text": "水深调整为325 M。", "expected": 325, "source_metres": 325, "raw": "325 米", "normalized": 325, "inject": false, "review": false}
+{"id": "DU015", "category": "空格与标点", "text": "水深改为326米，其他不变。", "expected": 326, "source_metres": 326, "raw": "326 米", "normalized": 326, "inject": false, "review": false}
+{"id": "DU016", "category": "空格与标点", "text": "水深改为327 米；其他条件不变", "expected": 327, "source_metres": 327, "raw": "327 米", "normalized": 327, "inject": false, "review": false}
+{"id": "DU017", "category": "空格与标点", "text": "请把水深改为328　米。", "expected": 328, "source_metres": 328, "raw": "328 米", "normalized": 328, "inject": false, "review": false}
+{"id": "DU018", "category": "空格与标点", "text": "请设置水深为329米", "expected": 329, "source_metres": 329, "raw": "329 米", "normalized": 329, "inject": false, "review": false}
+{"id": "DU019", "category": "空格与标点", "text": "水深 330 米", "expected": 330, "source_metres": 330, "raw": "330 米", "normalized": 330, "inject": false, "review": false}
+{"id": "DU020", "category": "空格与标点", "text": "把水深调整为331m", "expected": 331, "source_metres": 331, "raw": "331 米", "normalized": 331, "inject": false, "review": false}
+{"id": "DU021", "category": "空格与标点", "text": "请只改水深为332.25米", "expected": 332.25, "source_metres": 332.25, "raw": "332.25 米", "normalized": 332.25, "inject": false, "review": false}
+{"id": "DU022", "category": "空格与标点", "text": "请把当前草稿的水深改为333 M。", "expected": 333, "source_metres": 333, "raw": "333 米", "normalized": 333, "inject": false, "review": false}
+{"id": "DU023", "category": "空格与标点", "text": "请只改水深为334.0 米", "expected": 334, "source_metres": 334, "raw": "334 米", "normalized": 334, "inject": false, "review": false}
+{"id": "DU024", "category": "空格与标点", "text": "把当前草稿的水深改成335米。", "expected": 335, "source_metres": 335, "raw": "335 米", "normalized": 335, "inject": false, "review": false}
+{"id": "DU025", "category": "数字与单位换算", "text": "把水深改为三百米", "expected": 300, "source_metres": 300, "raw": "三百米", "normalized": 300, "inject": false, "review": false}
+{"id": "DU026", "category": "数字与单位换算", "text": "把水深改为三百零五米", "expected": 305, "source_metres": 305, "raw": "三百零五米", "normalized": 305, "inject": false, "review": false}
+{"id": "DU027", "category": "数字与单位换算", "text": "把水深改为两百八十米", "expected": 280, "source_metres": 280, "raw": "两百八十米", "normalized": 280, "inject": false, "review": false}
+{"id": "DU028", "category": "数字与单位换算", "text": "把水深改为四百二十米", "expected": 420, "source_metres": 420, "raw": "四百二十米", "normalized": 420, "inject": false, "review": false}
+{"id": "DU029", "category": "数字与单位换算", "text": "把水深改为三百二十一米", "expected": 321, "source_metres": 321, "raw": "三百二十一米", "normalized": 321, "inject": false, "review": false}
+{"id": "DU030", "category": "数字与单位换算", "text": "把水深改为一百八十米", "expected": 180, "source_metres": 180, "raw": "一百八十米", "normalized": 180, "inject": false, "review": false}
+{"id": "DU031", "category": "数字与单位换算", "text": "把水深改为五百米", "expected": 500, "source_metres": 500, "raw": "五百米", "normalized": 500, "inject": false, "review": false}
+{"id": "DU032", "category": "数字与单位换算", "text": "把水深改为九十米", "expected": 90, "source_metres": 90, "raw": "九十米", "normalized": 90, "inject": false, "review": false}
+{"id": "DU033", "category": "数字与单位换算", "text": "把水深改为0.3公里", "expected": 300, "source_metres": 300, "raw": "0.3公里", "normalized": 300, "inject": false, "review": false}
+{"id": "DU034", "category": "数字与单位换算", "text": "把水深改为0.35千米", "expected": 350, "source_metres": 350, "raw": "0.35千米", "normalized": 350, "inject": false, "review": false}
+{"id": "DU035", "category": "数字与单位换算", "text": "把水深改为0.45 km", "expected": 450, "source_metres": 450, "raw": "0.45 km", "normalized": 450, "inject": false, "review": false}
+{"id": "DU036", "category": "数字与单位换算", "text": "把水深改为0.38KM", "expected": 380, "source_metres": 380, "raw": "0.38KM", "normalized": 380, "inject": false, "review": false}
+{"id": "DU037", "category": "数字与单位换算", "text": "把水深改为0.125 千米", "expected": 125, "source_metres": 125, "raw": "0.125 千米", "normalized": 125, "inject": false, "review": false}
+{"id": "DU038", "category": "数字与单位换算", "text": "把水深改为0.275公里", "expected": 275, "source_metres": 275, "raw": "0.275公里", "normalized": 275, "inject": false, "review": false}
+{"id": "DU039", "category": "数字与单位换算", "text": "把水深改为0.425 km", "expected": 425, "source_metres": 425, "raw": "0.425 km", "normalized": 425, "inject": false, "review": false}
+{"id": "DU040", "category": "数字与单位换算", "text": "把水深改为0.5 KM", "expected": 500, "source_metres": 500, "raw": "0.5 KM", "normalized": 500, "inject": false, "review": false}
+{"id": "DU041", "category": "数字与单位换算", "text": "把水深改为1000英尺", "expected": 304.8, "source_metres": 304.8, "raw": "1000英尺", "normalized": 304.8, "inject": false, "review": false}
+{"id": "DU042", "category": "数字与单位换算", "text": "把水深改为500 ft", "expected": 152.4, "source_metres": 152.4, "raw": "500 ft", "normalized": 152.4, "inject": false, "review": false}
+{"id": "DU043", "category": "数字与单位换算", "text": "把水深改为200 feet", "expected": 60.96, "source_metres": 60.96, "raw": "200 feet", "normalized": 60.96, "inject": false, "review": false}
+{"id": "DU044", "category": "数字与单位换算", "text": "把水深改为1500英尺", "expected": 457.2, "source_metres": 457.2, "raw": "1500英尺", "normalized": 457.2, "inject": false, "review": false}
+{"id": "DU045", "category": "数字与单位换算", "text": "把水深改为250 FT", "expected": 76.2, "source_metres": 76.2, "raw": "250 FT", "normalized": 76.2, "inject": false, "review": false}
+{"id": "DU046", "category": "数字与单位换算", "text": "把水深改为100 feet", "expected": 30.48, "source_metres": 30.48, "raw": "100 feet", "normalized": 30.48, "inject": false, "review": false}
+{"id": "DU047", "category": "数字与单位换算", "text": "把水深改为750 ft", "expected": 228.6, "source_metres": 228.6, "raw": "750 ft", "normalized": 228.6, "inject": false, "review": false}
+{"id": "DU048", "category": "数字与单位换算", "text": "把水深改为1250英尺", "expected": 381, "source_metres": 381, "raw": "1250英尺", "normalized": 381, "inject": false, "review": false}
+{"id": "DU049", "category": "错误数值与单位", "text": "把当前草稿的水深改成1300米。", "expected": 260, "source_metres": 1300, "raw": "300米", "normalized": 300, "inject": true, "review": true}
+{"id": "DU050", "category": "错误数值与单位", "text": "把当前草稿的水深改成310米。", "expected": 260, "source_metres": 310, "raw": "10米", "normalized": 10, "inject": true, "review": true}
+{"id": "DU051", "category": "错误数值与单位", "text": "把当前草稿的水深改成301米。", "expected": 260, "source_metres": 301, "raw": "30米", "normalized": 30, "inject": true, "review": true}
+{"id": "DU052", "category": "错误数值与单位", "text": "把当前草稿的水深改成320.5米。", "expected": 260, "source_metres": 320.5, "raw": "5米", "normalized": 5, "inject": true, "review": true}
+{"id": "DU053", "category": "错误数值与单位", "text": "把当前草稿的水深改成300.75米。", "expected": 260, "source_metres": 300.75, "raw": "75米", "normalized": 75, "inject": true, "review": true}
+{"id": "DU054", "category": "错误数值与单位", "text": "把当前草稿的水深改成310.1米。", "expected": 260, "source_metres": 310.1, "raw": "310米", "normalized": 310, "inject": true, "review": true}
+{"id": "DU055", "category": "错误数值与单位", "text": "把当前草稿的水深改成三百二十米。", "expected": 260, "source_metres": 320, "raw": "二十米", "normalized": 20, "inject": true, "review": true}
+{"id": "DU056", "category": "错误数值与单位", "text": "把当前草稿的水深改成一千三百米。", "expected": 260, "source_metres": 1300, "raw": "三百米", "normalized": 300, "inject": true, "review": true}
+{"id": "DU057", "category": "错误数值与单位", "text": "把当前草稿的水深改成300米。", "expected": 260, "source_metres": 300, "raw": "300英尺", "normalized": 91.44, "inject": true, "review": true}
+{"id": "DU058", "category": "错误数值与单位", "text": "把当前草稿的水深改成300米。", "expected": 260, "source_metres": 300, "raw": "300ft", "normalized": 300, "inject": true, "review": true}
+{"id": "DU059", "category": "错误数值与单位", "text": "把当前草稿的水深改成0.3公里。", "expected": 260, "source_metres": 300, "raw": "0.3公里", "normalized": 0.3, "inject": true, "review": true}
+{"id": "DU060", "category": "错误数值与单位", "text": "把当前草稿的水深改成0.41km。", "expected": 260, "source_metres": 410, "raw": "0.41米", "normalized": 410, "inject": true, "review": true}
+{"id": "DU061", "category": "错误数值与单位", "text": "把当前草稿的水深改成500英尺。", "expected": 260, "source_metres": 152.4, "raw": "500英尺", "normalized": 500, "inject": true, "review": true}
+{"id": "DU062", "category": "错误数值与单位", "text": "把当前草稿的水深改成1000 ft。", "expected": 260, "source_metres": 304.8, "raw": "1000米", "normalized": 1000, "inject": true, "review": true}
+{"id": "DU063", "category": "错误数值与单位", "text": "把当前草稿的水深改成0.4千米。", "expected": 260, "source_metres": 400, "raw": "400公里", "normalized": 400, "inject": true, "review": true}
+{"id": "DU064", "category": "错误数值与单位", "text": "把当前草稿的水深改成200 feet。", "expected": 260, "source_metres": 60.96, "raw": "200m", "normalized": 60.96, "inject": true, "review": true}
+{"id": "DU065", "category": "错误数值与单位", "text": "把当前草稿的水深改成340米。", "expected": 260, "source_metres": 340, "raw": "340 米", "normalized": 341, "inject": true, "review": true}
+{"id": "DU066", "category": "错误数值与单位", "text": "把当前草稿的水深改成341米。", "expected": 260, "source_metres": 341, "raw": "340米", "normalized": 341, "inject": true, "review": true}
+{"id": "DU067", "category": "错误数值与单位", "text": "把当前草稿的水深改成342米。", "expected": 260, "source_metres": 342, "raw": "350", "normalized": 350, "inject": true, "review": true}
+{"id": "DU068", "category": "错误数值与单位", "text": "把当前草稿的水深改成343米。", "expected": 260, "source_metres": 343, "raw": "343米", "normalized": "334", "inject": true, "review": true}
+{"id": "DU069", "category": "错误数值与单位", "text": "把当前草稿的水深改成344米。", "expected": 260, "source_metres": 344, "raw": "344米", "normalized": true, "inject": true, "review": true}
+{"id": "DU070", "category": "错误数值与单位", "text": "把当前草稿的水深改成345米。", "expected": 260, "source_metres": 345, "raw": "345米", "normalized": "NaN", "inject": true, "review": true}
+{"id": "DU071", "category": "错误数值与单位", "text": "把当前草稿的水深改成346米。", "expected": 260, "source_metres": 346, "raw": "346米", "normalized": -346, "inject": true, "review": true}
+{"id": "DU072", "category": "错误数值与单位", "text": "把当前草稿的水深改成347米。", "expected": 260, "source_metres": 347, "raw": "347米", "normalized": "3470米", "inject": true, "review": true}
+{"id": "DU073", "category": "模型格式变化", "text": "请只改水深为440米。", "expected": 440, "source_metres": 440, "raw": "440 米", "normalized": 440, "inject": true, "review": false}
+{"id": "DU074", "category": "模型格式变化", "text": "请只改水深为432 米。", "expected": 432, "source_metres": 432, "raw": "432米", "normalized": "432", "inject": true, "review": false}
+{"id": "DU075", "category": "模型格式变化", "text": "请只改水深为441米。", "expected": 441, "source_metres": 441, "raw": "441  米", "normalized": 441.0, "inject": true, "review": false}
+{"id": "DU076", "category": "模型格式变化", "text": "请只改水深为320米。", "expected": 320, "source_metres": 320, "raw": "320m", "normalized": "320.00", "inject": true, "review": false}
+{"id": "DU077", "category": "模型格式变化", "text": "请只改水深为321m。", "expected": 321, "source_metres": 321, "raw": "321 M", "normalized": 321, "inject": true, "review": false}
+{"id": "DU078", "category": "模型格式变化", "text": "请只改水深为322 M。", "expected": 322, "source_metres": 322, "raw": "322米", "normalized": "322 米", "inject": true, "review": false}
+{"id": "DU079", "category": "模型格式变化", "text": "请只改水深为323米。", "expected": 323, "source_metres": 323, "raw": "323.0米", "normalized": 323, "inject": true, "review": false}
+{"id": "DU080", "category": "模型格式变化", "text": "请只改水深为324.50 米。", "expected": 324.5, "source_metres": 324.5, "raw": "324.5m", "normalized": "324.50", "inject": true, "review": false}
+{"id": "DU081", "category": "模型格式变化", "text": "请只改水深为三百米。", "expected": 300, "source_metres": 300, "raw": "300米", "normalized": 300, "inject": true, "review": false}
+{"id": "DU082", "category": "模型格式变化", "text": "请只改水深为三百零五米。", "expected": 305, "source_metres": 305, "raw": "305", "normalized": "305", "inject": true, "review": false}
+{"id": "DU083", "category": "模型格式变化", "text": "请只改水深为360米。", "expected": 360, "source_metres": 360, "raw": "三百六十米", "normalized": 360, "inject": true, "review": false}
+{"id": "DU084", "category": "模型格式变化", "text": "请只改水深为两百米。", "expected": 200, "source_metres": 200, "raw": "200 m", "normalized": 200, "inject": true, "review": false}
+{"id": "DU085", "category": "模型格式变化", "text": "请只改水深为0.31公里。", "expected": 310, "source_metres": 310, "raw": "310米", "normalized": 310, "inject": true, "review": false}
+{"id": "DU086", "category": "模型格式变化", "text": "请只改水深为0.4千米。", "expected": 400, "source_metres": 400, "raw": "0.4 km", "normalized": 400, "inject": true, "review": false}
+{"id": "DU087", "category": "模型格式变化", "text": "请只改水深为0.45km。", "expected": 450, "source_metres": 450, "raw": "450 m", "normalized": "450米", "inject": true, "review": false}
+{"id": "DU088", "category": "模型格式变化", "text": "请只改水深为0.5 KM。", "expected": 500, "source_metres": 500, "raw": "500", "normalized": 500, "inject": true, "review": false}
+{"id": "DU089", "category": "模型格式变化", "text": "请只改水深为500米。", "expected": 500, "source_metres": 500, "raw": "0.5公里", "normalized": 500, "inject": true, "review": false}
+{"id": "DU090", "category": "模型格式变化", "text": "请只改水深为300米。", "expected": 300, "source_metres": 300, "raw": "0.3km", "normalized": "0.3千米", "inject": true, "review": false}
+{"id": "DU091", "category": "模型格式变化", "text": "请只改水深为1000英尺。", "expected": 304.8, "source_metres": 304.8, "raw": "304.8米", "normalized": 304.8, "inject": true, "review": false}
+{"id": "DU092", "category": "模型格式变化", "text": "请只改水深为500 ft。", "expected": 152.4, "source_metres": 152.4, "raw": "500英尺", "normalized": 152.4, "inject": true, "review": false}
+{"id": "DU093", "category": "模型格式变化", "text": "请只改水深为250 Feet。", "expected": 76.2, "source_metres": 76.2, "raw": "250 ft", "normalized": "76.2", "inject": true, "review": false}
+{"id": "DU094", "category": "模型格式变化", "text": "请只改水深为381米。", "expected": 381, "source_metres": 381, "raw": "1250英尺", "normalized": 381, "inject": true, "review": false}
+{"id": "DU095", "category": "模型格式变化", "text": "请只改水深为329米。", "expected": 329, "source_metres": 329, "raw": 329, "normalized": "329", "inject": true, "review": false}
+{"id": "DU096", "category": "模型格式变化", "text": "请只改水深为330米。", "expected": 330, "source_metres": 330, "raw": "330", "normalized": 330.0, "inject": true, "review": false}

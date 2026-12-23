@@ -1,11 +1,10 @@
 """Reconcile explicit assignments with untrusted proposals inside a scoped WRITE."""
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
 import re
 
 from . import decision_trace
 from .draft_turn import stated_in_draft_text
-from .duration_parser import parse_chinese_number
+from .depth_measurement import DEPTH as _DEPTH, depth_value, measurements
 from .normalizer import FieldNormalizer
 
 LABELS = {"water_depth": "水深", "cable_type": "管缆类型", "wellhead_id": "井口编号"}
@@ -13,9 +12,6 @@ REVIEW = "key_field_review"
 _SPLIT = re.compile(r"[,，;；。！!\n]")
 _PREFIX = r"(?:请)?(?:把|将)?"
 _SET = r"\s*(?:(?:修改|调整|改|设定|设置|设)[成为]|为|是|[:：])?\s*"
-_DEPTH = re.compile(r"(?P<number>[0-9]{1,7}(?:\.[0-9]+)?|[一二两三四五六七八九十百千零]{1,12})\s*"
-                    r"(?P<unit>千米|公里|km|米|m|英尺|ft|feet)", re.I)
-_FACTORS = {"千米": "1000", "公里": "1000", "km": "1000", "英尺": "0.3048", "feet": "0.3048", "ft": "0.3048"}
 _ASSIGN = {
     "water_depth": re.compile(_PREFIX + r"(?:(?:修改|设置|调整)?(?:作业)?水深(?:深度)?|(?:water\s+)?depth)"
                               + _SET + r"(?:is\s+|to\s+)?(.+)", re.I),
@@ -32,26 +28,6 @@ _ALTERNATIVES = re.compile(r"或|还是|[、~～]|(?:至|到|和)(?=\s*[A-Za-z0-
 class Evidence:
     raw: str
     value: object
-
-
-def depth_value(text):
-    """Parse the entire token. A bare normalized number is always in metres."""
-    match = _DEPTH.fullmatch(text)
-    amount = match["number"] if match else text
-    try:
-        if match and not amount[0].isdigit():
-            if re.search(r"[一二两三四五六七八九]{2}", amount):
-                return None
-            amount = str(parse_chinese_number(amount))
-        if not re.fullmatch(r"[0-9]{1,7}(?:\.[0-9]+)?", amount):
-            return None
-        unit = match["unit"].lower() if match else ""
-        number = Decimal(amount) * Decimal(_FACTORS.get(unit, "1"))
-        if unit in ("英尺", "ft", "feet"):
-            number = number.quantize(Decimal("0.01"))
-        return float(number)
-    except (InvalidOperation, ValueError, OverflowError):
-        return None
 
 
 def _catalog(field):
@@ -196,6 +172,26 @@ def _echoes_saved_depth(proposal, saved):
             and (raw is None or depth_value(str(raw).strip()) == saved))
 
 
+def _scoped_depth(text):
+    """Bind a model proposal only to one complete measurement in its own clause.
+
+    Keep the actual user span for strict downstream evidence checks. This path
+    never creates a write when the model omitted the field.
+    """
+    if _OTHER_LENGTH.search(text):
+        return None
+    spans = list(measurements(text))
+    if len(spans) != 1:
+        return None
+    span = spans[0]
+    prefix = _SPLIT.split(text[:span.start])[-1]
+    if not re.search(r"(?:水深|深度|\bdepth\b|下潜)" + _SET + r"(?:(?:is|to)\s+)?$", prefix, re.I):
+        return None
+    if not re.match(r"\s*(?:$|[,，;；。！!\n]|吧|就行)", text[span.end:]):
+        return None
+    return Evidence(span.raw, span.metres)
+
+
 def _supported(key, text, candidate, catalog):
     """Allow contextual answers, but not an arbitrary field from e.g. a robot ID."""
     value = str(candidate.get("normalized_value", "")).strip()
@@ -214,8 +210,11 @@ def _supported(key, text, candidate, catalog):
                 r"[-+]?\d+(?:\.\d+)?\s*(?:m|米|公尺)?$", value, re.I
             ) and re.search(r"水深(?:改为|改成|修改为|调整为)", text):
                 return True
-            if _DEPTH.fullmatch(raw) and depth_value(raw) == depth_value(value):
-                return any(raw in clause for clause in labelled)
+            spans = [span for clause in labelled for span in measurements(clause)]
+            if spans:
+                return len(spans) == 1 and _matches(key, candidate, Evidence(spans[0].raw, spans[0].metres), catalog)
+            if _DEPTH.fullmatch(raw):
+                return False
             return any(re.search(r"\d|[一二两三四五六七八九十百千零]|\b(?:one|two|three|hundred|thousand)\b",
                                  c, re.I) for c in labelled)
         return bool(re.search(r"(?:\d|[一二两三四五六七八九十百千])\s*(?:米|公里|英尺|km\b|m\b|ft\b|feet\b|met(?:er|re)s?\b)", text, re.I)
@@ -233,7 +232,7 @@ def _supported(key, text, candidate, catalog):
 
 
 def reconcile(text, required, candidates, *, literal_depth=None, current_depth=None, uncertain=False,
-              allow_implicit_cable=True, strict_scope=False):
+              allow_implicit_cable=True, strict_scope=False, excluded_depths=frozenset()):
     """Return canonical candidates, fields needing review and verified keys.
 
     Compare every proposal before the extractor collapses duplicate keys.
@@ -270,6 +269,21 @@ def reconcile(text, required, candidates, *, literal_depth=None, current_depth=N
             result = [c for c in result if c not in proposals]
             continue
         ambiguous = len({e.value for e in found}) > 1 or (len(related) > 1 and len(found) < len(related))
+        if key == "water_depth" and proposals and not found and not ambiguous:
+            scoped = _scoped_depth(text)
+            if scoped:
+                found = [scoped]
+                # Mixed turns may contain a matching proposal and a copied
+                # measurement from discarded background. Never ignore a
+                # conflicting candidate based on the scoped text alone.
+                if strict_scope and excluded_depths and any(
+                    _matches(key, item, scoped, catalog) for item in proposals
+                ):
+                    result = [c for c in result if c not in proposals]
+                    proposals = [
+                        item for item in proposals
+                        if not any(_echoes_saved_depth(item, value) for value in excluded_depths)
+                    ]
         if not found and not ambiguous:
             if proposals:
                 result = [c for c in result if c not in proposals or (

@@ -50,7 +50,7 @@ if os.environ.get("KEY_FIELD_TRIAL") == "1":
 if os.environ.get("DEPTH_EDIT_TRIAL") == "1":
     from depth_edit_trial import instrument
     from src.llm_client import LLMClient
-    instrument(LLMClient)
+    instrument(LLMClient, units=os.environ.get("DEPTH_UNIT_TRIAL") == "1")
 if os.environ.get("POINT_TRIAL") == "1":
     from coordinate_faults import instrument
     from src.llm_client import LLMClient
@@ -108,6 +108,8 @@ def audit(response):
     response.headers["X-Diagnostic-Injected"] = getattr(g, "diag_fault", "")
     response.headers["X-Duration-Calls"] = str(getattr(g, "duration_calls", 0))
     response.headers["X-Field-Skipped"] = getattr(g, "field_skipped", "")
+    if hasattr(g, "depth_proposals"):
+        response.headers["X-Depth-Proposals"] = json.dumps(g.depth_proposals)
     response.headers["X-Field-Injected"] = getattr(g, "field_injected", "")
     response.headers["X-Time-Injected"] = getattr(g, "injected", "")
     response.headers["X-Intake-Injected"] = getattr(g, "intake_injected", "")

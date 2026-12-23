@@ -69,6 +69,7 @@ from .task_patch import build_task_patch, task_patch_to_legacy_updates
 from .knowledge_retriever import KnowledgeBase, RobotSelectionDataError
 from .extractor import TASK_SELECTION_FIELDS, ParameterExtractor, explicit_depth_metres
 from . import key_field_evidence as evidence
+from .depth_measurement import background_depths
 from .draft_result import assignment_keys, depth_read_reply, draft_result, read_state_fallback, same_depth_assignment
 from .publication_review import draft_version, has_conflict
 from .mission_language import (
@@ -3431,6 +3432,8 @@ class DialogueManager:
                 allow_empty_for_side_effect=has_acknowledge_action,
                 allow_task_type_transition=not (form_task or decision.fields),
                 restrict_to_message=strict_scope,
+                **({"excluded_depths": background_depths(original_turn, draft_turn.text)}
+                   if draft_turn.excluded else {}),
             )
             decision.scope_candidates(extraction_res)
             if user_message != route_text:

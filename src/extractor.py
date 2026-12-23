@@ -286,6 +286,7 @@ class ParameterExtractor:
         restrict_to_message: bool = False,
         pending_duration: int = 0,
         internal_notes: list | None = None,
+        excluded_depths: frozenset[float] | set[float] = frozenset(),
     ) -> dict:
         from .simulated_time import get_current_datetime
         now = get_current_datetime()
@@ -461,7 +462,7 @@ class ParameterExtractor:
                 user_message, extraction_required, raw_candidates,
                 literal_depth=explicit_depth_metres(user_message), uncertain=ambiguous_depth,
                 current_depth=current_state.get("water_depth"),
-                strict_scope=restrict_to_message,
+                strict_scope=restrict_to_message, excluded_depths=excluded_depths,
                 allow_implicit_cable=not current_state.get("cable_type"),
             )
             if ambiguous_depth and "water_depth" in allowed_keys and not repeats_current_depth(

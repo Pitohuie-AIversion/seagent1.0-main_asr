@@ -68,6 +68,15 @@ async def exercise(browser, url, work, case, out, row, python, env):
                         assert turn["committed"] == actual and turn["version"] == prev["version"] + 1
                     else:
                         assert not turn["committed"] and "已记录" not in turn["reply"]
+            if case["id"].startswith("DU"):
+                turn["model_proposals"] = json.loads(r.headers.get("x-depth-proposals", "null"))
+                if len(row["turns"]) == 2:
+                    assert calls and turn["model_proposals"] is not None, "missing real extraction"
+                    if step["review"]:
+                        assert not turn["committed"] and "重新确认" in data["reply"]
+                    else:
+                        assert turn["committed"] == actual and turn["version"] == row["turns"][0]["version"] + 1
+                        assert str(actual["water_depth"]).removesuffix(".0") in data["reply"]
             if step["fault"] == "noise":
                 assert "0.95" not in data["reply"]
             await page.locator("#sendBtn:enabled").wait_for()
@@ -76,7 +85,7 @@ async def exercise(browser, url, work, case, out, row, python, env):
             restored = await (await rr.value).json()
             assert restored["session_id"] == sid and restored["ui_state"]["slot_version"] == turn["version"]
             assert projection(restored["collected"]) == actual
-            if case["id"].startswith("WD"):
+            if case["id"].startswith(("WD", "DU")):
                 assert restored["collected"] == state
             if step["review"]:
                 assert not restored["ui_state"]["actions"]["can_publish"]
@@ -85,11 +94,14 @@ async def exercise(browser, url, work, case, out, row, python, env):
             for key, value in actual.items():
                 if key not in step["review"]:
                     assert str(value).removesuffix(".0") in panel, (value, panel[:120])
+            if case["id"].startswith("DU"):
+                assert await page.locator("#messages .message.bot").last.get_attribute("data-original") == data["reply"]
+                turn["panel"] = panel
             turn["restored"] = True
         assert sum(t["calls"] for t in row["turns"]) > 0, "no real model calls"
         assert before == set(archive.glob("task_intent_*.json")), "unexpected archive"
         row["reached"] = True
-        if case["id"] in ("K004", "K104", "K180", "K227", "K312", "K382", "K385"):
+        if case["id"] in ("DU001", "DU002", "DU003", "DU050", "DU073", "DU091", "K004", "K104", "K180", "K227", "K312", "K382", "K385"):
             await page.screenshot(path=out/(case["id"]+".png"), full_page=True)
     except Exception as exc:
         row["errors"].append(type(exc).__name__+": "+str(exc)[:240])
@@ -104,9 +116,14 @@ async def main():
     parser.add_argument("--python", required=True)
     parser.add_argument("--jobs", choices=range(1, 7), type=int, default=3)
     parser.add_argument("--ids", nargs="+")
-    parser.add_argument("--depth-edits", action="store_true")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--depth-edits", action="store_true")
+    group.add_argument("--depth-units", action="store_true")
     args = parser.parse_args()
-    if args.depth_edits:
+    if args.depth_units:
+        from depth_unit_cases import browser_cases
+        cases = list(browser_cases())
+    elif args.depth_edits:
         from depth_edit_trial import cases as depth_cases
         cases = list(depth_cases())
     else:
@@ -118,8 +135,10 @@ async def main():
     out = args.output.resolve()
     out.mkdir()
     (out/"normal.json").write_text("{}")
-    os.environ.update(KEY_FIELD_TRIAL="0" if args.depth_edits else "1",
-                      DEPTH_EDIT_TRIAL="1" if args.depth_edits else "0",
+    depth = args.depth_edits or args.depth_units
+    os.environ.update(KEY_FIELD_TRIAL="0" if depth else "1",
+                      DEPTH_UNIT_TRIAL="1" if args.depth_units else "0",
+                      DEPTH_EDIT_TRIAL="1" if depth else "0",
                       SEAGENT_ALLOW_SIMULATION_CONTROLS="1")
     async with async_playwright() as p:
         browser = await p.chromium.launch(args=["--no-sandbox", "--disable-dev-shm-usage"])
