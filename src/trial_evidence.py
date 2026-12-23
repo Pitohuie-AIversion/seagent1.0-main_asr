@@ -11,7 +11,7 @@ import sqlite3
 from tempfile import NamedTemporaryFile
 
 from src import decision_trace
-from src.draft_journal import StorageFailure
+from src.draft_journal import CheckpointUncertain, StorageFailure
 from src.trial_diagnostics import timestamp
 
 
@@ -347,11 +347,15 @@ def capture_trial_draft(directory, request_id, manager, session_id):
         try:
             yield
             failure = None
+        except CheckpointUncertain:
+            failure = "unverified"
+            raise
         except StorageFailure:
             failure = "rolled_back"
             raise
         finally:
-            capture("after", rolled_back=failure == "rolled_back")
+            if failure != "unverified":
+                capture("after", rolled_back=failure == "rolled_back")
             try:
                 decision_trace.finish(trace, manager, previous, failure)
                 evidence._write_patch(request_id, "decision.json", {"decision": json.dumps(trace)})

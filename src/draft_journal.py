@@ -12,6 +12,10 @@ class StorageFailure(Exception):
     """A draft could not be read or committed."""
 
 
+class CheckpointUncertain(StorageFailure):
+    """The commit could not be verified. Do not report a confirmed rollback."""
+
+
 def enabled():
     return bool(os.environ.get("SEAGENT_DRAFT_DB"))
 
@@ -152,3 +156,36 @@ def discard(sid):
     with database() as db:
         db.execute("INSERT OR REPLACE INTO drafts VALUES (?,0,NULL)", (sid,))
         db.execute("UPDATE turns SET receipt=NULL WHERE sid=?", (sid,))
+
+
+def persist_turn(manager, ticket, receipt, proof):
+    """After an ambiguous acknowledgement, trust only this exact committed turn."""
+    sequence = getattr(manager, "_journal_seq", 0) + 1
+    checkpoint = {
+        "snapshot": manager.export_snapshot(),
+        "decision_revision": manager._decision_revision,
+        "previous": getattr(manager, "_previous_session_id", None),
+        "last_turn_result": receipt,
+    }
+    try:
+        persist(manager, checkpoint, ticket, receipt, proof)
+    except StorageFailure:
+        if not ticket or not receipt:
+            raise
+        (scope, turn), digest = ticket
+        try:
+            with database() as db:
+                row = db.execute(
+                    """SELECT seq,receipt,snapshot FROM turns JOIN drafts USING(sid)
+                       WHERE scope=? AND turn=? AND digest=? AND sid=? AND request=?""",
+                    (scope or "", turn, digest, manager.session_id, receipt["request_id"]),
+                ).fetchone()
+                matches = (row and row[0] == sequence and row[1] and row[2]
+                           and json.loads(row[1]) == receipt and json.loads(row[2]) == checkpoint)
+        except StorageFailure as exc:
+            raise CheckpointUncertain("Cannot verify draft commit") from exc
+        if not row:
+            raise
+        if not matches:
+            raise CheckpointUncertain("Draft advanced or receipt differs")
+        manager._journal_seq = sequence

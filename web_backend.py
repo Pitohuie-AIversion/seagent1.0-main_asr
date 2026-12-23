@@ -824,7 +824,7 @@ _chat_turns = ChatTurns()
 @app.errorhandler(draft_journal.StorageFailure)
 def draft_unavailable(error):
     logger.error("Draft checkpoint unavailable", exc_info=error)
-    return jsonify(ok=False, code=503, error="DraftStorageUnavailable", retryable=True,
+    return jsonify(ok=False, code=503, error="DraftStorageUnavailable", retryable=True, request_id=_api_request_id(),
                    msg="暂时无法核对草稿，未确认保存。请使用原请求重试。"), 503
 
 
@@ -943,6 +943,20 @@ def _draft_changed():
                    msg="草稿已更新，操作未执行。请核对最新内容。"), 409
 
 
+def _evict_draft(manager, sid):
+    # Called with the session lock held. Queued turns recheck manager identity.
+    with _sessions_lock:
+        if _sessions_manager.get(sid) is manager:
+            _sessions_manager.pop(sid)
+
+
+def _discard_uncommitted_draft(manager, sid, directory, proof):
+    _evict_draft(manager, sid)
+    g.draft_rollback = True
+    if proof:
+        record_edit(directory, proof, rolled_back=True)
+
+
 def _process_chat(ticket=None):
     request_id = _api_request_id()
     try:
@@ -1044,6 +1058,20 @@ def _process_chat(ticket=None):
                     record_publication(trial_directory, request_id, sid, data.get("client_turn_id"),
                                        exc.intent_id, review=True)
                 raise
+            except (DraftChanged, WarningsChanged, SlotVersionConflict, IntentIdConflict,
+                    TaskPersistenceError, IdReservationError, TaskRollbackError):
+                raise
+            except Exception as exc:
+                if not draft_journal.enabled() or phase_before == "done" or mgr.phase == "done":
+                    raise
+                rollback = None
+                if managed_request and trial_directory and draft_version(mgr) != version_before:
+                    rollback = edit_proof(request_id, sid, data.get("client_turn_id"), version_before,
+                                          phase=phase_before, task_type=None, collected={})
+                _discard_uncommitted_draft(mgr, sid, trial_directory, rollback)
+                if isinstance(exc, ValueError) and not rollback:
+                    raise
+                raise draft_journal.StorageFailure("Draft interrupted before checkpoint") from exc
             draft_updated = mgr.phase != "done" and draft_version(mgr) != version_before
             g.edit_request_id = request_id if draft_updated and trial_directory and managed_request else None
             result = getattr(mgr, "last_turn_result", None)
@@ -1057,26 +1085,28 @@ def _process_chat(ticket=None):
                                    phase=mgr.phase, task_type=mgr.task_state.get("task_type_key"),
                                    collected=mgr._last_built_json, warnings_acknowledged=acknowledged)
             if draft_journal.enabled() and phase_before != "done":
+                # A menu, hold or query may have no field receipt. It still owns
+                # a reply and a turn ID, even after the in-memory cache is gone.
+                if ticket and result is None and mgr.phase != "done":
+                    result = dict(request_id=request_id, session_id=sid, reply=reply,
+                                  version_before=version_before, version_after=draft_version(mgr),
+                                  outcome="state_changed" if draft_updated else "no_field_change",
+                                  committed={}, phase=mgr.phase)
+                    mgr.last_turn_result = result
                 try:
-                    draft_journal.persist(mgr, {
-                        "snapshot": mgr.export_snapshot(),
-                        "decision_revision": mgr._decision_revision,
-                        "previous": getattr(mgr, "_previous_session_id", None),
-                        "last_turn_result": result,
-                    }, ticket, result, proof)
-                    decision_trace.saved()
-                except draft_journal.StorageFailure:
+                    draft_journal.persist_turn(mgr, ticket, result, proof)
+                except draft_journal.CheckpointUncertain:
+                    _evict_draft(mgr, sid)
+                    raise
+                except Exception as exc:
                     if mgr.phase == "done":
-                        # The archive owns a completed publication. Never report it as a retryable edit.
+                        # An archive is authoritative even if checkpointing fails.
                         logger.exception("Could not checkpoint the archived session")
                     else:
-                        with _sessions_lock:
-                            if _sessions_manager.get(sid) is mgr:
-                                _sessions_manager.pop(sid)
-                        if proof:
-                            record_edit(trial_directory, proof, rolled_back=True)
-                        g.draft_rollback = True
-                        raise
+                        _discard_uncommitted_draft(mgr, sid, trial_directory, proof)
+                        raise draft_journal.StorageFailure("Could not checkpoint draft") from exc
+                else:
+                    decision_trace.saved()
             ros2_control = None
             if phase_before == mgr.phase == "done":
                 ros2_control = _apply_dialogue_control(mgr, msg, request_id, ticket, language)

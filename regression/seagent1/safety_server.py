@@ -120,6 +120,10 @@ def audit(response):
     return response
 
 
+if os.environ.get("RECOVERY_TRIAL") == "1":
+    from recovery_faults import instrument as install_recovery
+    install_recovery(run.web_backend)
+
 run.get_simulated_time().start()
 run.start_shared_models(reuse_only=True)
 if run.web_backend._shared_llm.is_mock or run.web_backend.get_mcp_bridge() is not None:
