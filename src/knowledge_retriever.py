@@ -409,6 +409,13 @@ class KnowledgeBase:
                     actual_value=vid,
                 )
 
+    def exact_class_alias(self, text):
+        """Class aliases can also be listed as aliases of one of their families."""
+        matches = [key for key, cfg in self.get_robot_classes().items()
+                   if any(_norm(text) == _norm(term)
+                          for term in (cfg["full_name"], *cfg.get("aliases", ())))]
+        return matches[0] if len(matches) == 1 else None
+
     def _resolve_class_key(self, value: str | None) -> str | None:
         if not value or not isinstance(value, str):
             return None
@@ -2993,7 +3000,11 @@ class KnowledgeBase:
             class_matches.sort(key=lambda item: len(_norm(item[0])), reverse=True)
             return class_matches[0]
         matches.sort(key=lambda item: len(_norm(item[0])), reverse=True)
-        return matches[0]
+        alias, targets = matches[0]
+        class_id = self.exact_class_alias(alias)
+        if class_id and len(targets) > 1 and all(t.startswith(("class:", "family:")) for t in targets):
+            return alias, [f"class:{class_id}"]
+        return alias, targets
 
     def _resolve_context_entity_targets(
         self,

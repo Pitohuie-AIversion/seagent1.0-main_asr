@@ -1188,6 +1188,16 @@ Please describe your operational requirements directly, or ask the question you 
           }
         }
 
+        const payloadSlot = slots.find(s => s.key === 'payload');
+        const onboard = Object.values(payloadSlot?.onboard_payload_groups || {}).flat().filter(Boolean);
+        if (onboard.length) {
+          const row = document.createElement('div');
+          row.className = 'field-row payload-onboard';
+          row.dataset.slotKey = 'onboard_payload';
+          row.textContent = (currentLang === 'zh' ? '固有载荷（默认搭载）：' : 'Default onboard payloads: ') + onboard.join('、');
+          collectedDiv.appendChild(row);
+        }
+
         // 阶段 badge + 约束状态（阶段只展示流程，警告只来自 constraint_state）
         const phase = uiState.phase === 'confirming'
           ? window.SEAgentWorkspace?.displayPhase?.(uiState) || uiState.workflow_phase || uiState.phase
@@ -1792,11 +1802,13 @@ Please describe your operational requirements directly, or ask the question you 
       if (oldBar) oldBar.remove();
 
       if (!uiState || !uiState.slots) return;
-      if (uiState.read_only || uiState.phase === 'confirming' || uiState.phase === 'done' || uiState.phase === 'rejected') return;
+      if (uiState.read_only || uiState.phase === 'done' || uiState.phase === 'rejected') return;
 
       const slots = Array.isArray(uiState.slots) ? uiState.slots : [];
+      const requested = slots.find(s => s.key === 'payload' && s.selection_requested && s.status !== 'conflict');
+      if (uiState.phase === 'confirming' && !requested) return;
       const missingSlots = slots.filter(s => s.status !== 'valid');
-      const currentlyAskedSlots = missingSlots.slice(0, 3);
+      const currentlyAskedSlots = requested ? [requested] : missingSlots.slice(0, 3);
 
       const listSlotsWithAllowed = currentlyAskedSlots.filter(s => {
         const schemaType = s.schema_type || s.type;
@@ -1806,7 +1818,7 @@ Please describe your operational requirements directly, or ask the question you 
           s.value.length > 0
         );
         return schemaType === 'list' &&
-               !listSelectionCompleted &&
+               (!listSelectionCompleted || s === requested) &&
                Array.isArray(s.allowed_values) &&
                s.allowed_values.length > 0;
       });

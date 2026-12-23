@@ -1,0 +1,20 @@
+01|机器人 Class、Family、型号、单机|类别有多个系列时要求澄清，指定编号后再联动|device_identity device_evidence robot_capability_preselection robot_cascade_registry
+02|载荷增减|按已保存清单增删、替换，失败不清空|payload_editor payload_authorization
+03|油田和机器人数据同步|油田引用与目录一致，设备、可选及固有载荷一致|payload_source_contract grouped_payloads oilfield_linker
+04|缺字段发布|不可发布也不可归档，硬约束不能跳过|issue_14_dialogue_validation_gate safety_admission_contract
+05|聊天回复去 Markdown|显示文本无格式标记，拒绝危险内容|frontend_markdown_rendering
+06|你具备什么样的能力|包括知识查询、任务收集与准入，提问不写入|system_capability_intent_routing trial_reported_queries
+07|开场白|欢迎语与当前能力一致|frontend_welcome_message
+08|当前和未来任务|开始时间一小时内含边界，环境观测超过半小时失效|issue_14_future_task_missing_telemetry telemetry_observations
+09|答复和右侧槽位|回执、有效值和恢复后的面板一致|relative_start_window frontend_history_closeout
+10|状态更新和时间戳|逐字段检查时序，不用新采样覆盖无关字段的时间|telemetry_observations
+11|时间加减|归一化、跨日、偏移、持续时长及歧义|time_decision relative_start_window
+12|首选推荐|只列可行设备，多个候选不擅自选择|grounded_recommendation trial_intent_decisions
+13|环境与机器人状态|收集时不提前拦截，发布前校验水流和设备状态|slot_collection_telemetry_deferral pre_publish_environment_and_robot_state_validation
+14|油田和自定义坐标|标准名和别名取默认坐标，自定义区域保留用户坐标|oilfield_coordinate_auto_mapping oilfield_linker
+15|历史清理和恢复|无关文件不显示，损坏记录隔离，恢复无副作用|frontend_history_closeout history_writer_lock
+16|对话节奏|问候和能力问答最多一次分类，不额外生成或抽取|trial_reported_queries
+17|模板外请求|拒绝并引导回支持范围，不新建草稿|trial_intent_decisions intake_evidence
+18|已有载荷|区分固有配置与选配，按类别替换或增减|grouped_payloads payload_editor
+19|收集词库|口语、别名、中文数字、否定和条件句|oilfield_linker parameter_intent trial_intent_decisions
+20|载荷卡片|侧栏显示固有载荷，修改可重开卡片并回显原选择|frontend_integrity payload_authorization

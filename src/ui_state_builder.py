@@ -12,7 +12,7 @@ from __future__ import annotations
 from contextlib import nullcontext
 import logging
 from typing import TYPE_CHECKING, Any
-from . import coord_parser
+from . import coord_parser, payload_editor
 from .knowledge_retriever import RobotSelectionDataError
 from .publication_review import draft_version, has_conflict
 from .mission_language import EN_CONSTRAINT_MESSAGES
@@ -235,6 +235,13 @@ def _build_slots(
             "version": slot_data.get("version", 0),
         }
         if key == "payload":
+            history = getattr(manager, "conversation_history", None) or []
+            slot_entry["selection_requested"] = bool(
+                len(history) >= 2 and history[-1].get("role") == "assistant"
+                and history[-1].get("content", "").endswith(payload_editor.SELECTOR_PROMPT)
+                and history[-2].get("role") == "user"
+                and payload_editor.requests_selector(history[-2]["content"])
+            )
             try:
                 eq_type = str(manager.task_state.get("equipment_type") or "")
                 robot = manager.kb.get_rov(eq_type) if eq_type else None

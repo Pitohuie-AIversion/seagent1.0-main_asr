@@ -73,7 +73,6 @@ def named_devices(clauses, kb):
     units, models, families, classes = set(), set(), set(), set()
     if kb is None:
         return units, models, families, classes
-    fleet = kb.robot_fleet
     for clause in clauses:
         text = clause.strip(" ，,。；;！!.\n")
         term = _ASSIGN.sub("", re.split(r"并(?:携带|带上|带|搭载)", text, 1)[0]).strip()
@@ -87,13 +86,13 @@ def named_devices(clauses, kb):
         if variant:
             models.add(variant["full_name"])
             continue
+        class_id = kb.exact_class_alias(term)
+        if class_id:
+            classes.add(class_id)
+            continue
         family = _family_term(term, kb)
         if family:
             families.add(family)
-            continue
-        for key, cfg in fleet["robot_classes"].items():
-            if term in (cfg["full_name"], *cfg.get("aliases", ())):
-                classes.add(key)
     return units, models, families, classes
 
 

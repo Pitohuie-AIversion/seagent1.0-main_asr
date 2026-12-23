@@ -35,3 +35,4 @@ regression/seagent1/batch0_baseline.py::test_draft[T01-relative-correct]
 regression/seagent1/batch0_baseline.py::test_draft[T02-relative-empty]
 regression/seagent1/batch0_baseline.py::test_draft[T02-relative-correct]
 regression/seagent1/batch0_baseline.py::test_draft[T02-relative-old]
+regression/seagent1/test_excel_20260831.py

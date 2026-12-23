@@ -2823,6 +2823,16 @@ class DialogueManager:
         saved_tools = list(tool_slot.value) if (
             tool_slot and tool_slot.status in ("valid", "conflict") and isinstance(tool_slot.value, list)
         ) else []
+        if (draft_key and not pending_tools and not execution_control_requested
+                and self.phase not in {"done", "rejected"} and payload_editor.requests_selector(original_turn)):
+            decision_trace.hold("tools_read")
+            fields = self.builder.get_required(draft_key, self.mode, self.task_state)
+            field = next((f for f in fields if f["key"] == "payload"), None)
+            if not field or not field.get("allowed_values"):
+                return self._record_urgency_reply(user_message, "请先指定适用的机器人型号或机号，再选择携带工具。")
+            return self._record_urgency_reply(
+                user_message, "当前携带工具：" + payload_editor.describe(saved_tools) + "。" + payload_editor.SELECTOR_PROMPT,
+            )
         resolution = payload_editor.conflict_action(original_turn) if has_draft else None
         if resolution and not execution_control_requested and self.phase not in {"done", "rejected"}:
             if not pending_tools:
@@ -2949,6 +2959,13 @@ class DialogueManager:
             context_write=bool(chosen or urgency.change is not None or urgency.conflict or pending_answer),
             protected=execution_control_requested or urgency.read_only or old_phase in {"done", "rejected"},
         )
+        area = {}
+        if ({"oilfield_name", "oilfield_coordinates"} <= schema.keys() and original_turn == route_text
+                and not (execution_control_requested or urgency.read_only or strict_scope or decision.hold)
+                and old_phase not in {"done", "rejected"} and (not draft_key or target_key == draft_key)):
+            area = self.oilfield_linker.explicit_area(route_text, target)
+            if area and draft_key:
+                decision = replace(decision, write=True, strict=True, fields=frozenset(area))
         if decision.hold:
             decision_trace.hold("hold")
             self._pending_urgency = pending_urgency
@@ -3724,6 +3741,11 @@ class DialogueManager:
             }
             # Pre-filter equipment_class candidates compatibility promotion
             raw_candidates = extraction_res.get("slot_candidates", [])
+            if area and not task_type_change_locked and effective_task_type_key == target_key:
+                raw_candidates = [c for c in raw_candidates if c.get("canonical_key") not in
+                                  {"oilfield_name", "raw_oilfield_name", "oilfield_coordinates"}]
+                raw_candidates.extend(dict(canonical_key=k, raw_key=k, raw_value=v, normalized_value=v,
+                                           confidence=1.0, resolution_method="rule_parser") for k, v in area.items())
             filtered_candidates = []
             for candidate in raw_candidates:
                 if isinstance(candidate, dict) and candidate.get("canonical_key") == "equipment_class":
@@ -3734,6 +3756,12 @@ class DialogueManager:
                     )
                     if projected is not None:
                         filtered_candidates.append(projected)
+                    elif device.robot_class and effective_task_type_key:
+                        domain = self.kb.get_feasible_robot_selection_domain(effective_task_type_key, transition_state)
+                        choices = [f["full_name"] for group in domain["classes"]
+                                   if group["class_id"] == device.robot_class for f in group["families"]]
+                        if len(choices) > 1:
+                            turn_unresolved.append("请指定机器人系列或机号，可选系列有" + "、".join(choices) + "。")
                 else:
                     filtered_candidates.append(candidate)
 

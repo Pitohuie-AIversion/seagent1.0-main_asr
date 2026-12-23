@@ -65,6 +65,10 @@ MAINTAINED = (
     "tests/test_robot_capability_preselection.py",
     "tests/test_robot_cascade_registry.py",
 )
+EXCEL_ROWS = tuple(line.split("|") for line in
+                   (ROOT / "regression/seagent1/excel_20260831.txt").read_text(encoding="utf-8").splitlines())
+EXCEL_TESTS = tuple(dict.fromkeys(f"tests/test_{name}.py" for *_, files in EXCEL_ROWS for name in files.split()))
+MAINTAINED = tuple(dict.fromkeys((*MAINTAINED, *EXCEL_TESTS)))
 ROS = (
     "mcp/tests/test_bidirectional_closed_loop.py",
     "mcp/tests/test_bridge_service.py",

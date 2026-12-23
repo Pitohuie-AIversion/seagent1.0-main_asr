@@ -243,6 +243,16 @@ _PROMPT = re.compile(
 )
 
 
+SELECTOR_PROMPT = "请在下方卡片中重新选择携带工具，确认前清单保持不变。"
+
+
+def requests_selector(text):
+    return bool(re.fullmatch(
+        r"(?:请|帮我|请帮我|需要|我要|我想|我需要)?(?:修改|更换|调整|重新选择|重选|编辑|增减)"
+        r"(?:一下)?(?:携带工具|载荷|工具|搭载工具)(?:清单)?[。！!]*", re.sub(r"\s+", "", text),
+    ))
+
+
 def is_selection_prompt(previous):
     return bool(_PROMPT.search(previous or ""))
 

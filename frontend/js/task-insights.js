@@ -69,7 +69,7 @@
   let receiptVisible = false;
   let confirmationExpanded = false;
   const groups = [
-    ['groupEquipment', new Set(['equipment_family', 'equipment_type', 'equipment_unit_id', 'payload', 'support_vessel'])],
+    ['groupEquipment', new Set(['equipment_family', 'equipment_type', 'equipment_unit_id', 'onboard_payload', 'payload', 'support_vessel'])],
     ['groupOperation', new Set(['task_id', 'task_type', 'cable_type', 'start_point', 'end_point', 'water_depth', 'oilfield_name', 'oilfield_coordinates', 'wellhead_id'])],
     ['groupTime', new Set(['start_time', 'end_time'])],
     ['groupOther', new Set()],

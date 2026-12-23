@@ -155,6 +155,37 @@ class OilfieldEntityLinker:
             if isinstance(item, dict) and item.get("check_type")
         }
 
+    def explicit_area(self, text: str, task: str | None = None) -> dict:
+        """Ground a complete area assignment. Custom names need an explicit coordinate pair."""
+        from .coord_parser import parse_coord_value
+
+        prefix = (rf"(?:请|帮我|请帮我)?(?:创建|新建|安排){re.escape(task)}(?:任务|作业)?[，,]\s*"
+                  if task else "")
+        match = re.fullmatch(
+            prefix + r"(?:请|把|将)?(?:油田|气田|海域|自定义区域|作业区域|区域)(?:名称)?"
+            r"(?:改为|改成|设为|设置为|是|为|[：:])\s*"
+            r"(?P<name>[\w -]{1,40}?)(?:\s*[，,]\s*(?:油田|海域|区域)?(?:坐标|经纬度)"
+            r"(?:为|是|[：:])?\s*[（(]\s*(?P<lat>[+-]?\d+(?:\.\d+)?)\s*[,，]\s*"
+            r"(?P<lon>[+-]?\d+(?:\.\d+)?)\s*[)）])?[。！!]*", text.strip(),
+        )
+        if not match:
+            return {}
+        name = match["name"].strip()
+        known = [entity["name"] for entity in self.entities
+                 if any(name.casefold() == term.casefold() for term in (entity["name"], *entity.get("aliases", [])))]
+        if len(known) > 1:
+            return {}
+        if not known and (not match["lat"] or not re.fullmatch(r"[\w-]{1,32}", name)
+                          or re.search(r"不要|暂不|还是|或者|如果|取消|改为|是否|不是|不确定|先别", name)):
+            return {}
+        values = {"oilfield_name": known[0] if known else name}
+        if match["lat"]:
+            coords = parse_coord_value({"lat": float(match["lat"]), "lon": float(match["lon"])})
+            if not coords:
+                return {}
+            values["oilfield_coordinates"] = coords
+        return values
+
     def find_entity_by_coords(self, coords: dict[str, Any] | None) -> dict[str, Any] | None:
         """根据坐标检查是否落入知识库中某一油田的经纬度范围内。"""
         if not isinstance(coords, dict):
