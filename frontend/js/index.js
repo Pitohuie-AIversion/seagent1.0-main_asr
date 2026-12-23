@@ -64,6 +64,7 @@
 
 
     const messageContainer = document.getElementById('messages');
+    const pendingTranslations = new WeakMap();
     const messageInput = document.getElementById('messageInput');
     const voiceBtn = document.getElementById('voiceBtn');
     const asrPanel = document.getElementById('asrPanel');
@@ -136,7 +137,7 @@
         transFailed: "翻译失败",
         transNetError: "网络错误",
         transRetrying: "翻译重试中...",
-        transFallback: "⚠️ 翻译质量不佳，显示原文",
+        transFallback: "⚠️ 翻译失败，点击重试",
         historyTitle: "历史记录",
         historyNone: "暂无历史记录",
         historyLoadedReadOnly: "📜 已加载历史任务记录（只读模式）。如需创建新任务，请点击\"重新开始\"。",
@@ -239,7 +240,7 @@
         transFailed: "Translation failed",
         transNetError: "Network error",
         transRetrying: "Retrying translation...",
-        transFallback: "⚠️ Low-quality translation, showing original",
+        transFallback: "⚠️ Translation failed. Click to retry",
         historyTitle: "History",
         historyNone: "No history records",
         historyLoadedReadOnly: "📜 History task loaded (Read-Only). Click 'Restart' to create a new task.",
@@ -502,6 +503,7 @@ Please describe your operational requirements directly, or ask the question you 
           if (currentLang === 'en' && hasZh) {
             autoTranslateMessage(msgDiv);
           } else {
+            pendingTranslations.delete(msgDiv);
             bubble.innerHTML = renderMessageContent(originalText, msgDiv.getAttribute('data-role'));
             btn.innerText = I18N[currentLang].transTranslate;
             btn.setAttribute('data-translated', 'false');
@@ -511,17 +513,17 @@ Please describe your operational requirements directly, or ask the question you 
     }
 
     function hasChinese(text) {
-      return /[\u4e00-\u9fa5]/.test(text);
+      return /[\u3400-\u4dbf\u4e00-\u9fff]/.test(text);
     }
 
     /**
      * 校验翻译结果是否为脏数据，与后端 _is_dirty_translation 逻辑保持一致。
      */
     function isDirtyTranslation(targetLang, translated) {
-      if (!translated) return true;
+      if (typeof translated !== 'string') return true;
       const t = translated.trim();
-      if (t.startsWith('{') || t.startsWith('[')) return true;
-      if (targetLang === 'English' && /[\u4e00-\u9fa5]/.test(translated)) return true;
+      if (!t || t.startsWith('{') || t.startsWith('[') || /\{\s*"[^"\n]+"\s*:/.test(t)) return true;
+      if (targetLang === 'English' && hasChinese(t)) return true;
       return false;
     }
 
@@ -552,7 +554,7 @@ Please describe your operational requirements directly, or ask the question you 
         if (data.code === 200 && data.translated_text) {
           // 后端 quality_warning 或前端脏数据校验
           if (data.quality_warning || isDirtyTranslation(targetLang, data.translated_text)) {
-            return { translated: data.translated_text, warning: 'low_quality' };
+            return { translated: text, warning: 'low_quality' };
           }
           return { translated: data.translated_text, warning: null };
         }
@@ -568,31 +570,50 @@ Please describe your operational requirements directly, or ask the question you 
       }
     }
 
+    function showTranslation(msgDiv, btn, bubble, translated, warning) {
+      bubble.innerHTML = renderMessageContent(translated, msgDiv.getAttribute('data-role'));
+      if (warning) {
+        msgDiv.removeAttribute('data-translation-cache');
+        btn.innerText = I18N[currentLang].transFallback;
+        btn.setAttribute('data-translated', 'warn');
+      } else {
+        msgDiv.setAttribute('data-translation-cache', translated);
+        btn.innerText = I18N[currentLang].transOriginal;
+        btn.setAttribute('data-translated', 'true');
+      }
+    }
+
+    async function requestTranslation(msgDiv, btn, targetLang) {
+      // 手动点击和语言切换共用一次请求。恢复原文后，旧请求无权再更新该消息。
+      if (pendingTranslations.has(msgDiv)) return null;
+      const pending = fetchTranslation(msgDiv.getAttribute('data-original'), targetLang);
+      pendingTranslations.set(msgDiv, pending);
+      btn.innerText = I18N[currentLang].transTranslating;
+      try {
+        const result = await pending;
+        return pendingTranslations.get(msgDiv) === pending ? result : null;
+      } catch (err) {
+        if (pendingTranslations.get(msgDiv) === pending) {
+          btn.innerText = err.name === 'AbortError'
+            ? I18N[currentLang].transNetError
+            : I18N[currentLang].transFailed;
+        }
+        return null;
+      } finally {
+        if (pendingTranslations.get(msgDiv) === pending) pendingTranslations.delete(msgDiv);
+      }
+    }
+
     async function autoTranslateMessage(msgDiv) {
       const originalText = msgDiv.getAttribute('data-original');
       const btn = msgDiv.querySelector('.msg-translate-bar');
       const bubble = msgDiv.querySelector('.bubble');
       if (!originalText || !btn || !bubble) return;
 
-      btn.innerText = I18N[currentLang].transTranslating;
-      try {
-        const { translated, warning } = await fetchTranslation(originalText, 'English');
-        msgDiv.setAttribute('data-translation-cache', translated);
-        if (currentLang === 'en') {
-          bubble.innerHTML = renderMessageContent(translated, msgDiv.getAttribute('data-role'));
-          if (warning === 'low_quality') {
-            btn.innerText = I18N[currentLang].transFallback;
-            btn.setAttribute('data-translated', 'warn');
-          } else {
-            btn.innerText = I18N[currentLang].transOriginal;
-            btn.setAttribute('data-translated', 'true');
-          }
-        }
-      } catch (err) {
-        btn.innerText = err.name === 'AbortError'
-          ? I18N[currentLang].transNetError
-          : I18N[currentLang].transFailed;
-      }
+      const result = await requestTranslation(msgDiv, btn, 'English');
+      if (!result || currentLang !== 'en') return;
+      const { translated, warning } = result;
+      showTranslation(msgDiv, btn, bubble, translated, warning);
     }
 
     async function toggleMessageTranslation(btn) {
@@ -602,30 +623,18 @@ Please describe your operational requirements directly, or ask the question you 
       const originalText = messageDiv.getAttribute('data-original');
       const isTranslated = btn.getAttribute('data-translated');
 
-      if (isTranslated === 'true' || isTranslated === 'warn') {
+      if (isTranslated === 'true') {
         // 显示原文
+        pendingTranslations.delete(messageDiv);
         bubble.innerHTML = renderMessageContent(originalText, messageDiv.getAttribute('data-role'));
         btn.innerText = I18N[currentLang].transTranslate;
         btn.setAttribute('data-translated', 'false');
       } else {
         const targetLang = hasChinese(originalText) ? 'English' : 'Chinese';
-        btn.innerText = I18N[currentLang].transTranslating;
-        try {
-          const { translated, warning } = await fetchTranslation(originalText, targetLang);
-          messageDiv.setAttribute('data-translation-cache', translated);
-          bubble.innerHTML = renderMessageContent(translated, messageDiv.getAttribute('data-role'));
-          if (warning === 'low_quality') {
-            btn.innerText = I18N[currentLang].transFallback;
-            btn.setAttribute('data-translated', 'warn');
-          } else {
-            btn.innerText = I18N[currentLang].transOriginal;
-            btn.setAttribute('data-translated', 'true');
-          }
-        } catch (err) {
-          btn.innerText = err.name === 'AbortError'
-            ? I18N[currentLang].transNetError
-            : I18N[currentLang].transFailed;
-        }
+        const result = await requestTranslation(messageDiv, btn, targetLang);
+        if (!result) return;
+        const { translated, warning } = result;
+        showTranslation(messageDiv, btn, bubble, translated, warning);
       }
     }
 

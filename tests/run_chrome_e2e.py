@@ -318,6 +318,65 @@ async def run_e2e():
         print(f"   Collected Fields after greeting: {collected_text.strip()}")
         assert "暂无" in collected_text or collected_text.strip() == "", "GENERAL_CHAT modified slots!"
 
+        # Case 2.1: Reject one dirty reply, then retry through the real translation route.
+        print("Checking typed message translation, retry and original text...")
+        user_msg = "#messages .message.user"
+        translate = user_msg + " .msg-translate-bar"
+        await client.eval_js("""(() => {
+            const originalFetch = window.fetch;
+            window.fetch = (url, options) => {
+                if (String(url).includes('/api/translate')) {
+                    window.fetch = originalFetch;
+                    return Promise.resolve(Response.json({code: 200, translated_text: '错误内容'}));
+                }
+                return originalFetch(url, options);
+            };
+        })()""")
+        await client.click_element(translate)
+        await client.wait_for_condition(
+            f"document.querySelector('{translate}').dataset.translated === 'warn'"
+        )
+        bubble_text = f"document.querySelector('{user_msg} .bubble').innerText.trim()"
+        assert await client.eval_js(bubble_text) == "你好", "Dirty response replaced user input"
+        await client.click_element(translate)
+        await client.wait_for_condition(
+            f"document.querySelector('{translate}').dataset.translated === 'true'",
+            timeout=UI_TIMEOUT_SECONDS,
+        )
+        translated = await client.eval_js(bubble_text)
+        assert translated and translated != "你好", "Retry did not translate typed text"
+        await client.click_element(translate)
+        assert await client.eval_js(bubble_text) == "你好", "Original text was not restored"
+
+        # A delayed manual reply must not overwrite the user's later language choice.
+        requests = await client.eval_js("""(() => {
+            const originalFetch = window.fetch;
+            const releases = [];
+            window.fetch = (url, options) => {
+                if (!String(url).includes('/api/translate')) return originalFetch(url, options);
+                const source = JSON.parse(options.body).text;
+                if (source !== '你好') return Promise.resolve(Response.json({code: 200, translated_text: 'OK'}));
+                return new Promise(resolve => releases.push(resolve));
+            };
+            try {
+                const button = document.querySelector('#messages .message.user .msg-translate-bar');
+                button.click();
+                button.click();
+                const select = document.querySelector('#langSelect');
+                for (const language of ['en', 'zh']) {
+                    select.value = language;
+                    select.dispatchEvent(new Event('change', {bubbles: true}));
+                }
+                for (const resolve of releases) resolve(Response.json({code: 200, translated_text: 'Late reply'}));
+                return releases.length;
+            } finally {
+                window.fetch = originalFetch;
+            }
+        })()""")
+        late_text = await client.eval_js(bubble_text)
+        assert (requests, late_text) == (1, "你好"), (requests, late_text)
+        assert await client.eval_js(f"document.querySelector('{translate}').dataset.translated") == "false"
+
         # Case 3: Send "机器人可以使用哪些工具？", confirm response contains tool names & slots unchanged
         print("🛠️ Case 3: Sending TOOL_QUERY '机器人可以使用哪些工具？'...")
         cnt_before = await client.eval_js("document.querySelectorAll('#messages .message').length")

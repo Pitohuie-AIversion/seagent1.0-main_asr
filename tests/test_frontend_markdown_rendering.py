@@ -91,15 +91,18 @@ class TestFrontendMarkdownRendering(unittest.TestCase):
     def test_all_message_repaints_use_role_aware_renderer(self):
         self.assertNotIn("function renderMarkdown", self.index_js)
         self.assertNotIn("renderMarkdown(", self.index_js)
-        self.assertEqual(self.index_js.count("renderMessageContent("), 7)
-        self.assertIn(
-            "renderMessageContent(originalText, msgDiv.getAttribute('data-role'))",
-            self.index_js,
+        # Check every bubble repaint, including both callers of the shared translation view.
+        self.assertCountEqual(
+            re.findall(r"bubble\.innerHTML\s*=\s*([^;]+);", self.index_js),
+            [
+                "renderMessageContent(originalText, msgDiv.getAttribute('data-role'))",
+                "renderMessageContent(originalText, messageDiv.getAttribute('data-role'))",
+                "renderMessageContent(translated, msgDiv.getAttribute('data-role'))",
+            ],
         )
-        self.assertIn(
-            "renderMessageContent(translated, messageDiv.getAttribute('data-role'))",
-            self.index_js,
-        )
+        self.assertIn("showTranslation(msgDiv, btn, bubble, translated, warning);", self.index_js)
+        self.assertIn("showTranslation(messageDiv, btn, bubble, translated, warning);", self.index_js)
+        self.assertIn("renderMessageContent(welcomeContent, 'bot')", self.index_js)
 
     def test_markdown_elements_have_scoped_chat_styles(self):
         for selector in (" h1", " blockquote", " pre", " code", " a", " table", " th"):

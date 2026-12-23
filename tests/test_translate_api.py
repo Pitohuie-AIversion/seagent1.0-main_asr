@@ -105,6 +105,7 @@ class TestTranslateAPIRoute(unittest.TestCase):
     """Integration tests for /api/translate via Flask test client."""
 
     def setUp(self):
+        self._orig_testing = web_backend.app.testing
         web_backend.app.testing = True
         self.client = web_backend.app.test_client()
 
@@ -115,7 +116,8 @@ class TestTranslateAPIRoute(unittest.TestCase):
         web_backend._translation_cache_file = Path(self._tmpdir.name) / "cache.json"
 
         with web_backend._translation_cache_lock:
-            web_backend._translation_cache.clear()
+            self._orig_cache = web_backend._translation_cache
+            web_backend._translation_cache = {}
 
         self._orig_use_cache = web_backend.TRANSLATION_USE_CACHE
         web_backend.TRANSLATION_USE_CACHE = False
@@ -126,6 +128,9 @@ class TestTranslateAPIRoute(unittest.TestCase):
         web_backend._shared_llm = self.mock_llm
 
     def tearDown(self):
+        web_backend.app.testing = self._orig_testing
+        with web_backend._translation_cache_lock:
+            web_backend._translation_cache = self._orig_cache
         web_backend._shared_llm = self._orig_llm
         web_backend._translation_cache_file = self._orig_cache_file
         web_backend.TRANSLATION_USE_CACHE = self._orig_use_cache
@@ -145,6 +150,115 @@ class TestTranslateAPIRoute(unittest.TestCase):
         data = json.loads(resp.data)
         self.assertEqual(data["code"], 200)
         self.assertEqual(data["translated_text"], "Hello, this is a test translation.")
+
+    def test_typed_question_and_command_model_responses(self):
+        # Replay captured model output. Neither message should be answered or executed.
+        cases = [
+            ("金牛座一号机的最大作业水深是多少？",
+             '{"translation":"What is the maximum operating water depth of the Taurus-1 vehicle?"}',
+             "What is the maximum operating water depth of the Taurus-1 vehicle?"),
+            ("帮我新建一个任务",
+             '```json\n{"translation":"Help me create a new task"}\n```',
+             "Help me create a new task"),
+        ]
+        for source, raw, expected in cases:
+            with self.subTest(source=source):
+                self.mock_llm.chat.return_value = raw
+                result = self._post({"text": source, "target_lang": "English"}).get_json()
+                self.assertEqual(result, {"code": 200, "translated_text": expected})
+                messages = self.mock_llm.chat.call_args.args[0]
+                self.assertIn('"translation"', messages[0]["content"])
+                self.assertEqual(messages[1], {"role": "user", "content": source})
+
+    def test_unusable_output_is_not_shown_or_cached(self):
+        web_backend.TRANSLATION_USE_CACHE = True
+        payload = {"text": "帮我新建一个任务", "target_lang": "English"}
+        for raw in (
+            "帮我新建一个任务\n\nHelp me create a new task",
+            "## 翻译结果\n\n**Help me create a new task**\n\n### 说明\n\n这是一个操作请求。",
+            '{"translation":"新建任务"}', '{"translation":""}', '{"translation":42}',
+            '{"translation":"Create", "task_type":"inspection"}',
+            '{"translation":"Create"} extra', '{"translation":"Create"',
+            '```json\n{"task_type":"inspection"}\n```', '```json\n{"translation":"Create"}',
+            '{"translation":"{\\"task_type\\":\\"inspection\\"}"}',
+        ):
+            with self.subTest(raw=raw):
+                self.mock_llm.chat.return_value = raw
+                result = self._post(payload).get_json()
+                self.assertEqual(result["translated_text"], payload["text"])
+                self.assertEqual(result["quality_warning"], "fallback_to_original")
+                self.assertFalse(web_backend._translation_cache)
+
+        self.mock_llm.chat.return_value = '{"translation":"Help me create a new task"}'
+        self.assertEqual(self._post(payload).get_json()["translated_text"], "Help me create a new task")
+        self.mock_llm.chat.reset_mock()
+        self.assertNotIn("quality_warning", self._post(payload).get_json())
+        self.mock_llm.chat.assert_not_called()
+
+    def test_wrapped_or_ambiguous_structured_output_cannot_be_displayed(self):
+        payload = {"text": "请检查设备状态。", "target_lang": "English"}
+        for raw in (
+            'Translation:\n{"translation":"Please check device status."}',
+            'Here is the result:\n```json\n{"task_type":"inspection"}\n```',
+            '{"translation":"Check status.","translation":"Start a task."}',
+            json.dumps({"translation": '```json\n{"task_type":"inspection"}\n```'}),
+        ):
+            with self.subTest(raw=raw):
+                self.mock_llm.chat.return_value = raw
+                self.assertEqual(self._post(payload).get_json(), {
+                    "code": 200, "translated_text": payload["text"], "quality_warning": "fallback_to_original",
+                })
+
+    def test_reverse_echo_and_changed_equipment_id_can_be_retried(self):
+        web_backend.TRANSLATION_USE_CACHE = True
+        payload = {"text": "Check WROV-250-001 at 350 m.", "target_lang": "Chinese"}
+        for wrong in (payload["text"], "在 350 米处检查 WROV-250-002。", "在 350 米处检查设备。"):
+            with self.subTest(wrong=wrong):
+                self.mock_llm.chat.return_value = json.dumps({"translation": wrong})
+                result = self._post(payload).get_json()
+                self.assertEqual(result.get("quality_warning"), "fallback_to_original")
+                self.assertEqual(result["translated_text"], payload["text"])
+                self.assertFalse(web_backend._translation_cache)
+        self.mock_llm.chat.return_value = '{"translation":"在 350 米处检查 WROV-250-001。"}'
+        self.assertEqual(self._post(payload).get_json()["translated_text"], "在 350 米处检查 WROV-250-001。")
+
+    def test_equipment_codes_alone_are_not_untranslated_prose(self):
+        for text in ("PL-003", "WROV-250-001", "350 m", "ROV", "sea_robot_03", "检查 PL-003"):
+            with self.subTest(text=text):
+                self.mock_llm.chat.return_value = json.dumps({"translation": text})
+                result = self._post({"text": text, "target_lang": "Chinese"}).get_json()
+                self.assertEqual(result, {"code": 200, "translated_text": text})
+
+    def test_reverse_translation_and_same_language(self):
+        source = "**PL-003**\nDepth 350 m"
+        payload = {"text": source, "target_lang": "Chinese"}
+        self.mock_llm.chat.return_value = '{"translation":null}'
+        self.assertEqual(self._post(payload).get_json()["quality_warning"], "fallback_to_original")
+        self.mock_llm.chat.return_value = '{"translation":"**PL-003**\\n水深 350 m"}'
+        self.assertEqual(self._post(payload).get_json()["translated_text"], "**PL-003**\n水深 350 m")
+        payload["target_lang"] = "English"
+        self.mock_llm.chat.return_value = json.dumps({"translation": source})
+        self.assertNotIn("quality_warning", self._post(payload).get_json())
+
+    def test_failed_chunk_does_not_cache_partial_translation(self):
+        web_backend.TRANSLATION_USE_CACHE = True
+        source = "Start. " * 180 + "\n\n" + "Stop. " * 180
+        self.mock_llm.chat.side_effect = [json.dumps({"translation": "开始。" * 180}), '{"task":"stop"}']
+        result = self._post({"text": source, "target_lang": "Chinese"}).get_json()
+        self.assertEqual(result["translated_text"], source.strip())
+        self.assertEqual(result["quality_warning"], "fallback_to_original")
+        self.assertFalse(web_backend._translation_cache)
+
+    def test_untranslated_second_chunk_never_leaks_a_partial_result(self):
+        web_backend.TRANSLATION_USE_CACHE = True
+        first = "Inspect the pipeline. " * 55
+        second = "Check the equipment. " * 55
+        original = first.strip() + "\n\n" + second.strip()
+        self.mock_llm.chat.side_effect = [json.dumps({"translation": "检查管道。" * 55}), second.strip()]
+        result = self._post({"text": original, "target_lang": "Chinese"}).get_json()
+        self.assertEqual(result.get("quality_warning"), "fallback_to_original")
+        self.assertEqual(result["translated_text"], original)
+        self.assertFalse(web_backend._translation_cache)
 
     def test_empty_text_skips_llm(self):
         resp = self._post({"text": "", "target_lang": "English"})
@@ -244,11 +358,14 @@ class TestTranslateAPIRoute(unittest.TestCase):
     def test_long_text_calls_llm_multiple_times(self):
         para = "这是用于测试分段翻译的中文段落文本内容。" * 25  # ~500 chars each
         long_text = "\n\n".join([para] * 6)  # ~3000 chars > CHUNK_SIZE=2000
-        self.mock_llm.chat.return_value = "This is a test paragraph for chunked translation."
+        # 明确给出通过长度校验的译文，避免只统计调用次数却始终回退原文。
+        translated = "This is a test paragraph for chunked translation. " * 10
+        self.mock_llm.chat.return_value = json.dumps({"translation": translated})
         resp = self._post({"text": long_text, "target_lang": "English"})
         self.assertEqual(resp.status_code, 200)
-        # Should have called LLM more than once
         self.assertGreater(self.mock_llm.chat.call_count, 1)
+        expected = "\n\n".join([translated.strip()] * self.mock_llm.chat.call_count)
+        self.assertEqual(resp.get_json(), {"code": 200, "translated_text": expected})
 
 
 if __name__ == "__main__":
