@@ -135,11 +135,16 @@ def is_model_assignment(clause):
     return _MODEL.fullmatch(clause) is not None
 
 
-def device_change_declined(text):
-    return bool(re.fullmatch(
+def device_change_declined(text, *, kb=None):
+    """Match a whole refusal. Only a registered ID can disambiguate another edit."""
+    match = re.fullmatch(
         r"\s*(?:请|先|请先)?(?:别|不要|暂不|先不|不)(?:再)?(?:换成|改用|使用|用|选)\s*"
         r"(?:设备|机器人|机号|编号)*\s*" + _UNIT.pattern + r"[。！!\s]*", text, _UNIT.flags,
-    ))
+    )
+    if not match or kb is None:
+        return bool(match)
+    return any(unit["unit_id"].upper() == match[1].upper()
+               for unit in kb.robot_fleet.get("fleet_units", []))
 
 
 def device_reference_only(text, intent=None):
@@ -157,6 +162,7 @@ def device_reference_only(text, intent=None):
 def device_intent(text, kb):
     clauses = turn_segments(text).values()
     affirmative = [part for part in clauses if not _NEGATIVE.search(part)
+                   and not device_change_declined(part.strip(" ，,。；;！!\n"))
                    and not re.search(r"查询|对比|查看|介绍|能带|适合|多深|参数是什么|能力|能做|说明|怎么样|资料|状态|了解|推荐", part)]
     units = {x.upper() for part in affirmative for x in _UNIT.findall(part)
              if re.search(r"用|编号|机号|选|指定|设备|机器人|换成|换为|设为|改成|改为|\b(?:use|select|robot|unit)\b", part, re.I)

@@ -13,7 +13,7 @@ from .coord_parser import ROUTE_KEYS, inspect_route
 from .draft_turn import turn_segments
 from .intake_evidence import field_assignment
 from . import depth_decision
-from .turn_decisions import is_model_assignment
+from .turn_decisions import device_change_declined, is_model_assignment
 
 # Only whole qualifiers veto an otherwise valid edit. A separate instruction
 # such as "设备稍后再选" must not cancel a depth update.
@@ -74,6 +74,16 @@ def _clauses(text):
     return [s for part in turn_segments(text).values() if (s := part.strip(" \t\n，,。；;！!？?"))]
 
 
+def _depth_instruction(text, parts, kb):
+    # A refusal applies only to its unit. Require a complete depth instruction in
+    # the other clause, without dropping any additional condition or qualifier.
+    if len(parts) == 2:
+        for index, part in enumerate(parts):
+            if device_change_declined(part, kb=kb):
+                return depth_decision.instruction(parts[1 - index])
+    return depth_decision.instruction(text)
+
+
 def _tool_assignment(part, kb):
     request = payload_editor.parse_request(part, kb.assets.get("payload_catalog", {}))
     return request.standalone and request.edits and not request.read
@@ -122,7 +132,7 @@ def decide_parameters(text, schema, kb, *, active, whole, form_task, route_edit,
         if times.KEYS <= schema.keys() and times.standalone_edit(text):
             return ParameterDecision(write=True, fields=frozenset(times.KEYS))
         if not re.search(r"[？?]", text):
-            if "water_depth" in schema and (binding := depth_decision.instruction(text)):
+            if "water_depth" in schema and (binding := _depth_instruction(text, parts, kb)):
                 return ParameterDecision(write=True, strict=True, fields=frozenset({"water_depth"}), depth=binding)
             fields = _assignments(parts, schema, kb, route_edit, device_order, tool_order)
             if fields:

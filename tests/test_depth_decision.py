@@ -85,3 +85,69 @@ def test_partial_plan_cannot_authorize_an_unbound_measurement(drafts, text):
     dm.llm.default_extraction = extraction_result(slot_candidate("water_depth", 300, raw_value="300米"))
     reply = dm.process(text)
     assert dm.task_state["water_depth"] == 260 and "已记录" not in reply
+
+
+@pytest.mark.parametrize("text", [
+    "不用 WROV-250-001，水深改为350米。",
+    "水深改为350米，不用 WROV-250-001。",
+    "不用机器人编号 WROV-250-001；把水深改为0.35千米。",
+    "水深改为三百五十米,不要使用 wrov-250-001。",
+    "别选 OBSROV-75-001，水深改为350米。",
+    "不再用 WROV-250-001，水深改为350米。",
+])
+@pytest.mark.parametrize("route", ["WRITE", "READ"])
+def test_excluding_unit_only_authorizes_the_independent_depth_edit(drafts, text, route):
+    dm = restored(drafts[260])
+    before, version = dict(dm.task_state), dm.slot_store.version
+    dm.llm.default_plan = make_plan(route)
+    # Even with a spurious device candidate and an omitted depth, never select the unit.
+    dm.llm.default_extraction = extraction_result(slot_candidate("equipment_unit_id", "WROV-250-001"))
+    reply = dm.process(text, request_id="exclusive-depth")
+    assert dm.task_state == dict(before, water_depth=350), reply
+    assert dm.last_turn_result["committed"] == {"water_depth": 350}
+    assert dm.last_turn_result["request_id"] == "exclusive-depth"
+    assert dm.slot_store.version == version + 1 and "350" in reply
+    assert restored(dm).task_state == dm.task_state and not dm.final_result
+
+
+@pytest.mark.parametrize("text", [
+    "不用 WROV-250-001，水深不用改为350米。",
+    "水深改为350米，不用 WROV-250-001，先别改。",
+    "如果不用 WROV-250-001，水深改为350米。",
+    "不用 WROV-250-001，水深改为350米吗？",
+    "不用 WROV-250-001，水深改为350米或400米。",
+    "不用 WROV-250-001，水深改为350米，水深改为400米。",
+    "不用 WROV-250，水深改为350米。",
+    "不用 WROV-250-999，水深改为350米。",
+    "不用 WROV-250-001，管缆长度350米。",
+    "不用 WROV-250-001。",
+])
+def test_exclusion_is_not_permission_for_an_ambiguous_edit(drafts, text):
+    dm = restored(drafts[260])
+    before, version = dict(dm.task_state), dm.slot_store.version
+    dm.llm.default_extraction = extraction_result(
+        slot_candidate("equipment_unit_id", "WROV-250-001"), slot_candidate("water_depth", 350),
+    )
+    reply = dm.process(text)
+    assert dm.task_state == before and dm.slot_store.version == version, reply
+    assert "已记录" not in reply and not dm.final_result
+
+
+def test_exclusion_does_not_bypass_mismatched_depth_evidence(drafts):
+    dm = restored(drafts[260])
+    before, version = dict(dm.task_state), dm.slot_store.version
+    dm.llm.default_extraction = extraction_result(slot_candidate("water_depth", 530, raw_value="530米"))
+    reply = dm.process("不用 WROV-250-001，水深改为350米。")
+    # The pending review changes the version, but no parameter is committed.
+    assert dm.task_state == before and dm.slot_store.version == version + 1, reply
+    assert not dm.last_turn_result.get("committed")
+    assert not build_frontend_ui_state(restored(dm))["actions"]["can_publish"]
+    assert dm.last_turn_result["field_review"] == ["water_depth"]
+    assert "已记录" not in reply
+
+
+def test_unit_exclusion_in_a_question_does_not_create_a_task(drafts):
+    dm = manager(drafts[260].kb, plan=make_plan("READ"))
+    dm.process("如果不用 WROV-250-001，水深改为350米合适吗？")
+    assert not dm.task_state.get("task_type_key") and not dm.task_state.get("equipment_unit_id")
+    assert dm.task_state.get("water_depth") is None and not dm.final_result
