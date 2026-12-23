@@ -12,13 +12,14 @@ from . import payload_editor, time_decision as times
 from .coord_parser import ROUTE_KEYS, inspect_route
 from .draft_turn import turn_segments
 from .intake_evidence import field_assignment
+from .key_field_evidence import depth_only_edit
 from .turn_decisions import is_model_assignment
 
 # Only whole qualifiers veto an otherwise valid edit. A separate instruction
 # such as "设备稍后再选" must not cancel a depth update.
 _PAUSE = re.compile(
     r"(?:请|先|暂时|现在|本轮|这次)*(?:不要|不用|先别|别|暂不|先不|不|请勿|暂缓)"
-    r"(?:直接|帮我|再)?(?:改|改动|修改|调整|写入|保存|记录|更新|设置)(?:草稿|参数|任务)?(?:了)?"
+    r"(?:直接|帮我|再)?(?:改|动|改动|修改|调整|写入|保存|记录|更新|设置)(?:草稿|参数|任务)?(?:了)?"
     r"|(?:等|待)(?:我|我再|领导)?(?:确认|批准|审批)(?:之后|后)?(?:再(?:改|修改|写入|保存|执行))?"
     r"|(?:仅供参考|仅作示例|稍后再改|暂缓)"
 )
@@ -120,6 +121,8 @@ def decide_parameters(text, schema, kb, *, active, whole, form_task, route_edit,
         if times.KEYS <= schema.keys() and times.standalone_edit(text):
             return ParameterDecision(write=True, fields=frozenset(times.KEYS))
         if not re.search(r"[？?]", text):
+            if "water_depth" in schema and depth_only_edit(text):
+                return ParameterDecision(write=True, strict=True, fields=frozenset({"water_depth"}))
             fields = _assignments(parts, schema, kb, route_edit, device_order, tool_order)
             if fields:
                 return ParameterDecision(write=True, strict=True, fields=fields)

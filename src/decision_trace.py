@@ -59,6 +59,13 @@ def candidates(items):
         trace["candidates"] = _keys(trace["candidates"] + [k for k in fields if isinstance(k, str)])
 
 
+def depth(reason):
+    """A fixed decision code only. No model fragments or user values."""
+    trace = _current.get()
+    if trace is not None:
+        trace["depth_evidence"] = reason
+
+
 def hold(reason):
     trace = _current.get()
     if trace is not None:

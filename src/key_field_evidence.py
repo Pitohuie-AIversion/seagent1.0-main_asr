@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 import re
 
+from . import decision_trace
 from .draft_turn import stated_in_draft_text
 from .duration_parser import parse_chinese_number
 from .normalizer import FieldNormalizer
@@ -80,6 +81,56 @@ def _assignment(key, clause, catalog):
     return None
 
 
+# A correction may supply the value in the immediately following clause.
+# Keep the source text for provenance and never link across a sentence or field.
+_CORRECTION = re.compile(
+    r"(?:请)?(?:把|将)?(?:作业)?水深\s*"
+    r"(?:(?:我)?(?:刚才|之前|刚刚)?(?:报错了?|说错了?|填错了?|写错了?|有误)"
+    r"|(?:\d+(?:\.\d+)?)\s*(?:米|m)(?:说错了?|报错了?|不对))?"
+    r"\s*[,，]\s*(?:请)?(?:重新)?(?:改成|改为|修改为|调整为|设置为|应该是|实际是|正确的是)\s*(.+)", re.I,
+)
+_OTHER_LENGTH = re.compile(
+    r"(?:管线|管缆|电缆|海缆|管道|线路|航线|作业|巡检|安全|水平|垂直|离底)?"
+    r"(?:长度|距离|管径|直径|宽度|高度|距海底|离海底|航程|里程|间距)"
+    r"|\b(?:distance|length|width|height|diameter|spacing)\b", re.I,
+)
+_KEEP_REST = re.compile(r"(?:其他|其它|其余)(?:参数|条件|设置)?(?:保持不变|不变|照旧|按原来(?:的记|的|办)?)")
+
+
+def _other_measurement(clause):
+    label = _OTHER_LENGTH.match(clause)
+    if not label:
+        return False
+    token = re.sub(r"^(?:为|是|[:：]|is\b)\s*", "", clause[label.end():].strip(), flags=re.I)
+    return bool(_DEPTH.fullmatch(token))
+
+
+def depth_clauses(text):
+    """Return only whole, locally bound assignments. Unmatched clauses stay visible to vetoes."""
+    clauses = []
+    for sentence in re.split(r"[;；。！!\n]", text):
+        parts = [p.strip() for p in re.split(r"[,，]", sentence)]
+        i = 0
+        while i < len(parts):
+            if i + 1 < len(parts):
+                pair = _CORRECTION.fullmatch(parts[i] + "，" + parts[i+1])
+                if pair and _DEPTH.fullmatch(pair[1]):
+                    clauses.append("水深改为" + pair[1])
+                    i += 2
+                    continue
+            if parts[i]:
+                clauses.append(parts[i])
+            i += 1
+    return clauses
+
+
+def depth_only_edit(text):
+    """May promote a planner miss only when all remaining clauses are accounted for."""
+    parts = [part for part in depth_clauses(text)
+             if not _other_measurement(part) and not _KEEP_REST.fullmatch(part)]
+    return len(parts) == 1 and _assignment("water_depth", parts[0], {}) is not None
+
+
 def assignment_fact(clause, schema):
     """Share exact value and unit parsing with the pre-write intake decision."""
     for key in LABELS:
@@ -150,12 +201,12 @@ def _supported(key, text, candidate, catalog):
     value = str(candidate.get("normalized_value", "")).strip()
     raw = str(candidate.get("raw_value", "")).strip()
     if key == "water_depth":
-        if not re.search(r"水深|下潜|\bdepth\b", text, re.I) and re.search(
-            r"长度|距离|管径|直径|宽度|高度|距海底|离海底|航程|里程|\b(?:distance|length|width|height|diameter)\b", text, re.I
-        ):
+        # Never borrow a number from another measurement. Explicit depth
+        # assignments have already taken the verified path above this fallback.
+        if _OTHER_LENGTH.search(text):
             return False
-        depth_clauses = [c for c in _SPLIT.split(text) if re.search(r"深度|水深|\bdepth\b|下潜", c, re.I)]
-        if depth_clauses:
+        labelled = [c for c in _SPLIT.split(text) if re.search(r"深度|水深|\bdepth\b|下潜", c, re.I)]
+        if labelled:
             # Preserve the established invalid-input conflict/cancel path.
             # A non-numeric proposal for an explicit attempted edit must reach
             # the normalizer, but cannot authorize a new numeric value.
@@ -163,10 +214,10 @@ def _supported(key, text, candidate, catalog):
                 r"[-+]?\d+(?:\.\d+)?\s*(?:m|米|公尺)?$", value, re.I
             ) and re.search(r"水深(?:改为|改成|修改为|调整为)", text):
                 return True
-            if raw and raw in text and _DEPTH.fullmatch(raw) and depth_value(raw) == depth_value(value):
-                return True
+            if _DEPTH.fullmatch(raw) and depth_value(raw) == depth_value(value):
+                return any(raw in clause for clause in labelled)
             return any(re.search(r"\d|[一二两三四五六七八九十百千零]|\b(?:one|two|three|hundred|thousand)\b",
-                                 c, re.I) for c in depth_clauses)
+                                 c, re.I) for c in labelled)
         return bool(re.search(r"(?:\d|[一二两三四五六七八九十百千])\s*(?:米|公里|英尺|km\b|m\b|ft\b|feet\b|met(?:er|re)s?\b)", text, re.I)
                     or re.fullmatch(r"\s*\d+(?:\.\d+)?[。！!]?\s*", text))
     if key == "wellhead_id":
@@ -190,10 +241,11 @@ def reconcile(text, required, candidates, *, literal_depth=None, current_depth=N
     """
     fields = {f["key"]: f for f in required if f.get("key") in LABELS}
     catalog = _catalog(fields.get("cable_type", {}))
-    clauses = [c.strip() for c in _SPLIT.split(text) if c.strip()]
+    original = [c.strip() for c in _SPLIT.split(text) if c.strip()]
     result = list(candidates)
     blocked, verified = set(), {}
     for key in fields:
+        clauses = depth_clauses(text) if key == "water_depth" else original
         proposals = [c for c in result if isinstance(c, dict) and str(c.get("canonical_key")).strip() == key]
         related = [c for c in clauses if (LABELS[key] in c or
                    (key == "water_depth" and re.search(r"\bdepth\b", c, re.I)) or
@@ -209,10 +261,11 @@ def reconcile(text, required, candidates, *, literal_depth=None, current_depth=N
             denied = True
         if key == "water_depth":
             denied |= uncertain
-            if found and any(
-                _DEPTH.search(c) for c in clauses if c not in related
-            ):
+            if found and any(_DEPTH.search(c) and not _other_measurement(c)
+                             for c in clauses if c not in related):
                 denied = True
+            if denied and related:
+                decision_trace.depth("held")
         if denied:
             result = [c for c in result if c not in proposals]
             continue
@@ -223,14 +276,21 @@ def reconcile(text, required, candidates, *, literal_depth=None, current_depth=N
                     _supported(key, text, c, catalog)
                     and (not strict_scope or stated_in_draft_text(c.get("raw_value"), text))
                 )]
+                if key == "water_depth":
+                    decision_trace.depth("context" if any(c in result for c in proposals) else "unbound")
             continue
         result = [c for c in result if c not in proposals]
         # A single explicit assignment can supersede a stale model echo.
         # Keep every other candidate subject to the usual agreement check.
         if (key == "water_depth" and len(related) == 1 and len(found) == 1
                 and found[0].value != current_depth and _assignment(key, related[0], catalog) == found[0]):
+            original_count = len(proposals)
             proposals = [p for p in proposals if not _echoes_saved_depth(p, current_depth)]
+            decision_trace.depth("echo" if len(proposals) < original_count else
+                                 "matched" if proposals else "omitted")
         if ambiguous or found[0].value is None or not all(_matches(key, p, found[0], catalog) for p in proposals):
+            if key == "water_depth":
+                decision_trace.depth("ambiguous" if ambiguous else "disagreement")
             blocked.add(key)
             continue
         evidence = found[0]
@@ -241,6 +301,8 @@ def reconcile(text, required, candidates, *, literal_depth=None, current_depth=N
 
 
 def message(key):
+    if key == "water_depth":
+        return "水深数值或单位存在冲突，未修改。请重新确认水深，单独给出一个数值和单位。"
     return f"{LABELS[key]}与原文不一致或有多个值，未修改，请重新确认{LABELS[key]}"
 
 

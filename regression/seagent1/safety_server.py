@@ -48,6 +48,10 @@ def counted(self, *args, **kw):
 
 
 ModelHTTP.complete = counted
+if os.environ.get("DEPTH_EDIT_TRIAL") == "1":
+    from depth_edit_trial import instrument
+    from src.llm_client import LLMClient
+    instrument(LLMClient)
 if os.environ.get("POINT_TRIAL") == "1":
     from coordinate_faults import instrument
     from src.llm_client import LLMClient

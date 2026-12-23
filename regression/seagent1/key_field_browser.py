@@ -52,11 +52,20 @@ async def exercise(browser, url, work, case, out, row, python, env):
             sid = data["session_id"]
             assert turn["injected"] == step["fault"], "fault did not reach model"
             assert actual == step["expected"], (actual, step["expected"])
-            assert state.get("task_type") == case["task"], state.get("task_type")
+            assert state.get("task_type") == step.get("task", case["task"]), state.get("task_type")
             assert turn["review"] == step["review"], turn["review"]
             assert all(actual.get(k) == v for k, v in turn["committed"].items()), "receipt mismatch"
             if step["review"]:
                 assert not turn["can_publish"] and not any(k in turn["committed"] for k in step["review"])
+            if case["id"].startswith("WD"):
+                assert state.get("equipment_unit_id") == "OBSROV-75-001"
+                assert state.get("payload") == ["多波束声呐系统"]
+                if len(row["turns"]) > 1:
+                    prev = row["turns"][-2]
+                    if actual != prev["actual"]:
+                        assert turn["committed"] == actual and turn["version"] == prev["version"] + 1
+                    else:
+                        assert not turn["committed"] and "已记录" not in turn["reply"]
             if step["fault"] == "noise":
                 assert "0.95" not in data["reply"]
             await page.locator("#sendBtn:enabled").wait_for()
@@ -65,6 +74,8 @@ async def exercise(browser, url, work, case, out, row, python, env):
             restored = await (await rr.value).json()
             assert restored["session_id"] == sid and restored["ui_state"]["slot_version"] == turn["version"]
             assert projection(restored["collected"]) == actual
+            if case["id"].startswith("WD"):
+                assert restored["collected"] == state
             if step["review"]:
                 assert not restored["ui_state"]["actions"]["can_publish"]
             await page.locator("#sendBtn:enabled").wait_for()
@@ -91,16 +102,23 @@ async def main():
     parser.add_argument("--python", required=True)
     parser.add_argument("--jobs", choices=range(1, 7), type=int, default=3)
     parser.add_argument("--ids", nargs="+")
+    parser.add_argument("--depth-edits", action="store_true")
     args = parser.parse_args()
-    cases = list(map(json.loads, DATA.read_text(encoding="utf-8").splitlines()))
-    assert cases == generate()
+    if args.depth_edits:
+        from depth_edit_trial import cases as depth_cases
+        cases = list(depth_cases())
+    else:
+        cases = list(map(json.loads, DATA.read_text(encoding="utf-8").splitlines()))
+        assert cases == generate()
     if args.ids:
         cases = [c for c in cases if c["id"] in args.ids]
         assert len(cases) == len(args.ids)
     out = args.output.resolve()
     out.mkdir()
     (out/"normal.json").write_text("{}")
-    os.environ.update(KEY_FIELD_TRIAL="1", SEAGENT_ALLOW_SIMULATION_CONTROLS="1")
+    os.environ.update(KEY_FIELD_TRIAL="0" if args.depth_edits else "1",
+                      DEPTH_EDIT_TRIAL="1" if args.depth_edits else "0",
+                      SEAGENT_ALLOW_SIMULATION_CONTROLS="1")
     async with async_playwright() as p:
         browser = await p.chromium.launch(args=["--no-sandbox", "--disable-dev-shm-usage"])
         print("Chromium", browser.version, flush=True)
