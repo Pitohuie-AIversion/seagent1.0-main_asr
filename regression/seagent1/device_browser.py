@@ -121,7 +121,10 @@ async def exercise(browser, url, work, case, out, row, python, env):
             if kind == "identity" and state.get("equipment_type"):
                 assert expected["equipment_type"] in panel, panel[:280]
                 if case["historical"]:
-                    assert not any(token in panel for token in ("_rov", "_robot")), panel[:280]
+                    for key, label in (("equipment_type", expected["equipment_type"]),
+                                       ("equipment_family", expected["equipment_type"].rsplit(" ", 1)[0])):
+                        field = page.locator(f'#collectedFields [data-slot-key="{key}"] .field-value')
+                        assert await field.inner_text() == label, panel[:280]
                     turn["display"] = expected["equipment_type"]
                 assert all((unit in panel) == (unit == expected["equipment_unit_id"]) for _, unit, _, _ in FLEET)
             elif want.get("equipment_unit_id"):

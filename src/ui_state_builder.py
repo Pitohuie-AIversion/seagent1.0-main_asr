@@ -172,7 +172,11 @@ def _build_slots(
     labels = {}
     if any(_valid_slot_value(slot_snapshot, key) for key in ("equipment_family", "equipment_type")):
         try:
-            device = manager.kb.validate_robot_selection_from_task_state(manager.task_state) or {}
+            selectors = {key: _valid_slot_value(slot_snapshot, key) for key in
+                         ("equipment_class", "equipment_family", "equipment_type", "equipment_unit_id")}
+            device = manager.kb.validate_robot_selection_from_task_state(
+                dict(selectors, task_type_key=task_type_key)
+            ) or {}
             labels = {"equipment_family": device.get("family_name"), "equipment_type": device.get("equipment_type")}
         except (AttributeError, RobotSelectionDataError):
             logger.debug("Device labels unavailable for current selection")

@@ -1052,7 +1052,10 @@ Please describe your operational requirements directly, or ask the question you 
           }
           valueSpan.appendChild(ul);
         } else {
-          valueSpan.textContent = formatUiStateValue(slot, displayVal);
+          // A verified legacy selector can store a registry ID while displaying its catalog name.
+          const verifiedDevice = slot.status === 'valid' &&
+            (slot.key === 'equipment_family' || slot.key === 'equipment_type');
+          valueSpan.textContent = verifiedDevice ? formatUiStateValue(slot) : formatUiStateValue(slot, displayVal);
         }
         row.appendChild(valueSpan);
 
