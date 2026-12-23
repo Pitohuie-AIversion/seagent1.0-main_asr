@@ -114,6 +114,8 @@ def audit(response):
     response.headers["X-Field-Injected"] = getattr(g, "field_injected", "")
     response.headers["X-Time-Injected"] = getattr(g, "injected", "")
     response.headers["X-Intake-Injected"] = getattr(g, "intake_injected", "")
+    if getattr(g, "hint_unresolved", False):
+        response.headers["X-Hint-Unresolved"] = "1"
     response.headers["X-Original-Route"] = getattr(g, "real_route", "")
     return response
 

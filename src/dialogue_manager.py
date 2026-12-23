@@ -70,6 +70,7 @@ from .knowledge_retriever import KnowledgeBase, RobotSelectionDataError
 from .extractor import TASK_SELECTION_FIELDS, ParameterExtractor, explicit_depth_metres
 from . import key_field_evidence as evidence
 from .depth_measurement import background_depths
+from .depth_decision import instruction as depth_instruction
 from .draft_result import assignment_keys, depth_read_reply, draft_result, read_state_fallback, same_depth_assignment
 from .publication_review import draft_version, has_conflict
 from .mission_language import (
@@ -794,6 +795,12 @@ class DialogueManager:
         projection = self._read_projection(message, route)
         if not projection:
             return ""
+        # A planner can mistake a fragment of a depth edit for a request
+        # for equipment advice. Never make that fragment a confirmable choice.
+        if (plan.read_followup.relation == "recommend"
+                and plan.read_followup.subject_type in RECOMMENDATION_FIELD_BY_SUBJECT
+                and not device_authorization.requests_advice(projection)):
+            return ""
         return self._answer_projected_read(projection, route, request_id)
 
     def _handle_non_task_route(self, user_message: str, route: IntentRouteResult, request_id: str) -> str:
@@ -1014,22 +1021,21 @@ class DialogueManager:
         task_name = self.task_state.get("task_type") or self.task_state.get("task_type_key")
         task_prefix = f"针对当前【{task_name}】任务，" if task_name else ""
 
+        def recommend(value):
+            # This is a read projection, even when other fields were committed.
+            return (
+                f"{task_prefix}我明确推荐{label}【{value}】。"
+                f"本次建议未修改{label}。若接受，请回复“确认采用该选择”。"
+            )
+
         # 兼容直接调用：没有用户原句时，模型初选若已是合法候选可直接使用。
         # 真实对话中则必须结合用户原句和候选证据复核，避免 TurnPlanner 在缺少
         # 候选说明时碰巧输出一个合法、但并不符合用户偏好的枚举值。
         if not user_message and selected and selected in allowed_values:
-            chosen = selected
-            return (
-                f"{task_prefix}我明确推荐{label}【{chosen}】。"
-                "本轮仅提供建议，尚未写入任务。若接受，请确认采用该选择。"
-            )
+            return recommend(selected)
 
         if len(allowed_values) == 1:
-            chosen = allowed_values[0]
-            return (
-                f"{task_prefix}当前任务的{label}推荐选项为【{chosen}】。"
-                "本轮建议采用该值，尚未写入任务。若接受，请确认采用该选择。"
-            )
+            return recommend(allowed_values[0])
 
         # 有原始用户表达时以它为唯一偏好证据；TurnPlanner 初选可能缺少候选说明，
         # 把它再次塞给消歧模型反而会制造冲突。仅在没有原句的兼容调用中使用初选。
@@ -1046,10 +1052,7 @@ class DialogueManager:
                 )
             )
             if chosen in allowed_values:
-                return (
-                    f"{task_prefix}我明确推荐{label}【{chosen}】。"
-                    "本轮仅提供建议，尚未写入任务。若接受，请确认采用该选择。"
-                )
+                return recommend(chosen)
             chosen = self.extractor.resolve_allowed_candidate(
                 semantic_input,
                 target_key,
@@ -1058,10 +1061,7 @@ class DialogueManager:
                 conversation_history=self.conversation_history,
             )
             if chosen in allowed_values:
-                return (
-                    f"{task_prefix}我明确推荐{label}【{chosen}】。"
-                    "本轮仅提供建议，尚未写入任务。若接受，请确认采用该选择。"
-                )
+                return recommend(chosen)
             # 用户没有给出足以区分候选的偏好时，允许 TurnPlanner 在合法域内
             # 直接做一次语义选择。这不是按列表顺序默认；selected 必须是模型明确
             # 输出且可通过当前字段别名归一到 allowed_values。包含明确偏好时，
@@ -1075,10 +1075,7 @@ class DialogueManager:
                     )
                 )
                 if selected_chosen in allowed_values:
-                    return (
-                        f"{task_prefix}我明确推荐{label}【{selected_chosen}】。"
-                        "本轮仅提供建议，尚未写入任务。若接受，请确认采用该选择。"
-                    )
+                    return recommend(selected_chosen)
                 selected_chosen = self.extractor.resolve_allowed_candidate(
                     selected,
                     target_key,
@@ -1087,15 +1084,9 @@ class DialogueManager:
                     conversation_history=self.conversation_history,
                 )
                 if selected_chosen in allowed_values:
-                    return (
-                        f"{task_prefix}我明确推荐{label}【{selected_chosen}】。"
-                        "本轮仅提供建议，尚未写入任务。若接受，请确认采用该选择。"
-                    )
+                    return recommend(selected_chosen)
             if selected in allowed_values:
-                return (
-                    f"{task_prefix}我明确推荐{label}【{selected}】。"
-                    "本轮仅提供建议，尚未写入任务。若接受，请确认采用该选择。"
-                )
+                return recommend(selected)
             logger.info(
                 "[GROUNDED_RECOMMEND] subject_text=%r 无法唯一映射到合法%s候选，"
                 "allowed=%r",
@@ -1109,7 +1100,7 @@ class DialogueManager:
         return (
             f"{task_prefix}当前任务允许的{label}选项有：{candidates}。\n"
             "目前信息不足以可靠推荐其中一个，请补充偏好或作业侧重点。"
-            "本轮尚未写入任务。"
+            f"本次建议未修改{label}。"
         )
 
     def _resolve_project_robot_classes(self, text: str) -> list[tuple[str, str]]:
@@ -2529,7 +2520,21 @@ class DialogueManager:
             )
         if not text and unsupported:
             return self._record_urgency_reply(message, refusal)
-        reply = self._process_internal(text, request_id)
+        # A separate request for a unit list must not consume a complete
+        # depth command. Validate the entire edit before splitting anything.
+        edit = device_authorization.before_menu(text)
+        key = self.task_state.get("task_type_key")
+        if key and edit and depth_instruction(edit):
+            reply = self._process_internal(edit, request_id)
+            try:
+                options = compatible_units(self.kb, key, self.task_state)
+                advice = device_authorization.menu(options, after_edit=True)
+            except (RobotSelectionDataError, OSError):
+                logger.warning("Device menu unavailable after draft edit", exc_info=True)
+                advice = "暂时无法获取设备候选，未修改设备。请稍后重试查询。"
+            reply += "\n\n" + advice
+        else:
+            reply = self._process_internal(text, request_id)
         return reply + ("\n" + refusal if unsupported else "")
 
     def _process_internal(self, user_message: str, request_id: str = "req_default", *, chosen=None) -> str:

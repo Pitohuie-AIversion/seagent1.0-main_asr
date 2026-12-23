@@ -1032,7 +1032,7 @@ def test_grounded_class_recommendation_targets_family_candidate() -> None:
     reply = dm.process("从合法机器人系列中明确只推荐一个，但先不要修改任务")
 
     assert "明确推荐机器人系列【观察级深海机器人】" in reply
-    assert "本轮仅提供建议，尚未写入任务" in reply
+    assert "本次建议未修改机器人系列" in reply and "尚未写入任务" not in reply
     assert "轻型工作级深海机器人" not in reply
     assert "AUV" not in reply
     assert llm.chat_calls == []

@@ -50,7 +50,7 @@ async def exercise(browser, url, work, case, out, row, python, env):
                         injected=r.headers.get("x-field-injected", ""),
                         skipped=r.headers.get("x-field-skipped", ""), reply=data["reply"][:680],
                         done=data["done"], can_publish=ui["actions"]["can_publish"])
-            if case["id"].startswith("DA"):
+            if case["id"].startswith(("DA", "DH")):
                 turn.update(model_proposals=json.loads(r.headers.get("x-depth-proposals", "null")),
                             original_route=r.headers.get("x-original-route", ""),
                             injected_route=r.headers.get("x-intake-injected", ""))
@@ -76,6 +76,24 @@ async def exercise(browser, url, work, case, out, row, python, env):
                             assert "重新确认" in data["reply"]
                         else:
                             assert turn["version"] == previous["version"], "read-only draft version changed"
+            if case["id"].startswith("DH"):
+                from device_hint_cases import check
+                previous = row["turns"][-2] if len(row["turns"]) > 1 else None
+                turn.update(reply=data["reply"], state=state, receipt=receipt.get("committed", {}),
+                            unresolved_injected=r.headers.get("x-hint-unresolved") == "1")
+                assert turn["unresolved_injected"] == step["kind"].endswith("ambiguous")
+                assert turn["injected_route"] == step["route"]
+                if step["route"]:
+                    assert calls and turn["original_route"]
+                check(turn["reply"], state, turn["version"], case, step["kind"],
+                      previous["version"] if previous else None)
+                if previous:
+                    if step["kind"].startswith("edit"):
+                        assert turn["committed"] == actual
+                        assert dict(previous["state"], **actual) == state
+                    elif step["kind"] != "accept":
+                        assert not turn["receipt"] and state == previous["state"]
+                assert not turn["can_publish"]
             assert actual == step["expected"], (actual, step["expected"])
             assert state.get("task_type") == step.get("task", case["task"]), state.get("task_type")
             assert turn["review"] == step["review"], turn["review"]
@@ -108,7 +126,7 @@ async def exercise(browser, url, work, case, out, row, python, env):
             restored = await (await rr.value).json()
             assert restored["session_id"] == sid and restored["ui_state"]["slot_version"] == turn["version"]
             assert projection(restored["collected"]) == actual
-            if case["id"].startswith(("WD", "DU", "DA")):
+            if case["id"].startswith(("WD", "DU", "DA", "DH")):
                 assert restored["collected"] == state
             if step["review"]:
                 assert not restored["ui_state"]["actions"]["can_publish"]
@@ -117,14 +135,21 @@ async def exercise(browser, url, work, case, out, row, python, env):
             for key, value in actual.items():
                 if key not in step["review"]:
                     assert str(value).removesuffix(".0") in panel, (value, panel[:120])
-            if case["id"].startswith(("DU", "DA")):
+            if case["id"].startswith(("DU", "DA", "DH")):
                 assert await page.locator("#messages .message.bot").last.get_attribute("data-original") == data["reply"]
                 turn["panel"] = panel
+                if case["id"].startswith("DH"):
+                    assert await page.locator("#publishTaskBtn").is_disabled()
+                    if step["kind"] == "accept":
+                        assert "观察级深海机器人" in panel
+                    else:
+                        assert "75HP" not in panel and "OBSROV-" not in panel
             turn["restored"] = True
         assert sum(t["calls"] for t in row["turns"]) > 0, "no real model calls"
         assert before == set(archive.glob("task_intent_*.json")), "unexpected archive"
         row["reached"] = True
-        if case["id"] in ("DA001", "DA002", "DA003", "DA021", "DA041", "DA071", "DA142", "DA170",
+        if case["id"] in ("DH001", "DH017", "DH033", "DH045", "DH046", "DH069", "DH070", "DH081", "DH089", "DH097", "DH098",
+                          "DA001", "DA002", "DA003", "DA021", "DA041", "DA071", "DA142", "DA170",
                           "DU001", "DU002", "DU003", "DU050", "DU073", "DU091", "K004", "K104", "K180", "K227", "K312", "K382", "K385"):
             await page.screenshot(path=out/(case["id"]+".png"), full_page=True)
     except Exception as exc:
@@ -141,11 +166,16 @@ async def main():
     parser.add_argument("--jobs", choices=range(1, 7), type=int, default=3)
     parser.add_argument("--ids", nargs="+")
     group = parser.add_mutually_exclusive_group()
+    group.add_argument("--device-hints", action="store_true")
     group.add_argument("--depth-edits", action="store_true")
     group.add_argument("--depth-decisions", action="store_true")
     group.add_argument("--depth-units", action="store_true")
     args = parser.parse_args()
-    if args.depth_decisions:
+    if args.device_hints:
+        from device_hint_cases import browser_cases
+        cases = list(browser_cases())
+        os.environ["INTAKE_TRIAL"] = "1"
+    elif args.depth_decisions:
         from depth_decision_cases import browser_cases
         cases = list(browser_cases())
     elif args.depth_units:
@@ -166,7 +196,7 @@ async def main():
     depth = args.depth_edits or args.depth_units or args.depth_decisions
     if args.depth_decisions:
         os.environ.update(DEPTH_DECISION_TRIAL="1", INTAKE_TRIAL="1")
-    os.environ.update(KEY_FIELD_TRIAL="0" if depth else "1",
+    os.environ.update(KEY_FIELD_TRIAL="0" if depth or args.device_hints else "1",
                       DEPTH_UNIT_TRIAL="1" if args.depth_units else "0",
                       DEPTH_EDIT_TRIAL="1" if depth else "0",
                       SEAGENT_ALLOW_SIMULATION_CONTROLS="1")

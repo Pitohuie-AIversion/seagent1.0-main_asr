@@ -109,9 +109,30 @@ def discard_device_proposals(extraction):
             issues.remove(reason)
 
 
-def menu(options):
+def requests_advice(text):
+    return bool(re.search(r"推荐|建议|选型|哪(?:种|款|台|个)|适合|合适|怎么选|如何选|\b(?:recommend\w*|suggest\w*|which)\b",
+                          text, re.I) and not re.search(r"(?:不要|不必|无需|别|不用|暂不|先不)(?:再)?(?:推荐|建议)", text))
+
+
+def before_menu(text):
+    """Only detach an independent request, never a constraint or a preference."""
+    match = re.fullmatch(
+        r"(.+?)[，,。；;]\s*(?:再|然后|顺便|另外)?(?:请|帮我|请帮我)?"
+        r"推荐(?:一台|一个|一下|个)?(?:合适的|适用的)?(?:设备|机号|机器人|单机)[。！!]*", text.strip(),
+    )
+    # A bare depth can describe the selection criteria without authorizing
+    # an edit. Require an independent imperative as well as a valid binding.
+    if match and re.search(r"(?:改|设置|设定|设|调整)[成为]", match[1]):
+        return match[1]
+    return None
+
+
+def menu(options, *, after_edit=False):
     if not options:
         return "暂无可选设备。未修改设备。"
+    if after_edit:
+        # Ordinal confirmation is reserved for a standalone, exact menu.
+        return f"{_MENU}：{'、'.join(options)}。未修改设备，请明确指定机号。作业条件仍需通过准入校验。"
     lines = [f"{i}. {unit}" for i, unit in enumerate(options, 1)]
     return "\n".join([_MENU + "：", *lines, "未修改设备，请按序号或机号明确选择。"])
 
