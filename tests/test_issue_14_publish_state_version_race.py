@@ -25,7 +25,8 @@ def _setup_dm(tmp_dir: Path, intent_suffix: str) -> DialogueManager:
     dm = DialogueManager(kb=kb)
     now_str = get_current_datetime().isoformat(timespec="seconds")
     dm.task_state = {
-        "task_type": "海底管道巡检",
+        "task_type": "管缆巡检",
+        "payload": ["多波束声呐系统"],
         "task_type_key": "pipeline_inspection",
         "cable_type": "海底油气管道",
         "equipment_class": "observation_rov",
@@ -68,6 +69,9 @@ def _setup_dm(tmp_dir: Path, intent_suffix: str) -> DialogueManager:
     dm.slot_store.slots["task_id"].status = "valid"
     dm._last_built_json = dict(dm.task_state)
     dm.phase = "confirming"
+    # Exercise the telemetry race only after a publishable review exists.
+    from src.publication_review import publication_token
+    assert publication_token(dm, "race-test")
     return dm
 
 
