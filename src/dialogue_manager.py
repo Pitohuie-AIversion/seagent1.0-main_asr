@@ -294,7 +294,7 @@ from .trial_metrics import classify_confirmation, classify_validation, measure_s
 from .trial_schedule import plan_beyond_trial
 from .draft_turn import (
     depth_answer_segments,
-    evidence_text, explicit_current_draft_edits, has_business_question, requires_existing_draft, scope_draft_turn,
+    evidence_text, has_business_question, scope_draft_turn,
     select_current_draft_condition, select_turn_segments, stated_in_draft_text, turn_segments,
     write_projection,
 )
@@ -306,6 +306,8 @@ from . import payload_editor, device_authorization, device_consistency
 from .knowledge_query_service import read_turn, catalogue_answer, status_target, telemetry_issue
 from .query_context import Scope, task_history, last_query_context, scope_for, explicit_query
 from . import decision_trace
+from .draft_routing import project_draft_route
+from .draft_transition import changed_parameters, constraint_scope, plan_progress, record_review, valid_task_key
 from .parameter_intent import decide_parameters, device_instruction, edit_with_menu
 from .turn_decisions import (
     JobChoice, apply_device_evidence, choose, compatible_units, device_intent, class_mismatch_reply, selection_mismatch,
@@ -3020,10 +3022,11 @@ class DialogueManager:
         device_order = device_instruction(
             route_text, device, target=target, draft_key=draft_key, deferred=deferred,
         )
+        reference_only = device_reference_only(route_text, device)
         mismatch = ""
         if (device_order and target_key and not execution_control_requested
                 and old_phase not in {"done", "rejected"} and not urgency.read_only
-                and not device_reference_only(route_text, device)):
+                and not reference_only):
             mismatch = selection_mismatch(self.kb, target_key, device)
         incompatible = bool(mismatch)
         if incompatible and (has_draft or device.unit or device.models):
@@ -3047,6 +3050,7 @@ class DialogueManager:
             automatic_unit = options[0]
             user_message = route_text = "指定机器人编号 " + automatic_unit
             device = device_intent(route_text, self.kb)
+            reference_only = device_reference_only(route_text, device)
         route = self.intent_router.route(
             user_message=route_text,
             conversation_history=task_history(self.conversation_history),
@@ -3083,7 +3087,7 @@ class DialogueManager:
             return self._record_urgency_reply(
                 user_message, "未创建或修改任务。若要咨询，请说明需要核对的内容。",
             )
-        if device_reference_only(route_text, device) and not execution_control_requested:
+        if reference_only and not execution_control_requested:
             decision_trace.hold("device_reference")
             self._pending_urgency = pending_urgency
             if device_change_declined(route_text):
@@ -3139,37 +3143,16 @@ class DialogueManager:
         force_write = decision.write
         if force_write:
             decision_trace.write(decision.fields, form=form_task, device=device_order, tools=tool_order)
-        if force_write and (decision.strict or decision.fields or not plan or plan.operation != "WRITE"
-                            or plan.request_scope in {"off_topic", "reported"}):
-            route = IntentRouteResult("WRITE", 1.0, "explicit_parameter_instruction", source="intake_evidence")
-            plan = None
-            strict_scope = strict_scope or decision.strict
-        request_scope = plan.request_scope if plan else None
-        edit_ids = explicit_current_draft_edits(route_text)
-        followup_plan = None
-        if edit_ids and plan and plan.operation == "READ":
-            parts = turn_segments(route_text)
-            read_ids = tuple(
-                number for number in plan.read_segments
-                if number not in edit_ids and (
-                    has_business_question(parts.get(number, "")) or parts.get(number, "").endswith(("?", "？"))
-                )
-            )
-            if read_ids:
-                followup_plan = replace(plan, read_segments=read_ids)
-            if has_draft:
-                plan = replace(
-                    plan, operation="WRITE", dialogue_mode="task_collection", query_intent=None,
-                    request_scope="mixed_off_topic" if draft_turn.off_topic else "mixed",
-                    write_segments=edit_ids, read_followup=followup_plan,
-                )
-                route = plan.to_intent_route_result()
-                request_scope = plan.request_scope
-        needs_existing_draft = bool(edit_ids) or (
-            request_scope not in {"off_topic", "reported"}
-            and plan and plan.operation in {"WRITE", "CLARIFY"} and requires_existing_draft(route_text)
+        projection = project_draft_route(
+            route_text, route, decision, has_draft=has_draft, strict=strict_scope, off_topic=draft_turn.off_topic,
         )
-        if not has_draft and needs_existing_draft:
+        route = projection.route
+        strict_scope = projection.strict
+        plan = route.interaction_plan
+        request_scope = plan.request_scope if plan else None
+        if not has_draft and projection.needs_draft:
+            edit_ids = projection.edit_ids
+            followup_plan = projection.followup
             written_text = select_turn_segments(route_text, edit_ids) if edit_ids else route_text
             named_tasks = mentioned_tasks(written_text, self.kb.get_task_type_map())
             name = next(iter(named_tasks)) if len(named_tasks) == 1 else None
@@ -3387,14 +3370,7 @@ class DialogueManager:
         new_unresolved.extend(evidence.reviews(previous_fields, (), {}, new_slots))
         time_decision = None
 
-        task_type_slot = new_slots.get("task_type_key")
-        task_type_key = (
-            task_type_slot.value
-            if task_type_slot
-            and task_type_slot.status == "valid"
-            and task_type_slot.value is not None
-            else None
-        )
+        task_type_key = valid_task_key(new_slots)
         had_task_type_key_at_turn_start = task_type_key is not None
         current_state = self.slot_store.get_task_state()
         state_before_turn = dict(current_state)
@@ -3599,14 +3575,7 @@ class DialogueManager:
 
             self._apply_updates_in_transaction(stage1_updates, new_slots)
 
-            task_type_slot = new_slots.get("task_type_key")
-            task_type_key = (
-                task_type_slot.value
-                if task_type_slot
-                and task_type_slot.status == "valid"
-                and task_type_slot.value is not None
-                else None
-            )
+            task_type_key = valid_task_key(new_slots)
 
         # WRITE 已由 TurnPlanner 结合上下文判定。不要再根据原句关键词决定是否
         # 调用参数抽取，否则自然表达会在模型判断后被第二道语义门静默丢弃。
@@ -4416,12 +4385,7 @@ class DialogueManager:
                 proposed_pending_rov = self.extractor.resolve_rov_description(
                     stage2_updates["rov_description"].get("value") if isinstance(stage2_updates["rov_description"], dict) else str(stage2_updates["rov_description"]),
                     all_rovs,
-                    (
-                        new_slots["task_type_key"].value
-                        if new_slots.get("task_type_key")
-                        and new_slots["task_type_key"].status == "valid"
-                        else None
-                    )
+                    valid_task_key(new_slots),
                 )
         else:
             if extraction_res.get("unresolved"):
@@ -4429,32 +4393,7 @@ class DialogueManager:
                     if u not in new_unresolved:
                         new_unresolved.append(u)
 
-        # 同一油田、同一点位时，后续修改其他参数不能重置用户已经确认的坐标。
-        of_id_slot = new_slots.get("oilfield_entity_id")
-        point = new_slots.get("oilfield_coordinates")
-        old_entity = self.slot_store.slots.get("oilfield_entity_id")
-        retained_point = (
-            old_entity and of_id_slot and old_entity.value == of_id_slot.value
-            and point and point.status == "valid" and point.value is not None
-            and point.value == state_before_turn.get("oilfield_coordinates")
-        )
-        if of_id_slot and of_id_slot.status == "valid" and of_id_slot.value and not retained_point:
-            has_explicit_coord = False
-            if user_message:
-                kw = ["北纬", "南纬", "东经", "西经", "纬度", "经度", "坐标", "lat", "lon", "coord"]
-                if any(k in user_message.lower() for k in kw) or re.search(r"[（(]\s*[-+]?\d+(?:\.\d*)?\s*[,，、/]\s*[-+]?\d+(?:\.\d*)?\s*[）)]", user_message):
-                    has_explicit_coord = True
-            if not has_explicit_coord:
-                try:
-                    ctx_res = self.oilfield_linker.evaluate_context(entity_id=str(of_id_slot.value))
-                    if ctx_res and ctx_res.default_coordinates:
-                        if "oilfield_coordinates" not in new_slots:
-                            new_slots["oilfield_coordinates"] = Slot("oilfield_coordinates")
-                        new_slots["oilfield_coordinates"].value = ctx_res.default_coordinates
-                        new_slots["oilfield_coordinates"].status = "valid"
-                        new_slots["oilfield_coordinates"].source = "oilfield_default"
-                except Exception:
-                    pass
+        self._apply_oilfield_default(new_slots, state_before_turn, user_message)
 
         if defer_robot_unit:
             self._defer_robot_unit_selection(new_slots)
@@ -4469,25 +4408,9 @@ class DialogueManager:
                 "emergency_mode", value=urgency_mode, status="valid", value_type="boolean", source="user",
             )
 
-        # Compute changed fields based on proposed updates
-        changed_fields = set()
-        for k, v in merged_updates.items():
-            if k not in ("emergency_mode", "rov_description", "__clear_oilfield_name", "__clear_pending_oilfield") and v is not None and v != "":
-                old_val = self.slot_store.slots.get(k).value if self.slot_store.slots.get(k) else None
-                if old_val != v:
-                    changed_fields.add(k)
-
+        changed_fields = changed_parameters(self.slot_store.slots, merged_updates)
         proposed_whitelist = {item for item in self._soft_whitelist if item[0] not in changed_fields}
-
-        # Normalize and validate inside transaction working dict new_slots
-        curr_task_type_slot = new_slots.get("task_type_key")
-        curr_task_type_key = (
-            curr_task_type_slot.value
-            if curr_task_type_slot
-            and curr_task_type_slot.status == "valid"
-            and curr_task_type_slot.value is not None
-            else None
-        )
+        curr_task_type_key = valid_task_key(new_slots)
         skip_keys = None
         if apply_plan is not None:
             # Dynamic allowed-value fields were normalized before specialized
@@ -4496,27 +4419,9 @@ class DialogueManager:
             # safely keep the V2 single-normalization fast path.
             dynamic_keys = self._dynamic_allowed_schema_keys(field_defs)
             skip_keys = set(apply_plan.normalized_schema_keys) - dynamic_keys
-        try:
-            # Some older schemas omit the derived name, and a unique
-            # descendant can be selected without an explicit unit update.
-            unit = new_slots.get("equipment_unit_id")
-            name = new_slots.get("equipment_name")
-            if (selection and selection.unit and unit and unit.status == "valid"
-                    and unit.value == selection.unit and (not name or name.status == "missing")):
-                info = self.kb._resolve_robot_unit_exact(selection.unit, curr_task_type_key)
-                if info:
-                    new_slots["equipment_name"] = Slot(
-                        "equipment_name", value=info["display_name"], status="valid", source="auto",
-                    )
-            self._normalize_and_validate_in_transaction(
-                new_slots, curr_task_type_key, skip_schema_keys=skip_keys, mode=proposed_mode,
-            )
-            failure = selection and selection.check(new_slots, self.kb, self.builder, proposed_mode, catalog)
-        except (RobotSelectionDataError, OSError):
-            if selection is None:
-                raise
-            logger.warning("Device validation interrupted", exc_info=True)
-            failure = "device_unavailable"
+        failure = self._validate_draft_selection(
+            new_slots, curr_task_type_key, proposed_mode, selection, catalog, skip_keys,
+        )
         if failure:
             decision_trace.hold(failure)
             reply = device_consistency.failure_reply(failure, dict(state_before_turn, payload=saved_tools))
@@ -4526,7 +4431,8 @@ class DialogueManager:
             )
             return self._record_urgency_reply(user_message, reply)
 
-        curr_task_type_key = new_slots.get("task_type_key").value if (new_slots.get("task_type_key") and new_slots.get("task_type_key").status == "valid") else None
+        # Validation can invalidate the proposed task key.
+        curr_task_type_key = valid_task_key(new_slots)
 
         decision_trace.checked(
             verified_fields, field_review, device=None if defer_robot_unit else device,
@@ -4537,150 +4443,42 @@ class DialogueManager:
                               if not isinstance(x, dict) or x.get("kind") != evidence.REVIEW]
             for review in evidence.reviews(() if transition_state_active else previous_fields,
                                            field_review, verified_fields, new_slots):
-                new_unresolved.append(review)
-                if review["message"] not in turn_unresolved:
-                    turn_unresolved.append(review["message"])
+                record_review(review, new_unresolved, turn_unresolved)
 
         if time_decision or previous_window:
             new_unresolved = [x for x in new_unresolved if x != previous_window]
-            if transition_state_active:
-                previous_window = None
-            pending = times.reconcile(time_decision, previous_window, new_slots,
-                                      {} if transition_state_active else self.slot_store.slots,
-                                      merged_updates, turn_unresolved)
-            if pending:
-                new_unresolved.append(pending)
-                if pending["message"] not in turn_unresolved:
-                    turn_unresolved.append(pending["message"])
-
-        # Auto-generate internal_id (UUIDv4) and task_id inside new_slots BEFORE commit
-        if curr_task_type_key:
-            internal_id_slot = new_slots.get("internal_id")
-            if not internal_id_slot or internal_id_slot.status != "valid" or not internal_id_slot.value:
-                new_uuid = str(uuid.uuid4())
-                if "internal_id" not in new_slots:
-                    new_slots["internal_id"] = Slot("internal_id")
-                new_slots["internal_id"].value = new_uuid
-                new_slots["internal_id"].status = "valid"
-                new_slots["internal_id"].source = "auto"
-                new_slots["internal_id"].raw_value = None
-                new_slots["internal_id"].value_type = "string"
-
-            task_id_slot = new_slots.get("task_id")
-            # 草稿阶段仅预览编号：不消耗正式序号，不写 valid status。
-            # 只有当前没有任何 preview 或已有 valid 编号（来自正式 reserve）时才刷新预览。
-            # 正式编号在用户确认发布时由 _publish_confirmed_task 调用 reserve_task_id() 分配。
-            existing_valid = (
-                task_id_slot
-                and task_id_slot.status == "valid"
-                and task_id_slot.value is not None
-                and validate_task_id_for_task_type(str(task_id_slot.value), curr_task_type_key, self.kb.task_schemas)
-                and task_id_slot.source == "auto_reserved"  # 只有正式预约的才保留
+            pending = times.reconcile(
+                time_decision, None if transition_state_active else previous_window, new_slots,
+                {} if transition_state_active else self.slot_store.slots, merged_updates, turn_unresolved,
             )
-            if not existing_valid:
-                try:
-                    preview_id = self.builder.preview_task_id(curr_task_type_key)
-                except IdReservationError:
-                    # 底层 ID 序列配置错误或 counter 损坏时 Fail Closed，不吞异常
-                    raise
-                except Exception as _preview_err:
-                    logger.warning(
-                        "[DM] non-fatal preview_task_id failed for %s: %s", curr_task_type_key, _preview_err
-                    )
-                    preview_id = None
-                if preview_id is not None:
-                    if "task_id" not in new_slots:
-                        new_slots["task_id"] = Slot("task_id")
-                    # candidate_value: 预估编号，仅供展示，不进入 TaskIntent
-                    new_slots["task_id"].candidate_value = preview_id
-                    new_slots["task_id"].status = "candidate"
-                    new_slots["task_id"].source = "auto_preview"
-                    new_slots["task_id"].value = None          # 正式值为空，防止被 prepare() 误用
-                    new_slots["task_id"].raw_value = None
-                    new_slots["task_id"].value_type = "string"
-                    new_slots["task_id"].validation_error = None
+            if pending:
+                record_review(pending, new_unresolved, turn_unresolved)
 
-        proposed_phase = self.phase
-
-        # Preview the proposed schema without changing the visible draft
-        # until the SlotStore transaction has committed.
-        required_schema = self.builder.get_schema(curr_task_type_key, proposed_mode) if curr_task_type_key else []
-        pending_review = bool(times.review(new_unresolved) or evidence.pending(new_unresolved)
-                              or any(slot.status == "conflict" for slot in new_slots.values()))
-        cand_missing = pending_review or not curr_task_type_key or any(
-            field["type"] not in ("auto", "fixed")
-            and (not (slot := new_slots.get(field["key"])) or slot.status != "valid" or slot.value is None)
-            for field in required_schema
+        revising = old_phase == "done"
+        if curr_task_type_key:
+            self._prepare_draft_identifiers(new_slots, curr_task_type_key)
+        schema = self.builder.get_schema(curr_task_type_key, proposed_mode) if curr_task_type_key else []
+        progress = plan_progress(
+            new_slots, new_unresolved, schema, task_key=curr_task_type_key, phase=self.phase,
+            revising=revising, mode_changed=proposed_mode != mode_before,
         )
+        if progress.needs_intent_id:
+            self._allocate_draft_intent(new_slots)
 
-        # Auto-generate intent_id inside new_slots BEFORE commit when all required slots are present or when revising a done task
-        if old_phase == "done" or (curr_task_type_key and not cand_missing):
-            intent_id_slot = new_slots.get("intent_id")
-            if old_phase == "done" or not intent_id_slot or intent_id_slot.status != "valid" or not intent_id_slot.value:
-                today = get_current_datetime().strftime("%Y%m%d")
-                from .task_intent_builder import get_task_dir
-                task_dir = get_task_dir(create=False)
-                from .id_sequence import next_daily_id
-                ti_intent_id = next_daily_id("TI", today, 2, [(task_dir, "intent_id")])
-                if "intent_id" not in new_slots:
-                    new_slots["intent_id"] = Slot("intent_id")
-                new_slots["intent_id"].value = ti_intent_id
-                new_slots["intent_id"].status = "valid"
-                new_slots["intent_id"].source = "auto"
-                new_slots["intent_id"].raw_value = None
-
-        if old_phase == "done":
-            proposed_phase = "confirming" if not cand_missing else "collecting"
-        elif cand_missing and (proposed_mode != mode_before or pending_review) and proposed_phase == "confirming":
-            proposed_phase = "collecting"
-        elif not cand_missing and proposed_phase not in ("blocked_hard", "blocked_soft", "confirming", "done"):
-            proposed_phase = "confirming"
-
-        # Atomic single commit with optimistic version validation
+        # The write boundary. No phase, whitelist or visible field may change on version conflict.
         self.slot_store.commit_transaction(
-            new_slots,
-            new_unresolved,
-            request_id=request_id,
-            expected_version=expected_version,
+            new_slots, new_unresolved, request_id=request_id, expected_version=expected_version,
         )
-
-        if old_phase == "done":
+        if revising:
             self.final_result = None
-
         if time_decision:
             logger.info("[TIME_DECISION] request_id=%s draft_version=%s decision=%s blocked=%s", request_id,
                         self.slot_store.version, time_decision.audit(), bool(times.review(new_unresolved)))
-
-        # Apply proposed instance state AFTER successful commit
-        self.mode = proposed_mode
-        self._transition_phase(proposed_phase, reason="task_modified")
-        self._soft_whitelist = proposed_whitelist
-        self._pending_rov_candidates = proposed_pending_rov
-
-        # Re-derive from slot_store (SSOT)
-        self.task_state = self.slot_store.get_task_state()
-        if curr_task_type_key:
-            required_schema = self.builder.get_schema(curr_task_type_key, self.mode)
-            user_req_schema = [f for f in required_schema if f.get("type") not in ("auto", "fixed")]
-            built = self.slot_store.get_built_json()
-            missing = self.slot_store.get_missing_slots(
-                user_req_schema,
-                allowed_values_resolver=lambda field: self.builder.resolve_allowed_values(
-                    field,
-                    curr_task_type_key,
-                    self.task_state,
-                ),
-            )
-            self._last_missing = missing
-        else:
-            built = {}
-            missing = [{"key": "task_type", "label": "任务类型", "type": "string",
-                        "allowed_values": self.kb.get_all_task_type_values()}]
-            self._last_missing = missing
-        self._last_built_json = built
-
-        self.task_start_now = self.is_start_time_near_now()
-
+        self._apply_committed_draft(
+            curr_task_type_key, mode=proposed_mode, phase=progress.phase,
+            whitelist=proposed_whitelist, candidates=proposed_pending_rov,
+        )
+        missing = self._last_missing
 
         pending_oilfield_reply = self._build_pending_oilfield_reply()
         if pending_oilfield_reply:
@@ -4692,67 +4490,20 @@ class DialogueManager:
                 self._get_committed_turn_updates(merged_updates, state_before_turn),
                 turn_unresolved, missing, prefix=pending_oilfield_reply,
             )
-            self.conversation_history.append({"role": "user", "content": user_message})
-            self.conversation_history.append({"role": "assistant", "content": pending_oilfield_reply})
-            return pending_oilfield_reply
+            return self._record_urgency_reply(user_message, pending_oilfield_reply)
 
-
-        # 约束检查
-        ALL_FIELDS = {"task_type", "start_time", "end_time", "cable_position", "cable_type", "start_point", "end_point",
-                      "water_depth", "equipment_family", "equipment_type", "equipment_name", "equipment_unit_id",
-                      "payload", "oilfield_name",
-                      "oilfield_coordinates", "wellhead_id"}
-
-        if not missing and self.phase not in ("blocked_hard", "blocked_soft"):
-            constraint_context = self._run_constraint_check(ALL_FIELDS, purpose="preview")
-        elif not missing and self.phase == "blocked_soft":
-            constraint_context = self._run_constraint_check(changed_fields, purpose="preview")
-        elif not missing and self.phase == "blocked_hard":
-            constraint_context = self._run_constraint_check(ALL_FIELDS, purpose="preview")
-        else:
-            constraint_context = self._run_constraint_check(changed_fields, purpose="interactive")
-
-        # 约束处理可能把 blocked_soft/blocked_hard 解除为 collecting。若此时
-        # 必填字段已经齐全，必须继续完成本轮状态收敛，不能停在“无缺失但仍收集”。
-        if (
-            not missing and not pending_review
-            and self.phase == "collecting"
-            and constraint_context.get("type") == "none"
-        ):
-            self._transition_phase(
-                "confirming",
-                reason="constraints_resolved_and_required_slots_complete",
-            )
+        constraint_context = self._check_committed_draft(changed_fields, missing, progress.pending_review)
 
         accepted_updates = self._get_committed_turn_updates(
             merged_updates,
             state_before_turn,
         )
 
-        if urgency_mode is not None:
-            reply = self._urgency_transition_reply(mode_before)
-        elif ordinary_draft_task and self.task_state.get("task_type"):
-            task_name = self.task_state["task_type"]
-            if self._reply_in_english:
-                reply = f"Created a draft for {EN_MISSION_VALUES.get(task_name, task_name)}."
-            else:
-                reply = f"已创建「{task_name}」草稿。"
-        elif urgency.scoped:
-            reply = self._current_urgency_summary()
-        else:
-            reply = ""
-        if automatic_unit and self.task_state.get("equipment_unit_id") == automatic_unit:
-            reply += f"已按您的授权自动选择 {automatic_unit}。"
-        if incompatible:
-            reply = mismatch + reply
-        elif unknown_unit:
-            reply = ("Unregistered robot ID. Please check the ID. " if self._reply_in_english
-                     else "该机号未登记，未选择替代设备，请核对编号。") + reply
-        elif defer_robot_unit and not self.task_state.get("equipment_unit_id"):
-            reply = ("Unit selection is pending. " if self._reply_in_english else "具体机号暂未选择。") + reply
-        if route_edit.deferred:
-            reply += ("Deferred route coordinates left unchanged. " if self._reply_in_english
-                      else "、".join(route_edit.deferred) + "待定，本轮未修改。")
+        reply = self._draft_receipt_prefix(
+            mode_before=mode_before, urgency_mode=urgency_mode, ordinary_draft_task=ordinary_draft_task,
+            scoped=urgency.scoped, automatic_unit=automatic_unit, mismatch=mismatch, unknown_unit=unknown_unit,
+            defer_robot_unit=defer_robot_unit, deferred_points=route_edit.deferred,
+        )
         # A request for the remaining fields is answered by the same receipt,
         # after writing. Do not append a second summary of the same draft.
         followup_plan = getattr(route.interaction_plan, "read_followup", None)
@@ -4781,19 +4532,199 @@ class DialogueManager:
             else:
                 reply = f"操作失败：{err_msg}"
 
-        followup = "" if asks_missing else self._answer_followup_read(route_text, route.interaction_plan, request_id)
+        reply = self._append_draft_advice(
+            reply, route_text, route.interaction_plan, request_id, asks_missing=asks_missing,
+            off_topic=draft_turn.off_topic or request_scope == "mixed_off_topic",
+        )
+        return self._record_urgency_reply(user_message, reply)
+
+    def _append_draft_advice(self, reply, route_text, plan, request_id, *, asks_missing, off_topic):
+        """Answer follow-ups against committed state without claiming any further writes."""
+        followup = "" if asks_missing else self._answer_followup_read(route_text, plan, request_id)
         if followup:
             answer = _without_draft_mutation_claims(followup)
             if answer:
                 reply = f"{reply}\n\n{answer}"
-        if draft_turn.off_topic or request_scope == "mixed_off_topic":
+        if off_topic:
             if self._reply_in_english:
                 reply += "\nI can only help with the underwater operations part of this request."
             else:
                 reply += "\n这条消息里的其他请求超出了水下作业支持范围。"
-        self.conversation_history.append({"role": "user", "content": user_message})
-        self.conversation_history.append({"role": "assistant", "content": reply})
         return reply
+
+    def _apply_oilfield_default(self, new_slots, state_before_turn, user_message):
+        # 同一油田、同一点位时，后续修改其他参数不能重置用户已经确认的坐标。
+        of_id_slot = new_slots.get("oilfield_entity_id")
+        point = new_slots.get("oilfield_coordinates")
+        old_entity = self.slot_store.slots.get("oilfield_entity_id")
+        retained_point = (
+            old_entity and of_id_slot and old_entity.value == of_id_slot.value
+            and point and point.status == "valid" and point.value is not None
+            and point.value == state_before_turn.get("oilfield_coordinates")
+        )
+        if of_id_slot and of_id_slot.status == "valid" and of_id_slot.value and not retained_point:
+            has_explicit_coord = False
+            if user_message:
+                kw = ["北纬", "南纬", "东经", "西经", "纬度", "经度", "坐标", "lat", "lon", "coord"]
+                if any(k in user_message.lower() for k in kw) or re.search(r"[（(]\s*[-+]?\d+(?:\.\d*)?\s*[,，、/]\s*[-+]?\d+(?:\.\d*)?\s*[）)]", user_message):
+                    has_explicit_coord = True
+            if not has_explicit_coord:
+                try:
+                    ctx_res = self.oilfield_linker.evaluate_context(entity_id=str(of_id_slot.value))
+                    if ctx_res and ctx_res.default_coordinates:
+                        if "oilfield_coordinates" not in new_slots:
+                            new_slots["oilfield_coordinates"] = Slot("oilfield_coordinates")
+                        new_slots["oilfield_coordinates"].value = ctx_res.default_coordinates
+                        new_slots["oilfield_coordinates"].status = "valid"
+                        new_slots["oilfield_coordinates"].source = "oilfield_default"
+                except Exception:
+                    pass
+
+    def _validate_draft_selection(self, new_slots, task_key, mode, selection, catalog, skip_keys):
+        try:
+            # Some older schemas omit the derived name, and a unique
+            # descendant can be selected without an explicit unit update.
+            unit = new_slots.get("equipment_unit_id")
+            name = new_slots.get("equipment_name")
+            if (selection and selection.unit and unit and unit.status == "valid"
+                    and unit.value == selection.unit and (not name or name.status == "missing")):
+                info = self.kb._resolve_robot_unit_exact(selection.unit, task_key)
+                if info:
+                    new_slots["equipment_name"] = Slot(
+                        "equipment_name", value=info["display_name"], status="valid", source="auto",
+                    )
+            self._normalize_and_validate_in_transaction(
+                new_slots, task_key, skip_schema_keys=skip_keys, mode=mode,
+            )
+            return selection and selection.check(new_slots, self.kb, self.builder, mode, catalog)
+        except (RobotSelectionDataError, OSError):
+            if selection is None:
+                raise
+            logger.warning("Device validation interrupted", exc_info=True)
+            return "device_unavailable"
+
+    def _prepare_draft_identifiers(self, new_slots, curr_task_type_key):
+        internal_id_slot = new_slots.get("internal_id")
+        if not internal_id_slot or internal_id_slot.status != "valid" or not internal_id_slot.value:
+            new_uuid = str(uuid.uuid4())
+            if "internal_id" not in new_slots:
+                new_slots["internal_id"] = Slot("internal_id")
+            new_slots["internal_id"].value = new_uuid
+            new_slots["internal_id"].status = "valid"
+            new_slots["internal_id"].source = "auto"
+            new_slots["internal_id"].raw_value = None
+            new_slots["internal_id"].value_type = "string"
+
+        task_id_slot = new_slots.get("task_id")
+        # 草稿阶段仅预览编号：不消耗正式序号，不写 valid status。
+        # 只有当前没有任何 preview 或已有 valid 编号（来自正式 reserve）时才刷新预览。
+        # 正式编号在用户确认发布时由 _publish_confirmed_task 调用 reserve_task_id() 分配。
+        existing_valid = (
+            task_id_slot
+            and task_id_slot.status == "valid"
+            and task_id_slot.value is not None
+            and validate_task_id_for_task_type(str(task_id_slot.value), curr_task_type_key, self.kb.task_schemas)
+            and task_id_slot.source == "auto_reserved"  # 只有正式预约的才保留
+        )
+        if not existing_valid:
+            try:
+                preview_id = self.builder.preview_task_id(curr_task_type_key)
+            except IdReservationError:
+                # 底层 ID 序列配置错误或 counter 损坏时 Fail Closed，不吞异常
+                raise
+            except Exception as _preview_err:
+                logger.warning(
+                    "[DM] non-fatal preview_task_id failed for %s: %s", curr_task_type_key, _preview_err
+                )
+                preview_id = None
+            if preview_id is not None:
+                if "task_id" not in new_slots:
+                    new_slots["task_id"] = Slot("task_id")
+                # candidate_value: 预估编号，仅供展示，不进入 TaskIntent
+                new_slots["task_id"].candidate_value = preview_id
+                new_slots["task_id"].status = "candidate"
+                new_slots["task_id"].source = "auto_preview"
+                new_slots["task_id"].value = None          # 正式值为空，防止被 prepare() 误用
+                new_slots["task_id"].raw_value = None
+                new_slots["task_id"].value_type = "string"
+                new_slots["task_id"].validation_error = None
+
+    def _allocate_draft_intent(self, new_slots):
+        today = get_current_datetime().strftime("%Y%m%d")
+        from .task_intent_builder import get_task_dir
+        task_dir = get_task_dir(create=False)
+        from .id_sequence import next_daily_id
+        ti_intent_id = next_daily_id("TI", today, 2, [(task_dir, "intent_id")])
+        if "intent_id" not in new_slots:
+            new_slots["intent_id"] = Slot("intent_id")
+        new_slots["intent_id"].value = ti_intent_id
+        new_slots["intent_id"].status = "valid"
+        new_slots["intent_id"].source = "auto"
+        new_slots["intent_id"].raw_value = None
+
+    def _apply_committed_draft(self, task_key, *, mode, phase, whitelist, candidates):
+        """Project the committed store without another write or ID reservation."""
+        self.mode = mode
+        self._transition_phase(phase, reason="task_modified")
+        self._soft_whitelist = whitelist
+        self._pending_rov_candidates = candidates
+        self.task_state = self.slot_store.get_task_state()
+        if task_key:
+            built = self.slot_store.get_built_json()
+            self._last_missing = self._missing_user_fields(task_key)
+            self._last_built_json = built
+        else:
+            self._last_missing = [{"key": "task_type", "label": "任务类型", "type": "string",
+                                   "allowed_values": self.kb.get_all_task_type_values()}]
+            self._last_built_json = {}
+        self.task_start_now = self.is_start_time_near_now()
+
+    def _check_committed_draft(self, changed_fields, missing, pending_review):
+        fields, purpose = constraint_scope(self.phase, missing, changed_fields)
+        constraint_context = self._run_constraint_check(fields, purpose=purpose)
+        # 约束处理可能把 blocked_soft/blocked_hard 解除为 collecting。若此时
+        # 必填字段已经齐全，必须继续完成本轮状态收敛，不能停在“无缺失但仍收集”。
+        if (
+            not missing and not pending_review
+            and self.phase == "collecting"
+            and constraint_context.get("type") == "none"
+        ):
+            self._transition_phase(
+                "confirming",
+                reason="constraints_resolved_and_required_slots_complete",
+            )
+        return constraint_context
+
+    def _draft_receipt_prefix(
+        self, *, mode_before, urgency_mode, ordinary_draft_task, scoped, automatic_unit,
+        mismatch, unknown_unit, defer_robot_unit, deferred_points,
+    ):
+        if urgency_mode is not None:
+            reply = self._urgency_transition_reply(mode_before)
+        elif ordinary_draft_task and self.task_state.get("task_type"):
+            task_name = self.task_state["task_type"]
+            if self._reply_in_english:
+                reply = f"Created a draft for {EN_MISSION_VALUES.get(task_name, task_name)}."
+            else:
+                reply = f"已创建「{task_name}」草稿。"
+        elif scoped:
+            reply = self._current_urgency_summary()
+        else:
+            reply = ""
+        if automatic_unit and self.task_state.get("equipment_unit_id") == automatic_unit:
+            reply += f"已按您的授权自动选择 {automatic_unit}。"
+        if mismatch:
+            reply = mismatch + reply
+        elif unknown_unit:
+            reply = ("Unregistered robot ID. Please check the ID. " if self._reply_in_english
+                     else "该机号未登记，未选择替代设备，请核对编号。") + reply
+        elif defer_robot_unit and not self.task_state.get("equipment_unit_id"):
+            reply = ("Unit selection is pending. " if self._reply_in_english else "具体机号暂未选择。") + reply
+        if deferred_points:
+            reply += ("Deferred route coordinates left unchanged. " if self._reply_in_english
+                      else "、".join(deferred_points) + "待定，本轮未修改。")
+        return reply
+
 
     # --------------------------------------------------------------------------
     # 参数更新与规范化
@@ -5299,12 +5230,7 @@ class DialogueManager:
                 plain_updates[key] = item
         updates = plain_updates
 
-        task_type_slot = new_slots.get("task_type_key")
-        task_type_key = (
-            task_type_slot.value
-            if task_type_slot and task_type_slot.status == "valid"
-            else None
-        )
+        task_type_key = valid_task_key(new_slots)
         (
             pending_task_type_key,
             normalization_task_type_key,
@@ -5326,7 +5252,6 @@ class DialogueManager:
             and not transition_slots_already_cleared
         ):
             self._clear_non_inherited_transition_slots(new_slots)
-            task_type_slot = new_slots.get("task_type_key")
 
         if updates.get("__clear_oilfield_name"):
             if "oilfield_name" in new_slots:
@@ -6402,14 +6327,7 @@ class DialogueManager:
             if k in new_slots
         }
 
-        task_type_slot = new_slots.get("task_type_key")
-        task_type = (
-            task_type_slot.value
-            if task_type_slot
-            and task_type_slot.status == "valid"
-            and task_type_slot.value is not None
-            else None
-        )
+        task_type = valid_task_key(new_slots)
 
         def _unwrap(v):
             return v.get("value") if isinstance(v, dict) else v
@@ -6494,12 +6412,7 @@ class DialogueManager:
 
                 if inferred_tt_key:
                     self._handle_task_type_update_in_transaction("task_type_key", inferred_tt_key, new_slots)
-                    task_type_slot = new_slots.get("task_type_key")
-                    task_type = (
-                        task_type_slot.value
-                        if task_type_slot and task_type_slot.status == "valid"
-                        else None
-                    )
+                    task_type = valid_task_key(new_slots)
 
         if not task_type:
             for target_key in (
@@ -7456,14 +7369,7 @@ class DialogueManager:
         selectors are different: there is no authoritative target schema, so
         the turn must stop before any field is mutated.
         """
-        task_type_slot = new_slots.get("task_type_key")
-        current_task_type_key = (
-            task_type_slot.value
-            if task_type_slot
-            and task_type_slot.status == "valid"
-            and task_type_slot.value is not None
-            else None
-        )
+        current_task_type_key = valid_task_key(new_slots)
         resolved_targets = {
             target
             for key in ("task_type", "task_type_key")
@@ -7646,14 +7552,7 @@ class DialogueManager:
 
     def _handle_rov_description_in_transaction(self, description: str, new_slots: dict):
         all_rovs = self.kb.get_all_rovs()
-        task_type_slot = new_slots.get("task_type_key")
-        task_type_key = (
-            task_type_slot.value
-            if task_type_slot
-            and task_type_slot.status == "valid"
-            and task_type_slot.value is not None
-            else None
-        )
+        task_type_key = valid_task_key(new_slots)
         candidates = self.extractor.resolve_rov_description(
             description, all_rovs, task_type_key
         )
@@ -7846,8 +7745,7 @@ class DialogueManager:
         return f"已确认油田名称为“{confirmed_name}”，我会按这个标准名称继续收集任务信息。"
 
     def _build_pending_oilfield_reply(self) -> str | None:
-        task_type_slot = self.slot_store.slots.get("task_type_key")
-        task_type_key = task_type_slot.value if task_type_slot and task_type_slot.status == "valid" else None
+        task_type_key = valid_task_key(self.slot_store.slots)
         if task_type_key:
             field_defs = self.builder.get_schema(task_type_key, self.mode)
             schema_keys = {str(field.get("key")) for field in field_defs if field.get("key")}
