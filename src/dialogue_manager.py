@@ -308,7 +308,7 @@ from .query_context import Scope, task_history, last_subject, scope_for, explici
 from . import decision_trace
 from .parameter_intent import decide_parameters, device_instruction
 from .turn_decisions import (
-    JobChoice, apply_device_evidence, choose, compatible_units, device_intent, device_mismatch_reply,
+    JobChoice, apply_device_evidence, choose, compatible_units, device_intent, class_mismatch_reply, selection_mismatch,
     device_change_declined, device_reference_only, separate_requests,
 )
 from .task_request_guard import analyze_task_request, continues_draft_collection, explicit_draft_task
@@ -3001,11 +3001,16 @@ class DialogueManager:
         device_order = device_instruction(
             route_text, device, target=target, draft_key=draft_key, deferred=deferred,
         )
-        incompatible = bool(device_order and device.family and target_key and
-                            device.family not in dict(self.kb.get_robot_families_for_task(target_key)))
-        if incompatible and (has_draft or device.unit or device.models) and not execution_control_requested:
+        mismatch = ""
+        if (device_order and target_key and not execution_control_requested
+                and old_phase not in {"done", "rejected"} and not urgency.read_only
+                and not device_reference_only(route_text, device)):
+            mismatch = selection_mismatch(self.kb, target_key, device)
+        incompatible = bool(mismatch)
+        if incompatible and (has_draft or device.unit or device.models):
             decision_trace.hold("device_incompatible")
-            return self._record_urgency_reply(user_message, self._family_conflict_reply(device.family, target_key))
+            self._pending_urgency = pending_urgency
+            return self._record_urgency_reply(user_message, mismatch)
         if device.conflict and not execution_control_requested and not urgency.read_only:
             decision_trace.hold("device_conflict")
             return self._record_urgency_reply(user_message, "机号选择存在冲突，请确认需要使用哪一台。")
@@ -3893,7 +3898,11 @@ class DialogueManager:
                         domain = self.kb.get_feasible_robot_selection_domain(effective_task_type_key, transition_state)
                         choices = [f["full_name"] for group in domain["classes"]
                                    if group["class_id"] == device.robot_class for f in group["families"]]
-                        if len(choices) > 1:
+                        if not choices:
+                            turn_unresolved.append(class_mismatch_reply(
+                                self.kb, effective_task_type_key, device.robot_class, domain,
+                            ))
+                        elif len(choices) > 1:
                             turn_unresolved.append("请指定机器人系列或机号，可选系列有" + "、".join(choices) + "。")
                 else:
                     filtered_candidates.append(candidate)
@@ -4718,7 +4727,7 @@ class DialogueManager:
         if automatic_unit and self.task_state.get("equipment_unit_id") == automatic_unit:
             reply += f"已按您的授权自动选择 {automatic_unit}。"
         if incompatible:
-            reply = self._family_conflict_reply(device.family, target_key) + reply
+            reply = mismatch + reply
         elif unknown_unit:
             reply = ("Unregistered robot ID. Please check the ID. " if self._reply_in_english
                      else "该机号未登记，未选择替代设备，请核对编号。") + reply
@@ -5680,10 +5689,6 @@ class DialogueManager:
 
         result["slot_candidates"] = authorized
         return result
-
-    def _family_conflict_reply(self, family, task_key):
-        label = self.kb.robot_fleet["robot_families"][family]["full_name"]
-        return device_mismatch_reply(self.kb, task_key, label)
 
     @staticmethod
     def _user_deferred_robot_unit(message: str) -> bool:

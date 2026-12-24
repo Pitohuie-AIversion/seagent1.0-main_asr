@@ -39,3 +39,4 @@ regression/seagent1/test_excel_20260831.py
 regression/seagent1/test_knowledge_isolation.py
 regression/seagent1/test_catalogue_matrix.py
 regression/seagent1/test_knowledge_admission.py
+regression/seagent1/test_device_class_reply.py

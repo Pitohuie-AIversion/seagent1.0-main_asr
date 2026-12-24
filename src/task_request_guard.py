@@ -78,11 +78,16 @@ def analyze_task_request(
     )
 
 
+_INSPECTION_ALIASES = ("管线巡检", "海底管线巡检", "海底管缆巡检")
+
+
 def task_aliases(label: str) -> tuple[str, ...]:
     aliases = [label, EN_MISSION_VALUES.get(label)]
     if "控制面板" in label:
         aliases.extend([label.replace("控制面板", ""), label.replace("控制面板", "面板"),
                         label.replace("控制面板", "") + "面板"])
+    if label == "管缆巡检":
+        aliases.extend(_INSPECTION_ALIASES)
     if label == "管缆埋设":
         aliases.append("管缆覆埋")
     return tuple(x for x in aliases if x)
@@ -135,10 +140,11 @@ def explicit_draft_task(text: str, supported_task_types: Iterable[str]) -> str |
         return None
     clauses = re.split(r"[，,。！!；;\n]", actionable)
     names = tuple(supported_task_types)
+    direct_names = names + _INSPECTION_ALIASES if "管缆巡检" in names else names
     direct = any(
         re.fullmatch(r"(?:请|现在|先|帮我|给我|麻烦|想|我想)*\s*(?:创建|新建|建立|安排)(?:一个|一项)?\s*"
                      + re.escape(name) + r"(?:任务|作业)?", clause.strip())
-        for clause in clauses for name in names
+        for clause in clauses for name in direct_names
     )
     if not direct and not any(_DRAFT_ACTION.fullmatch(clause.strip()) for clause in clauses):
         return None

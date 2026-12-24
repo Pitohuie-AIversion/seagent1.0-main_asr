@@ -239,6 +239,31 @@ def device_mismatch_reply(kb, task_key, label):
     return f"{label}与当前任务不匹配，设备能力不满足作业要求。{guidance}未自动替换设备。"
 
 
+def class_mismatch_reply(kb, task_key, class_id, domain):
+    """Explain a rejected category using the same class hierarchy as selection."""
+    label = kb.get_robot_classes()[class_id]["full_name"]
+    task = kb.task_schemas["task_templates"][task_key]["display_name"]
+    choices = []
+    for group in domain["classes"]:
+        families = "、".join(f["full_name"] for f in group["families"])
+        choices.append(f"{group['full_name']}（{families}）" if families else group["full_name"])
+    reason = f"按当前设备配置，{task}不能使用「{label}」。"
+    guidance = "请改选" + "或".join(choices) + "。" if choices else "暂无可选类别，请核对设备配置。"
+    return reason + guidance + "本轮未更改设备。"
+
+
+def selection_mismatch(kb, task_key, intent):
+    """Keep a class with no eligible family distinct from a class awaiting a choice."""
+    if intent.family and intent.family not in dict(kb.get_robot_families_for_task(task_key)):
+        label = kb.robot_fleet["robot_families"][intent.family]["full_name"]
+        return device_mismatch_reply(kb, task_key, label)
+    if intent.robot_class and not intent.conflict:
+        domain = kb.get_feasible_robot_selection_domain(task_key)
+        if not any(c["class_id"] == intent.robot_class and c["families"] for c in domain["classes"]):
+            return class_mismatch_reply(kb, task_key, intent.robot_class, domain)
+    return ""
+
+
 def apply_device_evidence(intent, extraction, task_key, kb):
     """Reconcile an authorized update against the catalog before projecting tools.
 
