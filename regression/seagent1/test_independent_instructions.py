@@ -201,3 +201,33 @@ def test_m10_global_pause_beats_combined_window(draft, text):
 def test_m10_advice_is_read_after_one_transaction(draft, text):
     reply = exercise(draft, text, dict(WINDOW, water_depth=350), equipment_unit_id=FIRST)
     assert "可供确认" in reply and "未修改设备" in reply
+
+
+@pytest.mark.parametrize("plan", [make_plan("READ"), PARTIAL])
+@pytest.mark.parametrize("edit", ["这单水深改为315米", "请把这张工单的作业水深调整为315米", "当前任务的水深设为315米"])
+def test_m10_active_order_reference_with_time_and_local_hold(draft, plan, edit):
+    exercise(draft, edit + "，5分钟后开始，持续2小时，暂不选机。",
+             dict(WINDOW, water_depth=315), plan, equipment_unit_id=FIRST)
+
+
+@pytest.mark.parametrize("text", [
+    "这单水深改为315米，5分钟后开始，持续2小时，暂不选机，先别改草稿。",
+    "这单水深改为315米，水深不要改。",
+    "如果这单水深改为315米，暂不选机，可以吗？",
+    "上单水深改为315米，5分钟后开始，持续2小时，暂不选机。",
+])
+def test_m10_order_reference_does_not_override_scope_or_veto(draft, text):
+    exercise(draft, text, {}, make_plan("READ"), water_depth=315, equipment_unit_id=FIRST)
+
+
+def test_m10_order_reference_with_alternative_requires_review(draft):
+    draft.llm.default_plan = make_plan("READ")
+    draft.llm.default_extraction = extraction_result(slot_candidate("water_depth", 315))
+    before = draft.task_state.copy()
+    version = draft.slot_store.version
+    reply = draft.process("这单水深改为315米，或者400米，暂不选机。")
+    assert draft.task_state == before and not draft.last_turn_result.get("committed")
+    assert draft.last_turn_result["field_review"] == ["water_depth"] and "重新确认" in reply
+    after = restored(draft)
+    assert after.task_state == before and after.slot_store.version == version + 1
+    assert after.slot_store.unresolved == draft.slot_store.unresolved

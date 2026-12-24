@@ -105,6 +105,12 @@ class DepthDecision:
 
 
 _LABEL = r"(?:作业)?(?:水深(?:深度)?|深度)"
+# An explicit edit can refer to the open order. Do not strip references
+# from questions, reported values or instructions about another order.
+_ORDER_EDIT = re.compile(
+    _PREFIX + r"(?:这单|这张工单|这项任务|当前工单|当前任务)的?\s*"
+    + _LABEL + r"\s*(?:修改|调整|改|设定|设置|设)[成为]\s*(.+)"
+)
 _DIRECT = re.compile(
     _PREFIX + r"(?:(?:当前|现有|这张)草稿的?)?(?:只)?(?:修改|设置|调整|改)?"
     + r"(?:" + _LABEL + r"|(?:water\s+)?depth)" + _SET + r"(?:is\s+|to\s+)?(.+)", re.I,
@@ -132,7 +138,7 @@ def _binding(token, explicit=True):
 
 
 def assignment(text):
-    match = _DIRECT.fullmatch(text)
+    match = _DIRECT.fullmatch(text) or _ORDER_EDIT.fullmatch(text)
     return _binding(match[1]) if match else None
 
 
