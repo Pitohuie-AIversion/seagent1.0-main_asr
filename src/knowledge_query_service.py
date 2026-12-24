@@ -2,6 +2,7 @@
 import re
 from dataclasses import dataclass
 
+from .catalogue_assets import asset_facts, carriage_facts
 from .draft_turn import turn_segments
 from .knowledge_answer import area_facts, robot_facts
 from .query_context import Query, Scope, explicit_query
@@ -15,10 +16,14 @@ class ReadTurn:
 
     @property
     def subject(self):
-        subjects = {q.subject for q in self.queries}
-        if len(subjects) == 1 and not any(q.other for q in self.queries):
-            return self.queries[0].subject
+        subjects = {_antecedent(q) for q in self.queries}
+        return subjects.pop() if len(subjects) == 1 else ""
+
+
+def _antecedent(query):
+    if query.other or query.relation in {"ambiguous_asset", "carriers"}:
         return ""
+    return query.subject
 
 
 # Only split an independent imperative. A condition, quote, negation or an
@@ -47,7 +52,8 @@ def read_turn(kb, text, **context):
             reads.append(query)
             # A follow-up in this same message refers to the new subject.
             # Lists and comparisons do not have a single antecedent.
-            context["last"] = "" if query.other else query.subject
+            context["last"] = _antecedent(query)
+            context["last_relation"] = query.relation
         elif part.strip(" ，,！!。；;") not in ("请问", "你好", "您好", "请", "我想了解", "顺便"):
             remaining.append(part)
     if not reads:
@@ -84,6 +90,12 @@ def status_target(kb, subject):
 
 
 def catalogue_answer(kb, query):
+    if query.relation in {"asset", "ambiguous_asset"}:
+        return asset_facts(kb, query.subject)
+    if query.relation == "asset_compare":
+        return "\n".join(asset_facts(kb, term) for term in (query.subject, query.other))
+    if query.relation == "carriers":
+        return carriage_facts(kb.get_all_rovs(), query.subject, reverse=True)
     if query.relation == "list":
         models = [r["full_name"] for r in kb.get_all_rovs()]
         return "设备目录中的机器人型号有：" + "、".join(models) + "。" if models else "设备目录暂时没有型号记录。"
@@ -109,6 +121,8 @@ def catalogue_answer(kb, query):
     robots = device_records(kb, query.subject)
     if not robots:
         return "未能唯一确认设备，请核对名称、型号或机号。"
+    if query.relation == "carriage":
+        return carriage_facts(robots, query.other)
     if query.relation == "depth_check":
         lines = []
         for robot in robots:

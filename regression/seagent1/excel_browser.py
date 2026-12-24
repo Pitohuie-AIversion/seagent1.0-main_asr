@@ -56,12 +56,22 @@ def check_catalogue(page, send, reload_draft, baseline):
         ("它最大能潜多深？", "3000 米"),
         ("它有哪些载荷？", "固有"),
         ("凤凰座适合本次管缆巡检吗？", "不满足"),
+        ("什么是凤凰座？", "600HP"),
+        ("那它的功率呢？", "600 HP"),
+        ("那金牛座呢？", "1600 HP"),
+        ("凤凰座能搭载侧扫声呐吗？", "选配"),
+        ("介绍一下流花11-1油田", "305 米"),
+        ("它的坐标是多少？", "115.73"),
+        ("什么是多波束声呐？", "条带式"),
+        ("有什么用？", "海床测绘"),
+        ("当前任务的机器人是什么？", "OBSROV-75-001"),
+        ("凤凰座的额定水深是多少？", "3000 米"),
     ):
         data = send(message)
         assert expected in data["reply"] and not data.get("ros2_control")
         assert data["ui_state"]["slot_version"] == baseline["ui_state"]["slot_version"]
         assert data["collected"] == baseline["collected"]
-        if "多深" in message:
+        if "多深" in message or message in {"那它的功率呢？", "什么是多波束声呐？"}:
             reload_draft(data)
     depth = baseline["collected"]["water_depth"]
     expect(page.locator('.field-row.valid[data-slot-key="water_depth"] .field-value').first).to_contain_text(f"{depth:g}")

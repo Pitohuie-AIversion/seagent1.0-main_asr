@@ -4,6 +4,7 @@ from enum import Enum
 import re
 
 from .business_queries import rating_subject, task_key_for_query
+from .catalogue_assets import asset_records
 
 
 class Scope(str, Enum):
@@ -65,10 +66,14 @@ def task_history(history):
             for row in history if not row.get("knowledge_read") and "role" in row and "content" in row]
 
 
-def last_subject(history):
-    if history and history[-1].get("role") == "assistant":
-        return history[-1].get("knowledge_subject", "")
-    return ""
+def last_query_context(history):
+    """An intervening task turn or an ambiguous answer ends the reference."""
+    if not history or history[-1].get("role") != "assistant":
+        return {}
+    row = history[-1]
+    if not row.get("knowledge_subject"):
+        return {}
+    return {"last": row["knowledge_subject"], "last_relation": row.get("knowledge_relation", "")}
 
 
 _PREFIX = re.compile(r"^(?:你好|您好|请问|请|麻烦|帮我|我想知道|我想了解|给我|顺便|再|另外|然后|你知道|你了解|"
@@ -76,9 +81,9 @@ _PREFIX = re.compile(r"^(?:你好|您好|请问|请|麻烦|帮我|我想知道|�
 _PRONOUN = re.compile(r"它们|它|该设备|这(?:台|个|款)(?:设备|机器人|机器)")
 _LIST = re.compile(r"(?:系统|项目|知识库|你们)?(?:中|里)?(?:当前|目前)?(?:支持|有|列出|展示|查看)?"
                    r"(?:哪些|什么|所有|全部)(?:的)?(?:机器人|设备)(?:型号|系列|清单|列表)?")
-_ABOUT = re.compile(r"(?:介绍|说说|说一说|讲讲|讲一讲|讲解|解释|描述|科普|了解|看看|说|讲)(?:一下|下)?")
+_ABOUT = re.compile(r"(?:什么是|啥是|介绍|说说|说一说|讲讲|讲一讲|讲解|解释|描述|科普|了解|看看|说|讲)(?:一下|下)?")
 _PROPERTIES = (
-    ("payload", r"(?:能|可以|支持|可|默认|已经|已|自带|出厂|固有|有|都)*(?:搭载|携带|配备|加装|带|安装|装)?"
+    ("payload", r"(?:能|可以|支持|可|默认|已经|已|自带|出厂|固有|有|都)*(?:搭载|携带|配备|加装|带|安装|装|选配|配)?"
                 r"(?:了|的|有|哪些|什么|可选|固有|默认|扩展|自带)*(?:载荷|工具|传感器)(?:有|是|都|包括)?(?:什么|哪些|有哪些|清单|配置)?"),
     ("power", r"(?:额定)?(?:功率|马力)(?:是|有|为)?(?:多少|多大)?|多少(?:马力|匹)"),
     ("weight", r"(?:空气中)?(?:重量|自重)(?:是|有|为)?(?:多少|多大)?|有?多重"),
@@ -93,8 +98,9 @@ _PROPERTIES = (
 _PROPERTIES = tuple((key, re.compile(pattern)) for key, pattern in _PROPERTIES)
 _REFERENCE = re.compile(r"(?:当前任务(?:选中|使用)?的?|当前|已选的?)(?:机器人|设备)")
 _COMPARE = re.compile(r"(?:对比|比较)(?:一下)?(.+?)(?:和|与|跟)(.+)|(.+?)(?:和|与|跟)(.+?)(?:的)?(?:有什么区别|有什么不同|有何区别|区别|对比)")
-_AREA = re.compile(r"(.+?)(?:的)?(?:在哪里|在哪儿|在哪|位于哪里|坐标(?:是什么|是多少)?|经纬度(?:是多少)?|"
-                   r"水深(?:为|是|有)?(?:多少米?|多深)|是什么|介绍|基本信息)")
+_AREA_PROPERTY = (r"(?:在哪里|在哪儿|在哪|位于哪里|坐标(?:是什么|是多少)?|经纬度(?:是多少)?|"
+                  r"(?:参考)?水深(?:(?:为|是|有)?(?:多少米?|多深))?|有?多深|是什么|介绍|基本信息)")
+_AREA = re.compile(r"(.+?)(?:的)?" + _AREA_PROPERTY)
 
 
 def compact(text):
@@ -114,10 +120,108 @@ def _subject(kb, name, last, selected):
     return _exact(kb, name)
 
 
-def explicit_query(kb, text, *, last="", selected="", task_key=None):
+_ASSET_PROPERTY = (
+    r"(?:是什么(?:东西|设备|工具)?|是啥|是干嘛(?:用)?的|是做什么的|有什么用(?:途)?|有何用途|"
+    r"有(?:哪些|什么)(?:用途|功能|能力)|用途(?:是什么)?|功能(?:是什么)?|能做什么|能干什么|能干嘛|怎么用的)")
+_ASSET_INFO = re.compile(r"(.+?)的?" + _ASSET_PROPERTY)
+_CARRY = r"(?:携带|搭载|带上?|装|加装|选配|配备|自带|安装)"
+_CARRIERS = re.compile(
+    rf"(?:有)?哪些(?:机器人|设备|型号)(?:可以|能|可|支持|能够)(?:{_CARRY})?(.+)")
+_CARRIAGE = re.compile(
+    rf"(?:是否)?(?:能否|可以|能不能|可不可以|能|可)?(?:支持(?:{_CARRY})?|{_CARRY})了?(.+?)(?:吗|么)?")
+_MOUNTED_ON = re.compile(
+    r"(.+?)(?:能否|可以|能|可)?(?:搭载|安装|装|用)在(.+?)上?(?:吗|么)?")
+_FOLLOW_DEVICE = {"describe", "rating", "size", "power", "weight", "units", "payload"}
+
+
+def _asset_query(kb, term, *, tools_only=False):
+    records = asset_records(kb, term, tools_only=tools_only)
+    if len(records) > 1:
+        return Query(Scope.CATALOG, "ambiguous_asset", term)
+    if records:
+        return Query(Scope.CATALOG, "asset", next(iter(records)))
+    return None
+
+
+def _carriage_query(kb, body, last, selected):
+    if carriers := _CARRIERS.fullmatch(body):
+        device, term = "", carriers[1]
+    elif mounted := _MOUNTED_ON.fullmatch(body):
+        term, device = mounted.groups()
+        if device in {"哪些机器人", "哪些设备", "哪些型号"}:
+            device = ""
+    else:
+        # Match the whole name first. A verb such as 带 can occur in the
+        # name itself (履带式海底重载作业机器人).
+        if ref := _REFERENCE.match(body) or _PRONOUN.match(body):
+            device = ref[0]
+        else:
+            alias, targets = kb._find_query_entity_targets(body)
+            device = compact(alias) if targets and body.casefold().startswith(compact(alias).casefold()) else ""
+        pair = _CARRIAGE.fullmatch(body[len(device):])
+        if not pair:
+            return None
+        term = pair[1]
+        # An omitted carrier refers only to the last queried robot. The
+        # selected task device is relevant only if explicitly requested.
+        if not device:
+            if not last or not _exact(kb, last):
+                return None
+            device = last
+    if term in {"它", "该工具", "该载荷", "这个工具"}:
+        term = last
+    tool = _asset_query(kb, term, tools_only=True)
+    if not tool or tool.relation == "ambiguous_asset":
+        return tool
+    if not device:
+        return Query(Scope.CATALOG, "carriers", tool.subject)
+    name = _subject(kb, device, last, selected)
+    current = _REFERENCE.fullmatch(device)
+    if name or current or _PRONOUN.fullmatch(device):
+        scope = Scope.TASK_CONTEXT if current else Scope.CATALOG
+        return Query(scope, "carriage", name, other=tool.subject)
+    return None
+
+
+def _catalogue_detail(kb, body, *, intro, last, relation, selected, question, follow):
+    """Match a whole read clause. Never treat a bare task value as a question."""
+    if intro or follow:
+        if follow and not intro and (term := _exact(kb, body)):
+            return Query(Scope.CATALOG, relation if relation in _FOLLOW_DEVICE else "describe", term)
+        if query := _asset_query(kb, body):
+            return query
+    if last and not intro:
+        tail = re.sub(r"^(?:它|该油田|该气田|这个油田|该工具|这个工具|该载荷)的?", "", body)
+        if tail != body or question:
+            if re.fullmatch(_AREA_PROPERTY, tail):
+                alias, targets = kb._find_environment_entity_targets(last)
+                if targets and compact(alias).casefold() == compact(last).casefold():
+                    return Query(Scope.CATALOG, "area", alias)
+            if re.fullmatch(_ASSET_PROPERTY, tail):
+                if query := _asset_query(kb, last):
+                    return query
+            if question and tail == body and _exact(kb, last):
+                if rating_subject("它" + tail) == "它":
+                    return Query(Scope.CATALOG, "rating", last)
+                for key, pattern in _PROPERTIES:
+                    if pattern.fullmatch(tail):
+                        return Query(Scope.CATALOG, key, last)
+    if info := _ASSET_INFO.fullmatch(body):
+        return _asset_query(kb, info[1])
+    if question and not intro:
+        return _carriage_query(kb, body, last, selected)
+    return None
+
+
+def explicit_query(kb, text, *, last="", selected="", task_key=None, last_relation=""):
     """Recognize complete read clauses independently of a possibly faulty model plan."""
     original = compact(text)
+    follow = original.endswith("呢")
+    question = (follow or text.strip().endswith(("?", "？")) or
+                bool(re.search(r"多少|什么|哪些|多深|多重|多大|哪[里儿]|在哪|是否|能否|能不能|可不可以|[吗么]$", original)))
     body = _PREFIX.sub("", original).removesuffix("呢").removesuffix("啊")
+    if last and (question or body.startswith("那它")):
+        body = body.removeprefix("那")
     if not body or re.search(r"[，,。；;？！?!]|(?:不要|取消|改为|修改|新建|创建|改成|先别|发布|如果|假设)", body):
         return None
     if _LIST.fullmatch(body):
@@ -127,9 +231,12 @@ def explicit_query(kb, text, *, last="", selected="", task_key=None):
         return Query(Scope.TASK_ADVICE, "eligible", task_key=task_key_for_query(kb, body, task_key))
     pair = _COMPARE.fullmatch(body)
     if pair:
-        a, b = [_exact(kb, term) for term in pair.groups() if term]
+        left, right = [term for term in pair.groups() if term]
+        a, b = _exact(kb, left), _exact(kb, right)
         if a and b:
             return Query(Scope.CATALOG, "compare", a, other=b)
+        if asset_records(kb, left, tools_only=True) and asset_records(kb, right, tools_only=True):
+            return Query(Scope.CATALOG, "asset_compare", left, other=right)
     intro = _ABOUT.match(body)
     if intro:
         body = body[intro.end():].removesuffix("吗").removesuffix("吧")
@@ -137,7 +244,11 @@ def explicit_query(kb, text, *, last="", selected="", task_key=None):
         subject = _exact(kb, body[:-1])
         if subject:
             return Query(Scope.CATALOG, "describe", subject)
-    if not intro and not re.search(r"啥|嘛|多少|多大|多重|多深|什么|哪些|几台|哪[个类种里儿]|在哪|怎么|如何|"
+    detail = _catalogue_detail(kb, body, intro=intro, last=last, relation=last_relation,
+                               selected=selected, question=question, follow=follow)
+    if detail:
+        return detail
+    if not intro and not follow and not re.search(r"啥|嘛|多少|多大|多重|多深|什么|哪些|几台|哪[个类种里儿]|在哪|怎么|如何|"
                                r"上限|水深|深度|重量|功率|马力|尺寸|自重|机号|编号|载荷|工具|传感器|"
                                r"介绍|参数|资料|信息|简介|型号|系列|功能|用途|能力|特点|坐标|经纬度|"
                                r"在线|离线|空闲|忙碌|电量|故障|状态|工作|作业|运行|任务|巡检|埋设|吗|么", body):
@@ -153,7 +264,7 @@ def explicit_query(kb, text, *, last="", selected="", task_key=None):
         if name.endswith("号机"):
             return Query(Scope.CATALOG, "unknown")
     area = _AREA.fullmatch(body)
-    if area or intro:
+    if area or intro or follow:
         area_name = area[1] if area else body
         alias, targets = kb._find_environment_entity_targets(area_name)
         if targets and compact(alias).casefold() == area_name.casefold():

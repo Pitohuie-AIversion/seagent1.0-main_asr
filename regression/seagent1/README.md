@@ -10,16 +10,31 @@
 
 设备介绍、额定参数、载荷和油田资料以项目目录为准。明确询问当前任务、适用性或实时状态时，再读取对应任务或单机的证据。询问型号不会选中设备，也不代表具备发布资格。归档待核查时只开放独立的静态查询，工单和对话快照维持冻结。
 
-在项目根目录执行以下离线回归。三份测试也已加入 `field_gate.txt`。
+在项目根目录执行以下离线回归。四份测试也已加入 `field_gate.txt`。
 
 ```bash
-python -m pytest -q regression/seagent1/test_knowledge_isolation.py regression/seagent1/test_catalogue_matrix.py regression/seagent1/test_knowledge_admission.py
+python -m pytest -q regression/seagent1/test_knowledge_isolation.py regression/seagent1/test_catalogue_matrix.py regression/seagent1/test_catalogue_followups.py regression/seagent1/test_knowledge_admission.py
 ```
 
 - `test_knowledge_isolation.py` 覆盖不同任务阶段、错误意图、口语追问、待确认项、混合指令、状态证据和归档锁定。
 - `test_catalogue_matrix.py` 对照设备及油田配置生成多种问法，同时检查修改、否定和条件句不会被识别为独立查询。
+- `test_catalogue_followups.py` 对照载荷和管缆目录检查名称、别名、歧义、载荷反查、设备与油田的跨轮切换。仅沿用上轮唯一对象的已知属性，不用候选列表授权选机。
 - `test_knowledge_admission.py` 使用临时目录和模拟会话，对照插问前后的准入明细、发布凭证和归档文件。
-- 浏览器验收的 `excel_browser.check_catalogue` 在巡检草稿中插问凤凰座，刷新后追问载荷，逐轮核对已收集字段和版本。
+- 浏览器验收的 `excel_browser.check_catalogue` 在巡检草稿中交替查询任务设备、其他型号、油田和工具。刷新后继续追问，逐轮核对已收集字段、版本和控制请求。
+
+手工复验时，先创建水深 300 米的管缆巡检任务并指定 `OBSROV-75-001`，依次输入以下问题。任何一步都不应替换已选单机或把目录中的水深写到草稿。
+
+| 输入 | 应看到的结果 |
+| --- | --- |
+| 什么是凤凰座？ | 600HP 特种工作级深海机器人 |
+| 它的功率呢？ | 600 HP |
+| 刷新后输入「那金牛座呢？」 | 沿用功率属性，返回 1600 HP |
+| 凤凰座能搭载侧扫声呐吗？ | 目录中为选配，草稿不增加工具 |
+| 什么是侧扫声呐？ | 根据工具目录说明用途 |
+| 哪些机器人能搭载它？ | 按设备目录列出支持该工具的型号，区分固有与选配 |
+| 流花11-1油田有多深 | 参考水深 305 米 |
+| 当前任务的机器人是什么？ | 仍是 `OBSROV-75-001` |
+| 凤凰座的额定水深是多少？ | 3000 米，任务水深仍为 300 米 |
 
 ## 2026-08-31 Excel 回归
 

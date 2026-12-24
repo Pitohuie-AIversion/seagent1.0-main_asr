@@ -304,7 +304,7 @@ from .business_queries import (
 )
 from . import payload_editor, device_authorization, device_consistency
 from .knowledge_query_service import read_turn, catalogue_answer, status_target, telemetry_issue
-from .query_context import Scope, task_history, last_subject, scope_for, explicit_query
+from .query_context import Scope, task_history, last_query_context, scope_for, explicit_query
 from . import decision_trace
 from .parameter_intent import decide_parameters, device_instruction
 from .turn_decisions import (
@@ -724,7 +724,7 @@ class DialogueManager:
         # Only the free-form handlers at the end require claim verification.
         plan = route.interaction_plan
         key = self.task_state.get("task_type_key")
-        query = explicit_query(self.kb, message, last=last_subject(self.conversation_history),
+        query = explicit_query(self.kb, message, **last_query_context(self.conversation_history),
                                selected=self.task_state.get("equipment_unit_id"), task_key=key)
         if query and query.scope != Scope.REALTIME and (query.subject or not plan.subject_text):
             return catalogue_answer(self.kb, query)
@@ -2548,7 +2548,7 @@ class DialogueManager:
                 # A request about the selected device uses the committed edit,
                 # including the unchanged device if validation refused the edit.
                 selected = self.task_state.get("equipment_unit_id") or self.task_state.get("equipment_type") or ""
-                turn = read_turn(self.kb, message, last=last_subject(self.conversation_history[:start]),
+                turn = read_turn(self.kb, message, **last_query_context(self.conversation_history[:start]),
                                  selected=selected, task_key=self.task_state.get("task_type_key")) or turn
         else:
             decision_trace.direct_read()
@@ -2583,11 +2583,12 @@ class DialogueManager:
                 row["knowledge_read"] = True
         if turn.subject:
             self.conversation_history[-1]["knowledge_subject"] = turn.subject
+            self.conversation_history[-1]["knowledge_relation"] = turn.queries[-1].relation
         return reply
 
     def _process_requests(self, message: str, request_id: str) -> str:
         selected = (self.task_state.get("equipment_unit_id") or self.task_state.get("equipment_type") or "")
-        turn = read_turn(self.kb, message, last=last_subject(self.conversation_history), selected=selected,
+        turn = read_turn(self.kb, message, **last_query_context(self.conversation_history), selected=selected,
                          task_key=self.task_state.get("task_type_key"))
         if turn:
             query = turn.queries[0]
@@ -2603,9 +2604,10 @@ class DialogueManager:
                         and self.kb._find_query_entity_targets(plan.subject_text)[1]):
                     decision_trace.direct_read()
                     return self._handle_non_task_route(message, route, request_id)
-            # Retain the existing classification pass for depth and live telemetry
-            # questions. It cannot authorize a write or replace the named subject.
-            if not turn.edit and not turn.hold and len(turn.queries) == 1 and query.relation in {"rating", "status"}:
+            # Retain the classification audit for factual questions. It cannot
+            # authorize a write or replace the named subject.
+            if (not turn.edit and not turn.hold and len(turn.queries) == 1
+                    and query.relation in {"rating", "status", "asset"}):
                 route = self.intent_router.route(message, task_history(self.conversation_history),
                                                  self.task_state, phase=self.phase)
                 decision_trace.routed(route)

@@ -17,7 +17,9 @@ def test_review_publish_and_post_publish_queries(publishing, workspace, tmp_path
     slots = deepcopy(dm.slot_store.export_snapshot())
     version = draft_version(dm)
     if interrupt:
-        for message, term in [("凤凰座是什么", "600HP"), ("它有哪些载荷？", "固有"), ("它能潜多深", "3000 米")]:
+        for message, term in [("凤凰座是什么", "600HP"), ("它有哪些载荷？", "固有"), ("它能潜多深", "3000 米"),
+                              ("什么是多波束声呐？", "海床测绘"), ("它有哪些能力？", "条带式"),
+                              ("哪些机器人支持液压飞线插拔工具？", "250HP")]:
             result = client.post("/api/chat", json=dict(session_id="current", message=message,
                                                         expected_slot_version=version))
             assert result.status_code == 200 and term in result.json["reply"]

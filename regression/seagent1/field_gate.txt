@@ -38,6 +38,7 @@ regression/seagent1/batch0_baseline.py::test_draft[T02-relative-old]
 regression/seagent1/test_excel_20260831.py
 regression/seagent1/test_knowledge_isolation.py
 regression/seagent1/test_catalogue_matrix.py
+regression/seagent1/test_catalogue_followups.py
 regression/seagent1/test_knowledge_admission.py
 regression/seagent1/test_device_class_reply.py
 regression/seagent1/test_excel_branches.py
