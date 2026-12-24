@@ -984,10 +984,12 @@ class TaskValidator:
                             matches.append(u)
 
             unique_matches = {m.get("unit_id"): m for m in matches if m.get("unit_id")}
+            # A unique catalogue candidate still needs a user-selected unit.
+            # Attaching its telemetry during collection produces a stale review
+            # in the worksheet, which correctly has no unit to match it to.
+            if unique_matches and purpose == "interactive":
+                return None, None
             if len(unique_matches) > 1:
-                # 交互收集模式下，未指定单机编号属于待填槽位，不提取遥测快照且不报硬性违规
-                if purpose == "interactive":
-                    return None, None
                 return None, {
                     "code": "AMBIGUOUS_UNIT_SELECTOR",
                     "message": f"所选设备 '{clean_selector}' 对应多台在役单机 ({sorted(unique_matches.keys())})，必须指定确切单机编号 (equipment_unit_id)。",

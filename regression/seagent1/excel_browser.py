@@ -115,6 +115,8 @@ def check_area(page, send, reload_draft, check_time):
     assert urlparse(page.url).hostname == "127.0.0.1"
     result = send("创建采油树控制面板插入任务，油田为陵水17-2气田。")
     assert result["collected"]["oilfield_name"] == "陵水17-2气田"
+    assert result["ui_state"]["constraint_state"]["source"] != "stale_validation_result"
+    expect(page.locator("#taskNextStepBody")).not_to_contain_text("历史校验结果已过期")
     assert result["collected"]["oilfield_coordinates"] == {"lat": 17.525, "lon": 110.15}
     result = send("油田为流花11-1油田，坐标(20.812,115.732)。")
     assert result["collected"]["oilfield_coordinates"] == {"lat": 20.812, "lon": 115.732}
@@ -133,7 +135,10 @@ def check_area(page, send, reload_draft, check_time):
     for field in ("start_time", "end_time"):
         assert datetime.fromisoformat(moved["collected"][field]) == (
             datetime.fromisoformat(result["collected"][field]) + timedelta(minutes=5))
-    assert not send("确认发布")["ui_state"]["actions"]["can_publish"]
+    blocked = send("确认发布")["ui_state"]
+    assert not blocked["actions"]["can_publish"]
+    assert blocked["constraint_state"]["source"] != "stale_validation_result"
+    expect(page.locator("#taskNextStepBody")).not_to_contain_text("历史校验结果已过期")
 
 
 def main():

@@ -268,3 +268,31 @@ def test_x17_x19_mixed_non_task_preserves_explicit_supported_request(kb):
     assert "支持范围" in reply
     assert dm.task_state.get("task_type") == "管缆巡检" and dm.task_state.get("water_depth") == 300, reply
     assert "酒店" not in str(dm.task_state) and not dm.turn_control_request
+
+
+@pytest.mark.parametrize("job,family,unit", [
+    ("采油树控制面板插入", None, "WROV-250-001"),
+    ("采油树控制面板拔出", None, "WROV-250-001"),
+    ("管缆巡检", "观察级深海机器人", "OBSROV-75-001"),
+    ("管缆巡检", "轻型工作级深海机器人", "LROV-150-002"),
+    ("管缆埋设", "特种工作级深海机器人", "SPECIAL-600-001"),
+])
+def test_x01_x09_x13_no_telemetry_before_explicit_unit(kb, job, family, unit, monkeypatch):
+    reads = []
+    fetch = kb.get_unit_state_snapshot
+    monkeypatch.setattr(kb, "get_unit_state_snapshot", lambda uid: reads.append(uid) or fetch(uid))
+    dm = manager(kb)
+    dm.process(f"创建{job}任务")
+    if family:
+        dm.process("使用" + family)
+    assert dm.task_state.get("equipment_type") and not dm.task_state.get("equipment_unit_id")
+    for message in ("水深改为300米", "确认发布"):
+        dm.process(message)
+        dm = restored(dm)
+        state = ui(dm)
+        assert state["constraint_state"]["source"] != "stale_validation_result"
+        assert not state["constraint_state"]["state_snapshot"] and not state["actions"]["can_publish"]
+    assert not reads
+    dm.process("指定机器人编号" + unit)
+    assert dm.task_state["equipment_unit_id"] == unit and set(reads) == {unit}
+    assert ui(dm)["constraint_state"]["state_snapshot"]["unit_id"] == unit
