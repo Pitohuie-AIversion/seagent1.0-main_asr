@@ -72,6 +72,10 @@ class OutputBuilder:
                     item["ambiguous_aliases"] = ambiguous_aliases
                 if catalog:
                     item["candidate_evidence"] = catalog
+                if key == "payload" and task_state and task_state.get("equipment_type"):
+                    robot = self.kb.get_rov(task_state["equipment_type"])
+                    if robot:
+                        item["onboard_payloads"] = list(robot.get("onboard_payloads") or [])
                 required.append(item)
 
         return required

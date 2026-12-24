@@ -41,9 +41,9 @@ def _resolve_history_file(history_id: str) -> Path:
         raise ValueError("history_id must reference a .json file")
 
     history_dir = get_history_dir(create=False).resolve()
-    filepath = (history_dir / safe_id).resolve()
-    if filepath.parent != history_dir:
-        raise ValueError("history_id escapes history directory")
+    filepath = history_dir / safe_id
+    if safe_id.startswith(".") or filepath.is_symlink():
+        raise ValueError("Invalid history file")
     return filepath
 
 
@@ -193,6 +193,22 @@ def recover_history(directory, limit=20):
             logger.warning("Could not restore pending conversation %s", path.name)
 
 
+def _read_snapshot(filepath: Path) -> Dict[str, Any]:
+    # Use the same minimum envelope for old snapshots, listing and direct opens.
+    with filepath.open("r", encoding="utf-8") as file:
+        data = json.load(file)
+    if not isinstance(data, dict) or not isinstance(data.get("saved_at"), str):
+        raise ValueError("Invalid history timestamp")
+    datetime.fromisoformat(data["saved_at"])
+    messages = data.get("conversation_history")
+    if not isinstance(messages, list) or any(
+        not isinstance(row, dict) or not isinstance(row.get("role"), str)
+        or not isinstance(row.get("content"), str) for row in messages
+    ):
+        raise ValueError("Invalid conversation history")
+    return data
+
+
 def list_history() -> List[Dict[str, Any]]:
     """返回按保存时间倒序排列的历史记录摘要。"""
     history_dir = get_history_dir(create=False)
@@ -201,17 +217,11 @@ def list_history() -> List[Dict[str, Any]]:
 
     records = []
     for filepath in history_dir.glob("*.json"):
-        if filepath.name.startswith("."):
+        if filepath.name.startswith(".") or filepath.is_symlink() or not filepath.is_file():
             continue
         try:
-            with open(filepath, "r", encoding="utf-8") as file:
-                data = json.load(file)
-            if not isinstance(data, dict):
-                continue
-            saved_at = data.get("saved_at", "")
-            # 必须包含 conversation_history 或有效 saved_at 结构，排除非历史快照文件（如 session_head/rev 等）
-            if not saved_at or not isinstance(data.get("conversation_history"), list):
-                continue
+            data = _read_snapshot(filepath)
+            saved_at = data["saved_at"]
             records.append(
                 {
                     "id": filepath.name,
@@ -224,7 +234,7 @@ def list_history() -> List[Dict[str, Any]]:
                                            if isinstance(message, dict) and message.get("role") == "user"), ""),
                 }
             )
-        except (OSError, json.JSONDecodeError, TypeError, AttributeError) as exc:
+        except (OSError, ValueError) as exc:
             logger.warning("Skipping invalid history file %s: %s", filepath, exc)
 
     records.sort(key=lambda item: item["saved_at"], reverse=True)
@@ -236,8 +246,4 @@ def load_history(history_id: str) -> Optional[Dict[str, Any]]:
     filepath = _resolve_history_file(history_id)
     if not filepath.exists() or not filepath.is_file():
         return None
-    with open(filepath, "r", encoding="utf-8") as file:
-        data = json.load(file)
-    if not isinstance(data, dict):
-        raise ValueError("History snapshot must be a JSON object")
-    return data
+    return _read_snapshot(filepath)

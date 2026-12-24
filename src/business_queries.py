@@ -46,8 +46,9 @@ def standalone_read_answer(kb, text):
     """Answer complete read requests before any draft edit or model-generated claims."""
     compact = re.sub(r"\s+", "", text)
     if (re.fullmatch(_GREETING + r"[。！!？?]*", compact)
-            or re.fullmatch(rf"(?:{_GREETING}[，,！!]?)?(?:请问)?(?:你|您|系统)"
-                            r"(?:能做什么|能干什么|有什么功能|具备什么(?:样的)?能力|有什么能力|有哪些能力)[？?。！!]*", compact)):
+            or re.fullmatch(rf"(?:{_GREETING}[，,！!]?)?(?:请问)?(?:你|您|系统)(?:都)?"
+                            r"(?:是谁|(?:能|可以)(?:帮我)?(?:做|干)(?:什么|啥)|"
+                            r"(?:有|具备|支持)(?:什么(?:样的)?|哪些)(?:能力|功能))(?:呢|啊)?[？?。！!]*", compact)):
         from .prompts import PUBLIC_IDENTITY_REPLY
         return PUBLIC_IDENTITY_REPLY
     subject = rating_subject(text)

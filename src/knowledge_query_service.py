@@ -145,6 +145,8 @@ def telemetry_issue(kb, state, message, environment):
 
     limit = observation_age_limits(kb.get_constraints())["environment" if environment else "device"]
     samples = state.get(OBSERVATIONS)
+    if OBSERVATIONS in state and not isinstance(samples, dict):
+        return "缺少有效观测，无法确认当前状态。"
     if environment:
         keys = [k for k in ("water_current_velocity", "water_turbidity", "visibility_m",
                             "obstacle_density", "mothership_support") if k in state]
@@ -177,7 +179,12 @@ def telemetry_issue(kb, state, message, environment):
         else:
             stamp = state.get("update_timestamp") or state.get("updated_at")
         try:
-            age = (now - parse_timestamp(stamp)).total_seconds()
+            observed = parse_timestamp(stamp)
+            # Older read-only snapshots may only carry the sampling time.
+            if isinstance(samples, dict) and "received_at" in observation:
+                if not observed <= parse_timestamp(observation["received_at"]) <= now:
+                    return "观测时间异常，无法确认当前状态。"
+            age = (now - observed).total_seconds()
         except (ValueError, TypeError):
             return "观测时间无效，无法确认当前状态。"
         if age < 0:

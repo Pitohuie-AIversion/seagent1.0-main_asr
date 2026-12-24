@@ -40,3 +40,5 @@ regression/seagent1/test_knowledge_isolation.py
 regression/seagent1/test_catalogue_matrix.py
 regression/seagent1/test_knowledge_admission.py
 regression/seagent1/test_device_class_reply.py
+regression/seagent1/test_excel_branches.py
+regression/seagent1/test_excel_boundaries.py

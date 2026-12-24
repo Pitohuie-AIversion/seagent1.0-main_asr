@@ -142,7 +142,7 @@ def explicit_draft_task(text: str, supported_task_types: Iterable[str]) -> str |
     names = tuple(supported_task_types)
     direct_names = names + _INSPECTION_ALIASES if "管缆巡检" in names else names
     direct = any(
-        re.fullmatch(r"(?:请|现在|先|帮我|给我|麻烦|想|我想)*\s*(?:创建|新建|建立|安排)(?:一个|一项)?\s*"
+        re.fullmatch(r"(?:请|现在|先|帮我|给我|麻烦|想|我想|另外)*\s*(?:创建|新建|建立|安排)(?:一个|一项)?\s*"
                      + re.escape(name) + r"(?:任务|作业)?", clause.strip())
         for clause in clauses for name in direct_names
     )

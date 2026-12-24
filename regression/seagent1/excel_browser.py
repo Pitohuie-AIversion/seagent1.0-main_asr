@@ -6,11 +6,40 @@ from zoneinfo import ZoneInfo
 from playwright.sync_api import expect
 
 
+def check_presentation(page):
+    """X05/X07: exercise the actual localized guide and the shipped renderer."""
+    welcome = page.locator('#messages [data-message-kind="welcome"]')
+    for language, query, admission, readonly in (
+        ("zh", "知识与状态查询", "任务创建与准入", "只读模式"),
+        ("en", "Knowledge & Status Query", "Task Creation & Admission", "read-only mode"),
+        ("zh", "知识与状态查询", "任务创建与准入", "只读模式"),
+    ):
+        page.locator("#langSelect").select_option(language)
+        expect(welcome).to_have_count(1)
+        guide = welcome.locator(".welcome-guide")
+        expect(guide.locator("h2")).to_have_text([query, admission])
+        expect(guide.locator("strong").first).to_have_text(readonly)
+        assert "**" not in guide.text_content() and "##" not in guide.text_content()
+    page.evaluate("""() => {
+        const sample = '**Answer** <img src="x"> [link](javascript:noop)';
+        const box = document.createElement('div');
+        for (const role of ['bot', 'assistant', 'user']) {
+            box.innerHTML = window.SEAgentMarkdown.render(sample, role);
+            if (box.querySelector('img,script,a[href]')) throw Error('unsafe rendered element');
+            if (role === 'user' ? box.textContent !== sample : box.querySelector('strong')?.textContent !== 'Answer')
+                throw Error('unexpected formatting for ' + role);
+        }
+    }""")
+
+
 def check_welcome(page, send):
     assert urlparse(page.url).hostname == "127.0.0.1"
     expect(page.locator("#messages")).to_contain_text("知识与状态查询")
-    for text in ("你具备什么样的能力", "你具备什么能力？", "你能干什么？"):
+    check_presentation(page)
+    for text in ("你具备什么样的能力", "你具备什么能力？", "你能干什么？", "你好，请问你能帮我做什么？"):
+        count = page.locator("#messages .message.user").count()
         result = send(text)
+        expect(page.locator("#messages .message.user")).to_have_count(count + 1)
         assert "任务创建与准入" in result["reply"] and not result["collected"]
         assert "**" not in page.locator("#messages").inner_text()
     for text in ("请帮我创建水下婚纱摄影任务。", "帮我订两张明天去北京的机票"):
@@ -34,7 +63,8 @@ def check_catalogue(page, send, reload_draft, baseline):
         assert data["collected"] == baseline["collected"]
         if "多深" in message:
             reload_draft(data)
-    expect(page.locator("#collectedFields")).to_contain_text("300")
+    depth = baseline["collected"]["water_depth"]
+    expect(page.locator('.field-row.valid[data-slot-key="water_depth"] .field-value').first).to_contain_text(f"{depth:g}")
 
 
 def check_equipment(page, send, reload_draft):
@@ -57,7 +87,12 @@ def check_equipment(page, send, reload_draft):
     expect(card).to_have_count(0)
     result = send("修改携带工具")
     assert result["collected"]["payload"] == [sounder]
-    reload_draft(result)
+    expect(card).to_be_visible()
+    detour = send("凤凰座是什么")
+    assert "600HP" in detour["reply"] and detour["collected"] == result["collected"]
+    assert detour["ui_state"]["slot_version"] == result["ui_state"]["slot_version"]
+    expect(card).to_be_visible()
+    reload_draft(detour)
     expect(card).to_be_visible()
     card.get_by_role("button", name=laser, exact=True).click()
     with page.expect_response("**/api/chat", timeout=180000) as response:
@@ -67,6 +102,10 @@ def check_equipment(page, send, reload_draft):
     assert not result.get("done") and not result.get("newly_archived")
     expect(card).to_have_count(0)
     expect(page.locator("#collectedFields")).to_contain_text(laser)
+    for text, expected in (("去掉前视声呐系统", "固有"), ("帮我创建水下摄影任务", "请描述")):
+        declined = send(text)
+        assert expected in declined["reply"] and declined["collected"] == result["collected"]
+        assert declined["ui_state"]["slot_version"] == result["ui_state"]["slot_version"]
     result = send("去掉激光标尺。")
     assert result["collected"]["payload"] == [sounder]
     assert not send("确认发布")["ui_state"]["actions"]["can_publish"]

@@ -28,6 +28,18 @@ def has_conflict(manager):
     return any(slot.status == "conflict" for slot in slots.values())
 
 
+def missing_required(manager):
+    """Recheck live slots even when a restored draft is already in confirming."""
+    key = manager.task_state.get("task_type_key")
+    if not key:
+        return [{"key": "task_type", "label": "任务类型"}]
+    schema = manager.builder.get_schema(key, manager.mode)
+    required = [field for field in schema if field.get("type") not in ("auto", "fixed")]
+    if not required:
+        return [{"key": "task_type", "label": "任务类型"}]
+    return manager.slot_store.get_missing_slots(required)
+
+
 def publication_token(manager, session_id):
     if has_conflict(manager):
         return None
@@ -42,7 +54,7 @@ def publication_token(manager, session_id):
             "session": session_id, "mode": manager.mode, "version": draft_version(manager),
             "task": manager.task_state, "warnings": sorted(warnings, key=intent_digest),
         })
-    if manager.phase != "confirming":
+    if manager.phase != "confirming" or missing_required(manager):
         return None
     # Sampling timestamps and telemetry versions belong to the final safety checks.
     return intent_digest({

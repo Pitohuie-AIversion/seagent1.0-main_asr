@@ -188,7 +188,11 @@ def evaluate(edits, original, field, catalog):
     """Resolve deletion targets against old names, additions against the new device."""
     resolve = _resolver(field, catalog)
     result = list(original)
+    onboard = {key(item) for item in field.get("onboard_payloads", [])}
     for edit in edits:
+        for label in (*edit.targets, *edit.items):
+            if key(label) in onboard and label not in original:
+                raise InvalidEdit(f"“{label}”是该设备的固有载荷，不能通过选配清单增减或替换")
         if edit.action == "all":
             result = list(field.get("allowed_values") or [])
             if not result:

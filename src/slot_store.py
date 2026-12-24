@@ -1235,8 +1235,10 @@ class SlotStore:
             for field in required_schema:
                 key = field["key"]
                 slot = self.slots.get(key)
-                if slot and slot.status == "valid" and slot.value is not None and not (pending and key in KEYS):
-                    continue
+                if slot and slot.status == "valid" and not (pending and key in KEYS):
+                    value = slot.value.strip() if isinstance(slot.value, str) else slot.value
+                    if value is not None and (not isinstance(value, (str, list, dict)) or value):
+                        continue
                 missing_fields.append(copy.deepcopy(field))
 
         if allowed_values_resolver is not None:

@@ -72,7 +72,7 @@ from . import key_field_evidence as evidence
 from .depth_measurement import background_depths
 from .depth_decision import instruction as depth_instruction
 from .draft_result import assignment_keys, depth_read_reply, draft_result, read_state_fallback, same_depth_assignment
-from .publication_review import draft_version, has_conflict
+from .publication_review import draft_version, has_conflict, missing_required
 from .mission_language import (
     EN_FIELD_LABELS,
     EN_MISSION_VALUES,
@@ -2159,13 +2159,7 @@ class DialogueManager:
             if v.severity == "soft" and not is_telemetry_readiness(v) and not self._is_whitelisted(v)
         ]
 
-        # 检查缺失（排除 auto 和 fixed 等由系统自动管理的字段，如 task_id）
-        if task_type_key:
-            req_schema = self.builder.get_schema(task_type_key, self.mode)
-            user_req_schema = [f for f in req_schema if f.get("type") not in ("auto", "fixed")]
-            missing = self.slot_store.get_missing_slots(user_req_schema)
-        else:
-            missing = [{"key": "task_type", "label": "任务类型"}]
+        missing = missing_required(self)
 
         if missing or has_hard or telemetry_readiness or unwhitelisted_soft:
             if has_hard:

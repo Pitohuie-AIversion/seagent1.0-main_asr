@@ -120,7 +120,8 @@ class TestFrontendHistoryCloseout(unittest.TestCase):
             ("collecting", True, False, False, False),
             ("blocked_soft", True, True, False, False),
             ("blocked_hard", True, False, False, False),
-            ("confirming", True, False, True, False),
+            # An empty manager cannot publish even if a stale phase says confirming.
+            ("confirming", True, False, False, False),
             ("done", True, False, False, True),
             ("rejected", True, False, False, True),
         ]

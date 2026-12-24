@@ -14,8 +14,9 @@ import logging
 from typing import TYPE_CHECKING, Any
 from . import coord_parser, payload_editor
 from .knowledge_retriever import RobotSelectionDataError
-from .publication_review import draft_version, has_conflict
+from .publication_review import draft_version, has_conflict, missing_required
 from .mission_language import EN_CONSTRAINT_MESSAGES
+from .query_context import task_history
 
 if TYPE_CHECKING:
     from .dialogue_manager import DialogueManager
@@ -235,7 +236,7 @@ def _build_slots(
             "version": slot_data.get("version", 0),
         }
         if key == "payload":
-            history = getattr(manager, "conversation_history", None) or []
+            history = task_history(getattr(manager, "conversation_history", None) or [])
             slot_entry["selection_requested"] = bool(
                 len(history) >= 2 and history[-1].get("role") == "assistant"
                 and history[-1].get("content", "").endswith(payload_editor.SELECTOR_PROMPT)
@@ -630,7 +631,10 @@ def _build_frontend_ui_state_locked(manager: "DialogueManager") -> dict:
                 and (phase == "collecting" or constraint_state.get("purpose") == "interactive")):
             constraint_state.update(status="missing", overall_status="missing")
         actions = _compute_actions(phase, dialogue_mode)
-        if pending_window or pending_keys or has_conflict(manager):
+        incomplete = phase == "confirming" and missing_required(manager)
+        if incomplete and constraint_state["overall_status"] in ("valid", "pending_runtime_validation"):
+            constraint_state.update(status="missing", overall_status="missing")
+        if incomplete or pending_window or pending_keys or has_conflict(manager):
             actions = {**actions, "can_publish": False, "can_confirm": False}
         checks = constraint_state.get("checks", {})
         if checks.get("C019") == "passed" and constraint_state["state_snapshot"]:
