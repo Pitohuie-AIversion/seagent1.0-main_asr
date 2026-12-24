@@ -1,0 +1,444 @@
+{
+  "conflict": {
+    "actions": {
+      "can_cancel": true,
+      "can_confirm": false,
+      "can_ignore_soft_warning": false,
+      "can_modify": true,
+      "can_publish": false,
+      "can_send": true
+    },
+    "control": null,
+    "delta": {
+      "payload": [
+        "多波束声呐系统"
+      ]
+    },
+    "dialogue": "task_collection",
+    "history": [
+      {
+        "content": "取消载荷修改",
+        "role": "user"
+      },
+      {
+        "content": "已取消工具修改，候选清单未写入任务状态。工具清单未变化。当前携带工具：多波束声呐系统。\n仍需补充：任务开始时间、任务结束时间、管缆类型。",
+        "role": "assistant"
+      }
+    ],
+    "mode": "normal",
+    "pending": [],
+    "phase": "collecting",
+    "receipt": {
+      "committed": {},
+      "diagnostics": [],
+      "missing": [
+        "start_time",
+        "end_time",
+        "cable_type",
+        "start_point",
+        "end_point"
+      ],
+      "outcome": "unchanged",
+      "pending": {},
+      "phase": "collecting",
+      "previous": {},
+      "rejected": {},
+      "removed": [],
+      "reply": "已取消工具修改，候选清单未写入任务状态。工具清单未变化。当前携带工具：多波束声呐系统。\n仍需补充：任务开始时间、任务结束时间、管缆类型。",
+      "request_id": "conflict",
+      "session_id": null,
+      "unchanged": {
+        "payload": [
+          "多波束声呐系统"
+        ]
+      },
+      "version_after": 2,
+      "version_before": 1
+    },
+    "restore_actions": {
+      "can_cancel": true,
+      "can_confirm": false,
+      "can_ignore_soft_warning": false,
+      "can_modify": true,
+      "can_publish": false,
+      "can_send": true
+    },
+    "restore_phase": "collecting",
+    "restore_version_delta": 0,
+    "review": {},
+    "version_delta": 1
+  },
+  "control": {
+    "actions": {
+      "can_cancel": false,
+      "can_confirm": false,
+      "can_ignore_soft_warning": false,
+      "can_modify": false,
+      "can_publish": false,
+      "can_send": true
+    },
+    "control": null,
+    "delta": {},
+    "dialogue": "emergency_intervention",
+    "history": [
+      {
+        "content": "紧急停止当前任务",
+        "role": "user"
+      },
+      {
+        "content": "当前任务尚未发布，无正在运行的机器人实例可执行【停止】操作。任务草稿已保留；如需放弃草稿，请明确指示“取消当前任务”。",
+        "role": "assistant"
+      }
+    ],
+    "mode": "normal",
+    "pending": [],
+    "phase": "collecting",
+    "receipt": null,
+    "restore_actions": {
+      "can_cancel": false,
+      "can_confirm": false,
+      "can_ignore_soft_warning": false,
+      "can_modify": false,
+      "can_publish": false,
+      "can_send": true
+    },
+    "restore_phase": "collecting",
+    "restore_version_delta": 0,
+    "review": {},
+    "version_delta": 0
+  },
+  "hold": {
+    "actions": {
+      "can_cancel": true,
+      "can_confirm": false,
+      "can_ignore_soft_warning": false,
+      "can_modify": true,
+      "can_publish": false,
+      "can_send": true
+    },
+    "control": null,
+    "delta": {},
+    "dialogue": "task_collection",
+    "history": [
+      {
+        "content": "水深改为350米，设备待定，水深不要改。",
+        "role": "user"
+      },
+      {
+        "content": "好的，本轮未修改水深。",
+        "role": "assistant"
+      }
+    ],
+    "mode": "normal",
+    "pending": [],
+    "phase": "collecting",
+    "receipt": null,
+    "restore_actions": {
+      "can_cancel": true,
+      "can_confirm": false,
+      "can_ignore_soft_warning": false,
+      "can_modify": true,
+      "can_publish": false,
+      "can_send": true
+    },
+    "restore_phase": "collecting",
+    "restore_version_delta": 0,
+    "review": {},
+    "version_delta": 0
+  },
+  "menu": {
+    "actions": {
+      "can_cancel": true,
+      "can_confirm": false,
+      "can_ignore_soft_warning": false,
+      "can_modify": true,
+      "can_publish": false,
+      "can_send": true
+    },
+    "control": null,
+    "delta": {
+      "end_time": "2026-12-23T16:05:00",
+      "start_time": "2026-12-23T14:05:00"
+    },
+    "dialogue": "task_collection",
+    "history": [
+      {
+        "content": "推荐一台机器人，5分钟后开始，持续2小时，水深改为300米，暂不选机。",
+        "role": "user"
+      },
+      {
+        "content": "具体机号暂未选择。\n✅ 已记录：开始时间已从2026-12-23T17:00:00改为2026-12-23T14:05:00。\n✅ 已记录：结束时间已从2026-12-23T18:00:00改为2026-12-23T16:05:00。\n⚠️ 未写入或仍需确认：水深数值或单位存在冲突，未修改。请明确给出一个数值和单位，重新确认水深。\n仍需补充：管缆类型、起始点经纬度、结束点经纬度。\n\n可供确认的设备编号：LROV-150-001、LROV-150-002、OBSROV-75-001、AUV-324cc-001。未修改设备，请明确指定机号。作业条件仍需通过准入校验。",
+        "role": "assistant"
+      }
+    ],
+    "mode": "normal",
+    "pending": [
+      "水深数值或单位存在冲突，未修改。请明确给出一个数值和单位，重新确认水深。",
+      {
+        "field": "water_depth",
+        "kind": "key_field_review",
+        "message": "水深数值或单位存在冲突，未修改。请明确给出一个数值和单位，重新确认水深。"
+      }
+    ],
+    "phase": "collecting",
+    "receipt": {
+      "committed": {
+        "end_time": "2026-12-23T16:05:00",
+        "start_time": "2026-12-23T14:05:00"
+      },
+      "diagnostics": [
+        "水深数值或单位存在冲突，未修改。请明确给出一个数值和单位，重新确认水深。"
+      ],
+      "field_review": [
+        "water_depth"
+      ],
+      "missing": [
+        "cable_type",
+        "start_point",
+        "end_point",
+        "equipment_family",
+        "equipment_type",
+        "equipment_unit_id",
+        "payload"
+      ],
+      "outcome": "partial",
+      "pending": {},
+      "phase": "collecting",
+      "previous": {
+        "end_time": "2026-12-23T18:00:00",
+        "start_time": "2026-12-23T17:00:00"
+      },
+      "rejected": {},
+      "removed": [],
+      "reply": "具体机号暂未选择。\n✅ 已记录：开始时间已从2026-12-23T17:00:00改为2026-12-23T14:05:00。\n✅ 已记录：结束时间已从2026-12-23T18:00:00改为2026-12-23T16:05:00。\n⚠️ 未写入或仍需确认：水深数值或单位存在冲突，未修改。请明确给出一个数值和单位，重新确认水深。\n仍需补充：管缆类型、起始点经纬度、结束点经纬度。\n\n可供确认的设备编号：LROV-150-001、LROV-150-002、OBSROV-75-001、AUV-324cc-001。未修改设备，请明确指定机号。作业条件仍需通过准入校验。",
+      "request_id": "menu",
+      "session_id": null,
+      "time_decision": {
+        "blocked": false,
+        "history": false,
+        "needs_review": false,
+        "operation": "set_window",
+        "sources": {
+          "end_time": "duration_arithmetic",
+          "start_time": "relative_date_parsed"
+        }
+      },
+      "unchanged": {},
+      "version_after": 4,
+      "version_before": 3
+    },
+    "restore_actions": {
+      "can_cancel": true,
+      "can_confirm": false,
+      "can_ignore_soft_warning": false,
+      "can_modify": true,
+      "can_publish": false,
+      "can_send": true
+    },
+    "restore_phase": "collecting",
+    "restore_version_delta": 0,
+    "review": {},
+    "version_delta": 1
+  },
+  "read": {
+    "actions": {
+      "can_cancel": false,
+      "can_confirm": false,
+      "can_ignore_soft_warning": false,
+      "can_modify": false,
+      "can_publish": false,
+      "can_send": true
+    },
+    "control": null,
+    "delta": {},
+    "dialogue": "knowledge_qa",
+    "history": [
+      {
+        "content": "凤凰座的最大作业水深是多少？",
+        "knowledge_read": true,
+        "role": "user"
+      },
+      {
+        "content": "【凤凰座】特种工作级深海机器人 600HP的最大作业水深为 3000 米。",
+        "knowledge_read": true,
+        "knowledge_relation": "rating",
+        "knowledge_subject": "凤凰座",
+        "role": "assistant"
+      }
+    ],
+    "mode": "normal",
+    "pending": [],
+    "phase": "collecting",
+    "receipt": null,
+    "restore_actions": {
+      "can_cancel": false,
+      "can_confirm": false,
+      "can_ignore_soft_warning": false,
+      "can_modify": false,
+      "can_publish": false,
+      "can_send": true
+    },
+    "restore_phase": "collecting",
+    "restore_version_delta": 0,
+    "review": {},
+    "version_delta": 0
+  },
+  "review": {
+    "actions": {
+      "can_cancel": true,
+      "can_confirm": false,
+      "can_ignore_soft_warning": false,
+      "can_modify": true,
+      "can_publish": false,
+      "can_send": true
+    },
+    "control": null,
+    "delta": {},
+    "dialogue": "task_collection",
+    "history": [
+      {
+        "content": "水深改为350米，或者400米，工具待定。",
+        "role": "user"
+      },
+      {
+        "content": "本轮没有任务字段通过验证，因此未写入任务状态。\n⚠️ 未写入或仍需确认：水深数值或单位存在冲突，未修改。请明确给出一个数值和单位，重新确认水深。\n仍需补充：任务开始时间、任务结束时间、管缆类型。",
+        "role": "assistant"
+      }
+    ],
+    "mode": "normal",
+    "pending": [
+      "水深数值或单位存在冲突，未修改。请明确给出一个数值和单位，重新确认水深。",
+      {
+        "field": "water_depth",
+        "kind": "key_field_review",
+        "message": "水深数值或单位存在冲突，未修改。请明确给出一个数值和单位，重新确认水深。"
+      }
+    ],
+    "phase": "collecting",
+    "receipt": {
+      "committed": {},
+      "diagnostics": [
+        "水深数值或单位存在冲突，未修改。请明确给出一个数值和单位，重新确认水深。"
+      ],
+      "field_review": [
+        "water_depth"
+      ],
+      "missing": [
+        "start_time",
+        "end_time",
+        "cable_type",
+        "start_point",
+        "end_point",
+        "equipment_family",
+        "equipment_type",
+        "equipment_unit_id",
+        "payload"
+      ],
+      "outcome": "needs_confirmation",
+      "pending": {},
+      "phase": "collecting",
+      "previous": {},
+      "rejected": {},
+      "removed": [],
+      "reply": "本轮没有任务字段通过验证，因此未写入任务状态。\n⚠️ 未写入或仍需确认：水深数值或单位存在冲突，未修改。请明确给出一个数值和单位，重新确认水深。\n仍需补充：任务开始时间、任务结束时间、管缆类型。",
+      "request_id": "review",
+      "session_id": null,
+      "unchanged": {},
+      "version_after": 3,
+      "version_before": 2
+    },
+    "restore_actions": {
+      "can_cancel": true,
+      "can_confirm": false,
+      "can_ignore_soft_warning": false,
+      "can_modify": true,
+      "can_publish": false,
+      "can_send": true
+    },
+    "restore_phase": "collecting",
+    "restore_version_delta": 0,
+    "review": {},
+    "version_delta": 1
+  },
+  "route": {
+    "actions": {
+      "can_cancel": true,
+      "can_confirm": false,
+      "can_ignore_soft_warning": false,
+      "can_modify": true,
+      "can_publish": false,
+      "can_send": true
+    },
+    "control": null,
+    "delta": {
+      "end_point": {
+        "lat": 17.7,
+        "lon": 111.1
+      },
+      "start_point": {
+        "lat": 17.6,
+        "lon": 111.0
+      }
+    },
+    "dialogue": "task_collection",
+    "history": [
+      {
+        "content": "起点(17.60,111.00)，终点(17.70,111.10)，机号待定。",
+        "role": "user"
+      },
+      {
+        "content": "具体机号暂未选择。\n✅ 已记录：起始点经纬度：北纬 17.6 度，东经 111 度；结束点经纬度：北纬 17.7 度，东经 111.1 度。\n仍需补充：任务开始时间、任务结束时间、管缆类型。",
+        "role": "assistant"
+      }
+    ],
+    "mode": "normal",
+    "pending": [],
+    "phase": "collecting",
+    "receipt": {
+      "committed": {
+        "end_point": {
+          "lat": 17.7,
+          "lon": 111.1
+        },
+        "start_point": {
+          "lat": 17.6,
+          "lon": 111.0
+        }
+      },
+      "diagnostics": [],
+      "missing": [
+        "start_time",
+        "end_time",
+        "cable_type",
+        "equipment_family",
+        "equipment_type",
+        "equipment_unit_id",
+        "payload"
+      ],
+      "outcome": "committed",
+      "pending": {},
+      "phase": "collecting",
+      "previous": {},
+      "rejected": {},
+      "removed": [],
+      "reply": "具体机号暂未选择。\n✅ 已记录：起始点经纬度：北纬 17.6 度，东经 111 度；结束点经纬度：北纬 17.7 度，东经 111.1 度。\n仍需补充：任务开始时间、任务结束时间、管缆类型。",
+      "request_id": "route",
+      "session_id": null,
+      "unchanged": {},
+      "version_after": 3,
+      "version_before": 2
+    },
+    "restore_actions": {
+      "can_cancel": true,
+      "can_confirm": false,
+      "can_ignore_soft_warning": false,
+      "can_modify": true,
+      "can_publish": false,
+      "can_send": true
+    },
+    "restore_phase": "collecting",
+    "restore_version_delta": 0,
+    "review": {},
+    "version_delta": 1
+  }
+}

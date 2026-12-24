@@ -1,0 +1,84 @@
+"""R06. Fixed-clock replay of the batch 4 write/read boundary (e5498c5)."""
+from copy import deepcopy
+import json
+from pathlib import Path
+from uuid import UUID
+
+import pytest
+
+from regression.seagent1.batch0_baseline import NOW, seed
+from regression.seagent1.payload_conflict_cases import generate, restore_conflict
+from src.knowledge_retriever import KnowledgeBase
+from src.simulated_time import evaluate_at
+from src.ui_state_builder import build_frontend_ui_state
+from tests.interaction_plan_support import extraction_result, make_plan, slot_candidate
+from tests.test_trial_intent_decisions import manager
+
+BASE = Path(__file__).with_name("fixtures") / "turn_flow_e5498c5.json"
+CASES = {
+    "read": "凤凰座的最大作业水深是多少？",
+    "hold": "水深改为350米，设备待定，水深不要改。",
+    "review": "水深改为350米，或者400米，工具待定。",
+    "menu": "推荐一台机器人，5分钟后开始，持续2小时，水深改为300米，暂不选机。",
+    "route": "起点(17.60,111.00)，终点(17.70,111.10)，机号待定。",
+    "conflict": "取消载荷修改",
+    "control": "紧急停止当前任务",
+}
+
+
+@pytest.fixture(scope="module")
+def kb():
+    return KnowledgeBase()
+
+
+def replay(case, kb):
+    if case == "conflict":
+        example = generate()[0]
+        dm = manager(kb, results=[extraction_result(slot_candidate("task_type", "管缆巡检"))])
+        dm.process(example["setup"])
+        restore_conflict(dm, example)
+    else:
+        dm = seed(kb, "T02" if case == "menu" else case)
+    if case == "control":
+        dm.llm.default_plan = make_plan("CONTROL", emergency_action="stop")
+    elif case in {"hold", "review", "menu", "route"}:
+        dm.llm.default_plan = dict(make_plan("WRITE"), request_scope="mixed", write_segments=[1])
+        dm.llm.default_extraction = extraction_result(slot_candidate("water_depth", 350, raw_value="350米"))
+    before = deepcopy(dm.task_state)
+    original_id = before["internal_id"]
+    assert UUID(original_id).version == 4
+    version = dm.slot_store.version
+    start = len(dm.conversation_history)
+    reply = dm.process(CASES[case], request_id=case)
+    assert not dm.final_result
+    assert dm.task_state["internal_id"] == original_id
+    assert dm.conversation_history[-1]["content"] == reply
+    if dm.last_turn_result:
+        assert dm.last_turn_result["request_id"] == case
+        assert dm.last_turn_result["reply"] == reply
+    ui = build_frontend_ui_state(dm)
+    copy = manager(kb)
+    copy.load_snapshot(json.loads(json.dumps(dm.export_snapshot())), resume_draft=True)
+    assert copy.task_state == dm.task_state, (case, copy.task_state, dm.task_state)
+    assert copy.conversation_history == dm.conversation_history
+    assert copy.slot_store.unresolved == dm.slot_store.unresolved
+    return {
+        "delta": {k: dm.task_state.get(k) for k in before.keys() | dm.task_state.keys()
+                  if before.get(k) != dm.task_state.get(k)},
+        "version_delta": dm.slot_store.version - version,
+        "restore_version_delta": copy.slot_store.version - dm.slot_store.version,
+        "restore_phase": copy.phase, "restore_actions": build_frontend_ui_state(copy)["actions"],
+        "phase": dm.phase, "mode": dm.mode, "dialogue": dm.dialogue_mode,
+        "pending": dm.slot_store.unresolved, "review": dm.pending_fields,
+        "actions": ui["actions"], "receipt": dm.last_turn_result,
+        "control": dm.turn_control_request, "history": dm.conversation_history[start:],
+    }
+
+
+@pytest.mark.parametrize("case", CASES)
+def test_batch4_replay(case, kb, monkeypatch, tmp_path):
+    monkeypatch.setenv("SEAGENT_RESULT_DIR", str(tmp_path))
+    with evaluate_at(NOW):
+        result = replay(case, kb)
+    assert json.loads(json.dumps(result)) == json.loads(BASE.read_text(encoding="utf-8"))[case]
+    assert not list(tmp_path.rglob("task_intent_*.json"))
