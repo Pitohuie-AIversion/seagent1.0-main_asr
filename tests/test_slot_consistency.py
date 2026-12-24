@@ -165,8 +165,8 @@ def _mp_publish_no_clobber_worker(result_dir: str, intent: dict, queue: multipro
     staging = builder.create_staging(intent)
     b1.wait()
     try:
-        filename = builder.publish_staging(staging, intent)
-        queue.put(("success", filename))
+        builder.publish_staging(staging, intent)
+        queue.put(("success", intent))
     except IntentIdConflict as e:
         queue.put(("conflict", str(e)))
     except Exception as e:
@@ -1476,29 +1476,38 @@ class SlotConsistencyTest(unittest.TestCase):
                 final_files = list(tmp_path.glob("task_intent_*.json"))
                 self.assertEqual(len(final_files), 1)
 
+    def _race_writes(self, worker, directory, inputs, *, sync_ids=False):
+        """Start the 10s race clock once all spawned workers have reached the write barrier."""
+        ctx = multiprocessing.get_context("spawn")
+        queue = ctx.Queue()
+        ready = ctx.Barrier(len(inputs) + 1, timeout=90)
+        finish = (ctx.Barrier(len(inputs), timeout=10),) if sync_ids else ()
+        processes = []
+        try:
+            for value in inputs:
+                process = ctx.Process(target=worker, args=(str(directory), value, queue, ready, *finish))
+                process.start()
+                processes.append(process)
+            # Imports and preparing staged files can be slow on CPU-limited runners.
+            ready.wait()
+            deadline = time.monotonic() + 10
+            for process in processes:
+                process.join(timeout=max(0, deadline - time.monotonic()))
+                self.assertEqual(process.exitcode, 0, f"worker {process.pid} failed or timed out")
+            return [queue.get(timeout=2) for _ in processes]
+        finally:
+            for process in processes:
+                if process.is_alive():
+                    process.kill()
+                process.join()
+                process.close()
+            queue.close()
+
     # 49a. 首次启动（目录不存在）多进程 intent_id 并发申请测试
     def test_49a_multiprocess_initial_run_intent_id_uniqueness(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             result_dir = Path(tmp_dir) / "non_existent_sub" / "result"
-            ctx = multiprocessing.get_context("spawn")
-            queue = ctx.Queue()
-            b1 = ctx.Barrier(2)
-            b2 = ctx.Barrier(2)
-
-            p1 = ctx.Process(target=_mp_id_two_barrier_worker, args=(str(result_dir), "TI", queue, b1, b2))
-            p2 = ctx.Process(target=_mp_id_two_barrier_worker, args=(str(result_dir), "TI", queue, b1, b2))
-
-            p1.start()
-            p2.start()
-            p1.join(timeout=10)
-            p2.join(timeout=10)
-
-            self.assertEqual(p1.exitcode, 0)
-            self.assertEqual(p2.exitcode, 0)
-
-            id1 = queue.get(timeout=2)
-            id2 = queue.get(timeout=2)
-
+            id1, id2 = self._race_writes(_mp_id_two_barrier_worker, result_dir, ["TI"] * 2, sync_ids=True)
             self.assertNotEqual(id1, id2)
             self.assertEqual(set([id1, id2]), {"TI2026071801", "TI2026071802"})
 
@@ -1517,49 +1526,14 @@ class SlotConsistencyTest(unittest.TestCase):
     def test_49b_multiprocess_initial_run_task_id_uniqueness(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             result_dir = Path(tmp_dir) / "fresh_run" / "result"
-            ctx = multiprocessing.get_context("spawn")
-            queue = ctx.Queue()
-            b1 = ctx.Barrier(2)
-            b2 = ctx.Barrier(2)
-
-            p1 = ctx.Process(target=_mp_id_two_barrier_worker, args=(str(result_dir), "PI", queue, b1, b2))
-            p2 = ctx.Process(target=_mp_id_two_barrier_worker, args=(str(result_dir), "PI", queue, b1, b2))
-
-            p1.start()
-            p2.start()
-            p1.join(timeout=10)
-            p2.join(timeout=10)
-
-            self.assertEqual(p1.exitcode, 0)
-            self.assertEqual(p2.exitcode, 0)
-
-            id1 = queue.get(timeout=2)
-            id2 = queue.get(timeout=2)
-
+            id1, id2 = self._race_writes(_mp_id_two_barrier_worker, result_dir, ["PI"] * 2, sync_ids=True)
             self.assertNotEqual(id1, id2)
             self.assertEqual(set([id1, id2]), {"PI2026071801", "PI2026071802"})
 
     # 49c. 4进程并发 ID 申请测试
     def test_49c_multiprocess_four_process_concurrency(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
-            ctx = multiprocessing.get_context("spawn")
-            queue = ctx.Queue()
-            b1 = ctx.Barrier(4)
-            b2 = ctx.Barrier(4)
-
-            procs = [
-                ctx.Process(target=_mp_id_two_barrier_worker, args=(tmp_dir, "TI", queue, b1, b2))
-                for _ in range(4)
-            ]
-            for p in procs:
-                p.start()
-            for p in procs:
-                p.join(timeout=10)
-
-            for p in procs:
-                self.assertEqual(p.exitcode, 0)
-
-            ids = [queue.get(timeout=2) for _ in range(4)]
+            ids = self._race_writes(_mp_id_two_barrier_worker, tmp_dir, ["TI"] * 4, sync_ids=True)
             self.assertEqual(len(set(ids)), 4)
 
     # 49d. 进程重启序列号连续性测试
@@ -1629,32 +1603,15 @@ class SlotConsistencyTest(unittest.TestCase):
             intent2 = copy.deepcopy(intent1)
             intent2["priority"] = 8
 
-            ctx = multiprocessing.get_context("spawn")
-            queue = ctx.Queue()
-            b1 = ctx.Barrier(2)
-
-            p1 = ctx.Process(target=_mp_publish_no_clobber_worker, args=(tmp_dir, intent1, queue, b1))
-            p2 = ctx.Process(target=_mp_publish_no_clobber_worker, args=(tmp_dir, intent2, queue, b1))
-
-            p1.start()
-            p2.start()
-            p1.join(timeout=10)
-            p2.join(timeout=10)
-
-            self.assertEqual(p1.exitcode, 0)
-            self.assertEqual(p2.exitcode, 0)
-
-            res1 = queue.get(timeout=2)
-            res2 = queue.get(timeout=2)
-
+            res1, res2 = self._race_writes(_mp_publish_no_clobber_worker, tmp_dir, [intent1, intent2])
             statuses = [res1[0], res2[0]]
             self.assertEqual(sorted(statuses), ["conflict", "success"])
 
             final_file = task_dir / "task_intent_TI2026071801.json"
             self.assertTrue(final_file.exists())
 
-            staging_files = list(task_dir.glob("*.staging_*")) + list(task_dir.glob("*.tmp_*"))
-            self.assertGreaterEqual(len(staging_files), 0)
+            winner = next(value for status, value in (res1, res2) if status == "success")
+            self.assertEqual(json.loads(final_file.read_text(encoding="utf-8")), winner)
 
     # 50b. 多进程 publish 相同内容幂等重试成功 testing
     def test_50b_multiprocess_publish_idempotent_retry(self):
@@ -1676,29 +1633,13 @@ class SlotConsistencyTest(unittest.TestCase):
                 "conditions": {}
             }
 
-            ctx = multiprocessing.get_context("spawn")
-            queue = ctx.Queue()
-            b1 = ctx.Barrier(2)
-
-            p1 = ctx.Process(target=_mp_publish_no_clobber_worker, args=(tmp_dir, intent1, queue, b1))
-            p2 = ctx.Process(target=_mp_publish_no_clobber_worker, args=(tmp_dir, intent1, queue, b1))
-
-            p1.start()
-            p2.start()
-            p1.join(timeout=10)
-            p2.join(timeout=10)
-
-            self.assertEqual(p1.exitcode, 0)
-            self.assertEqual(p2.exitcode, 0)
-
-            res1 = queue.get(timeout=2)
-            res2 = queue.get(timeout=2)
-
+            res1, res2 = self._race_writes(_mp_publish_no_clobber_worker, tmp_dir, [intent1, intent1])
             statuses = [res1[0], res2[0]]
             self.assertEqual(sorted(statuses), ["conflict", "success"])
 
             final_files = list(task_dir.glob("task_intent_*.json"))
             self.assertEqual(len(final_files), 1)
+            self.assertEqual(json.loads(final_files[0].read_text(encoding="utf-8")), intent1)
 
     # 51. 所有任务 schema 的 export -> restore 往返测试
     def test_51_all_task_schemas_export_restore_roundtrip(self):
