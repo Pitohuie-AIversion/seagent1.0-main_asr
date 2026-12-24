@@ -152,3 +152,26 @@ def test_m09_incompatible_switch_keeps_old_pair_and_review(draft):
 @pytest.mark.parametrize("parts", list(permutations([DEPTH, "5分钟后开始，持续2小时", "暂不选机"])))
 def test_m10_time_depth_and_deferred_unit_share_one_commit(draft, parts):
     exercise(draft, "，".join(parts), dict(WINDOW, water_depth=350), equipment_unit_id=FIRST)
+
+
+@pytest.mark.parametrize("stale", [True, False])
+def test_m05_restore_and_recheck_list_before_acceptance(draft, monkeypatch, stale):
+    monkeypatch.setattr("src.dialogue_manager.compatible_units", lambda *_: [FIRST, OBS])
+    assert "1. " + FIRST in draft.process(ADVICE)
+    dm = restored(draft)
+    monkeypatch.setattr("src.dialogue_manager.compatible_units", lambda *_: [OBS] if stale else [OBS, FIRST])
+    dm.process("选第一台")
+    assert dm.task_state.get("equipment_unit_id") == (None if stale else FIRST)
+
+
+@pytest.mark.parametrize("text", [ADVICE + "，" + DEPTH + "，不要发布", DEPTH + "；请推荐设备；其他不变"])
+def test_m03_preserve_remaining_restrictions(draft, text):
+    assert "可供确认" in exercise(draft, text, {"water_depth": 350})
+
+
+def test_m05_unavailable_read_only_menu_keeps_snapshot(draft, monkeypatch):
+    def offline(*args):
+        raise OSError("offline")
+
+    monkeypatch.setattr("src.dialogue_manager.compatible_units", offline)
+    assert "暂时无法" in exercise(draft, ADVICE, {})

@@ -113,17 +113,12 @@ def requests_advice(text):
                           text, re.I) and not re.search(r"(?:不要|不必|无需|别|不用|暂不|先不)(?:再)?(?:推荐|建议)", text))
 
 
-def before_menu(text):
-    """Only detach an independent request, never a constraint or a preference."""
-    match = re.fullmatch(
-        r"(.+?)[，,。；;]\s*(?:再|然后|顺便|另外)?(?:请|帮我|请帮我)?"
-        r"推荐(?:一台|一个|一下|个)?(?:合适的|适用的)?(?:设备|机号|机器人|单机)[。！!]*", text.strip(),
-    )
-    # A bare depth can describe the selection criteria without authorizing
-    # an edit. Require an independent imperative as well as a valid binding.
-    if match and re.search(r"(?:改|设置|设定|设|调整)[成为]", match[1]):
-        return match[1]
-    return None
+def standalone_menu_request(part):
+    """Recognize a whole request for choices, never a preference or condition."""
+    return bool(re.fullmatch(
+        r"(?:再|然后|顺便|另外)?(?:请|帮我|请帮我)?"
+        r"(?:推荐|建议)(?:一台|一个|一下|个)?(?:合适的|适用的)?(?:设备|机号|机器人|单机)", part,
+    ))
 
 
 def menu(options, *, after_edit=False):

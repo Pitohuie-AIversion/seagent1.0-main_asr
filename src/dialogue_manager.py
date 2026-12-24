@@ -70,7 +70,6 @@ from .knowledge_retriever import KnowledgeBase, RobotSelectionDataError
 from .extractor import TASK_SELECTION_FIELDS, ParameterExtractor, explicit_depth_metres
 from . import key_field_evidence as evidence
 from .depth_measurement import background_depths
-from .depth_decision import instruction as depth_instruction
 from .draft_result import assignment_keys, depth_read_reply, draft_result, read_state_fallback, same_depth_assignment
 from .publication_review import draft_version, has_conflict, missing_required
 from .mission_language import (
@@ -307,7 +306,7 @@ from . import payload_editor, device_authorization, device_consistency
 from .knowledge_query_service import read_turn, catalogue_answer, status_target, telemetry_issue
 from .query_context import Scope, task_history, last_query_context, scope_for, explicit_query
 from . import decision_trace
-from .parameter_intent import decide_parameters, device_instruction
+from .parameter_intent import decide_parameters, device_instruction, edit_with_menu
 from .turn_decisions import (
     JobChoice, apply_device_evidence, choose, compatible_units, device_intent, class_mismatch_reply, selection_mismatch,
     device_change_declined, device_reference_only, separate_requests,
@@ -2673,22 +2672,20 @@ class DialogueManager:
             )
         if not text and unsupported:
             return self._record_urgency_reply(message, refusal)
-        # A separate request for a unit list must not consume a complete
-        # depth command. Validate the entire edit before splitting anything.
-        edit = device_authorization.before_menu(text)
         key = self.task_state.get("task_type_key")
-        if key and edit and depth_instruction(edit):
-            reply = self._process_internal(edit, request_id)
-            try:
-                options = compatible_units(self.kb, key, self.task_state)
-                advice = device_authorization.menu(options, after_edit=True)
-            except (RobotSelectionDataError, OSError):
-                logger.warning("Device menu unavailable after draft edit", exc_info=True)
-                advice = "暂时无法获取设备候选，未修改设备。请稍后重试查询。"
-            reply += "\n\n" + advice
-        else:
-            reply = self._process_internal(text, request_id)
+        edit = edit_with_menu(text, self.kb) if key else None
+        reply = self._process_internal(edit or text, request_id)
+        if edit:
+            reply += "\n\n" + self._device_menu(key, after_edit=True)
         return reply + ("\n" + refusal if unsupported else "")
+
+    def _device_menu(self, key, *, after_edit=False):
+        try:
+            options = compatible_units(self.kb, key, self.task_state)
+            return device_authorization.menu(options, after_edit=after_edit)
+        except (RobotSelectionDataError, OSError):
+            logger.warning("Device menu unavailable", exc_info=True)
+            return "暂时无法获取设备候选，未修改设备。请稍后重试查询。"
 
     def _process_internal(self, user_message: str, request_id: str = "req_default", *, chosen=None) -> str:
         has_draft = bool(self.task_state.get("task_type_key"))
@@ -3031,8 +3028,7 @@ class DialogueManager:
             return self._record_urgency_reply(user_message, "机号选择存在冲突，请确认需要使用哪一台。")
         if device.recommend and has_draft and not device.unit and not execution_control_requested:
             decision_trace.hold("device_recommendation")
-            options = compatible_units(self.kb, draft_key, self.task_state)
-            return self._record_urgency_reply(user_message, device_authorization.menu(options))
+            return self._record_urgency_reply(user_message, self._device_menu(draft_key))
         automatic_unit = None
         if device.authorize and draft_key:
             decision_trace.hold("device_recommendation")
