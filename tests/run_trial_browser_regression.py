@@ -108,6 +108,10 @@ def fixture():
                                } else None),
                            voice_enabled=mode["value"] != "http_text",
                            asr_available=mode["value"] not in {"text_only", "http_text"})
+        if mode["value"] == "archive_review" and path == "api/chat":
+            assert request.json["message"] == "凤凰座最大作业水深是多少？"
+            return jsonify(code=200, catalogue_only=True, reply="最大作业水深为3000米",
+                           archive_review_id=INTENT, newly_archived=False)
         if mode["value"] == "archive_review" and path == "api/session/state":
             return jsonify(ok=True, exists=True, history=[], session_id="trial-session", archive_review_id=INTENT,
                            ui_state={"phase": "confirming", "workflow_phase": "archive_review",
@@ -182,7 +186,9 @@ def fixture():
             if mode["value"] == "timeout":
                 mode["release_state"].wait(12)
         if path == "api/session/state" and mode["value"] == "archived":
-            return jsonify(**archived(), ok=True, exists=True, history=[{"role": "assistant", "content": "工单已归档"}])
+            receipt = {"role": "assistant", "content": '工单已归档\n{"intent_id":"' + INTENT + '"}',
+                       "archive_titles": {"zh": "工单已归档", "en": "Work order archived."}}
+            return jsonify(**archived(), ok=True, exists=True, history=[receipt])
         if path == "api/history/list":
             return jsonify(code=200, data=[dict(id="saved.json", task_id="PI-1",
                                                 task_type="pipeline_inspection", saved_at=now.isoformat())])
@@ -224,6 +230,9 @@ def fixture():
             if mode["value"] == "expired":
                 return jsonify(events=[])
             return jsonify(events=[{"intent_id": INTENT, "scheduled_for": now.isoformat()}])
+        if path == "_trial/operations/req_0123456789abcdef":
+            return jsonify(request_id="req_0123456789abcdef", path="api/mcp/dispatch", intent_id=INTENT,
+                           task_id=42, state="UNKNOWN", latest_state="NOT_RECEIVED")
         if path == "api/mcp/dispatch":
             if request.args.get("view") == "workspace":
                 assert request.method == "GET" and request.args["intent_id"] == INTENT
@@ -233,8 +242,13 @@ def fixture():
                                execution_control=mode.get("control"), control_receipt=mode.get("control_receipt"))
             if request.method == "POST":
                 mode.setdefault("sent_plans", []).append(request.json)
+                if mode.pop("lost_attempt", False):
+                    mode["value"] = "later_attempt"
+                    return jsonify(code=502), 502, {"X-Request-ID": "req_0123456789abcdef"}
                 mode["value"] = "after_send"
                 return jsonify(code=200, intent_id=INTENT, dispatch_state="SENT")
+            if mode["value"] == "later_attempt":
+                return jsonify(intent_id=INTENT, task_id=43, dispatch_state="CONFIRMED")
             if mode["value"] == "after_send":
                 return jsonify(msg="故障注入"), 503
             if mode["value"] == "confirmed":
@@ -407,6 +421,53 @@ async def verify(base, state):
         assert not await client.eval_js("document.getElementById('messages').textContent.includes('任务信息已补全')")
         assert await client.eval_js("!document.getElementById('dispatchCard').hidden")
         print("PASS archived dispatch state survives navigation and follow-up")
+        for language, expected in [("en", "Work order archived."), ("zh", "工单已归档")]:
+            await client.eval_js(f"""document.getElementById('langSelect').value = '{language}';
+                document.getElementById('langSelect').dispatchEvent(new Event('change'))""")
+            receipt = "document.querySelector('#messages [data-message-kind=archive]')"
+            await client.wait_for_condition(f"{receipt}?.textContent.includes('{expected}')")
+            assert await client.eval_js(f"!{receipt}.querySelector('.msg-translate-bar')")
+            assert json.loads(await client.eval_js(f"{receipt}.querySelector('pre').textContent")) == {"intent_id": INTENT}
+        print("PASS language changes preserve archive data without model translation")
+
+        # P01/P08/P09. The pinned receipt is immutable. Only the status card
+        # follows the active order, even if a previous response arrives late.
+        await client.eval_js(f"""(async () => {{
+          const id = '{INTENT}';
+          const ui_state = {{phase:'done', task_type_key:'pipeline_inspection', slots:[], actions:{{can_send:true}}}};
+          const set = dispatch => window.updateSidebar({{ui_state, final_json: {{intent_id:id}}, ros2_dispatch:dispatch}});
+          const label = () => document.getElementById('dispatchStatus').textContent;
+          const detail = () => document.getElementById('dispatchDetail').textContent;
+          const messages = document.getElementById('messages').innerText;
+          set(null);
+          const missing = label();
+          set({{state:'CONFIRMED'}});
+          const unbound = label();
+          set({{state:'CONFIRMED', intent_id:'TI0000000000'}});
+          const mismatched = label();
+          set({{state:'SCHEDULED', intent_id:id}});
+          const scheduled = label();
+          window.SEAgentWorkspace.setLanguage('en');
+          const english = label();
+          window.SEAgentWorkspace.setLanguage('zh');
+          set({{state:'SENT', intent_id:id, task_id_hex:'0x2A'}});
+          await window.SEAgentWorkspace.refreshDispatch(async () => ({{intent_id:id,dispatch_state:'SENT',task_id:43}}));
+          const attempt = detail();
+          const states = [];
+          for (const state of ['UNKNOWN','UNTRACKED','FAILED','CONFIRMED']) {{
+            await window.SEAgentWorkspace.refreshDispatch(async () => ({{intent_id:id,dispatch_state:state}}));
+            states.push([label(),detail()]);
+          }}
+          window.batch3Evidence = {{missing,unbound,mismatched,scheduled,english,attempt,states,same:messages===document.getElementById('messages').innerText}};
+        }})()""")
+        await client.wait_for_condition("!!window.batch3Evidence")
+        evidence = await client.eval_js("window.batch3Evidence")
+        assert evidence["same"] and "待核实" in evidence["missing"] == evidence["unbound"] == evidence["mismatched"]
+        assert "尚未发送" in evidence["scheduled"] and "not sent" in evidence["english"]
+        assert evidence["attempt"] == "0x2B"
+        for (label, detail), word in zip(evidence["states"], ("勿重发", "勿重发", "下发失败", "已收到回执")):
+            assert word in label and "完成" not in label and not detail
+        print("PASS scheduled, missing, conflicting and delayed dispatch evidence, including language change")
 
         await client.eval_js(f"{box}.value = '保留对话输入'")
         await client.eval_js(f"""window.updateSidebar({{
@@ -492,6 +553,15 @@ async def verify(base, state):
         assert len(mode["sent_plans"]) == 1
         print("PASS review reload and lost follow-up GET preserve the send receipt without a second dispatch")
 
+
+        mode.update(value="passed", lost_attempt=True)
+        await client.navigate(base + f"/dashboard?intent_id={INTENT}")
+        await client.wait_for_condition("document.getElementById('trialPlanDispatch')?.disabled === false")
+        await client.eval_js("document.getElementById('trialPlanDispatch').click()")
+        await client.wait_for_condition("document.getElementById('trialPlanReceipt').textContent.includes('经核查未收到该次下发')")
+        await client.wait_for_condition("document.getElementById('trialPlanStatus').textContent.includes('已收到模拟回执')")
+        assert len(mode["sent_plans"]) == 2 and await client.eval_js("document.getElementById('trialPlanDispatch').disabled")
+        print("PASS recovered attempt receipt stays separate from a later confirmed transmission")
 
         mode["release_state"] = Event()
         for failure in ("restore_error", "malformed", "timeout"):
@@ -591,8 +661,15 @@ async def verify(base, state):
         for field in ("worksheetState", "phaseWarnings", "taskProgress", "interactionStatus", "taskNextStepBody"):
             await client.wait_for_condition(f"document.getElementById('{field}').textContent.includes('归档待核查')")
         assert await client.eval_js(f"document.getElementById('taskNextStepBody').textContent.includes('{INTENT}')")
-        assert await client.eval_js(f"{send}.disabled && document.getElementById('publishTaskBtn').disabled")
-        print("PASS archive review is consistent across the restored workbench")
+        # Archive review permits a standalone knowledge read, but never a task action.
+        await client.wait_for_condition(f"!{send}.disabled")
+        locked = ("document.getElementById('publishTaskBtn').disabled && "
+                  "document.getElementById('modifyTaskBtn').disabled && document.getElementById('dispatchCard').hidden")
+        assert await client.eval_js(locked)
+        await client.eval_js(f"{box}.value = '凤凰座最大作业水深是多少？'; {send}.click()")
+        await client.wait_for_condition("document.getElementById('messages').textContent.includes('3000米')")
+        assert await client.eval_js(locked + " && document.getElementById('worksheetState').textContent.includes('归档待核查')")
+        print("PASS archive review preserves knowledge access while locking publication and editing")
         mode.pop("active_session")
         print("PASS publication blocks restart and a lost receipt is recovered without another chat")
 

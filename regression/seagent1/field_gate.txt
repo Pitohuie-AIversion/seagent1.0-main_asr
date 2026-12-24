@@ -43,3 +43,5 @@ regression/seagent1/test_knowledge_admission.py
 regression/seagent1/test_device_class_reply.py
 regression/seagent1/test_excel_branches.py
 regression/seagent1/test_excel_boundaries.py
+regression/seagent1/batch0_baseline.py::test_publication
+regression/seagent1/test_publication_status.py

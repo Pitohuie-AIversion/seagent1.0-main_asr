@@ -6,6 +6,30 @@
 
 [cases.yaml](cases.yaml) 保存固定时钟、遥测、输入和断言。[coverage.yaml](coverage.yaml) 对照三份资料，记录已覆盖、部分覆盖及待确定的条目。TS-09 当前软警告与文档禁止发布的要求有冲突，严重度待确认。TS-13 的软底阻断入集，补测硬底恢复需要先确定硬底数据。
 
+## 第 3 批　归档回执与下发状态
+
+归档回执只记录工单和北京时间。发送、接收和控制指令分别查各自的证据。工作单按工单编号刷新，原请求回执只说明该次尝试。旧版回执只在读取时转换，历史文件保留原文。模拟网关收到一帧不等于任务已执行。
+
+```bash
+python -m pytest -q regression/seagent1/batch0_baseline.py::test_publication \
+  regression/seagent1/test_publication_status.py tests/test_dispatch_recovery.py \
+  tests/test_trial_operation_results.py tests/test_trial_draft_outcomes.py \
+  tests/test_workspace_continuity.py tests/test_published_control_receipts.py \
+  tests/test_pre_publish_environment_and_robot_state_validation.py tests/test_safety_admission_contract.py
+python tests/run_trial_browser_regression.py
+```
+
+| 用例 | 核对内容 |
+| --- | --- |
+| P01 | 中英文分别覆盖开工前 1 秒、5、59、60、61 分钟。只归档一份，时间一致，零发送。 |
+| P02、P03 | 从“5 分钟后开始，持续 2 小时”推进到开工前 1 秒和恰好开工。重开网关和日志后提醒仍只有一次，显式复检确认后只发一帧，重复请求和迟到回执不触发重发。 |
+| P04、P05 | 首次发布恰好到点或处于窗口内允许按现有策略发送。恰好结束或已过期时阻断。 |
+| P06、P07 | 使用下发恢复、发布前校验与准入套件。区分相同采样和风险变化，检查旧确认、硬约束、过期遥测和发送前复核。 |
+| P08、P09 | 注入网关离线、健康检查超时、日志不可读、未知结果、无记录和不同尝试的回执。核对下发次数及工作单、监控、历史和重放结果。 |
+| P10 | 归档前后分别注入故障，恢复原请求、旧历史和跨秒发布。归档待核查只允许独立知识查询，禁止继续编辑或发布。 |
+
+第一条命令中的归档基线和新增接口用例已加入 `field_gate.txt`。浏览器脚本使用临时浏览器配置和本机模拟接口，覆盖语言切换、复检依据变化、断线和跨会话回包。现场复验需另在两个入口核实归档、日志与实际回环帧数。
+
 ## 知识查询与任务准入隔离
 
 设备介绍、额定参数、载荷和油田资料以项目目录为准。明确询问当前任务、适用性或实时状态时，再读取对应任务或单机的证据。询问型号不会选中设备，也不代表具备发布资格。归档待核查时只开放独立的静态查询，工单和对话快照维持冻结。

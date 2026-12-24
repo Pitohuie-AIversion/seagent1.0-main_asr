@@ -185,6 +185,9 @@ def test_publication(request, workspace, tmp_path, monkeypatch, seconds, languag
     bridge.client._ws.send.assert_not_called()
     assert history == body["reply"]
     headline = history.splitlines()[0]
+    assert body["archive_titles"][language] == headline
+    assert start.strftime("%Y-%m-%d %H:%M:%S") in headline
+    assert reloaded["history"][-1]["archive_titles"] == body["archive_titles"]
     # Archive evidence comes from disk above. A planning acknowledgement is also valid.
     acknowledgements = ("published", "archived", "scheduled") if language == "en" else ("已发布", "已归档", "已加入计划池")
     assert any(term in headline.lower() for term in acknowledgements), headline

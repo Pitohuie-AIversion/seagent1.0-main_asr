@@ -141,11 +141,8 @@
         historyTitle: "历史记录",
         historyNone: "暂无历史记录",
         historyLoadedReadOnly: "📜 已加载历史任务记录（只读模式）。如需创建新任务，请点击\"重新开始\"。",
-        taskConfirmMsg: "✅ 信息收集完成，当前为【立即执行任务】，任务已生成并下发。",
-        taskPlanMsg: "✅ 信息收集完成，当前为【未来规划任务】，已加入计划池。",
         taskCancelMsg: "任务已取消。如需重新规划，请重新开始。",
         taskRejectedMsg: "⚠️ 任务已被拒绝，请修改参数后重新开始。",
-        taskSuccessMsg: "✅ 任务信息已补全并通过约束检查，最终任务描述如下：",
         welcomeMsg: `您好，SEAgent 水下多智能体任务决策系统已就绪。
 
 系统提供以下两类核心交互能力，并将根据您的输入自动识别需求并进入相应处理流程：
@@ -244,11 +241,8 @@
         historyTitle: "History",
         historyNone: "No history records",
         historyLoadedReadOnly: "📜 History task loaded (Read-Only). Click 'Restart' to create a new task.",
-        taskConfirmMsg: "✅ Information collection complete, executing task immediately, task generated and dispatched.",
-        taskPlanMsg: "✅ Information collection complete, task planned for future, added to the planning pool.",
         taskCancelMsg: "Task cancelled. Click 'Restart' to plan a new one.",
         taskRejectedMsg: "⚠️ Task rejected. Please modify parameters and restart.",
-        taskSuccessMsg: "✅ Task information completed and verified. Final task description:",
         welcomeMsg: `Hello, SEAgent Underwater Multi-Agent Task Decision System is ready.
 
 The system provides the following two core interaction capabilities and will automatically identify requirements and enter the corresponding workflow based on your input:
@@ -492,6 +486,10 @@ Please describe your operational requirements directly, or ask the question you 
 
       // 2. 普通对话消息翻译循环（跳过 welcome 类型的消息）
       document.querySelectorAll('.message').forEach(msgDiv => {
+        if (msgDiv.dataset.messageKind === 'archive') {
+          renderArchive(msgDiv);
+          return;
+        }
         if (msgDiv.dataset.messageKind === 'welcome') {
           return;
         }
@@ -700,6 +698,25 @@ Please describe your operational requirements directly, or ask the question you 
     <path d="M4 20c0-4 4-5 8-5s8 1 8 5" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" />
   </svg>`;
 
+    // Keep structured archive receipts out of model translation. The timestamp
+    // is already in Beijing time. Preserve the original JSON, including on replay.
+    function renderArchive(div) {
+      const original = div.dataset.original;
+      const split = original.indexOf('\n');
+      const json = original.slice(split + 1);
+      const zh = currentLang === 'zh';
+      const bubble = div.querySelector('.bubble');
+      bubble.textContent = zh ? div.dataset.archiveZh : div.dataset.archiveEn;
+      const details = document.createElement('details');
+      const summary = document.createElement('summary');
+      summary.textContent = zh ? '查看归档内容' : 'View archived data';
+      const pre = document.createElement('pre');
+      pre.textContent = json;
+      details.append(summary, pre);
+      bubble.append(details);
+      div.dataset.messageKind = 'archive';
+    }
+
     function addMessage(role, content, options = {}) {
       const follow = role === 'user' || workspace.isNearBottom();
       if (role === 'user') workspace.onUserMessage();
@@ -715,16 +732,23 @@ Please describe your operational requirements directly, or ask the question you 
       div.setAttribute('data-original', content);
       div.setAttribute('data-role', role);
 
-      const renderedContent = renderMessageContent(content, role);
+      const titles = isBot && options.archiveTitles;
+      const renderedContent = titles ? '' : renderMessageContent(content, role);
 
       let translateBtn = '';
-      if (content.trim() && options.kind !== 'welcome' && options.kind !== 'system') {
+      if (!titles && content.trim() && options.kind !== 'welcome' && options.kind !== 'system') {
         translateBtn = `<div class="msg-translate-bar" data-action="translate-message">${I18N[currentLang].transTranslate}</div>`;
       }
 
       div.innerHTML = avatarHtml + `<div class="bubble-wrapper" style="display:flex; flex-direction:column; align-items: ${role === 'user' ? 'flex-end' : 'flex-start'};"><div class="bubble">${renderedContent}</div>${translateBtn}</div>`;
+      if (titles) {
+        div.dataset.archiveZh = titles.zh;
+        div.dataset.archiveEn = titles.en;
+        renderArchive(div);
+      }
       messageContainer.appendChild(div);
       workspace.followLatest(follow);
+      if (titles) return;
 
       if (options.kind !== 'welcome' && options.kind !== 'system' && currentLang === 'en' && hasChinese(content)) {
         autoTranslateMessage(div);
@@ -1206,8 +1230,8 @@ Please describe your operational requirements directly, or ask the question you 
           ? window.SEAgentWorkspace?.displayPhase?.(uiState) || uiState.workflow_phase || uiState.phase
           : uiState.workflow_phase || uiState.phase;
         const taskPhaseLabels = currentLang === 'zh'
-          ? { collecting: '任务收集', validating: '约束校验', confirming: '待确认', done: '已完成', rejected: '已拒绝' }
-          : { collecting: 'Task collection', validating: 'Constraint check', confirming: 'Confirming', done: 'Done', rejected: 'Rejected' };
+          ? { collecting: '任务收集', validating: '约束校验', confirming: '待确认', done: '已归档', rejected: '已拒绝' }
+          : { collecting: 'Task collection', validating: 'Constraint check', confirming: 'Confirming', done: 'Archived', rejected: 'Rejected' };
         let phaseLabel = taskPhaseLabels[phase] || phase || (currentLang === 'zh' ? '暂无' : 'None');
         if (uiState.dialogue_mode === 'knowledge_qa') phaseLabel = currentLang === 'zh' ? '知识问答' : 'Knowledge Q&A';
         if (uiState.dialogue_mode === 'emergency_intervention') phaseLabel = I18N[currentLang].emergencyInterventionBadge;
@@ -2365,7 +2389,7 @@ Please describe your operational requirements directly, or ask the question you 
         workspace.reset(currentLang);
         messageContainer.replaceChildren();
         const history = data.conversation_history || data.history || [];
-        for (const msg of history) addMessage(msg.role, msg.content);
+        for (const msg of history) addMessage(msg.role, msg.content, { archiveTitles: msg.archive_titles });
         if (!history.length) addWelcomeMessage();
         updateSidebar(data);
         if (historyId && data.ui_state.read_only) addMessage('bot', I18N[currentLang].historyLoadedReadOnly);
@@ -2555,11 +2579,21 @@ Please describe your operational requirements directly, or ask the question you 
             return;
           }
           if (!trialEnded && data.history_pending) showStorageNotice(data);
-          const order = data.final_json?.intent_id || data.ros2_dispatch?.intent_id || data.task_id || '';
-          const state = data.ros2_dispatch?.state || 'UNKNOWN';
-          if (myGen === sessionGeneration && !trialEnded) addMessage('bot', currentLang === 'zh'
-            ? `原会话工单 ${order} 已归档，请勿重复发布。下发状态为 ${state}。`
-            : `Order ${order} from the previous conversation was archived. Do not publish again. Dispatch status is ${state}.`);
+          // A delayed reply belongs to the original conversation. Its dispatch
+          // snapshot may already be obsolete, and a draft task ID proves nothing.
+          if (data.archive_review_id) {
+            if (!trialEnded) showStorageNotice(data);
+            return;
+          }
+          const order = data.final_json?.intent_id;
+          if (myGen === sessionGeneration && !trialEnded) {
+            const archived = order && (data.ui_state?.phase === 'done' || data.done === true);
+            addMessage('bot', archived
+              ? (currentLang === 'zh' ? `原会话工单 ${order} 已归档，请查看该工单的最新下发状态，勿重复发布。`
+                : `Order ${order} was archived in the previous conversation. Check its current dispatch status. Do not republish.`)
+              : (currentLang === 'zh' ? '会话已切换，请核对原会话处理结果。'
+                : 'Conversation changed. Check the original conversation for the result.'));
+          }
           return;
         }
         if (submittedComposer && messageInput.value === msg) {
@@ -2582,19 +2616,22 @@ Please describe your operational requirements directly, or ask the question you 
 
         if (data.replayed && Array.isArray(data.history) && data.history.length) {
           messageContainer.replaceChildren();
-          for (const entry of data.history) addMessage(entry.role, entry.content);
+          for (const entry of data.history) addMessage(entry.role, entry.content, { archiveTitles: entry.archive_titles });
           if (data.ros2_control && data.reply && data.history.at(-1)?.content !== data.reply) {
             addMessage('bot', (currentLang === 'zh' ? '原请求回执 · ' : 'Original receipt · ') + data.reply);
           }
         } else if (data.reply) {
-          addMessage('bot', data.reply);
+          addMessage('bot', data.reply, { archiveTitles: data.archive_titles });
         }
 
         const phase = data.ui_state ? data.ui_state.phase : (data.done ? 'done' : null);
         if (phase === 'done' && !data.rejected) {
-          if (data.final_json && data.newly_archived !== false) {
-            addMessage('bot', I18N[currentLang].taskSuccessMsg);
-            addMessage('bot', '```json\n' + JSON.stringify(data.final_json, null, 2) + '\n```');
+          if (data.final_json && data.newly_archived === true && !data.replayed && !data.archive_review_id) {
+            // Older workers may return a short acknowledgement without a
+            // structured receipt. Preserve its verified order reference.
+            if (!data.archive_titles && data.final_json.intent_id) {
+              addMessage('bot', (currentLang === 'zh' ? '工单编号 ' : 'Order ID ') + data.final_json.intent_id, { kind: 'system' });
+            }
             if (managedTrial && data.ros2_dispatch?.state === "SCHEDULED" && data.final_json.intent_id) {
               const jump = document.createElement("a");
               const query = new URLSearchParams({ intent_id: data.final_json.intent_id });
@@ -2861,10 +2898,10 @@ Please describe your operational requirements directly, or ask the question you 
       if (data.exists !== true || data.session_id !== savedSid || !data.ui_state || !Array.isArray(data.history)) {
         throw new Error('Incomplete session snapshot');
       }
-      for (const m of data.history) addMessage(m.role, m.content);
+      for (const m of data.history) addMessage(m.role, m.content, { archiveTitles: m.archive_titles });
       if (!data.history.length) addWelcomeMessage();
       const order = data.final_json?.intent_id;
-      if (!publicationLookup && order && data.ui_state.phase === 'done') {
+      if (!publicationLookup && !data.archive_review_id && order && data.ui_state.phase === 'done') {
         addMessage('bot', currentLang === 'zh'
           ? `工单 ${order} 已归档，请勿重复发布。`
           : `Order ${order} was archived. Do not publish again.`);

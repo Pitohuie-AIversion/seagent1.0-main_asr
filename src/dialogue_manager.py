@@ -266,6 +266,7 @@ from .task_urgency import (
 from .task_intent_builder import TaskIntentBuilder
 from .relative_time_parser import TemporalKind, parse_relative_datetime_detail
 from .publication_review import verify_publication_review, verify_warning_review
+from .publication_receipt import archive_headline
 from .telemetry_observations import equivalent_resample
 from .simulated_time import evaluate_at, get_current_datetime
 from . import time_decision as times
@@ -2353,15 +2354,11 @@ class DialogueManager:
         self.task_start_now = self.is_start_time_near_now()
         
         user_facing_built = sanitize_user_facing_json(cand_built)
-        if getattr(self, "_reply_in_english", False):
-            text = "Task published." if self.task_start_now else "Task published for future execution."
-            reply = f"{text}\n{json.dumps(user_facing_built, ensure_ascii=False, indent=2)}"
-        elif self.task_start_now:
-            reply = (f"✅ 信息收集完成，当前为【立即执行任务】，工单已发布归档。\n"
-                     f"{json.dumps(user_facing_built, ensure_ascii=False, indent=2)}")
-        else:
-            reply = (f"✅ 信息收集完成，当前为【未来规划任务】，已加入计划池。\n"
-                     f"{json.dumps(user_facing_built, ensure_ascii=False, indent=2)}")
+        # The one-hour validation window says nothing about transmission.
+        # This receipt is persisted before the first dispatch attempt.
+        start = (ti_json_artifact.get("time") or {}).get("start")
+        title = archive_headline(start, getattr(self, "_reply_in_english", False))
+        reply = f"{title}\n{json.dumps(user_facing_built, ensure_ascii=False, indent=2)}"
         self.conversation_history.append({"role": "user", "content": user_message})
         self.conversation_history.append({"role": "assistant", "content": reply})
         return reply

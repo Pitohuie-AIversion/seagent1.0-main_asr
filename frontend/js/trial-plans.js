@@ -1,9 +1,9 @@
 import { beijingTime } from "./trial-session.js";
 
 const orderStates = {
-  SCHEDULED: "已排期，等待到点", DEFERRED: "已到点，待复检", SENT: "已模拟下发，等待回执",
-  CONFIRMED: "已收到模拟回执", BLOCKED: "执行条件未满足", UNKNOWN: "下发结果待核对",
-  PENDING: "待下发", UNTRACKED: "缺少可核对的归档",
+  SCHEDULED: "已排期，等待到点，尚未发送", DEFERRED: "已到点，待复检", SENT: "已模拟下发，等待回执",
+  CONFIRMED: "已收到模拟回执", BLOCKED: "执行条件未满足", UNKNOWN: "下发结果待核对，请勿重发",
+  PENDING: "待下发", FAILED: "下发失败", UNTRACKED: "缺少可信下发记录，请核查，勿重发",
 };
 
 function makePanel() {
@@ -108,7 +108,7 @@ export function installTrialPlans(mount, monitor, bar) {
     const status = control ? (control === "pause" ? "待发工单已暂停。" : "待发工单已撤销。") :
       review?.state === "needs_ack" ? "复检发现软告警，请查看并确认。" :
       review?.state === "ready" ? (review.acknowledged ? "已确认本次软告警，可确认模拟下发。" : "复检通过，可确认模拟下发。") :
-      archive.dispatch_reason || orderStates[state] || "暂时无法核对工单。";
+      [orderStates[state], archive.dispatch_reason].filter(Boolean).join(" · ") || "暂时无法核对工单。";
     find("trialPlanStatus").textContent = status;
     showFindings({ violations: review?.violations || archive.review_findings });
     const summary = archive.summary || {};
@@ -275,10 +275,12 @@ export function installTrialPlans(mount, monitor, bar) {
           if (ended) return;
           if (proof.request_id === rid && proof.path === "api/mcp/dispatch" && proof.intent_id === id &&
               ["SENT", "CONFIRMED", "UNKNOWN"].includes(proof.state)) {
-            const state = proof.latest_state === "CONFIRMED" ? "CONFIRMED" : proof.state;
-            archive = { ...archive, dispatch_state: state, dispatch_reason: null };
-            note("原请求回执 · " + orderStates[state], rid);
-            displayArchive();
+            // Evidence about one attempt cannot replace the current order.
+            // A later attempt may already have a different transport ID.
+            const state = proof.latest_state || proof.state;
+            const detail = state === "NOT_RECEIVED" ? "经核查未收到该次下发" :
+              (orderStates[state] || orderStates.UNKNOWN);
+            note("原请求回执 · " + detail, rid);
           }
         } catch { /* The authoritative order read below is still available. */ }
       }

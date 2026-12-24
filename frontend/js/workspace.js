@@ -22,13 +22,15 @@
       modifyPrompt: '修改任务参数：', waiting: '正在提交…', log: '对话记录', sidebar: '任务与会话', progress: '任务流程',
       changesTitle: '本轮参数变更', unavailable: '状态暂不可用', errorTitle: '任务状态暂不可用', errorBody: '当前返回的任务状态不完整，请恢复会话状态后再核对和发布。',
       dispatchUnavailable: '暂时无法核对工单，正在重试',
+      noDispatch: '下发状态待核实，请勿重复发布', simulated: '模拟下发',
+      pendingReview: '到点后须复检并确认下发',
       controls: { pause: '待发工单已暂停', cancel: '待发工单已取消', stop: '待发工单已撤销', abort: '待发工单已撤销' },
       actions: { pause: '暂停', stop: '停止', cancel: '取消', abort: '终止', resume: '恢复' },
       controlResults: { transmitted: '指令已发送，尚未确认执行', unknown: '结果待核对', confirmed: '已确认生效', not_applied: '经核对未生效' },
       dispatchTitle: '任务发送状态', dispatchOrderLink: '查看工单与回执',
       dispatchStates: { PENDING: '已归档，等待下发', SENT: '已发送，等待回执', CONFIRMED: '已收到回执',
-        SCHEDULED: '计划已归档，等待到点', DEFERRED: '到点待复检', BLOCKED: '执行受阻',
-        FAILED: '下发失败', UNKNOWN: '下发结果待核对', UNTRACKED: '缺少下发记录' }, shortcutTask: '任务', shortcutView: '查看任务工作单', shortcutReadOnly: '只读', shortcutCollecting: '参数收集',
+        SCHEDULED: '已排期，等待开工，尚未发送', DEFERRED: '到点待复检', BLOCKED: '执行受阻',
+        FAILED: '下发失败', UNKNOWN: '下发结果待核对，请勿重发', UNTRACKED: '缺少可信下发记录，请核查，勿重发' }, shortcutTask: '任务', shortcutView: '查看任务工作单', shortcutReadOnly: '只读', shortcutCollecting: '参数收集',
       shortcutMissing: count => `待补充 ${count} 项`, shortcutReview: count => `待核对 ${count} 项`,
     },
     en: {
@@ -51,13 +53,15 @@
       modifyPrompt: 'Modify task parameters: ', waiting: 'Submitting…', log: 'Conversation history', sidebar: 'Task and session', progress: 'Task workflow',
       changesTitle: 'Changes this turn', unavailable: 'State unavailable', errorTitle: 'Task state unavailable', errorBody: 'The returned task state is incomplete. Recover the session state before reviewing or publishing.',
       dispatchUnavailable: 'Unable to verify order status. Retrying…',
+      noDispatch: 'Dispatch status not verified. Do not republish.', simulated: 'Simulation',
+      pendingReview: 'Review and confirm dispatch at the planned start.',
       controls: { pause: 'Pending order paused', cancel: 'Pending order cancelled', stop: 'Pending order withdrawn', abort: 'Pending order withdrawn' },
       actions: { pause: 'Pause', stop: 'Stop', cancel: 'Cancel', abort: 'Abort', resume: 'Resume' },
       controlResults: { transmitted: 'Sent, execution not confirmed', unknown: 'Verify outcome', confirmed: 'Confirmed', not_applied: 'Not applied' },
       dispatchTitle: 'Dispatch status', dispatchOrderLink: 'Open work order and receipt',
       dispatchStates: { PENDING: 'Archived, awaiting dispatch', SENT: 'Sent, awaiting receipt', CONFIRMED: 'Receipt confirmed',
-        SCHEDULED: 'Archived, awaiting scheduled start', DEFERRED: 'Ready for execution review', BLOCKED: 'Execution blocked',
-        FAILED: 'Dispatch failed', UNKNOWN: 'Dispatch outcome needs review', UNTRACKED: 'No dispatch record' }, shortcutTask: 'Task', shortcutView: 'View task worksheet', shortcutReadOnly: 'Read-only', shortcutCollecting: 'Collecting',
+        SCHEDULED: 'Scheduled, not sent', DEFERRED: 'Ready for execution review', BLOCKED: 'Execution blocked',
+        FAILED: 'Dispatch failed', UNKNOWN: 'Verify the dispatch outcome. Do not resend.', UNTRACKED: 'No verified dispatch record. Do not resend.' }, shortcutTask: 'Task', shortcutView: 'View task worksheet', shortcutReadOnly: 'Read-only', shortcutCollecting: 'Collecting',
       shortcutMissing: count => `${count} missing`, shortcutReview: count => `${count} to review`,
     },
   };
@@ -226,32 +230,40 @@
   }
 
   function dispatchIntent(data) {
-    return data.ros2_dispatch?.intent_id || data.final_json?.intent_id || data.built_json?.intent_id;
+    return data.final_json?.intent_id || data.built_json?.intent_id || data.ros2_dispatch?.intent_id;
+  }
+
+  function archived(data) {
+    return data?.ui_state?.phase === 'done' && !data.archive_review_id && !data.ui_state.archive_review_id;
   }
 
   function renderDispatch(data) {
-    const dispatch = data.ros2_dispatch;
-    show('dispatchCard', data.ui_state?.phase === 'done' && Boolean(dispatch?.state));
+    const intentId = dispatchIntent(data);
+    const managed = location.pathname === "/manage/workspace/" || /^\/trial\/[0-9a-f]{16}\/proxy\/\d+\/$/.test(location.pathname);
+    const evidence = data.ros2_dispatch;
+    const dispatch = intentId && evidence?.intent_id === intentId ? evidence : null;
+    show('dispatchCard', archived(data));
     const receipt = dispatch?.control_receipt;
     const action = t().actions[receipt?.action];
     const live = action && (action + ' · ' + (t().controlResults[receipt.outcome] || t().controlResults.unknown));
-    const status = t().controls[dispatch?.control] || live || t().dispatchStates[dispatch?.state] || dispatch?.state || '';
-    const detail = dispatch?.reason || dispatch?.error || dispatch?.task_id_hex || '';
+    const state = dispatch?.state;
+    const delivery = Object.hasOwn(t().dispatchStates, state) ? t().dispatchStates[state] : t().noDispatch;
+    const simulated = managed && ['SENT', 'CONFIRMED'].includes(state);
+    const status = t().controls[dispatch?.control] || live || (simulated ? t().simulated + ' · ' + delivery : delivery);
+    const detail = state === 'SCHEDULED' ? t().pendingReview : dispatch?.reason || dispatch?.error || dispatch?.task_id_hex || '';
     const label = dispatch?.unavailable ? t().dispatchUnavailable : status;
     if (byId('dispatchStatus')?.textContent !== label) setText('dispatchStatus', label);
-    setText('dispatchDetail', dispatch?.unavailable ? '' : detail);
+    setText('dispatchDetail', dispatch?.unavailable || !state || dispatch.control ? '' : detail);
     const orderLink = byId('dispatchOrderLink');
-    const intentId = dispatchIntent(data);
-    const managed = location.pathname === "/manage/workspace/" || /^\/trial\/[0-9a-f]{16}\/proxy\/\d+\/$/.test(location.pathname);
     if (orderLink) {
-      orderLink.hidden = !managed || !intentId || !dispatch?.state;
+      orderLink.hidden = !managed || !intentId || !archived(data);
       if (!orderLink.hidden) orderLink.href = `dashboard?${new URLSearchParams({ intent_id: intentId })}#trialPlans`;
     }
   }
 
   async function refreshDispatch(readOrder) {
     const snapshot = latestState;
-    if (snapshot?.ui_state?.phase !== 'done' || !snapshot.ros2_dispatch?.state) return;
+    if (!archived(snapshot)) return;
     const id = dispatchIntent(snapshot);
     if (!id) return;
     const previous = snapshot.ros2_dispatch;
@@ -259,14 +271,18 @@
     try {
       const order = await readOrder(id);
       if (!order) return;
-      if (order.intent_id !== id || !order.dispatch_state) throw new Error('Invalid order status');
+      if (order.intent_id !== id || !Object.hasOwn(t().dispatchStates, order.dispatch_state)) {
+        throw new Error('Invalid order status');
+      }
+      // The order can be retried under a different transport ID. Never
+      // carry a previous attempt's error, ID or control receipt into this one.
       dispatch = {
         intent_id: id, state: order.dispatch_state, control: order.execution_control,
-        control_receipt: order.control_receipt, reason: order.dispatch_reason, task_id_hex: previous.task_id_hex,
-        error: previous.state === order.dispatch_state ? previous.error : null,
+        control_receipt: order.control_receipt, reason: order.dispatch_reason,
+        task_id_hex: Number.isSafeInteger(order.task_id) ? '0x' + order.task_id.toString(16).toUpperCase() : null,
       };
     } catch {
-      dispatch = { ...previous, unavailable: true };
+      dispatch = { intent_id: id, unavailable: true };
     }
     // A chat reply, history switch or reset supersedes this in-flight result.
     if (latestState !== snapshot || snapshot.ros2_dispatch !== previous) return;

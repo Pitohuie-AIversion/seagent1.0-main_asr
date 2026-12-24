@@ -470,8 +470,10 @@ def test_expired_task_window_blocks_auto_and_recovery(archive, intent, monkeypat
 
     auto = web_backend._dispatch_ros2_on_done_transition(
         SimpleNamespace(phase="done", final_result=intent), "confirming")
-    assert auto["state"] == "PENDING"
+    assert auto["state"] == "BLOCKED"
     assert "时间窗口已经结束" in auto["error"]
+    status = _operator_client().get("/api/mcp/dispatch", query_string={"intent_id": intent["intent_id"]}).json
+    assert status["dispatch_state"] == auto["state"] and status["dispatch_reason"] == auto["error"]
     retry = _operator_client().post("/api/mcp/dispatch", json={"intent_id": intent["intent_id"]})
     assert retry.status_code == 409
     assert "时间窗口已经结束" in retry.get_json()["msg"]

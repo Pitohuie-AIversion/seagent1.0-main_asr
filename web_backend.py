@@ -50,6 +50,7 @@ from src.simulated_time import (
     get_current_datetime, get_simulated_time, reset_system_clock, system_clock_scope, use_system_clock,
 )
 from src.chat_turns import ChatTurns, TurnConflict
+from src.publication_receipt import display_history, receipt_view
 from src.publication_review import DraftChanged, WarningsChanged, draft_version, publication_review, publication_token
 from src.history_manager import save_conversation, list_history, load_history, stage_history
 from src.review_events import scan_due_reviews
@@ -786,17 +787,33 @@ def _dispatch_ros2_on_done_transition(mgr, phase_before):
     task_intent = getattr(mgr, "final_result", None)
     if phase_before == "done" or mgr.phase != "done" or not task_intent:
         return None
-    now = _execution_now()
+    dispatch = _pending_dispatch(task_intent)
+    if dispatch["state"] == "PENDING":
+        dispatch = _dispatch_immediate(task_intent)
+    return dict(dispatch, intent_id=task_intent.get("intent_id"))
+
+
+def _pending_dispatch(intent):
+    """Compute a single view at one instant, without granting a send or review."""
     try:
-        check_schedule(task_intent, now)
+        check_schedule(intent, _execution_now())
     except ExecutionReviewRequired as exc:
-        if exc.details["state"] != "BLOCKED" or "时间窗口" not in str(exc):
-            return exc.details
-        return {"state": "PENDING", "error": str(exc)}
-    if needs_runtime_validation(task_intent):
+        if exc.details["state"] == "BLOCKED":
+            return dict(exc.details, reason=str(exc), error=str(exc))
+        return exc.details
+    if needs_runtime_validation(intent):
         return {"state": "DEFERRED", "reason": "执行前准入待完成", "retry_allowed": True}
+    return {"state": "PENDING"}
+
+
+def _dispatch_immediate(task_intent):
     bridge = get_mcp_bridge()
-    if bridge is None or not bridge.is_healthy():
+    try:
+        connected = bridge is not None and bridge.is_healthy()
+    except (OSError, RuntimeError):
+        logger.warning("Could not check transport before dispatch", exc_info=True)
+        return {"state": "PENDING", "error": "暂时无法核实桥接连接状态，尚未发送"}
+    if not connected:
         return {"state": "PENDING", "error": "ROS 2 MCP 桥接服务未连接"}
     if has_request_context() and not _ros_operator_allowed(bridge):
         return {"state": "BLOCKED", "error": "真实网关下发需要运维凭据"}
@@ -814,6 +831,9 @@ def _dispatch_ros2_on_done_transition(mgr, phase_before):
         return {"state": "UNTRACKED", "error": str(exc)}
     except (ConnectionError, DispatchPreflightBlocked) as exc:
         return {"state": "PENDING", "error": str(exc)}
+    except DispatchStateError:
+        logger.warning("Cannot verify dispatch journal after publication", exc_info=True)
+        return {"state": "UNKNOWN", "error": "无法核实下发记录，请勿重发"}
     except Exception as bridge_err:
         logging.error("自动下发至 ROS 2 失败: %s", bridge_err, exc_info=True)
         return {"state": "FAILED", "error": str(bridge_err)}
@@ -859,8 +879,9 @@ def api_chat():
             original = control["request_id"] if control else cached.get("edit_request_id")
             record_edit_replay(os.environ.get("SEAGENT_TRIAL_EVIDENCE_DIR"), original,
                                request.headers.get(TRIAL_REQUEST_HEADER))
+            reply, titles = receipt_view(cached["reply"])
             return jsonify(**snapshot, request_id=request_id, replayed=True,
-                           reply=cached["reply"], turn_result=cached.get("turn_result"),
+                           reply=reply, archive_titles=titles, turn_result=cached.get("turn_result"),
                            newly_archived=False, ros2_control=control)
     except TurnConflict as exc:
         return jsonify(code=409, error="TurnConflict", msg=str(exc), request_id=request_id,
@@ -1195,6 +1216,8 @@ def _process_chat(ticket=None):
                 "ros2_dispatch": ros2_dispatch,
                 "ros2_control": ros2_control,
             }
+            if resp_data["newly_archived"]:
+                resp_data["archive_titles"] = receipt_view(reply)[1]
         for k, v in resp_data.items():
             try:
                 json.dumps(v)
@@ -1460,7 +1483,7 @@ def _session_snapshot(sid, refresh_constraints=False, *, restoring=False):
             "task_id": mgr.task_state.get("task_id"),
             "task_id_preview": mgr.task_id_preview,
             "emergency": mgr.mode == "emergency",
-            "history": mgr.conversation_history,
+            "history": display_history(mgr.conversation_history),
             "final_json": mgr._last_built_json if mgr.phase == "done" else None,
             "ros2_dispatch": _restored_dispatch(mgr),
         })
@@ -1800,7 +1823,7 @@ def api_history_load():
         return jsonify({"code": 404, "msg": "历史记录不存在"}), 404
 
     if preview:
-        return jsonify(code=200, conversation_history=snapshot.get("conversation_history", []),
+        return jsonify(code=200, conversation_history=display_history(snapshot.get("conversation_history", [])),
                        task_id=snapshot.get("task_id"), built_json=snapshot.get("built_json") or {})
 
     previous = sid
@@ -1850,7 +1873,7 @@ def api_history_load():
             "can_return": _can_return(mgr),
             "publication_token": publication_token(mgr, sid),
             "planned_start_at": _draft_start(mgr),
-            "conversation_history": mgr.conversation_history,
+            "conversation_history": display_history(mgr.conversation_history),
             # ui_state: 统一前端状态契约（Issue #31）
             "ui_state": ui_state,
             # compat fields: 旧字段保留兼容，前端新逻辑应使用 ui_state
@@ -2130,20 +2153,17 @@ def _archived_dispatch_record(intent_id: str) -> tuple[dict, dict | None]:
     return intent, DispatchJournal(get_task_dir()).get(intent)
 
 
-def _dispatch_state(record: dict | None, intent: dict) -> str:
+def _dispatch_view(record, intent):
     if record is None or (record["state"] == "PENDING" and not record["archive_confirmed"]):
-        return "UNTRACKED"
+        return {"state": "UNTRACKED"}
     state = record["state"]
-    if state == "SENDING":
-        return "UNKNOWN"
     if state == "PENDING":
-        try:
-            check_schedule(intent, _execution_now())
-        except ExecutionReviewRequired as exc:
-            return exc.details["state"]
-        if needs_runtime_validation(intent):
-            return "DEFERRED"
-    return state
+        return _pending_dispatch(intent)
+    return {"state": "UNKNOWN" if state == "SENDING" else state}
+
+
+def _dispatch_state(record: dict | None, intent: dict) -> str:
+    return _dispatch_view(record, intent)["state"]
 
 
 def _restored_dispatch(manager):
@@ -2152,7 +2172,8 @@ def _restored_dispatch(manager):
         return None
     try:
         intent, record = _archived_dispatch_record(intent_id)
-        state = _dispatch_state(record, intent)
+        dispatch = _dispatch_view(record, intent)
+        state = dispatch["state"]
         journal = DispatchJournal(get_task_dir())
         pending = journal.execution_record(intent).get("control") if record and record["state"] == "PENDING" else None
         control = journal.control_record(intent) if record and record["state"] in ("SENT", "CONFIRMED") else None
@@ -2161,13 +2182,13 @@ def _restored_dispatch(manager):
     except (OSError, ValueError, DispatchStateError):
         logger.warning("Could not restore dispatch status for %s", intent_id, exc_info=True)
         return {"state": "UNKNOWN", "intent_id": intent_id}
-    dispatch = {"state": state, "intent_id": intent_id}
+    dispatch["intent_id"] = intent_id
     if pending:
         dispatch["control"] = pending
     if control:
         dispatch["control_receipt"] = dict(action=control["action"],
                                            outcome="unknown" if control["outcome"] == "sending" else control["outcome"])
-    if record and record.get("error") and state in {"PENDING", "UNKNOWN", "BLOCKED"}:
+    if record and record.get("error") and state in {"PENDING", "UNKNOWN"}:
         dispatch["error"] = record["error"]
     if record and type(record.get("task_id")) is int:
         dispatch["task_id_hex"] = f'0x{record["task_id"]:X}'
@@ -2207,7 +2228,8 @@ def get_mcp_dispatch_state():
         return jsonify({"code": 409, "msg": f"无法安全读取下发记录: {exc}"}), 409
     if record is None:
         return jsonify({"code": 200, "intent_id": intent_id, "dispatch_state": "UNTRACKED", "task_id": None})
-    dispatch_state = _dispatch_state(record, intent)
+    view = _dispatch_view(record, intent)
+    dispatch_state = view["state"]
     response = {"code": 200, "intent_id": intent_id, "dispatch_state": dispatch_state,
                 "task_id": record["task_id"], "updated_at": record["updated_at"]}
     if _recovery_operator_allowed() and _ros_operator_allowed(get_mcp_bridge()):
@@ -2223,10 +2245,9 @@ def get_mcp_dispatch_state():
         journal = DispatchJournal(get_task_dir())
         response["execution_control"] = journal.execution_record(intent).get("control")
         if dispatch_state == "BLOCKED":
-            try:
-                check_schedule(intent, _execution_now())
-            except ExecutionReviewRequired as exc:
-                response["dispatch_reason"] = str(exc)
+            response["dispatch_reason"] = view["reason"]
+        elif dispatch_state == "PENDING" and record.get("error"):
+            response["dispatch_reason"] = record["error"]
         if (dispatch_state == "DEFERRED" and request.args.get("check_review") == "1"
                 and not response["execution_control"] and not _live_ros_policy(get_mcp_bridge())):
             response["plan_review"] = None
