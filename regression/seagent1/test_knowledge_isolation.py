@@ -25,6 +25,18 @@ def inspection(kb):
     return dm
 
 
+def test_legacy_class_rating_never_selects_a_model_or_overrides_a_new_subject(kb):
+    dm = manager(kb)
+    dm.task_state.update(task_type_key="pipeline_inspection", equipment_name="观察级ROV")
+    answer = ask(dm, "它最大能下潜多少米？")
+    assert "观察级深海机器人" in answer and "轻型工作级深海机器人" in answer
+    assert "600 米" in answer and "3000 米" not in answer
+    assert "凤凰座" in ask(dm, "凤凰座是什么？")
+    assert "3000 米" in ask(dm, "它最大能下潜多少米？")
+    dm.conversation_history.append({"role": "assistant", "content": "继续补充任务参数"})
+    assert "请说明" in ask(dm, "它最大能下潜多少米？")
+
+
 def business_state(dm):
     return deepcopy((dm.slot_store.export_snapshot(), dm.task_state, dm._last_built_json, dm._last_missing,
                      dm.phase, dm.mode, draft_version(dm), publication_token(dm, "test"),

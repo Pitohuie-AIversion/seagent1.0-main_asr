@@ -1343,6 +1343,22 @@ class DialogueManager:
                 filtered = reply
         return model_answer(filtered, self._reply_in_english)
 
+    def _legacy_class_rating(self, message):
+        # Old snapshots may have only a class name, without an entity ID or
+        # conversational antecedent. Never infer a particular family or unit.
+        if self.conversation_history or any(self.task_state.get(key) for key in (
+                "equipment_unit_id", "equipment_type", "equipment_family", "equipment_class")):
+            return None
+        name = self.task_state.get("equipment_name")
+        if not isinstance(name, str) or not self.kb.exact_class_alias(name):
+            return None
+        turn = read_turn(self.kb, message, last=name)
+        if turn and not turn.edit and not turn.hold and len(turn.queries) == 1:
+            query = turn.queries[0]
+            if query.scope == Scope.CATALOG and query.relation == "rating" and query.subject == name:
+                return turn
+        return None
+
     def _handle_knowledge_query(
         self,
         user_message: str,
@@ -1432,6 +1448,10 @@ class DialogueManager:
                     return class_ans
 
             if reason == "device_not_resolved":
+                if effective_query_type == "DEVICE_CAPABILITY":
+                    legacy = self._legacy_class_rating(user_message)
+                    if legacy:
+                        return catalogue_answer(self.kb, legacy.queries[0])
                 return "项目知识库中未找到该设备信息，请说明具体的机器人型号或名称；您也可以查询当前支持的所有机器人。"
             elif reason == "ambiguous_device_alias":
                 alias = kb_evidence.get("matched_alias", "该设备")
@@ -2590,6 +2610,8 @@ class DialogueManager:
         selected = (self.task_state.get("equipment_unit_id") or self.task_state.get("equipment_type") or "")
         turn = read_turn(self.kb, message, **last_query_context(self.conversation_history), selected=selected,
                          task_key=self.task_state.get("task_type_key"))
+        if turn and not turn.subject and turn.queries[0].relation == "rating":
+            turn = self._legacy_class_rating(message) or turn
         if turn:
             query = turn.queries[0]
             if (not turn.edit and not turn.hold and len(turn.queries) == 1
