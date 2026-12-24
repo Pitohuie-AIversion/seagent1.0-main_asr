@@ -1,4 +1,4 @@
-"""Exercise real Qwen, real ASR and the loopback ROS simulator in an isolated beta runtime."""
+"""Exercise real Qwen, optional real ASR and the loopback ROS simulator in an isolated beta runtime."""
 
 import argparse
 from datetime import timedelta
@@ -27,7 +27,7 @@ def wait_until(check, timeout=15):
     raise RuntimeError(f"Timed out waiting for {check.__name__}")
 
 
-def run_smoke(run, verify_usage=False):
+def run_smoke(run, verify_usage=False, *, text_only=False):
     web = run.web_backend
     bridge = web.get_mcp_bridge()
     sample = simulator_observer(bridge, web._shared_kb.state_info, sample_lock=web.app.config["BETA_SAMPLE_LOCK"])
@@ -59,6 +59,9 @@ def run_smoke(run, verify_usage=False):
         result = status(intent)
         return result if result["dispatch_state"] == "CONFIRMED" else None
 
+    def frames():
+        return [f for f in run._mock_rosbridge_srv.get_received_publishes() if f.get("topic") == "/task_cmd"]
+
     def task(start, end, *, scheduled):
         data = chat(
             f"我想做管缆巡检，开始时间{start.replace(tzinfo=None).isoformat(timespec='seconds')}，"
@@ -87,22 +90,27 @@ def run_smoke(run, verify_usage=False):
 
     ordinary = chat("你好，请用一句话自我介绍。")
     assert ordinary["reply"] and not ordinary["done"] and ordinary["task_type"] is None
-    audio = ROOT / "regression/seagent1/fixtures/english-water-depth.wav"
-    with audio.open("rb") as stream:
-        voice = expect(client.post("/api/asr", data={"audio": (stream, audio.name), "language": "English"}))
-    evidence["asr"] = {"device": voice["device"], "elapsed_ms": voice["elapsed_ms"], "text": voice["text"]}
-    assert voice["text"].strip() and voice["text"].isascii()
-    assert chat(voice["corrected_text"], language="en")["reply"]
+    if text_only:
+        evidence["asr"] = {"skipped": "text-only"}
+    else:
+        audio = ROOT / "regression/seagent1/fixtures/english-water-depth.wav"
+        with audio.open("rb") as stream:
+            voice = expect(client.post("/api/asr", data={"audio": (stream, audio.name), "language": "English"}))
+        evidence["asr"] = {"device": voice["device"], "elapsed_ms": voice["elapsed_ms"], "text": voice["text"]}
+        assert voice["text"].strip() and voice["text"].isascii()
+        assert chat(voice["corrected_text"], language="en")["reply"]
 
     now = clock.get_current_time()
     start = (now + timedelta(minutes=5)).replace(second=0, microsecond=0)
     immediate = task(start, start + timedelta(hours=2), scheduled=False)
     evidence["immediate"] = wait_until(lambda: receipt(immediate))["dispatch_state"]
 
+    assert len(frames()) == 1, "Immediate order must send exactly one command"
     start = (clock.get_current_time() + timedelta(hours=2)).replace(second=0, microsecond=0)
     planned = task(start, start + timedelta(hours=2), scheduled=True)
     assert status(planned)["dispatch_state"] == "SCHEDULED"
     assert web.scan_due_review_events() == 0
+    assert len(frames()) == 1, "Scheduled command sent before its start"
     clock.set_current_time(start)
     sample()
     with run.review_event_worker(web.scan_due_review_events):
@@ -121,9 +129,10 @@ def run_smoke(run, verify_usage=False):
                                     json={**ref, "acknowledge_risk_token": review["risk_token"]}))
         if verify_usage:
             ref["expected_review_id"] = review["plan_review"]["review_id"]
+    assert len(frames()) == 1, "Review must not send before explicit confirmation"
     expect(client.post("/api/mcp/dispatch", json=ref))
     evidence["scheduled"] = {"event_id": event["event_id"], "receipt": wait_until(lambda: receipt(planned))["dispatch_state"]}
-    sent = [frame for frame in run._mock_rosbridge_srv.get_received_publishes() if frame.get("topic") == "/task_cmd"]
+    sent = frames()
     assert len(sent) == 2, sent
     evidence["mock_task_frames"] = len(sent)
     if verify_usage:
@@ -154,15 +163,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-root", type=Path, required=True)
     parser.add_argument("--verify-usage", action="store_true", help="check stage 3 measures and durable milestones")
+    parser.add_argument("--text-only", action="store_true", help="use the text-only trial profile without starting ASR")
     args = parser.parse_args()
     for key in ("SEAGENT_DISPATCH_RECOVERY_TOKEN", "SEAGENT_ROS_OPERATOR_TOKEN"):
         os.environ[key] = secrets.token_urlsafe()
     with isolated_runtime(args.data_root):
         if args.verify_usage:
             os.environ["SEAGENT_TRIAL_EVIDENCE_DIR"] = str(args.data_root.resolve())
-        run = create_runtime()
+        run = create_runtime(text_only=args.text_only)
         try:
-            evidence = run_smoke(run, verify_usage=args.verify_usage)
+            evidence = run_smoke(run, verify_usage=args.verify_usage, text_only=args.text_only)
             print("BETA_SMOKE " + json.dumps(evidence, ensure_ascii=False), flush=True)
         finally:
             run.web_backend.get_mcp_bridge().stop()

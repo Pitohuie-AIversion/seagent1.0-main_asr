@@ -62,4 +62,6 @@ PYTHONPATH=tests:. python tests/run_trial_browser_regression.py
 python scripts/smoke_internal_beta.py --data-root "$(mktemp -d)/smoke" --verify-usage
 ```
 
+HTTP 纯文字场次在冒烟命令后加 `--text-only`，使用真实语言模型与回环模拟网关，报告单独注明未运行语音识别。语音场次仍使用上面的完整命令。
+
 每个编号填写“通过 / 失败 / 未测”、时间、证据编号和复核人。管理页按场次导出 JSON，按原请求号查看回执。重置的 worker_reset 只表示工作进程已重置，selection_confirmed 表示代理选择已确认。下发的 state 是当时结果，latest_state 是同一次尝试的后续证据。未取得确认时不推断成功。操作详情参见[内测环境手册](internal-beta.md)。

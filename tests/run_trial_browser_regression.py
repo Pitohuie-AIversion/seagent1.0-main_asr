@@ -58,11 +58,13 @@ def fixture():
             assert mode[action][0] == request.json
         return jsonify(trial=trial)
 
+    bridge_error = "模拟桥接中断"
+
     def archived():
         return {"code": 200, "session_id": "trial-session", "task_type": "pipeline_inspection",
                 "final_json": {"intent_id": INTENT}, "reply": "工单已归档",
                 "ui_state": {"phase": "done", "slots": [], "actions": {"can_send": True}},
-                "ros2_dispatch": {"state": "PENDING", "error": "模拟桥接中断", "intent_id": INTENT}}
+                "ros2_dispatch": {"state": "PENDING", "error": bridge_error, "intent_id": INTENT}}
 
     @app.route(MOUNT + "/", defaults={"path": ""})
     @app.route(MOUNT + "/<path:path>", methods=["GET", "POST"])
@@ -238,7 +240,11 @@ def fixture():
                 assert request.method == "GET" and request.args["intent_id"] == INTENT
                 if mode.get("order") == "offline":
                     return jsonify(code=503), 503
-                return jsonify(intent_id=INTENT, dispatch_state=mode.get("order", "PENDING"),
+                # The first poll can complete before the restored card is inspected.
+                # Match the journal API for this failed preflight, then clear the reason on retry.
+                state = mode.get("order", "PENDING")
+                return jsonify(intent_id=INTENT, dispatch_state=state,
+                               dispatch_reason=bridge_error if state == "PENDING" else None,
                                execution_control=mode.get("control"), control_receipt=mode.get("control_receipt"))
             if request.method == "POST":
                 mode.setdefault("sent_plans", []).append(request.json)
