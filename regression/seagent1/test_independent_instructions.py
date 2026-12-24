@@ -175,3 +175,29 @@ def test_m05_unavailable_read_only_menu_keeps_snapshot(draft, monkeypatch):
 
     monkeypatch.setattr("src.dialogue_manager.compatible_units", offline)
     assert "暂时无法" in exercise(draft, ADVICE, {})
+
+
+@pytest.mark.parametrize("text", [
+    "机号待定，" + ROUTE + "，先别改草稿", ROUTE + "，不要发布，先不要保存",
+    "起点待定，" + ROUTE, "假设" + ROUTE + "，机号待定",
+])
+def test_m08_unrelated_hold_cannot_erase_route_veto(draft, text):
+    exercise(draft, text, {}, **POINTS)
+
+
+@pytest.mark.parametrize("text", [
+    "暂不选机，5分钟后开始，持续2小时，先别改草稿",
+    "不要发布，5分钟后开始，持续2小时，先别改",
+    "机号待定，" + DEPTH + "，5分钟后开始，持续2小时，等我确认再改",
+])
+def test_m10_global_pause_beats_combined_window(draft, text):
+    exercise(draft, text, {}, **WINDOW, water_depth=350)
+
+
+@pytest.mark.parametrize("text", [
+    f"{ADVICE}，5分钟后开始，持续2小时，{DEPTH}，暂不选机",
+    f"{DEPTH}，不要发布，{ADVICE}，5分钟后开始，持续2小时",
+])
+def test_m10_advice_is_read_after_one_transaction(draft, text):
+    reply = exercise(draft, text, dict(WINDOW, water_depth=350), equipment_unit_id=FIRST)
+    assert "可供确认" in reply and "未修改设备" in reply

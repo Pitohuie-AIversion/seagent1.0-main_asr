@@ -6,6 +6,25 @@
 
 [cases.yaml](cases.yaml) 保存固定时钟、遥测、输入和断言。[coverage.yaml](coverage.yaml) 对照三份资料，记录已覆盖、部分覆盖及待确定的条目。TS-09 当前软警告与文档禁止发布的要求有冲突，严重度待确认。TS-13 的软底阻断入集，补测硬底恢复需要先确定硬底数据。
 
+## 第 4 批　独立指令和关联编辑
+
+[组合指令回归](test_independent_instructions.py)已加入固定回归清单。使用受控的计划和抽取候选，固定北京时间为 2026-12-23 14:00。检查实际提交字段、草稿版本、回复、恢复结果和禁止的副作用。原始复现和对照仍保留在第 0 批。
+
+| 编号 | 核对内容 |
+| --- | --- |
+| M01、M02 | 交换排除机号、改水深、其他不变的顺序。禁止发布或暂缓选工具时仍可独立编辑。条件、全局暂停、未知或残缺机号不产生授权。 |
+| M03–M05 | 前置和后置推荐读取已保存的草稿。验证裸水深条件、候选冲突、菜单故障、恢复后按可见序号选择及失效选项。 |
+| M06–M08 | 按标签处理起终点。单独暂缓机号或工具不阻止坐标编辑，起点待定不清除旧坐标。非法端点、保留与修改冲突均不得写半条路线。 |
+| M09 | 换机与携带不兼容工具同时出现时，原设备、工具和未决核对项完整保留。 |
+| M10 | 调换水深、相对开工加持续时间、暂缓选机的顺序。核对一次提交、14:05 至 16:05 的时间窗口、全局暂停和同轮推荐。 |
+
+```bash
+ENABLE_MCP=0 DISABLE_HOT_RELOAD=1 python -m pytest -q \
+  regression/seagent1/test_independent_instructions.py regression/seagent1/batch0_baseline.py \
+  tests/test_device_hints.py tests/test_device_authorization.py tests/test_coordinate_evidence.py \
+  tests/test_route_boundaries.py tests/test_device_consistency.py tests/test_payload_conflict.py
+```
+
 ## 第 3 批　归档回执与下发状态
 
 归档回执只记录工单和北京时间。发送、接收和控制指令分别查各自的证据。工作单按工单编号刷新，原请求回执只说明该次尝试。旧版回执只在读取时转换，历史文件保留原文。模拟网关收到一帧不等于任务已执行。

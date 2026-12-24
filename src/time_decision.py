@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, time
 import re
 
+from .draft_turn import scope_field_holds
 from .duration_parser import parse_duration_spec
 from .relative_time_parser import ELAPSED_OFFSET, parse_relative_datetime, parse_time_range
 from .task_time import BEIJING_TZ, task_instant
@@ -281,6 +282,8 @@ def decide(text, state, now, waiting=0):
     try:
         if now.utcoffset() is not None:
             now = now.astimezone(BEIJING_TZ)
+        if NEGATIVE.search(text) or AMBIGUOUS.search(text):
+            text, _ = scope_field_holds(text)
         points = list(_points(text))
         if not points and ELAPSED_OFFSET.search(text) and re.search(r"提醒|通知|叫我", text):
             return TimeDecision("hold")

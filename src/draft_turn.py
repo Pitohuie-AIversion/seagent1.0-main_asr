@@ -125,6 +125,41 @@ def turn_segments(message: str) -> dict[int, str]:
     return dict(enumerate(segments, start=1))
 
 
+# A separate restriction on submission or equipment selection still allows
+# the explicitly named draft fields to be updated.
+_LOCAL_HOLD = re.compile(
+    r"(?:暂时|现在|先)?(?:不要|不用|别|暂不|不)(?:提交|发布|执行)(?:任务)?"
+    r"|(?:设备|机器人|机号|工具|载荷)(?:待定|(?:稍后|以后|之后)再(?:选|指定|决定))"
+    r"|(?:先不|暂不|不要|先别)(?:自动)?选(?:择)?(?:机|机号|机器人|设备)"
+)
+_ENDPOINT_HOLD = re.compile(
+    r"(起点|终点|起始点|结束点|终止点)(?:坐标)?(?:待定|还没决定|尚未确定|稍后再填)"
+)
+
+
+def local_hold(part):
+    return bool(_LOCAL_HOLD.fullmatch(part) or _ENDPOINT_HOLD.fullmatch(part))
+
+
+def scope_field_holds(text):
+    """Mask complete, unrelated holds. Keep separators so numbers cannot join."""
+    deferred = []
+    cursor = 0
+    scoped = text
+    for segment in turn_segments(text).values():
+        start = text.index(segment, cursor)
+        cursor = start + len(segment)
+        part = segment.strip(" \t\n，,。；;！!")
+        if not local_hold(part):
+            continue
+        if endpoint := _ENDPOINT_HOLD.fullmatch(part):
+            deferred.append(endpoint[1])
+        # Preserve all offsets, whitespace, date boundaries and punctuation.
+        index = text.index(part, start)
+        scoped = scoped[:index] + " " * len(part) + scoped[index + len(part):]
+    return scoped, tuple(deferred)
+
+
 def select_turn_segments(message: str, segment_ids: tuple[int, ...]) -> str:
     """Select a complete, ordered projection of the original user text."""
     segments = turn_segments(message)

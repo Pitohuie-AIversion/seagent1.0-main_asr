@@ -11,7 +11,7 @@ import re
 from . import payload_editor, time_decision as times
 from .coord_parser import ROUTE_KEYS, inspect_route
 from .device_authorization import standalone_menu_request
-from .draft_turn import conditional_qualifier, turn_segments
+from .draft_turn import conditional_qualifier, local_hold, turn_segments
 from .intake_evidence import field_assignment
 from . import depth_decision
 from .turn_decisions import device_change_declined, is_model_assignment, unverified_unit_refusal
@@ -23,13 +23,6 @@ _PAUSE = re.compile(
     r"(?:直接|帮我|再)?(?:改|动|改动|修改|调整|写入|保存|记录|更新|设置)(?:草稿|参数|任务)?(?:了)?"
     r"|(?:等|待)(?:我|我再|领导)?(?:确认|批准|审批)(?:之后|后)?(?:再(?:改|修改|写入|保存|执行))?"
     r"|(?:仅供参考|仅作示例|稍后再改|暂缓)"
-)
-# A separate restriction on submission or equipment selection still allows
-# the explicitly named draft fields to be updated.
-_INDEPENDENT = re.compile(
-    r"(?:暂时|现在|先)?(?:不要|不用|别|暂不|不)(?:提交|发布|执行)(?:任务)?"
-    r"|(?:设备|机器人|机号|工具|载荷)(?:待定|(?:稍后|以后|之后)再(?:选|指定|决定))"
-    r"|(?:先不|暂不|不要|先别)(?:自动)?选(?:择)?(?:机|机号|机器人|设备)"
 )
 _ASK = re.compile(r"(?:这样|这么|这样改|这样设置)?(?:合适|可以|合理|可行|行|对|能用|能执行)吗")
 _CONTEXT = re.compile(r"^(?:如果|假设|假如|举例|比如|例如|示例|原话|转述|只查|只咨询|请问|查询|查看|仅供参考)")
@@ -83,7 +76,7 @@ def _depth_instruction(text, parts, kb):
     # The full-turn veto and alternatives have already been checked. Only
     # complete local restrictions may accompany a single independent edit.
     edits = [part for part in parts if not (
-        _INDEPENDENT.fullmatch(part) or depth_decision.keeps_other_fields(part)
+        local_hold(part) or depth_decision.keeps_other_fields(part)
         or device_change_declined(part, kb=kb)
     )]
     return depth_decision.instruction(edits[0]) if len(edits) == 1 else None
@@ -94,17 +87,24 @@ def edit_with_menu(text, kb):
     if not re.search(r"推荐|建议", text) or re.search(r"[?？]", text):
         return None
     segments = turn_segments(text)
-    menus = [i for i, part in _clauses(text).items() if standalone_menu_request(part)]
+    menus = [i for i, part in segments.items() if standalone_menu_request(part.strip(" ，,。；;！!\n"))]
     if len(menus) != 1:
         return None
     edit = "".join(part for i, part in segments.items() if i != menus[0]).rstrip("，,；;。！!")
     # Bare measurements may be selection criteria. Retain every other
     # qualifier for normal whole-turn authorization and candidate validation.
     parts = list(_clauses(edit).values())
-    if (not re.search(r"(?:改|设置|设定|设|调整)[成为]", edit)
-            or not _depth_instruction(edit, parts, kb)):
+    if not re.search(r"(?:改|设置|设定|设|调整)[成为]", edit):
         return None
-    return edit
+    if _depth_instruction(edit, parts, kb):
+        return edit
+    # A menu can also accompany a complete time window and depth change.
+    # Never use an instruction about time to promote a bare depth criterion.
+    depths = [part for part in parts if not local_hold(part) and not times.standalone_edit(part)]
+    if (len(depths) == 1 and depth_decision.assignment(depths[0])
+            and re.search(r"(?:改|设置|设定|设|调整)[成为]", depths[0])):
+        return edit
+    return None
 
 
 def _tool_assignment(part, kb):
@@ -116,7 +116,7 @@ def _assignments(parts, schema, kb, route_edit, device_order, tool_order):
     """Accept a compound instruction only when every clause is accounted for."""
     keys = set()
     for part in parts:
-        if _INDEPENDENT.fullmatch(part):
+        if local_hold(part):
             continue
         fact = field_assignment(part, schema, kb)
         if fact:

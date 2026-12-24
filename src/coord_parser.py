@@ -5,6 +5,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from .draft_turn import scope_field_holds
+
 
 COORD_FIELD_ORDER = (
     "start_point",
@@ -467,12 +469,13 @@ class RouteEdit:
     standalone: bool = False
     issue: str = ""
     reference: bool = False
+    deferred: tuple[str, ...] = ()
 
     def reconcile(self, extraction, text):
         if not self.points:
             # Unrelated numbers and locations do not identify either endpoint.
             # Preserve legacy handling of non-numeric aliases and invalid input.
-            if not _ROUTE_LABEL.search(text):
+            if self.deferred or not _ROUTE_LABEL.search(text):
                 extraction["slot_candidates"] = [
                     c for c in extraction.get("slot_candidates", [])
                     if not isinstance(c, dict) or c.get("canonical_key") not in ROUTE_KEYS
@@ -527,6 +530,15 @@ def _ordered_route(text, current):
 
 def inspect_route(text, current):
     """Bind each literal to its own label. Never borrow numbers from another clause."""
+    if _REFERENCE_ONLY.search(text):
+        scoped, deferred = scope_field_holds(text)
+        if deferred:
+            # A second route label may be part of a contested pair. Never
+            # validate the remaining point in isolation in that case.
+            if not _ROUTE_LABEL.search(scoped) and not _REFERENCE_ONLY.search(scoped):
+                return RouteEdit(reference=True, deferred=deferred)
+        else:
+            text = scoped
     anchors = list(_ROUTE_LABEL.finditer(text))
     if not anchors:
         return _ordered_route(text.strip(), current)

@@ -2993,9 +2993,16 @@ class DialogueManager:
         tool_result = None
         selection = None
         depth_answers = depth_answer_segments(route_text, self.conversation_history) if draft_key else frozenset()
-        tools_only = not (target or device.has_selection or urgency.change or depth_answers or re.search(
-            r"水深|开始时间|结束时间|更换机器人|换机|指定机器人|改用|切换设备", route_text,
-        ))
+        route_edit = RouteEdit()
+        schema = {f["key"]: f for f in self.builder.get_schema(target_key, self.mode)} if target_key else {}
+        if (not execution_control_requested and old_phase not in {"done", "rejected"}
+                and set(ROUTE_KEYS).issubset(schema)):
+            route_edit = inspect_route(route_text, self.task_state)
+        tools_only = not (
+            target or device.has_selection or urgency.change or depth_answers or route_edit.points
+            or times.ELAPSED_OFFSET.search(route_text)
+            or re.search(r"水深|开始时间|结束时间|更换机器人|换机|指定机器人|改用|切换设备", route_text)
+        )
         if (has_draft and tools.read and not tools.edits and tools_only
                 and not execution_control_requested and self.phase not in {"done", "rejected"}):
             decision_trace.hold("tools_read")
@@ -3058,17 +3065,12 @@ class DialogueManager:
             self._record_urgency_reply(user_message, answer)
             self._tag_knowledge_pair()
             return answer
-        route_edit = RouteEdit()
-        schema = {f["key"]: f for f in self.builder.get_schema(target_key, self.mode)} if target_key else {}
-        if (not execution_control_requested and old_phase not in {"done", "rejected"}
-                and set(ROUTE_KEYS).issubset(schema)):
-            route_edit = inspect_route(route_text, self.task_state)
-            if route_edit.reference or route_edit.issue:
-                decision_trace.hold("coordinate_reference" if route_edit.reference else "coordinate_invalid")
-                self._pending_urgency = pending_urgency
-                if not route_edit.issue and plan and plan.operation == "READ" and has_business_question(route_text):
-                    return self._handle_non_task_route(route_text, route, request_id)
-                return self._record_urgency_reply(user_message, route_edit.issue or "本轮未修改起止坐标。")
+        if (route_edit.reference and not route_edit.deferred) or route_edit.issue:
+            decision_trace.hold("coordinate_reference" if route_edit.reference else "coordinate_invalid")
+            self._pending_urgency = pending_urgency
+            if not route_edit.issue and plan and plan.operation == "READ" and has_business_question(route_text):
+                return self._handle_non_task_route(route_text, route, request_id)
+            return self._record_urgency_reply(user_message, route_edit.issue or "本轮未修改起止坐标。")
         if form.question or form.hold:
             decision_trace.hold("form_reference")
             self._pending_urgency = pending_urgency
@@ -3108,6 +3110,10 @@ class DialogueManager:
             context_write=bool(chosen or urgency.change is not None or urgency.conflict or pending_answer),
             protected=execution_control_requested or urgency.read_only or old_phase in {"done", "rejected"},
         )
+        if route_edit.deferred and not decision.fields:
+            decision_trace.hold("coordinate_reference")
+            self._pending_urgency = pending_urgency
+            return self._record_urgency_reply(user_message, "本轮未修改起止坐标。")
         area = {}
         if ({"oilfield_name", "oilfield_coordinates"} <= schema.keys() and original_turn == route_text
                 and not (execution_control_requested or urgency.read_only or strict_scope or decision.hold)
@@ -4744,6 +4750,9 @@ class DialogueManager:
                      else "该机号未登记，未选择替代设备，请核对编号。") + reply
         elif defer_robot_unit and not self.task_state.get("equipment_unit_id"):
             reply = ("Unit selection is pending. " if self._reply_in_english else "具体机号暂未选择。") + reply
+        if route_edit.deferred:
+            reply += ("Deferred route coordinates left unchanged. " if self._reply_in_english
+                      else "、".join(route_edit.deferred) + "待定，本轮未修改。")
         # A request for the remaining fields is answered by the same receipt,
         # after writing. Do not append a second summary of the same draft.
         followup_plan = getattr(route.interaction_plan, "read_followup", None)
