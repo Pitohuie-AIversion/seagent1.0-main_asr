@@ -25,18 +25,19 @@ _RATING = re.compile(
     rf"(?:{_GREETING}[，,！!]?)?(?:请问|麻烦|请|帮我|我想知道|我想了解|顺便|说一下|查一下|查询|告诉我|看看|[，,])*"
     r"(?P<name>[^，,。！？?；;]{1,64}?)的?"
     r"(?:(?:最大|额定|极限)(?:作业|工作|下潜)?(?:水深|深度)|(?:作业|工作)?水深上限|"
-    r"(?:最多|最深)?能(?:下潜|潜)(?:到)?(?:多深|多少米))"
+    r"(?:最大|最多|最深)?能(?:下潜|潜)(?:到)?(?:多深|多少米))"
     r"(?:(?:是|为|有)?(?:多少米?|多深))?(?:呢|啊)?[。！？?]*"
 )
 
 
-def rating_subject(text):
+def rating_subject(text, *, allow_task_reference=False):
     """Only a standalone equipment specification is independent of draft admission."""
     match = _RATING.fullmatch(re.sub(r"\s+", "", text))
     if not match:
         return None
     name = match["name"]
-    if re.search(r"任务|草稿|本次|当前|现在|准入|适合|推荐|巡检|选择|改为|使用|创建|油田|海域", name):
+    if not allow_task_reference and re.search(
+            r"任务|草稿|本次|当前|现在|准入|适合|推荐|巡检|选择|改为|使用|创建|油田|海域", name):
         return None
     return name
 

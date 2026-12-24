@@ -6,6 +6,21 @@
 
 [cases.yaml](cases.yaml) 保存固定时钟、遥测、输入和断言。[coverage.yaml](coverage.yaml) 对照三份资料，记录已覆盖、部分覆盖及待确定的条目。TS-09 当前软警告与文档禁止发布的要求有冲突，严重度待确认。TS-13 的软底阻断入集，补测硬底恢复需要先确定硬底数据。
 
+## 知识查询与任务准入隔离
+
+设备介绍、额定参数、载荷和油田资料以项目目录为准。明确询问当前任务、适用性或实时状态时，再读取对应任务或单机的证据。询问型号不会选中设备，也不代表具备发布资格。归档待核查时只开放独立的静态查询，工单和对话快照维持冻结。
+
+在项目根目录执行以下离线回归。三份测试也已加入 `field_gate.txt`。
+
+```bash
+python -m pytest -q regression/seagent1/test_knowledge_isolation.py regression/seagent1/test_catalogue_matrix.py regression/seagent1/test_knowledge_admission.py
+```
+
+- `test_knowledge_isolation.py` 覆盖不同任务阶段、错误意图、口语追问、待确认项、混合指令、状态证据和归档锁定。
+- `test_catalogue_matrix.py` 对照设备及油田配置生成多种问法，同时检查修改、否定和条件句不会被识别为独立查询。
+- `test_knowledge_admission.py` 使用临时目录和模拟会话，对照插问前后的准入明细、发布凭证和归档文件。
+- 浏览器验收的 `excel_browser.check_catalogue` 在巡检草稿中插问凤凰座，刷新后追问载荷，逐轮核对已收集字段和版本。
+
 ## 2026-08-31 Excel 回归
 
 [逐项登记表](excel_20260831.txt) 按《SEAgent1.0debug记录 20260831.xlsx》“新工作簿”第 3 至 22 行编号，依次列出问题、判据和测试模块。原文件 SHA-256 为 `f302e0e3780b61612301825a34c4bef9dd3ff7ca54abd71342b825ccdc677b16`。第 3 项对照当前目录，不能替代外部实物台账。第 15 项隔离无关和损坏文件，不删除用户历史。第 16 项限制多余请求并记录耗时，原表未指定秒数。第 19 项持续增加自然语言和否定反例。

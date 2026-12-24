@@ -303,6 +303,8 @@ from .business_queries import (
     device_depth_answer, grounded_project_answer, is_read_depth_context, task_key_for_query, task_status_question,
 )
 from . import payload_editor, device_authorization, device_consistency
+from .knowledge_query_service import read_turn, catalogue_answer, status_target, telemetry_issue
+from .query_context import Scope, task_history, last_subject, scope_for, explicit_query
 from . import decision_trace
 from .parameter_intent import decide_parameters, device_instruction
 from .turn_decisions import (
@@ -722,6 +724,10 @@ class DialogueManager:
         # Only the free-form handlers at the end require claim verification.
         plan = route.interaction_plan
         key = self.task_state.get("task_type_key")
+        query = explicit_query(self.kb, message, last=last_subject(self.conversation_history),
+                               selected=self.task_state.get("equipment_unit_id"), task_key=key)
+        if query and query.scope != Scope.REALTIME and (query.subject or not plan.subject_text):
+            return catalogue_answer(self.kb, query)
         facts = standalone_read_answer(self.kb, message) or grounded_project_answer(self.kb, message, key)
         if facts:
             return facts
@@ -785,7 +791,8 @@ class DialogueManager:
             if outputs:
                 return f"该任务支持填写{'和'.join(outputs)}。请提供对应的经纬度。"
         if plan.subject_type in {"device", "device_class", "device_family"}:
-            answer = device_depth_answer(self.kb, message, plan.relation, key)
+            scope = scope_for(message, route.query_intent, plan.relation, plan.source_policy)
+            answer = device_depth_answer(self.kb, message, plan.relation, None if scope == Scope.CATALOG else key)
             if answer:
                 return answer
         if self._is_environment_status_query(message, route):
@@ -870,6 +877,11 @@ class DialogueManager:
             reply = self._ground_read_reply(reply)
         self.conversation_history.append({"role": "user", "content": user_message})
         self.conversation_history.append({"role": "assistant", "content": reply})
+        if (plan and plan.operation == "READ" and query_intent in
+                {"KNOWLEDGE_QA", "DEVICE_CAPABILITY", "TOOL_QUERY", "ENVIRONMENT_QUERY", "DEVICE_STATUS"}
+                and scope_for(user_message, query_intent, plan.relation, plan.source_policy)
+                in {Scope.CATALOG, Scope.REALTIME}):
+            self._tag_knowledge_pair()
 
         # 2. 状态不变性断言与校验
         v_ok = (self.slot_store.version == initial_version)
@@ -1066,7 +1078,7 @@ class DialogueManager:
                 target_key,
                 semantic_field_def,
                 current_state=self.task_state,
-                conversation_history=self.conversation_history,
+                conversation_history=task_history(self.conversation_history),
             )
             if chosen in allowed_values:
                 return recommend(chosen)
@@ -1089,7 +1101,7 @@ class DialogueManager:
                     target_key,
                     semantic_field_def,
                     current_state=self.task_state,
-                    conversation_history=self.conversation_history,
+                    conversation_history=task_history(self.conversation_history),
                 )
                 if selected_chosen in allowed_values:
                     return recommend(selected_chosen)
@@ -1200,7 +1212,8 @@ class DialogueManager:
             return None
 
         templates = self.kb.task_schemas.get("task_templates", {})
-        task_type_key = self.task_state.get("task_type_key")
+        catalogue = scope_for(user_message, route.query_intent, plan.relation, plan.source_policy) == Scope.CATALOG
+        task_type_key = None if catalogue else self.task_state.get("task_type_key")
 
         robot_classes = self.kb.get_robot_classes()
         robot_families = self.kb.robot_fleet.get("robot_families", {})
@@ -1257,16 +1270,16 @@ class DialogueManager:
             "query_type": "DEVICE_CAPABILITY",
             "query_mode": "device_class_compare" if plan.relation == "compare" else "device_class_describe",
             "relation": plan.relation,
-            "task_type": self.task_state.get("task_type") or task_type_key,
+            "task_type": None if catalogue else self.task_state.get("task_type") or task_type_key,
             "results": results,
             "note": "本轮未创建或修改任务，仅为只读信息展示",
         }
 
         messages = build_knowledge_responder_messages(
             kb_evidence,
-            self.conversation_history,
+            [] if catalogue else task_history(self.conversation_history),
             user_message,
-            task_state=self.task_state,
+            task_state={} if catalogue else self.task_state,
         )
         reply = self._safe_llm_chat(
             messages,
@@ -1424,10 +1437,12 @@ class DialogueManager:
                 alias = kb_evidence.get("matched_alias", "该设备")
                 cands = kb_evidence.get("candidate_entities", [])
                 return f"设备别名【{alias}】对应多个候选设备，请明确说明具体型号系列。"
-            elif reason in ("no_matching_device", "unsupported_relation"):
-                if any(kw in user_message for kw in ("能力", "系统", "功能", "机器人", "支持", "你能")):
-                    from .prompts import PUBLIC_IDENTITY_REPLY
-                    return PUBLIC_IDENTITY_REPLY
+            elif reason == "no_matching_device":
+                alias = kb_evidence.get("matched_alias")
+                if alias and context.get("task_type_key") and scope_for(user_message, effective_query_type) != Scope.CATALOG:
+                    return f"【{alias}】不在该任务的可选设备范围内。"
+                return "设备目录中没有符合这些查询条件的设备。"
+            elif reason == "unsupported_relation":
                 return "当前暂不支持该维度的查询，您可以查询机器人的能力、载荷、所属系列或适合作业水深。"
             else:
                 if any(kw in user_message for kw in ("能力", "系统", "功能", "机器人", "支持", "你能")):
@@ -1451,11 +1466,13 @@ class DialogueManager:
                 max_d = dev.get("max_depth_m")
                 return f"已识别设备【{dev_name}】，其最大作业水深为 {max_d}米，无法满足您询问的 {target_depth}米 作业要求。"
 
+        catalogue = scope_for(user_message, effective_query_type, context.get("relation"),
+                              context.get("source_policy")) == Scope.CATALOG
         messages = build_knowledge_responder_messages(
             kb_evidence,
-            [] if scoped_read else self.conversation_history,
+            [] if scoped_read or catalogue else task_history(self.conversation_history),
             user_message,
-            task_state=self.task_state,
+            task_state={} if catalogue else self.task_state,
         )
         reply = self._safe_llm_chat(messages, temperature=0.1, role=ModelRole.KNOWLEDGE_QA)
         result_items = kb_evidence.get("results", [])
@@ -1496,6 +1513,7 @@ class DialogueManager:
         route: IntentRouteResult,
         *,
         as_environment_status: bool = False,
+        explicit_unit: str | None = None,
     ) -> str:
         state_dict = None
         if route.query_intent == "TASK_STATUS":
@@ -1509,7 +1527,13 @@ class DialogueManager:
                 "found": True,
             }
         else:
-            equipment = (
+            if not explicit_unit and not as_environment_status:
+                alias, targets = self.kb._find_query_entity_targets(user_message)
+                if alias and targets and not alias.isdigit():
+                    explicit_unit = status_target(self.kb, alias)
+                    if not explicit_unit:
+                        return "实时状态需要唯一的单机，请明确指定机器人机号。"
+            equipment = explicit_unit or (
                 self.task_state.get("equipment_unit_id")
                 or self.task_state.get("equipment_name")
                 or self.task_state.get("equipment_type")
@@ -1541,8 +1565,22 @@ class DialogueManager:
                     has_realtime = True
 
             if has_realtime:
+                issue = telemetry_issue(self.kb, state_dict, user_message, as_environment_status)
+                if issue:
+                    return f"设备【{equipment}】{issue}"
                 if as_environment_status:
                     return self._build_environment_status_reply(equipment, state_dict)
+                for keywords, field, positive, negative in (
+                    (("在线", "离线"), "is_online", "在线", "离线"),
+                    (("忙碌", "空闲"), "is_busy", "忙碌", "空闲"),
+                ):
+                    if any(word in user_message for word in keywords):
+                        value = state_dict.get(field)
+                        if not isinstance(value, bool):
+                            return f"设备【{equipment}】缺少有效观测，无法确认当前状态。"
+                        return f"设备【{equipment}】最近一次观测为{positive if value else negative}。"
+                if "电量" in user_message and state_dict.get("battery") is None:
+                    return f"设备【{equipment}】没有可用的电量观测。"
                 status_evidence = {
                     "query_type": route.query_intent,
                     "target": equipment,
@@ -1554,9 +1592,11 @@ class DialogueManager:
                     return "环境状态由当前机器人实时遥测提供；当前会话未绑定可读取的机器人状态源，请先指定或选择具体机器人。"
                 return "当前实时状态源尚未建立或暂时不可用，无法确认设备/环境的最新状态。"
 
-        messages = build_status_responder_messages(status_evidence, self.conversation_history, user_message)
+        messages = build_status_responder_messages(status_evidence, [] if explicit_unit else self.conversation_history, user_message)
         reply = self._safe_llm_chat(messages, temperature=0.1, role=ModelRole.KNOWLEDGE_QA)
         if not reply or not reply.strip():
+            if state_dict:
+                return f"已读取设备【{equipment}】的观测，暂时无法生成状态说明。"
             return f"当前任务处于【{self.phase}】阶段，已收集 {len(self._last_built_json)} 个字段。"
         reply = self._align_status_reply_with_backend_facts(reply, state_dict)
         return self._safe_llm_filter_reply(reply, role=ModelRole.FILTER_REPLY)
@@ -2500,7 +2540,97 @@ class DialogueManager:
             )
         return self._record_urgency_reply(message, reply)
 
+    def _tag_knowledge_pair(self):
+        for row in self.conversation_history[-2:]:
+            row["knowledge_read"] = True
+
+    def _answer_read_turn(self, message, turn, request_id):
+        """Run only a separate, explicit edit through the normal task transaction."""
+        start = len(self.conversation_history)
+        edit_reply = ""
+        if turn.edit:
+            edit_reply = self._process_task_requests(turn.edit, request_id)
+            if any(q.scope == Scope.TASK_CONTEXT for q in turn.queries):
+                # A request about the selected device uses the committed edit,
+                # including the unchanged device if validation refused the edit.
+                selected = self.task_state.get("equipment_unit_id") or self.task_state.get("equipment_type") or ""
+                turn = read_turn(self.kb, message, last=last_subject(self.conversation_history[:start]),
+                                 selected=selected, task_key=self.task_state.get("task_type_key")) or turn
+        else:
+            decision_trace.direct_read()
+            self._switch_dialogue_mode("knowledge_qa", source="catalogue", reason="independent_read")
+        answers = [edit_reply] if edit_reply else []
+        for query in turn.queries:
+            try:
+                if query.scope == Scope.REALTIME:
+                    unit = status_target(self.kb, query.subject) if query.subject else None
+                    if not unit:
+                        answers.append("实时状态需要唯一的单机，请明确指定机器人机号。")
+                        continue
+                    route = IntentRouteResult("QUERY", 1.0, "explicit_status", query_intent="DEVICE_STATUS",
+                                              dialogue_mode="knowledge_qa")
+                    answers.append(self._handle_status_query(query.status_question, route, explicit_unit=unit))
+                else:
+                    answers.append(catalogue_answer(self.kb, query))
+            except (RobotSelectionDataError, OSError, KeyError, ValueError):
+                logger.warning("Read unavailable for %s", query.scope.value, exc_info=True)
+                answers.append("暂时无法读取所需资料，请稍后再查询。")
+        if turn.hold:
+            answers.append("本轮未执行控制或发布操作，请单独确认。")
+        reply = "\n\n".join(answers)
+        if len(self.conversation_history) == start:
+            self._record_urgency_reply(message, reply)
+        rows = self.conversation_history[start:]
+        if edit_reply:
+            for row in rows:
+                row["task_content"] = turn.edit if row["role"] == "user" else edit_reply
+        else:
+            for row in rows:
+                row["knowledge_read"] = True
+        if turn.subject:
+            self.conversation_history[-1]["knowledge_subject"] = turn.subject
+        return reply
+
     def _process_requests(self, message: str, request_id: str) -> str:
+        selected = (self.task_state.get("equipment_unit_id") or self.task_state.get("equipment_type") or "")
+        turn = read_turn(self.kb, message, last=last_subject(self.conversation_history), selected=selected,
+                         task_key=self.task_state.get("task_type_key"))
+        if turn:
+            query = turn.queries[0]
+            if (not turn.edit and not turn.hold and len(turn.queries) == 1
+                    and query.scope == Scope.CATALOG and query.relation == "describe" and not query.subject):
+                # A conversational reference may have an explicit structured
+                # antecedent even in legacy sessions without catalogue metadata.
+                route = self.intent_router.route(message, task_history(self.conversation_history),
+                                                 self.task_state, phase=self.phase)
+                plan = route.interaction_plan
+                if (plan and plan.operation == "READ" and plan.subject_text
+                        and plan.subject_type in {"device", "device_family", "device_class"}
+                        and self.kb._find_query_entity_targets(plan.subject_text)[1]):
+                    decision_trace.direct_read()
+                    return self._handle_non_task_route(message, route, request_id)
+            # Retain the existing classification pass for depth and live telemetry
+            # questions. It cannot authorize a write or replace the named subject.
+            if not turn.edit and not turn.hold and len(turn.queries) == 1 and query.relation in {"rating", "status"}:
+                route = self.intent_router.route(message, task_history(self.conversation_history),
+                                                 self.task_state, phase=self.phase)
+                decision_trace.routed(route)
+            return self._answer_read_turn(message, turn, request_id)
+        if (self.conversation_history and self.conversation_history[-1].get("knowledge_read")
+                and not self._job_choices and (device_authorization.ordinal_choice(message)
+                                               or device_authorization.acceptance(message))):
+            return self._record_urgency_reply(message, "上一轮是知识查询，请明确指定设备型号或机号。")
+        # The legacy planner recognizes additional questions only after it has
+        # tentatively consumed pending decisions. Keep them on a pure read.
+        pending = self._job_choices, self.pending_fields, self._pending_urgency, self._decision_revision
+        start = len(self.conversation_history)
+        reply = self._process_task_requests(message, request_id)
+        if (len(self.conversation_history) == start + 2 and self.conversation_history[-1].get("knowledge_read")
+                and self.last_turn_result is None and not self.turn_control_request):
+            self._job_choices, self.pending_fields, self._pending_urgency, self._decision_revision = pending
+        return reply
+
+    def _process_task_requests(self, message: str, request_id: str) -> str:
         if self.phase in {"done", "rejected"}:
             return self._process_internal(message, request_id)
         if self._job_choices:
@@ -2585,7 +2715,7 @@ class DialogueManager:
                 not draft_turn.off_topic and re.search(r"[？?]$", user_message.strip())
             ):
                 route = self.intent_router.route(
-                    user_message, self.conversation_history, self.task_state, phase=self.phase,
+                    user_message, task_history(self.conversation_history), self.task_state, phase=self.phase,
                 )
                 # Scope filtering can classify a hypothetical route as entirely
                 # non-actionable. It must obey the same validation boundary.
@@ -2812,6 +2942,7 @@ class DialogueManager:
         tools = payload_editor.parse_request(route_text, catalog)
         if (draft_key and not tools.edits and not tools.read and self.conversation_history
                 and self.conversation_history[-1].get("role") == "assistant"
+                and not self.conversation_history[-1].get("knowledge_read")
                 and payload_editor.is_selection_prompt(self.conversation_history[-1].get("content"))):
             fields = self.builder.get_required(draft_key, self.mode, self.task_state)
             field = next((f for f in fields if f["key"] == "payload"), None)
@@ -2895,7 +3026,7 @@ class DialogueManager:
             device = device_intent(route_text, self.kb)
         route = self.intent_router.route(
             user_message=route_text,
-            conversation_history=self.conversation_history,
+            conversation_history=task_history(self.conversation_history),
             task_state=self.task_state,
             phase=self.phase,
             expected_slots=expected_slots,
@@ -2908,7 +3039,9 @@ class DialogueManager:
             decision_trace.direct_read()
             self._pending_urgency = pending_urgency
             self._switch_dialogue_mode("knowledge_qa", source="catalogue", reason="standalone_read")
-            return self._record_urgency_reply(user_message, answer)
+            self._record_urgency_reply(user_message, answer)
+            self._tag_knowledge_pair()
+            return answer
         route_edit = RouteEdit()
         schema = {f["key"]: f for f in self.builder.get_schema(target_key, self.mode)} if target_key else {}
         if (not execution_control_requested and old_phase not in {"done", "rejected"}
@@ -3346,7 +3479,7 @@ class DialogueManager:
                 task_type_key=None,
                 task_type_map=self.kb.get_task_type_map(),
                 required=None,
-                conversation_history=self.conversation_history,
+                conversation_history=task_history(self.conversation_history),
                 allow_empty_for_side_effect=has_acknowledge_action,
                 restrict_to_message=strict_scope,
             )
@@ -3472,7 +3605,7 @@ class DialogueManager:
                 required=required_field_defs,
                 **({"pending_duration": previous_window["seconds"]} if previous_window and previous_window.get("seconds") else {}),
                 ROV2type=self.kb.ROV2type,
-                conversation_history=self.conversation_history,
+                conversation_history=task_history(self.conversation_history),
                 allow_empty_for_side_effect=has_acknowledge_action,
                 allow_task_type_transition=not (form_task or decision.fields or decision.depth_limit),
                 restrict_to_message=strict_scope,
@@ -3598,7 +3731,7 @@ class DialogueManager:
                     task_type_map=self.kb.get_task_type_map(),
                     required=target_required,
                     ROV2type=self.kb.ROV2type,
-                    conversation_history=self.conversation_history,
+                    conversation_history=task_history(self.conversation_history),
                     allow_empty_for_side_effect=has_acknowledge_action,
                 )
                 if task_patch_v2_active:
@@ -5495,6 +5628,7 @@ class DialogueManager:
             self.conversation_history[-1].get("content", "")
             if self.conversation_history
             and self.conversation_history[-1].get("role") == "assistant"
+            and not self.conversation_history[-1].get("knowledge_read")
             else ""
         )
 

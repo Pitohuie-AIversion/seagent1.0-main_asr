@@ -1018,6 +1018,14 @@ def _process_chat(ticket=None):
                                    msg="草稿已变化，请核对最新内容后再决定是否提交。"), 409
             review_id = getattr(mgr, "archive_review_id", None)
             if isinstance(review_id, str) and review_id:
+                # Keep the task and its journal completely frozen. Only a
+                # grounded, standalone catalogue read may bypass the chat engine.
+                from src.knowledge_query_service import locked_catalogue_answer
+                reply = locked_catalogue_answer(mgr.kb, msg)
+                if reply and not _draft_conflict(data, mgr):
+                    return jsonify(code=200, session_id=sid, request_id=request_id, reply=reply,
+                                   catalogue_only=True, archive_review_id=review_id, newly_archived=False,
+                                   ui_state=build_frontend_ui_state(mgr), publication_token=None)
                 raise ArchiveReviewRequired(review_id)
             if _draft_conflict(data, mgr):
                 return _draft_changed()

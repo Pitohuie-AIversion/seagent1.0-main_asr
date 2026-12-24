@@ -830,12 +830,15 @@ Please describe your operational requirements directly, or ask the question you 
       window.applyInteractionState = applyInteractionState;
       currentReadOnly = !!readOnly;
       // read_only 约束任务编辑，不等于关闭整个对话。终态仍可继续查询和讨论。
-      const canSend = !!currentActions.can_send && !isSending && !restoringSession && !trialEnded;
+      // Archive reconciliation locks all task actions. The server can still
+      // answer a standalone catalogue question without touching the order.
+      const catalogueOnly = currentReadOnly && lastResponseData?.ui_state?.workflow_phase === 'archive_review';
+      const canSend = (!!currentActions.can_send || catalogueOnly) && !isSending && !restoringSession && !trialEnded;
       messageInput.disabled = !canSend && !restoringSession;
       sendBtn.disabled = !canSend;
       voiceBtn.disabled = !voiceEnabled || !canSend || !trialAsrAvailable || Boolean(asrAbortController);
       voiceBtn.title = !voiceEnabled || trialAsrAvailable ? '' : I18N[currentLang].trialVoiceUnavailable;
-      isDone = !currentActions.can_send;
+      isDone = !currentActions.can_send && !catalogueOnly;
       const actionsForDisplay = publicationUncertain ? { ...currentActions, can_publish: false } : currentActions;
       workspace.setInteractionState({ isSending, canSend, actions: actionsForDisplay, readOnly: currentReadOnly });
     }
@@ -2563,6 +2566,10 @@ Please describe your operational requirements directly, or ask the question you 
           messageInput.value = '';
           composerAsrRequest = null;
           workspace.resizeComposer();
+        }
+        if (data.catalogue_only) {
+          addMessage('bot', data.reply);
+          return;
         }
         if (data.session_id) {
           if (sessionId && sessionId !== data.session_id) {

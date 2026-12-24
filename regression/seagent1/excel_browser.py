@@ -18,6 +18,25 @@ def check_welcome(page, send):
         assert not result["collected"] and "水下" in result["reply"]
 
 
+def check_catalogue(page, send, reload_draft, baseline):
+    """Keep a valid inspection unit while asking about a burial robot."""
+    assert urlparse(page.url).hostname == "127.0.0.1"
+    assert baseline["collected"]["equipment_unit_id"] == "OBSROV-75-001"
+    for message, expected in (
+        ("凤凰座是什么", "600HP"),
+        ("它最大能潜多深？", "3000 米"),
+        ("它有哪些载荷？", "固有"),
+        ("凤凰座适合本次管缆巡检吗？", "不满足"),
+    ):
+        data = send(message)
+        assert expected in data["reply"] and not data.get("ros2_control")
+        assert data["ui_state"]["slot_version"] == baseline["ui_state"]["slot_version"]
+        assert data["collected"] == baseline["collected"]
+        if "多深" in message:
+            reload_draft(data)
+    expect(page.locator("#collectedFields")).to_contain_text("300")
+
+
 def check_equipment(page, send, reload_draft):
     assert urlparse(page.url).hostname == "127.0.0.1"
     result = send("用观察级ROV。")
@@ -27,6 +46,7 @@ def check_equipment(page, send, reload_draft):
     assert "OBSROV-75-001" in result["reply"] and not result["collected"].get("equipment_unit_id")
     result = send("具体机器人编号为 OBSROV-75-001。")
     assert result["collected"]["equipment_unit_id"] == "OBSROV-75-001"
+    check_catalogue(page, send, reload_draft, result)
     expect(page.locator("#collectedFields .payload-onboard")).to_contain_text("固有载荷")
     send("需要修改携带工具。")
     card = page.locator(".payload-selector-panel")

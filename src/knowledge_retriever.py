@@ -14,6 +14,7 @@ import re
 from typing import Any
 from zoneinfo import ZoneInfo
 from .business_queries import rating_subject, scenario_depths
+from .query_context import retrieval_context
 from .constraint_config import validate_constraints
 from .environment_info import EnvironmentInfo
 from .simulated_time import get_current_datetime
@@ -2589,6 +2590,7 @@ class KnowledgeBase:
     ) -> dict:
         """执行强类型只读知识查询，并返回稳定的结构化证据。"""
         context = context if isinstance(context, dict) else {}
+        context = retrieval_context(self, query_type, user_message, context)
         requested_query_type = query_type
         query_type, retrieval_message = self._resolve_typed_read_query(
             query_type, user_message, context
