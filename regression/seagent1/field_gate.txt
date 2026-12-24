@@ -51,3 +51,6 @@ tests/test_cross_recovery.py
 tests/test_payload_conflict.py
 regression/seagent1/test_turn_flow.py
 regression/seagent1/test_draft_transition.py
+tests/test_normalization_runtime_v2.py::TestRuntimeV2Integration::test_equipment_class_requires_a_family_before_normalization
+tests/test_normalization_runtime_v2.py::TestRuntimeV2Integration::test_v2_equipment_handler_called_exactly_once
+tests/test_normalization_runtime_v2.py::TestRuntimeV2Integration::test_v2_equipment_hierarchy_full_effect_parity

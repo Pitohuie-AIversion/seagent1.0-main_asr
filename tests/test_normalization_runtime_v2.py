@@ -1607,47 +1607,58 @@ class TestRuntimeV2Integration(unittest.TestCase):
                     any("列表字段 payload" in item for item in dm.slot_store.unresolved)
                 )
 
+    @staticmethod
+    def _equipment_extraction(raw="观察级ROV 75HP", normalized="观察级深海机器人 75HP"):
+        return {
+            "slot_candidates": [{
+                "canonical_key": "equipment_type", "normalized_value": normalized,
+                "raw_value": raw, "confidence": 0.95, "resolution_method": "canonical_exact",
+            }],
+            "list_mutations": [], "unresolved": [],
+        }
+
+    def test_equipment_class_requires_a_family_before_normalization(self):
+        # Excel X01: a class alias alone is not permission to choose a model,
+        # even if the extractor labels the class as an exact equipment_type.
+        for text in ("使用观察级ROV", "配备观察级ROV"):
+            for patch_v2, norm_v2 in ((False, False), (True, False), (True, True)):
+                with self.subTest(text=text, patch_v2=patch_v2, norm_v2=norm_v2):
+                    dm = DialogueManager(llm=MagicMock())
+                    self._setup_stage2_task("pipeline_inspection", dm=dm)
+                    dm.extractor.extract_updates = MagicMock(
+                        return_value=self._equipment_extraction("观察级ROV", "观察级ROV")
+                    )
+                    with (
+                        patch.object(dm, "_handle_equipment_updates_in_transaction",
+                                     wraps=dm._handle_equipment_updates_in_transaction) as handler,
+                        patch("src.dialogue_manager.is_task_patch_v2_enabled", return_value=patch_v2),
+                        patch("src.dialogue_manager.is_normalization_contract_v2_enabled", return_value=norm_v2),
+                    ):
+                        reply = dm.process(text)
+                    # The legacy path visits the handler even with an empty update.
+                    for call in handler.call_args_list:
+                        self.assertEqual(call.args[0], {})
+                    self.assertNotIn("已记录", reply)
+                    self.assertIn("观察级深海机器人", reply)
+                    self.assertIn("轻型工作级深海机器人", reply)
+                    for key in ("equipment_family", "equipment_type", "equipment_name", "equipment_unit_id"):
+                        self.assertFalse(dm.slot_store.get_task_state().get(key), key)
+
     def test_v2_equipment_handler_called_exactly_once(self):
         self._setup_stage2_task("pipeline_inspection")
 
-        extraction_res = {
-            "slot_candidates": [
-                {
-                    "canonical_key": "equipment_type",
-                    "normalized_value": "观察级ROV",
-                    "raw_value": "观察级ROV",
-                    "confidence": 0.95,
-                    "resolution_method": "canonical_exact",
-                }
-            ],
-            "list_mutations": [],
-            "unresolved": [],
-        }
-        self.dm.extractor.extract_updates = MagicMock(return_value=extraction_res)
+        self.dm.extractor.extract_updates = MagicMock(return_value=self._equipment_extraction())
 
         with patch.object(DialogueManager, "_handle_equipment_updates_in_transaction", wraps=self.dm._handle_equipment_updates_in_transaction) as spy_eq, \
              patch("src.dialogue_manager.is_task_patch_v2_enabled", return_value=True), \
              patch("src.dialogue_manager.is_normalization_contract_v2_enabled", return_value=True):
 
-            self.dm.process("使用观察级ROV")
+            self.dm.process("使用观察级ROV 75HP")
 
             self.assertEqual(spy_eq.call_count, 1)
+            self.assertEqual(self.dm.task_state["equipment_type"], "观察级深海机器人 75HP")
 
     def test_v2_equipment_hierarchy_full_effect_parity(self):
-        extraction_res = {
-            "slot_candidates": [
-                {
-                    "canonical_key": "equipment_type",
-                    "normalized_value": "观察级ROV",
-                    "raw_value": "观察级ROV",
-                    "confidence": 0.95,
-                    "resolution_method": "canonical_exact",
-                },
-            ],
-            "list_mutations": [],
-            "unresolved": [],
-        }
-
         eq_keys = ["equipment_class", "equipment_family", "equipment_type", "equipment_name", "equipment_unit_id"]
         snapshots = {}
         for mode_name, flag_v2, flag_norm in [
@@ -1657,17 +1668,18 @@ class TestRuntimeV2Integration(unittest.TestCase):
         ]:
             dm = DialogueManager(llm=MagicMock())
             self._setup_stage2_task("pipeline_inspection", dm=dm)
-            dm.extractor.extract_updates = MagicMock(return_value=extraction_res)
+            dm.extractor.extract_updates = MagicMock(return_value=self._equipment_extraction())
 
             with patch("src.dialogue_manager.is_task_patch_v2_enabled", return_value=flag_v2), \
                  patch("src.dialogue_manager.is_normalization_contract_v2_enabled", return_value=flag_norm):
-                dm.process("配备观察级ROV")
+                dm.process("配备观察级ROV 75HP")
 
             snapshots[mode_name] = get_effect_snapshot(dm, eq_keys)
 
         self.assertEqual(snapshots["Legacy"], snapshots["G2.1"])
         self.assertEqual(snapshots["Legacy"], snapshots["V2"])
         self.assertEqual(snapshots["V2"]["slots"]["equipment_type"]["status"], "valid")
+        self.assertEqual(snapshots["V2"]["slots"]["equipment_type"]["value"], "观察级深海机器人 75HP")
 
     def test_v2_real_oilfield_schema_accepted_parity(self):
         extraction_res = {
