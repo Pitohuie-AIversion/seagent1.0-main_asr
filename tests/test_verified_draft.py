@@ -210,3 +210,25 @@ def test_read_filter_suppresses_free_form_confirmations():
     from src.dialogue_manager import _without_draft_mutation_claims
     for claim in ("好的，已记录您提到的水深 300 米。", "已为您保存水深。", "已记下新水深。"):
         assert _without_draft_mutation_claims(claim+"水深未修改。") == "水深未修改。"
+
+
+def test_managed_clients_must_observe_latest_version_before_writing(draft_client):
+    _, first = create(draft_client)
+    sid = first["session_id"]
+    version = first["ui_state"]["slot_version"]
+    headers = {"X-Trial-Session-Epoch": "0"}
+
+    def submit(**fields):
+        return draft_client.post("/api/chat", headers=headers, json=dict(session_id=sid, **fields))
+
+    edit = dict(message="水深260米", client_turn_id="b"*32, expected_slot_version=version)
+    saved = submit(**edit)
+    assert saved.status_code == 200
+    for key, old in [("c", {}), ("d", {"expected_slot_version": version})]:
+        rejected = submit(message="水深420米", client_turn_id=key*32, **old)
+        assert rejected.status_code == 409 and rejected.json["error"] == "DraftVersionChanged"
+    replay = submit(**edit)
+    assert replay.json["replayed"] and replay.json["turn_result"] == saved.json["turn_result"]
+    state = draft_client.get("/api/session/state", query_string={"session_id": sid}).json
+    assert state["ui_state"]["slot_version"] == version + 1
+    assert state["collected"]["water_depth"] == 260 and len(state["history"]) == 4

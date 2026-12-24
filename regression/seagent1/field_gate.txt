@@ -46,3 +46,8 @@ regression/seagent1/test_excel_boundaries.py
 regression/seagent1/batch0_baseline.py::test_publication
 regression/seagent1/test_publication_status.py
 regression/seagent1/test_independent_instructions.py
+tests/test_device_identity.py
+tests/test_cross_recovery.py
+tests/test_payload_conflict.py
+regression/seagent1/test_turn_flow.py
+regression/seagent1/test_draft_transition.py

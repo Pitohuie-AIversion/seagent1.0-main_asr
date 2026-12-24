@@ -6,6 +6,34 @@
 
 [cases.yaml](cases.yaml) 保存固定时钟、遥测、输入和断言。[coverage.yaml](coverage.yaml) 对照三份资料，记录已覆盖、部分覆盖及待确定的条目。TS-09 当前软警告与文档禁止发布的要求有冲突，严重度待确认。TS-13 的软底阻断入集，补测硬底恢复需要先确定硬底数据。
 
+## 第 5 批　对话事务与恢复
+
+第 4 批提交 `e5498c5` 是本轮行为基准。固定测试使用脚本模型，发布测试使用模拟网关。每个版本单独运行一次，差分工具只读两个独立目录中的结果，不调用服务。以下文件已纳入 [field_gate.txt](field_gate.txt)。
+
+| 编号 | 入口 | 必须核对 |
+|---|---|---|
+| R01 | [身份](../../tests/test_device_identity.py)、[恢复](test_turn_flow.py) | 旧型号和当前型号都保留暂缓机号。修改水深、切换紧急模式、恢复草稿后，设备显示一致且没有执行控制。 |
+| R02 | [版本](../../tests/test_verified_draft.py)、[提交边界](test_turn_flow.py) | 托管页面缺版本或版本落后时拒绝写入。提交冲突不得修改可见草稿、生成成功回执或继续推荐。 |
+| R03 | [CR097、CR098](../../tests/test_cross_recovery.py) | 确认与核对同时中断时先返回未知，按落库事实恢复。重试后只有一次版本变化，回执和历史保持一致。 |
+| R04 | [跨轮重放](../../tests/test_cross_recovery.py)、[回执](../../tests/test_trial_draft_outcomes.py) | 后续修改、缓存清空、重启后重放，原回执和当前草稿各自保持正确。同编号改内容被拒绝。 |
+| R05 | [工具冲突](../../tests/test_payload_conflict.py) | 未决选择阻止发布，刷新后确认或取消只处理获准修改。 |
+| R06 | [固定回放](test_turn_flow.py)、[阶段与授权](test_draft_transition.py) | 比对字段、阶段、版本、未决项、历史、回执、控制请求和页面按钮。七条期望保存在 [第 4 批样本](fixtures/turn_flow_e5498c5.json)。 |
+
+从候选版本根目录执行。将 `BASE_TREE` 指向已检出的第 4 批独立副本，两套环境使用同一份 CPU 依赖。需要更新期望时先审查差异，保留原样本。
+
+```bash
+set -e
+export ENABLE_MCP=0 DISABLE_HOT_RELOAD=1 PYTHONDONTWRITEBYTECODE=1
+python -m pytest -q -p no:cacheprovider regression/seagent1/test_{turn_flow,draft_transition}.py \
+  tests/test_{device_identity,verified_draft,cross_recovery,payload_conflict,trial_draft_outcomes}.py
+runs=$(mktemp -d)
+(cd "${BASE_TREE:?请指定第 4 批副本}" && SEAGENT_BASELINE_DIR="$runs/before" python -m pytest -q -p no:cacheprovider regression/seagent1/batch0_baseline.py)
+SEAGENT_BASELINE_DIR="$runs/after" python -m pytest -q -p no:cacheprovider regression/seagent1/batch0_baseline.py
+python regression/seagent1/compare_turn_runs.py "$runs/before" "$runs/after"
+```
+
+差分覆盖 32 条草稿和 10 条中英文定时发布记录。只归一化槽位的写入时间戳及通过格式、唯一性和关联检查的生成编号。任务时间、固定发布编号、归档数量和模拟网关发送次数必须一致。
+
 ## 第 4 批　独立指令和关联编辑
 
 [组合指令回归](test_independent_instructions.py)已加入固定回归清单。使用受控的计划和抽取候选，固定北京时间为 2026-12-23 14:00。检查实际提交字段、草稿版本、回复、恢复结果和禁止的副作用。原始复现和对照仍保留在第 0 批。

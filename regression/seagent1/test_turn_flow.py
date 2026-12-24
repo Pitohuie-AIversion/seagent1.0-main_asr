@@ -82,3 +82,65 @@ def test_batch4_replay(case, kb, monkeypatch, tmp_path):
         result = replay(case, kb)
     assert json.loads(json.dumps(result)) == json.loads(BASE.read_text(encoding="utf-8"))[case]
     assert not list(tmp_path.rglob("task_intent_*.json"))
+
+
+def test_rejected_commit_cannot_publish_candidate_or_advice(kb, monkeypatch, tmp_path):
+    from src.slot_store import SlotVersionConflict
+
+    monkeypatch.setenv("SEAGENT_RESULT_DIR", str(tmp_path))
+    with evaluate_at(NOW):
+        dm = seed(kb, "T02")
+        dm.llm.default_plan = make_plan("WRITE")
+        dm.llm.default_extraction = extraction_result(slot_candidate("water_depth", 350, raw_value="350米"))
+        store = dm.slot_store
+        commit = store.commit_transaction
+        attempts = []
+        before = deepcopy((dm.task_state, dm.phase, dm.mode, dm._soft_whitelist,
+                           dm._pending_rov_candidates, dm.conversation_history, store.version))
+
+        def stale(slots, unresolved, *, request_id, expected_version):
+            attempts.append((request_id, expected_version, slots["water_depth"].value))
+            commit(slots, unresolved, request_id=request_id, expected_version=expected_version - 1)
+
+        monkeypatch.setattr(store, "commit_transaction", stale)
+        monkeypatch.setattr(dm, "_append_draft_advice", lambda *a, **kw: pytest.fail("advice before commit"))
+        with pytest.raises(SlotVersionConflict):
+            dm.process("水深改为350米，再推荐一台机器人。", request_id="stale")
+        assert attempts == [("stale", before[-1], 350)]
+        assert dm.last_turn_result is None
+        assert before == (dm.task_state, dm.phase, dm.mode, dm._soft_whitelist,
+                          dm._pending_rov_candidates, dm.conversation_history, store.version)
+        assert store.get_task_state()["water_depth"] == 260
+        assert not list(tmp_path.rglob("task_intent_*.json"))
+
+
+@pytest.mark.parametrize("legacy", [False, True], ids=["current", "legacy-variant-id"])
+def test_deferred_unit_survives_edits_mode_changes_and_restore(kb, legacy, tmp_path, monkeypatch):
+    monkeypatch.setenv("SEAGENT_RESULT_DIR", str(tmp_path))
+    model_name = "通用工作级深海机器人 250HP"
+    dm = manager(kb, results=[extraction_result(slot_candidate("task_type", "采油树控制面板插入"),
+                                                slot_candidate("equipment_type", model_name))])
+    dm.process("准备做采油树控制面板插入，指定通用工作级深海机器人250HP，机器人单机编号待定。")
+    assert dm.task_state["equipment_type"] == model_name
+    assert not dm.task_state.get("equipment_unit_id")
+    snapshot = json.loads(json.dumps(dm.export_snapshot()))
+    if legacy:
+        variant = "general_work_class_rov_250hp"
+        snapshot["slot_store"]["slots"]["equipment_type"].update(value=variant, raw_value=variant)
+        snapshot["task_state"]["equipment_type"] = variant
+    for text, mode in [("水深改成300米", "normal"), ("把这单改成紧急任务", "emergency"),
+                       ("请把当前草稿从紧急模式切回普通模式，任务继续收集。", "normal")]:
+        dm = manager(kb)
+        dm.load_snapshot(snapshot, resume_draft=True)
+        dm.llm.default_plan = make_plan("WRITE")
+        dm.process(text)
+        assert dm.mode == mode
+        assert dm.task_state["water_depth"] == 300
+        assert not dm.task_state.get("equipment_unit_id")
+        assert not dm.turn_control_request and not dm.final_result
+        fields = {s["key"]: s for s in build_frontend_ui_state(dm)["slots"]}
+        assert fields["equipment_type"]["display_value"] == model_name
+        snapshot = json.loads(json.dumps(dm.export_snapshot()))
+    restored = manager(kb)
+    restored.load_snapshot(snapshot, resume_draft=True)
+    assert restored.task_state == dm.task_state and restored.slot_store.version == dm.slot_store.version

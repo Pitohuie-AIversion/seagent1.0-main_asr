@@ -89,7 +89,7 @@ def test_recovery(row, trial, draft_client, tmp_path):
     assert state().json["history"] == before["history"]
 
 
-@pytest.mark.parametrize("committed", [False, True])
+@pytest.mark.parametrize("committed", [False, True], ids=["CR097", "CR098"])
 def test_cannot_verify_ambiguous_commit(trial, draft_client, tmp_path, monkeypatch, committed):
     from src import draft_journal
     from tests.test_trial_draft_outcomes import FIRST, edit
@@ -121,3 +121,11 @@ def test_cannot_verify_ambiguous_commit(trial, draft_client, tmp_path, monkeypat
     _, retry = post(3, data)
     assert bool(retry.json.get("replayed")) == committed
     assert retry.json["collected"]["water_depth"] == 260
+    assert retry.json["ui_state"]["slot_version"] == first.json["ui_state"]["slot_version"] + 1
+    receipt = retry.json["turn_result"]
+    assert (receipt["request_id"] == rid) is committed
+    state = draft_client.get("/api/session/state", query_string={"session_id": data["session_id"]})
+    _, replay = post(4, data)
+    assert replay.json["replayed"] and replay.json["turn_result"] == receipt
+    assert replay.json["history"] == state.json["history"]
+    assert replay.json["ui_state"]["slot_version"] == receipt["version_after"]
