@@ -1,0 +1,147 @@
+"""M01–M10. Exercise draft transactions with deliberately misleading model output."""
+from itertools import permutations
+
+import pytest
+
+from regression.seagent1.batch0_baseline import NOW, POINTS, WINDOW, seed
+from regression.seagent1.device_consistency_cases import ARM, FIRST, OBS, SONAR
+from src.knowledge_retriever import KnowledgeBase
+from src.simulated_time import evaluate_at
+from tests.interaction_plan_support import extraction_result, make_plan, slot_candidate
+from tests.test_trial_intent_decisions import restored
+
+DEPTH = "水深改为350米"
+EXCLUDE = "不用 WROV-250-001"
+ADVICE = "推荐一台机器人"
+ROUTE = "起点(17.60,111.00)，终点(17.70,111.10)"
+PARTIAL = dict(make_plan("WRITE"), request_scope="mixed", write_segments=[2])
+
+
+@pytest.fixture(scope="module")
+def initial():
+    with evaluate_at(NOW):
+        return seed(KnowledgeBase(), "M")
+
+
+@pytest.fixture
+def draft(initial, tmp_path, monkeypatch):
+    monkeypatch.setenv("SEAGENT_RESULT_DIR", str(tmp_path))
+    with evaluate_at(NOW):
+        dm = restored(initial)
+        yield dm
+        assert not dm.final_result and not dm.turn_control_request
+        assert not list(tmp_path.rglob("task_intent_*.json"))
+
+
+def exercise(dm, text, expected, plan=PARTIAL, **candidates):
+    dm.llm.default_plan = plan
+    dm.llm.default_extraction = extraction_result(*(slot_candidate(k, v) for k, v in candidates.items()))
+    version = dm.slot_store.version
+    before = dm.task_state.copy()
+    reply = dm.process(text, request_id="compound")
+    assert dm.task_state == {**before, **expected}, reply
+    assert dm.slot_store.version == version + bool(expected), reply
+    if expected:
+        assert dm.last_turn_result["committed"] == expected
+        assert dm.last_turn_result["reply"] == reply
+    else:
+        assert not (dm.last_turn_result or {}).get("committed")
+    after = restored(dm)
+    assert after.task_state == dm.task_state and after.slot_store.version == dm.slot_store.version
+    assert after.conversation_history[-1]["content"] == reply
+    return reply
+
+
+@pytest.mark.parametrize("parts", list(permutations([EXCLUDE, DEPTH, "其他不变"])))
+def test_m01_rejection_is_local(draft, parts):
+    exercise(draft, "，".join(parts), {"water_depth": 350}, equipment_unit_id=OBS, payload=[ARM])
+
+
+@pytest.mark.parametrize("extra", ["不要发布", "工具稍后再选", "机号待定；不要发布"])
+def test_m02_no_submission(draft, extra):
+    exercise(draft, f"{extra}；{EXCLUDE}；{DEPTH}", {"water_depth": 350}, make_plan("READ"))
+
+
+@pytest.mark.parametrize("restriction", [
+    "先别改", "水深不要改", "或者400米", "假设不用 WROV-250-001", "不用 WROV-250-999", "不用 WROV-250",
+])
+def test_m02_projection_cannot_remove_veto(draft, restriction):
+    prefix = EXCLUDE if "WROV" not in restriction else "其他不变"
+    exercise(draft, f"{prefix}，{DEPTH}，{restriction}", {}, water_depth=350)
+
+
+@pytest.mark.parametrize("parts", [(DEPTH, ADVICE), (ADVICE, DEPTH)])
+@pytest.mark.parametrize("plan", [make_plan("READ"), PARTIAL])
+def test_m03_menu_after_commit(draft, parts, plan):
+    reply = exercise(draft, "，".join(parts), {"water_depth": 350}, plan, equipment_unit_id=FIRST)
+    assert "可供确认的设备编号" in reply and "未修改设备" in reply
+
+
+@pytest.mark.parametrize("part", ["水深350米", "如果水深改为350米", "水深改为350米可以吗？", DEPTH + "，先别改"])
+def test_m04_recommendation_conditions_are_read_only(draft, part):
+    exercise(draft, ADVICE + "，" + part, {}, water_depth=350)
+
+
+@pytest.mark.parametrize("conflict", [True, False])
+def test_m05_menu_uses_saved_state_even_on_conflict(draft, monkeypatch, conflict):
+    seen = []
+
+    def options(kb, key, state):
+        seen.append(state["water_depth"])
+        if not conflict:
+            raise OSError("offline")
+        return [FIRST]
+
+    monkeypatch.setattr("src.dialogue_manager.compatible_units", options)
+    draft.llm.default_extraction = extraction_result(slot_candidate("water_depth", 530 if conflict else 350))
+    reply = draft.process(ADVICE + "，" + DEPTH)
+    assert seen == [260 if conflict else 350]
+    assert restored(draft).task_state["water_depth"] == seen[0]
+    assert draft.last_turn_result["reply"] == reply
+    if conflict:
+        assert "已记录" not in reply and not draft.last_turn_result["committed"]
+        assert draft.last_turn_result["field_review"] == ["water_depth"]
+    else:
+        assert "暂时无法获取设备候选" in reply and draft.last_turn_result["committed"] == {"water_depth": 350}
+
+
+@pytest.mark.parametrize("hold", ["机号待定", "不要发布", "工具稍后再选"])
+@pytest.mark.parametrize("first", [True, False])
+def test_m06_defer_unit_only(draft, hold, first):
+    exercise(draft, "，".join([hold, ROUTE] if first else [ROUTE, hold]), POINTS,
+             start_point=POINTS["end_point"], end_point=POINTS["start_point"], equipment_unit_id=OBS)
+
+
+@pytest.mark.parametrize("saved", [True, False])
+@pytest.mark.parametrize("text", ["起点待定，" + DEPTH, DEPTH + "，起点待定"])
+def test_m07_defer_endpoint_only(draft, saved, text):
+    if saved:
+        draft.process(ROUTE)
+        assert draft.task_state["start_point"] == POINTS["start_point"]
+    reply = exercise(draft, text, {"water_depth": 350}, start_point=POINTS["end_point"])
+    assert "起点" in reply and "未修改" in reply
+
+
+@pytest.mark.parametrize("text", ["起点(17.60,111.00)，终点(97.70,111.10)",
+                               "终点(97.70,111.10); 起点(17.60,111.00)，2030年12月25日10点开始"])
+def test_m08_invalid_pair_is_atomic(draft, text):
+    draft.process("起点(17.5,111.1)，终点(17.6,111.2)")
+    assert all(draft.task_state.get(key) for key in POINTS)
+    exercise(draft, text + "，机号待定", {}, **POINTS)
+
+
+def test_m09_incompatible_switch_keeps_old_pair_and_review(draft):
+    draft.process(f"机器人编号{FIRST}，携带工具为{SONAR}")
+    assert draft.task_state["equipment_unit_id"] == FIRST and draft.task_state["payload"] == [SONAR]
+    draft.llm.default_extraction = extraction_result(slot_candidate("water_depth", 530))
+    draft.process(DEPTH)
+    assert draft.last_turn_result["field_review"] == ["water_depth"]
+    dm = restored(draft)
+    before = dm.slot_store.export_snapshot()
+    exercise(dm, f"机器人换成{OBS}，携带工具改为{ARM}", {}, make_plan("WRITE"))
+    assert dm.slot_store.export_snapshot() == before
+
+
+@pytest.mark.parametrize("parts", list(permutations([DEPTH, "5分钟后开始，持续2小时", "暂不选机"])))
+def test_m10_time_depth_and_deferred_unit_share_one_commit(draft, parts):
+    exercise(draft, "，".join(parts), dict(WINDOW, water_depth=350), equipment_unit_id=FIRST)
