@@ -149,6 +149,8 @@ def test_stale_evidence_cannot_enable_the_publish_button(case):
 
     kb, task = case
     dm = DialogueManager(LLMClient(None, None), kb)
+    # Vary only telemetry freshness. A complete set of required fields is a prerequisite.
+    task.update(task_type="管缆巡检", equipment_family="观察级深海机器人")
     dm.slot_store.init_task_slots(dm.builder.get_schema(task["task_type_key"], "normal"))
     for key, value in task.items():
         if key in dm.slot_store.slots:
