@@ -135,12 +135,21 @@ def is_model_assignment(clause):
     return _MODEL.fullmatch(clause) is not None
 
 
+_DECLINE = (
+    r"\s*(?:请|先|请先)?(?:别|不要|暂不|先不|不)(?:再)?(?:换成|改用|使用|用|选)\s*"
+    r"(?:设备|机器人|机号|编号)*\s*"
+)
+
+
+def unverified_unit_refusal(clause, kb):
+    """A clipped or unknown fleet ID cannot be discarded by a write projection."""
+    return bool(re.match(_DECLINE + r"[a-z]+-", clause, _UNIT.flags)
+                and not device_change_declined(clause, kb=kb))
+
+
 def device_change_declined(text, *, kb=None):
     """Match a whole refusal. Only a registered ID can disambiguate another edit."""
-    match = re.fullmatch(
-        r"\s*(?:请|先|请先)?(?:别|不要|暂不|先不|不)(?:再)?(?:换成|改用|使用|用|选)\s*"
-        r"(?:设备|机器人|机号|编号)*\s*" + _UNIT.pattern + r"[。！!\s]*", text, _UNIT.flags,
-    )
+    match = re.fullmatch(_DECLINE + _UNIT.pattern + r"[。！!\s]*", text, _UNIT.flags)
     if not match or kb is None:
         return bool(match)
     return any(unit["unit_id"].upper() == match[1].upper()

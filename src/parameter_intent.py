@@ -13,7 +13,7 @@ from .coord_parser import ROUTE_KEYS, inspect_route
 from .draft_turn import conditional_qualifier, turn_segments
 from .intake_evidence import field_assignment
 from . import depth_decision
-from .turn_decisions import device_change_declined, is_model_assignment
+from .turn_decisions import device_change_declined, is_model_assignment, unverified_unit_refusal
 
 # Only whole qualifiers veto an otherwise valid edit. A separate instruction
 # such as "设备稍后再选" must not cancel a depth update.
@@ -27,7 +27,8 @@ _PAUSE = re.compile(
 # the explicitly named draft fields to be updated.
 _INDEPENDENT = re.compile(
     r"(?:暂时|现在|先)?(?:不要|不用|别|暂不|不)(?:提交|发布|执行)(?:任务)?"
-    r"|(?:设备|机器人|机号)(?:稍后|以后|之后)再(?:选|指定|决定)"
+    r"|(?:设备|机器人|机号|工具|载荷)(?:待定|(?:稍后|以后|之后)再(?:选|指定|决定))"
+    r"|(?:先不|暂不|不要|先别)(?:自动)?选(?:择)?(?:机|机号|机器人|设备)"
 )
 _ASK = re.compile(r"(?:这样|这么|这样改|这样设置)?(?:合适|可以|合理|可行|行|对|能用|能执行)吗")
 _CONTEXT = re.compile(r"^(?:如果|假设|假如|举例|比如|例如|示例|原话|转述|只查|只咨询|请问|查询|查看|仅供参考)")
@@ -76,13 +77,15 @@ def _clauses(text):
 
 
 def _depth_instruction(text, parts, kb):
-    # A refusal applies only to its unit. Require a complete depth instruction in
-    # the other clause, without dropping any additional condition or qualifier.
-    if len(parts) == 2:
-        for index, part in enumerate(parts):
-            if device_change_declined(part, kb=kb):
-                return depth_decision.instruction(parts[1 - index])
-    return depth_decision.instruction(text)
+    if binding := depth_decision.instruction(text):
+        return binding
+    # The full-turn veto and alternatives have already been checked. Only
+    # complete local restrictions may accompany a single independent edit.
+    edits = [part for part in parts if not (
+        _INDEPENDENT.fullmatch(part) or depth_decision.keeps_other_fields(part)
+        or device_change_declined(part, kb=kb)
+    )]
+    return depth_decision.instruction(edits[0]) if len(edits) == 1 else None
 
 
 def _tool_assignment(part, kb):
@@ -131,6 +134,8 @@ def decide_parameters(text, schema, kb, *, active, whole, form_task, route_edit,
     if form_task:
         return ParameterDecision(write=True, strict=True)
     if active and "water_depth" in schema and parts:
+        if any(unverified_unit_refusal(part, kb) for part in parts):
+            return ParameterDecision(hold=True)
         # A complete correction may supersede a rejected *different* value.
         # Otherwise the model can narrow the evidence, never drop a veto.
         limit = depth_decision.restriction(clauses, depth_answers)

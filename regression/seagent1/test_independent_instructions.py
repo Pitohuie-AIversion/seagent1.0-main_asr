@@ -63,11 +63,18 @@ def test_m02_no_submission(draft, extra):
 
 
 @pytest.mark.parametrize("restriction", [
+    "不用设备编号 WROV-250-999", "不用机器人编号 WROV-250",
     "先别改", "水深不要改", "或者400米", "假设不用 WROV-250-001", "不用 WROV-250-999", "不用 WROV-250",
 ])
 def test_m02_projection_cannot_remove_veto(draft, restriction):
     prefix = EXCLUDE if "WROV" not in restriction else "其他不变"
     exercise(draft, f"{prefix}，{DEPTH}，{restriction}", {}, water_depth=350)
+
+
+def test_m02_excluding_current_unit_does_not_replace_or_clear_it(draft):
+    draft.process("指定机器人编号" + FIRST)
+    assert draft.task_state["equipment_unit_id"] == FIRST
+    exercise(draft, f"不用 {FIRST}，{DEPTH}，不要发布", {"water_depth": 350}, equipment_unit_id=OBS)
 
 
 @pytest.mark.parametrize("parts", [(DEPTH, ADVICE), (ADVICE, DEPTH)])

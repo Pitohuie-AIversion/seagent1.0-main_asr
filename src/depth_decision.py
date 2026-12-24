@@ -17,6 +17,10 @@ _OTHER_LENGTH = re.compile(
 _KEEP_REST = re.compile(r"(?:其他|其它|其余)(?:参数|条件|设置|字段)?(?:保持不变|保持原值|不变|照旧|按原来(?:的记|的|办)?)")
 
 
+def keeps_other_fields(clause):
+    return bool(_KEEP_REST.fullmatch(clause))
+
+
 def _other_measurement(clause):
     label = _OTHER_LENGTH.match(clause)
     if not label:
@@ -161,7 +165,7 @@ def instruction(text):
     parts = [s.strip() for s in _BOUNDARY.split(text.strip().rstrip("。！!"))]
     if not parts[0] or "?" in text or "？" in text:
         return None
-    if len(parts) >= 3 and _KEEP_REST.fullmatch(parts[-1]):
+    if len(parts) >= 3 and keeps_other_fields(parts[-1]):
         parts = parts[:-2]
     if len(parts) == 3 and (value := _positive(parts)):
         return value

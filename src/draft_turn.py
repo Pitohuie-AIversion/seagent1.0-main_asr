@@ -145,7 +145,8 @@ def has_business_question(message: str) -> bool:
 
 def conditional_qualifier(clause: str) -> bool:
     """A trailing condition qualifies the preceding request, not a new example."""
-    return bool(re.fullmatch(r"(?:如果|假如|若|倘若)(?:可以|可行|合适|允许|没问题)(?:的话)?",
+    return bool(re.fullmatch(r"(?:(?:如果|假如|若|倘若)(?:可以|可行|合适|允许|没问题)"
+                             r"|(?:如果|假如|若|倘若|假设)(?:不用|不选|不使用|不换成|不改用).+?)(?:的话)?",
                              clause.strip(" \t\n，,。；;！!？?")))
 
 
