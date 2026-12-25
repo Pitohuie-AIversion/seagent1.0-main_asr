@@ -51,6 +51,11 @@ def standalone_read_answer(kb, text):
                             r"(?:有|具备|支持)(?:什么(?:样的)?|哪些)(?:能力|功能))(?:呢|啊)?[？?。！!]*", compact)):
         from .prompts import PUBLIC_IDENTITY_REPLY
         return PUBLIC_IDENTITY_REPLY
+    purpose = re.fullmatch(r"(?:那|请问|请介绍一下)?(.+?)(?:是做什么用的|是干什么用的|有什么用途|的用途是什么|有什么用)[呢啊]?[？?。]*", compact)
+    if purpose:
+        for cable in kb.assets.get("cable_types", []):
+            if purpose[1] in (cable["label"], *cable.get("aliases", [])) and cable.get("purpose"):
+                return f"「{cable['label']}」用于{cable['purpose']}。"
     subject = rating_subject(text)
     if not subject:
         return None

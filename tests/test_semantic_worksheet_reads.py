@@ -152,3 +152,13 @@ def test_site_list_filtered_by_saved_depth_uses_current_worksheet():
     assert "陵水17-2气田" in reply
     assert explicit_options("假如有哪些油田符合刚才的水深？") is None
     assert explicit_options("有哪些油田符合100米水深？") is None
+
+
+def test_named_cable_purpose_reads_asset_record_even_if_model_suggests_a_list():
+    dm = manager(KnowledgeBase())
+    dm.process("创建管缆巡检任务，水深260米")
+    dm.process("管缆类型为光纤通信缆")
+    dm.llm.default_plan = plan("cables")
+    assert "传输电力" in readonly(dm, "那电力电缆是做什么用的？")
+    assert dm.task_state["cable_type"] == "光纤通信缆"
+    assert "option_menu" not in dm.conversation_history[-1]
