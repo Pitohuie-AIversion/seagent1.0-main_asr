@@ -189,6 +189,16 @@ def _build_slots(
         except (AttributeError, RobotSelectionDataError):
             logger.debug("Device labels unavailable for current selection")
 
+    # Some templates collect family and model but omit the derived robot class.
+    if ("equipment_class" in getattr(manager, "field_basis", {})
+            and _valid_slot_value(slot_snapshot, "equipment_class")
+            and not any(field.get("key") == "equipment_class" for field in schema_fields)):
+        schema_fields = list(schema_fields)
+        index = next((i for i, field in enumerate(schema_fields)
+                      if field.get("key") == "equipment_family"), len(schema_fields))
+        schema_fields.insert(index, {"key": "equipment_class", "required": False,
+                                     "label": {"zh": "机器人类别", "en": "Robot class"}})
+
     for field_def in schema_fields:
         key = field_def.get("key", "")
         ftype = field_def.get("type", "string")
@@ -230,7 +240,7 @@ def _build_slots(
             "label": label,
             "schema_type": ftype,
             "value_type": canonical_value_type,
-            "required": True,
+            "required": field_def.get("required", True),
             "allowed_values": allowed_values,
             "value": slot_val,
             "display_value": display_val,

@@ -46,3 +46,38 @@ def test_unit_and_area_explanations_follow_the_selected_record():
     other = manager(dm.kb)
     other.load_snapshot(snapshot, resume_draft=True)
     assert not other.field_basis
+
+
+def test_task_only_robot_hierarchy_explains_committed_choices_and_restores():
+    from tests.interaction_plan_support import extraction_result, slot_candidate
+
+    task = "采油树控制面板插入"
+    dm = manager(KnowledgeBase(), results=[extraction_result(slot_candidate("task_type", task))])
+    reply = dm.process("我想创建一个采油树项目")
+    ui = {s["key"]: s for s in build_frontend_ui_state(dm)["slots"]}
+    for key in ("equipment_class", "equipment_family", "equipment_type"):
+        basis = ui[key]["basis"]
+        assert basis["kind"] == "unique_robot_option"
+        assert basis["inputs"]["task_type_key"] == "tree_valve_operation"
+        assert basis["value"] == dm.task_state[key]
+        assert dm.task_state[key] in basis["zh"] and basis["zh"] in reply
+    assert "采油树操作能力" in reply and "具体机号还需你选择" in reply
+    assert not ui["equipment_class"]["required"]
+    assert not dm.task_state.get("equipment_unit_id")
+    saved = dm.field_basis.copy()
+    other = manager(dm.kb)
+    other.load_snapshot(dm.export_snapshot(), resume_draft=True)
+    assert other.field_basis == saved
+    reply = other.process("水深改为500米")
+    assert saved["equipment_type"]["zh"] not in reply and other.field_basis == saved
+    other.process("指定机器人编号 WROV-250-001")
+    assert other.field_basis["equipment_type"]["kind"] == "unit_directory"
+
+
+def test_multiple_families_only_explain_the_unique_class():
+    dm = manager(KnowledgeBase())
+    reply = dm.process("创建管缆埋设任务")
+    assert "equipment_class" in dm.field_basis
+    assert dm.task_state["equipment_class"] in reply
+    for key in ("equipment_family", "equipment_type", "equipment_unit_id"):
+        assert not dm.task_state.get(key) and key not in dm.field_basis

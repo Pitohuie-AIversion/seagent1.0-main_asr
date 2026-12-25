@@ -4540,8 +4540,9 @@ class DialogueManager:
             # safely keep the V2 single-normalization fast path.
             dynamic_keys = self._dynamic_allowed_schema_keys(field_defs)
             skip_keys = set(apply_plan.normalized_schema_keys) - dynamic_keys
+        unique_matches = {}
         failure = self._validate_draft_selection(
-            new_slots, curr_task_type_key, proposed_mode, selection, catalog, skip_keys,
+            new_slots, curr_task_type_key, proposed_mode, selection, catalog, skip_keys, unique_matches,
         )
         if failure:
             decision_trace.hold(failure)
@@ -4605,9 +4606,9 @@ class DialogueManager:
         if transition_state_active:
             self.field_basis.clear()
             self.field_attempts.clear()
-        self.field_basis = field_basis.current(self.field_basis, self.task_state)
+        self.field_basis = field_basis.current(self.field_basis, self.task_state, new_slots)
         basis_updates = field_basis.committed(state_before_turn, self.task_state, new_slots, time_decision,
-                                             device.unit, area)
+                                             device.unit, area, unique_matches)
         self.field_basis.update(basis_updates)
         self._turn_rejections.update(input_errors)
         if time_decision and time_decision.rejection:
@@ -4716,7 +4717,7 @@ class DialogueManager:
                 except Exception:
                     pass
 
-    def _validate_draft_selection(self, new_slots, task_key, mode, selection, catalog, skip_keys):
+    def _validate_draft_selection(self, new_slots, task_key, mode, selection, catalog, skip_keys, unique_matches):
         try:
             # Some older schemas omit the derived name, and a unique
             # descendant can be selected without an explicit unit update.
@@ -4730,7 +4731,7 @@ class DialogueManager:
                         "equipment_name", value=info["display_name"], status="valid", source="auto",
                     )
             self._normalize_and_validate_in_transaction(
-                new_slots, task_key, skip_schema_keys=skip_keys, mode=mode,
+                new_slots, task_key, skip_schema_keys=skip_keys, mode=mode, unique_matches=unique_matches,
             )
             return selection and selection.check(new_slots, self.kb, self.builder, mode, catalog)
         except (RobotSelectionDataError, OSError):
@@ -4887,11 +4888,15 @@ class DialogueManager:
         if creating and set(receipt["committed"]) == {"task_type"}:
             prefix = "Draft created." if english else "已创建草稿。"
         lines = [prefix] if prefix else []
+        explained_robot_fields = {key for key, item in (basis_updates or {}).items()
+                                  if item["kind"] == "unique_robot_option"}
         if basis_updates:
             receipt["field_basis"] = basis_updates
             lang = "en" if english else "zh"
             lines.extend(dict.fromkeys(item[lang] for item in basis_updates.values()
                                        if item["kind"] not in {"explicit_end", "explicit_window"}))
+        if "equipment_type" in explained_robot_fields and not self.task_state.get("equipment_unit_id"):
+            lines.append("Please choose the individual unit." if english else "具体机号还需你选择。")
         if tool_receipt:
             lines.append(tool_receipt)
         display = self._get_committed_update_display_values(receipt["committed"])
@@ -4920,7 +4925,7 @@ class DialogueManager:
             missing_fields=missing or ([] if self.task_state.get("task_type_key") else None),
             list_all_missing=self.mode == "emergency", urgency_changed=urgency_changed or bool(lines),
             display_updates=display,
-            described=set(receipt["previous"]) | ({"payload"} if tool_receipt else set()) | (
+            described=explained_robot_fields | set(receipt["previous"]) | ({"payload"} if tool_receipt else set()) | (
                 {"task_type"} if creating and len(receipt["committed"]) > 1 else set()
             ),
             classified=True, asks_missing=asks_missing,
@@ -5837,7 +5842,7 @@ class DialogueManager:
         slot.raw_value = str(value)
         slot.validation_error = None
 
-    def _auto_collapse_robot_cascade(self, new_slots: dict, allow_overwrite: bool = False) -> None:
+    def _auto_collapse_robot_cascade(self, new_slots: dict, allow_overwrite: bool = False, *, unique_matches=None) -> None:
         """
         [Issue #40] 四级级联自动收敛处理。
         只在 task_type_key 为 valid 时生效。
@@ -6262,6 +6267,17 @@ class DialogueManager:
 
         # ── 2. 逐级四级 auto-collapse ──
 
+        def bind_only_option(key, option):
+            slot = new_slots.setdefault(key, Slot(key))
+            value = option["full_name"]
+            slot.value = slot.raw_value = value
+            slot.status = "valid"
+            slot.source = "auto"
+            slot.confidence = 1.0
+            slot.validation_error = None
+            if unique_matches is not None:
+                unique_matches[key] = (value, domain.get("required_capabilities", ()))
+
         # Level 1: equipment_class
         classes = domain["classes"]
         cls_slot = new_slots.get("equipment_class")
@@ -6279,16 +6295,7 @@ class DialogueManager:
                     slot.validation_error = f"No feasible robot class for task '{task_type_key}'"
                 return
             elif len(classes) == 1:
-                cls_info = classes[0]
-                if "equipment_class" not in new_slots:
-                    new_slots["equipment_class"] = Slot("equipment_class")
-                cls_slot = new_slots["equipment_class"]
-                cls_slot.value = cls_info["full_name"]
-                cls_slot.status = "valid"
-                cls_slot.source = "auto"
-                cls_slot.raw_value = cls_info["full_name"]
-                cls_slot.confidence = 1.0
-                cls_slot.validation_error = None
+                bind_only_option("equipment_class", classes[0])
             else:
                 # > 1 候选且未指定 -> 停止自动收敛
                 return
@@ -6316,16 +6323,7 @@ class DialogueManager:
                     slot.validation_error = f"No feasible robot family under class '{cur_cls_id}' for task '{task_type_key}'"
                 return
             elif len(families) == 1:
-                fam_info = families[0]
-                if "equipment_family" not in new_slots:
-                    new_slots["equipment_family"] = Slot("equipment_family")
-                fam_slot = new_slots["equipment_family"]
-                fam_slot.value = fam_info["full_name"]
-                fam_slot.status = "valid"
-                fam_slot.source = "auto"
-                fam_slot.raw_value = fam_info["full_name"]
-                fam_slot.confidence = 1.0
-                fam_slot.validation_error = None
+                bind_only_option("equipment_family", families[0])
             else:
                 # > 1 候选且未指定 -> 停止自动收敛
                 return
@@ -6353,16 +6351,7 @@ class DialogueManager:
                     slot.validation_error = f"No feasible robot variant under family '{cur_fam_id}' for task '{task_type_key}'"
                 return
             elif len(variants) == 1:
-                var_info = variants[0]
-                if "equipment_type" not in new_slots:
-                    new_slots["equipment_type"] = Slot("equipment_type")
-                type_slot = new_slots["equipment_type"]
-                type_slot.value = var_info["full_name"]
-                type_slot.status = "valid"
-                type_slot.source = "auto"
-                type_slot.raw_value = var_info["full_name"]
-                type_slot.confidence = 1.0
-                type_slot.validation_error = None
+                bind_only_option("equipment_type", variants[0])
             else:
                 # > 1 候选且未指定 -> 停止自动收敛
                 return
@@ -7708,7 +7697,7 @@ class DialogueManager:
         new_slots: dict,
         task_type_key: str | None,
         skip_schema_keys: set[str] | frozenset[str] | None = None,
-        *, mode: str | None = None,
+        *, mode: str | None = None, unique_matches=None,
     ):
         if not task_type_key:
             return
@@ -7820,7 +7809,7 @@ class DialogueManager:
         # not a value submitted by this transaction.
         # Recompute the robot domain now so water_depth/start_time/payload from
         # this same transaction can participate in candidate convergence.
-        self._auto_collapse_robot_cascade(new_slots, allow_overwrite=True)
+        self._auto_collapse_robot_cascade(new_slots, allow_overwrite=True, unique_matches=unique_matches)
 
 
         # 字段自身的格式/候选合法性与任务组合约束是两类状态：
@@ -8872,7 +8861,9 @@ class DialogueManager:
                 resume_draft=resume_draft,
             )
             candidate.field_attempts = repeat_guidance.restore(snapshot.get("field_attempts"), candidate.task_state.get("internal_id"))
-            candidate.field_basis = field_basis.current(snapshot.get("field_basis"), candidate.task_state)
+            candidate.field_basis = field_basis.current(
+                snapshot.get("field_basis"), candidate.task_state, candidate.slot_store.slots,
+            )
             deferred = snapshot.get("deferred_guidance", [])
             if isinstance(deferred, list):
                 candidate.deferred_guidance = {k for k in deferred if isinstance(k, str) and k in FIELD_LABELS}

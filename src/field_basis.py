@@ -6,11 +6,13 @@ POINT = "oilfield_coordinates"
 HIERARCHY = ("equipment_class", "equipment_family", "equipment_type")
 
 
-def current(records, state):
+def current(records, state, slots=None):
     if not isinstance(records, dict):
         return {}
     return {key: item for key, item in records.items()
             if key in (END, POINT, *HIERARCHY) and isinstance(item, dict)
+            and (slots is None or item.get("kind") != "unique_robot_option"
+                 or (key in slots and slots[key].source == "auto"))
             and item.get("value") is not None and item["value"] == state.get(key)
             and isinstance(item.get("inputs"), dict)
             and all(state.get(k) == v for k, v in item["inputs"].items())
@@ -24,7 +26,7 @@ def protects_end(records, state, timing):
         and c["normalized_value"] != prior["value"] for c in timing.candidates)
 
 
-def committed(before, state, slots, timing, unit, area):
+def committed(before, state, slots, timing, unit, area, unique_matches):
     changes = {}
 
     def add(key, kind, inputs, zh, en):
@@ -50,6 +52,32 @@ def committed(before, state, slots, timing, unit, area):
                 add(key, "unit_directory", {"equipment_unit_id": unit},
                     f"已按登记机号 {unit} 带入目录中的设备信息。",
                     f"Equipment details come from the directory entry for {unit}.")
+    else:
+        task = state.get("task_type") or state.get("task_type_key")
+        parents = ("task_type_key", "task_type")
+        for key in HIERARCHY:
+            inputs = {k: state[k] for k in parents if k in state}
+            parents += (key,)
+            if key not in unique_matches:
+                continue
+            value, capabilities = unique_matches[key]
+            if (state.get(key) != value or slots[key].source != "auto" or
+                    (before.get(key) == value and all(before.get(k) == v for k, v in inputs.items()))):
+                continue
+            if key == "equipment_class":
+                names = {"inspection": "巡检", "tree_operation": "采油树操作", "cable_burial": "管缆埋设"}
+                reason = "、".join(names.get(cap, cap) for cap in capabilities)
+                requirement = f"「{task}」需要设备具备{reason}能力。" if reason else f"按「{task}」的设备目录筛选，"
+                zh = f"{requirement}当前匹配的机器人类别只有{value}。"
+                en = f"{value} is the only robot class in the directory matching the capabilities required by {task}."
+            elif key == "equipment_family":
+                zh = f"这个类别中，符合本次任务要求的系列只有{value}。"
+                en = f"{value} is the only family in this class that matches the task."
+            else:
+                zh = f"这个系列在当前目录中只有一种匹配的型号：{value}。"
+                en = f"{value} is the only matching model listed for this family."
+            add(key, "unique_robot_option", inputs, zh, en)
+            changes[key]["required_capabilities"] = list(capabilities)
     point = state.get(POINT)
     field = state.get("oilfield_name")
     if field and point:
