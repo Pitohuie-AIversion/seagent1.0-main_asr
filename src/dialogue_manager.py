@@ -269,7 +269,7 @@ from .publication_review import verify_publication_review, verify_warning_review
 from .publication_receipt import archive_headline
 from .telemetry_observations import equivalent_resample
 from .simulated_time import evaluate_at, get_current_datetime
-from . import field_basis, repeat_guidance
+from . import catalogue_options, field_basis, repeat_guidance
 from . import time_decision as times
 from .time_context import get_time_context, is_standalone_time_query
 from .coord_parser import ROUTE_KEYS, RouteEdit, inspect_route, parse_coordinate_updates
@@ -1392,6 +1392,11 @@ class DialogueManager:
         *,
         scoped_read: bool = False,
     ) -> str:
+        # A projected read can reach retrieval without passing the standalone
+        # worksheet handler. Resolve its explicit object before using a model label.
+        kind = catalogue_options.explicit_options(user_message)
+        if kind:
+            return self._option_reply(kind)
         grounded_recommendation = self._build_grounded_recommendation(
             route,
             user_message=user_message,
@@ -1458,6 +1463,9 @@ class DialogueManager:
         )
         if not kb_evidence.get("found"):
             reason = kb_evidence.get("reason")
+            if reason == "catalogue_subject_mismatch":
+                return ("Which options would you like to see: task types, oilfields or tools?"
+                        if self._reply_in_english else "你想查看可创建的任务、可选油田，还是可携带的工具？")
             is_system_query = (
                 reason == "system_identity"
                 or (not scoped_read and context.get("subject_type") in {"system_rule", "device_family"})
@@ -2637,7 +2645,20 @@ class DialogueManager:
                                              getattr(self, "deferred_guidance", ()),
                                              duration_known=bool(window and window.get("seconds")))
 
+    def _option_reply(self, kind):
+        state = self.task_state if self.phase not in {"done", "rejected"} else {}
+        return catalogue_options.answer(kind, self.kb, self.oilfield_linker, state, self._reply_in_english)
+
     def _process_requests(self, message: str, request_id: str) -> str:
+        kind = catalogue_options.explicit_options(message)
+        if kind:
+            if (kind != "oilfield_catalogue" and self.mode == "normal"
+                    and self.phase not in {"done", "rejected"} and self.dialogue_mode != "task_collection"):
+                self._switch_dialogue_mode("task_collection", source="user_input", reason="查看任务或油田候选")
+            options = self._option_reply(kind)
+            self._record_urgency_reply(message, options)
+            self._tag_knowledge_pair()
+            return options
         if self.phase in {"collecting", "blocked_soft", "blocked_hard", "confirming"} and (task := self.task_state.get("task_type_key")):
             text = message.strip().rstrip("。？！?!").lower()
             english = self._reply_in_english

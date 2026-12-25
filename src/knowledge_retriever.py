@@ -14,6 +14,7 @@ import re
 from typing import Any
 from zoneinfo import ZoneInfo
 from .business_queries import rating_subject, scenario_depths
+from .catalogue_options import conflicting_tool_subject, explicit_options
 from .query_context import retrieval_context
 from .constraint_config import validate_constraints
 from .environment_info import EnvironmentInfo
@@ -2606,6 +2607,9 @@ class KnowledgeBase:
         }
 
         if query_type == "TOOL_QUERY":
+            if explicit_options(user_message) or conflicting_tool_subject(user_message, context):
+                response["reason"] = "catalogue_subject_mismatch"
+                return response
             task_type_key = context.get("task_type_key")
             user_reqs = context.get("user_requirements") if isinstance(context.get("user_requirements"), dict) else {}
             selected_equipment_type = (

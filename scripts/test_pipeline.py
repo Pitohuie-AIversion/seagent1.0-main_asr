@@ -62,6 +62,7 @@ MAINTAINED = (
     "tests/test_environment_config_contract.py",
     "tests/test_task_patch.py",
     "tests/test_guided_intake.py",
+    "tests/test_explicit_catalogue_options.py",
     "tests/test_field_basis.py",
     "tests/test_repeat_guidance.py",
     "tests/test_robot_cards.py",
