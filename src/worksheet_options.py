@@ -187,6 +187,17 @@ def choose(dm, menu, message, request_id):
         elif not re.search(r"[？?]|为什么|如何|哪些", message) and not re.match(r"(?:我要|我想|请)?(?:创建|新建)", text):
             return ask_task_choice(dm, message, request_id)
     if not choice and number is None:
+        if menu["kind"] == "tools" and current(dm, menu):
+            # Explain an actual catalogue item left out of this worksheet's menu.
+            for item in dm.kb.assets.get("payload_catalog", {}).values():
+                if selected_text in (item.get("name"), *item.get("aliases", [])):
+                    if item.get("name") not in names:
+                        reply = show(dm, "tools", message, request_id)
+                        note = (f"{selected_text} is unavailable as an optional tool for this order."
+                                if dm._reply_in_english else f"{selected_text}不属于本单可加选的工具，原清单已保留。")
+                        last_row(dm)["content"] = note + "\n" + reply
+                        return last_row(dm)["content"]
+                    break
         return None
     if choice is None and number and abs(number) <= len(names):
         choice = names[number - 1 if number > 0 else number]

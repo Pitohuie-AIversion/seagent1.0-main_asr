@@ -16,7 +16,8 @@ ISO = r"\d{4}-\d\d-\d\d[T ]\d{1,2}:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)?"
 NUM = r"[零〇一二两三四五六七八九十百千万\d]+"
 DATE = r"(?:今天|今日|今晚|明早|明晚|明天|后天|大后天|次日|第二天|同一天|同日|当天|当日|(?:下|本|这)?周[一二三四五六日天]|(?:\d{4}年)?\d{1,2}月\d{1,2}[日号])"
 CLOCK = rf"(?:凌晨|清晨|早上|上午|中午|下午|傍晚|晚上)?(?:{NUM}[点时](?:半|一刻|三刻|{NUM}分?)?|\d{{1,2}}:\d\d(?::\d\d)?)"
-POINT = re.compile(rf"(?<![\d.])(?:{ISO}|(?:{DATE}\s*)?{CLOCK})(?![\d:])|{ELAPSED_OFFSET.pattern}")
+DATE_NOTE = re.compile(r"(今天|明天|后天|大后天)\s*[（(]\s*(?:(\d{4})年)?(\d{1,2})月(\d{1,2})[日号]\s*[)）]")
+POINT = re.compile(rf"(?<![\d.])(?:{ISO}|(?:(?:{DATE_NOTE.pattern}|{DATE})\s*)?{CLOCK})(?![\d:])|{ELAPSED_OFFSET.pattern}")
 DURATION = re.compile(rf"(?:(?:{NUM}(?:\.\d+)?个?半?|半个?)(?:(?:小时|钟头)半?|分钟|秒钟|秒|天)(?:{NUM}分钟?)?)")
 START_LABEL = r"开始时间|起始时间|开工时间|开始时刻|开始作业|开工|起始于"
 END_LABEL = r"结束时间|截止时间|完工时间|结束时刻|结束作业|收工"
@@ -101,7 +102,7 @@ def _seconds(text):
 def _point(raw, now):
     if re.fullmatch(ISO, raw):
         return datetime.fromisoformat(raw.replace("Z", "+00:00"))
-    value = parse_relative_datetime(raw, now)
+    value = parse_relative_datetime(DATE_NOTE.sub(r"\1", raw), now)
     if not value:
         raise ValueError("invalid clock")
     return datetime.fromisoformat(value)
@@ -286,12 +287,10 @@ def decide(text, state, now, waiting=0):
             now = now.astimezone(BEIJING_TZ)
         # "明天（12月26日）上午九点" contains one date, expressed twice.
         # Keep its calendar day attached to the clock and verify both expressions.
-        date_note = re.compile(r"(今天|明天|后天|大后天)\s*[（(]\s*(?:(\d{4})年)?(\d{1,2})月(\d{1,2})[日号]\s*[)）]")
-        for note in list(date_note.finditer(text)):
+        for note in DATE_NOTE.finditer(text):
             day = now.date() + timedelta(days={"今天": 0, "明天": 1, "后天": 2, "大后天": 3}[note[1]])
             if (int(note[2] or day.year), int(note[3]), int(note[4])) != (day.year, day.month, day.day):
                 return _problem("相对日期和括号里的日期不一致，请确认具体作业日期。")
-            text = text.replace(note[0], note[1])
         if NEGATIVE.search(text) or AMBIGUOUS.search(text):
             text, _ = scope_field_holds(text)
         points = list(_points(text))

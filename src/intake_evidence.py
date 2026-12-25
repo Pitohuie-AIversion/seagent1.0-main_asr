@@ -70,7 +70,9 @@ def inspect_form(text, kb):
             headers.append((i, task, cable_type))
     cable = None
     question, hold = bool(_READ.search(text)), bool(_HOLD.search(text))
-    if (not question and not hold and re.search(r"(?:创建|新建|办理|安排).{0,8}(?:工单|任务|作业)", text)
+    start_order = (re.search(r"(?:创建|新建|办理|安排).{0,8}(?:工单|任务|作业)", text)
+                   or re.search(r"这单(?:先)?(?:帮我)?(?:记一下|记下来|建起来)", text))
+    if (not question and not hold and start_order
             and not re.search(r"加急|紧急|另(?:外|一)|再建", text)):
         described = described_task(text)
         names = set(analyze_task_request(text, mapping).detected_task_types)
