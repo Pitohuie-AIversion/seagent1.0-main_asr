@@ -63,3 +63,14 @@ def test_explicit_point_and_calendar(kb):
     decision = time_decision.decide("计划明天（12月26日）上午九点开工，预计作业时长2小时。", {}, now)
     assert [c["normalized_value"] for c in decision.candidates] == ["2026-12-26T09:00:00", "2026-12-26T11:00:00"]
     assert time_decision.decide("明天（12月27日）上午九点开工", {}, now).issue
+    for text in ("明天2026-12-26上午九点开工，持续两小时", "明天2026年12月26日上午九点开工，持续两小时"):
+        assert time_decision.decide(text, {}, now).candidates[0]["normalized_value"] == "2026-12-26T09:00:00"
+
+
+def test_named_tools_with_explanation_and_joined_selection(kb):
+    state = {"equipment_type": "轻型工作级深海机器人 150HP"}
+    field = next(f for f in OutputBuilder(kb).get_required("pipeline_inspection", "normal", state) if f["key"]=="payload")
+    catalog = kb.assets["payload_catalog"]
+    text = "携带工具方面，我需要侧扫声呐系统用于海底管线扫描，以及电磁检测传感器用于检测管道腐蚀情况。"
+    req = payload_editor.parse_request(text,catalog)
+    assert payload_editor.evaluate(req.edits, [], field, catalog) == ["侧扫声呐系统","电磁检测传感器"]

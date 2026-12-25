@@ -57,6 +57,41 @@ def _names(text):
                  for t in _SPLIT.split(text))
 
 
+def _selection_clause(part, names, in_list):
+    """Separate interface labels and explanations from a user's actual selection."""
+    if _KEEP.search(part) or re.search(r"了解|查询|请问|介绍|举例|转述|听说|是否|能否|为什么", part):
+        return part, in_list
+    group = r"(?:末端执行器|视觉传感器|声学传感器|其他传感器|作业工具)"
+    if re.fullmatch(r"(?:携带工具|载荷|工具)(?:方面|配置如下|选择如下)[：:]?", part):
+        return "", True
+    header = re.match(r"^(?:我来)?(?:选择载荷|配置载荷|携带工具|携带载荷|载荷选择|载荷配置|载荷|工具)"
+                      r"(?:配置|选择)?(?:如下|方面)?\s*(?:[:：]|(?:还)?需要(?:增加|添加)?|请(?:追加|添加))\s*", part)
+    if header:
+        part = part[header.end():]
+        if not re.match(group, part) and part:
+            part = "携带" + part
+        in_list = True
+    part = re.sub(rf"^(?:选择|勾选){group}中(?:的)?", "携带", part)
+    part = re.sub(rf"^{group}(?:[（(](?:替换|多选)[)）]|中|里|多选)?\s*"
+                  r"(?:替换目标|替换为|替换|加选|勾选|选择|选|加上|[:：→])\s*(?:选择|勾选|选)?\s*(?:[:：→]|为)?\s*", "携带", part)
+    if in_list:
+        part = re.sub(r"^(?:巡检|埋设|本次作业)?需要(?:用到|搭载|携带)", "携带", part)
+    if in_list and re.fullmatch(r"(?:请)?(?:加上|添加|选入)(?:这[一二三四五六七八九十\d]+项(?:工具)?)?", part):
+        return "", in_list
+    if in_list:
+        part = re.sub(r"^(?:以及|还有)", "", part)
+    purpose = re.search(r"(?:用于|用来|方便|来辅助|作为(?:载荷|工具)$)", part)
+    if purpose:
+        base = part[:purpose.start()]
+        end = key(_names(base)[-1].strip(' ：:"“”「」'))
+        tail = key(part[purpose.end():])
+        if any(end.endswith(term) for term in names if term) and not any(term in tail for term in names if term):
+            part = base
+    if in_list and part and all(key(x.strip(' ：:"“”「」')) in names for x in _names(part)):
+        part = "携带" + part
+    return part, in_list
+
+
 _CHANGE = rf"(?:这次|本次|刚才的)?{_TOOL}(?:的)?(?:修改|变更|调整)"
 _CANCEL_CHANGE = re.compile(rf"(?:取消|放弃|撤销){_CHANGE}|保留原(?:来(?:的)?|有的?)?{_TOOL}")
 _ACCEPT_CHANGE = re.compile(rf"(?:确认|确定|接受){_CHANGE}|(?:采用|确认|接受)候选{_TOOL}")
@@ -105,14 +140,13 @@ def parse_request(text, catalog):
     edits = []
     read = ""
     standalone = True
+    tool_context = False
     for raw in re.split(r"[，,；;。！!\n]|\.(?=\s|$)|(?:同时|并且|并)(?=添加|加装|携带|带上|带|增加|去掉|移除|删除)", text):
         part = _PREFIX.sub("", raw).strip().rstrip("吧。.")
         part = re.sub(r"^(?:[-*]\s+|\d+[.)、]\s*)", "", part)
         if re.fullmatch(r"[^。；;]*(?:维持默认不替换|均不添加|均不加选)", part):
             continue
-        part = re.sub(r"^(?:我来)?(?:选择|配置)(?:携带工具|载荷|工具)(?:配置)?(?:如下)?\s*[:：]\s*", "携带", part)
-        part = re.sub(r"^(?:末端执行器|视觉传感器|声学传感器|其他传感器|作业工具)(?:[（(](?:替换|多选)[)）]|中|里|多选)?\s*"
-                      r"(?:替换目标|替换为|替换|加选|勾选|选择|选|[:：→])\s*(?:选择|勾选|选)?\s*(?:[:：→]|为)?\s*(?=\S)", "携带", part)
+        part, tool_context = _selection_clause(part, names, tool_context or bool(edits and edits[-1].action == "add"))
         part = part.replace("「", "").replace("」", "").strip('"')
         if part == "携带":
             continue
