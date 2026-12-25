@@ -71,3 +71,15 @@ def test_source_failure_cannot_change_a_write_plan(monkeypatch):
     monkeypatch.setattr(dm.llm, "generate_json", unexpected)
     dm.process("创建采油树控制面板插入，水深300米")
     assert dm.task_state["water_depth"] == 300
+
+
+def test_confirmed_schedule_answer_cannot_be_diverted_to_missing_fields():
+    dm = manager(KnowledgeBase())
+    dm.process("创建管缆埋设任务")
+    dm.llm.default_plan = plan("missing_fields")
+    dm.process("5小时后开始，预计3小时")
+    from datetime import datetime
+    start = datetime.fromisoformat(dm.task_state["start_time"])
+    end = datetime.fromisoformat(dm.task_state["end_time"])
+    assert (end - start).total_seconds() == 10800
+    readonly(dm, "如果5小时后开始，预计3小时呢？")

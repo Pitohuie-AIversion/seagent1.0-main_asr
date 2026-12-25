@@ -3162,10 +3162,6 @@ class DialogueManager:
 
         decision_trace.routed(route)
         plan = route.interaction_plan
-        pure_read = read_routing.planned(self, original_turn, route)
-        if pure_read and not strict_scope and not execution_control_requested:
-            read_context.preserve_pending_for_read(self)
-            return read_routing.answer(self, original_turn, request_id, pure_read)
         if answer := standalone_read_answer(self.kb, route_text):
             decision_trace.direct_read()
             self._pending_urgency = pending_urgency
@@ -3247,6 +3243,11 @@ class DialogueManager:
             # widen an existing WRITE projection to the rest of the message.
             decision = replace(decision, write=True, strict=True)
         force_write = decision.write
+        if not force_write and not strict_scope and not execution_control_requested:
+            pure_read = read_routing.planned(self, original_turn, route)
+            if pure_read:
+                read_context.preserve_pending_for_read(self)
+                return read_routing.answer(self, original_turn, request_id, pure_read)
         if force_write:
             decision_trace.write(decision.fields, form=form_task, device=device_order, tools=tool_order)
         projection = project_draft_route(

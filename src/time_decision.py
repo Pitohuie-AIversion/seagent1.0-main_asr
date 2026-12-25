@@ -388,7 +388,9 @@ def standalone_edit(text):
     remaining = _without_points(text, points)
     if NEGATIVE.search(text) or not (points or DURATION.search(remaining)):
         return False
-    rest = DURATION.sub("", remaining)
+    # A qualified duration is still a duration in a complete schedule answer.
+    # Remove the qualifier only together with its number and duration unit.
+    rest = re.sub(r"(?:预计\s*)?(?:" + DURATION.pattern + r")", "", remaining)
     return bool(
         re.fullmatch(
             r"(?:[\s.,，。！!、；;：:]|请|帮我|把|将|设为|调整为|修改为|修改成|修改|改为|改成|改到|改|补充参数|"
