@@ -233,14 +233,27 @@ def independent_of_depth(clause: str) -> bool:
 
 
 def compatible_units(kb, task_key, state):
+    return [row["unit_id"] for row in compatible_unit_cards(kb, task_key, state)]
+
+
+def compatible_unit_cards(kb, task_key, state):
     domain = kb.get_feasible_robot_selection_domain(task_key, state)
-    return [unit["unit_id"] for group in domain["classes"]
-            if state.get("equipment_class") in (None, group["class_id"], group["full_name"])
-            for family in group["families"]
-            if state.get("equipment_family") in (None, family["family_id"], family["full_name"])
-            for variant in family["variants"]
-            if state.get("equipment_type") in (None, variant["variant_id"], variant["full_name"])
-            for unit in variant["units"]]
+    rows = []
+    for group in domain["classes"]:
+        if state.get("equipment_class") not in (None, group["class_id"], group["full_name"]):
+            continue
+        for family in group["families"]:
+            if state.get("equipment_family") not in (None, family["family_id"], family["full_name"]):
+                continue
+            brief = (family.get("brief") or "").strip().partition("。")[0]
+            for variant in family["variants"]:
+                if state.get("equipment_type") not in (None, variant["variant_id"], variant["full_name"]):
+                    continue
+                for unit in variant["units"]:
+                    rows.append(dict(unit_id=unit["unit_id"], model=variant["full_name"],
+                                     family=family["full_name"], category=group["full_name"],
+                                     brief=brief, required_capabilities=domain.get("required_capabilities", [])))
+    return rows
 
 
 def device_mismatch_reply(kb, task_key, label):

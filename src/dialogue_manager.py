@@ -606,7 +606,7 @@ class DialogueManager:
     # 主入口
     # --------------------------------------------------------------------------
 
-    def process(self, user_message: str, request_id: str = "req_default", language: str | None = None) -> str:
+    def process(self, user_message: str, request_id: str = "req_default", language: str | None = None, *, unit_card=False) -> str:
         with self._session_lock:
             self.last_turn_result = None
             self.turn_control_request = None
@@ -620,7 +620,9 @@ class DialogueManager:
                 urgency = analyze_urgency(user_message)
                 history_start = len(self.conversation_history)
                 before_mode = self.mode
-                if times.ELAPSED_OFFSET.search(user_message) and not requests_execution_control(user_message):
+                if unit_card:
+                    reply = self._select_unit_card(user_message, request_id)
+                elif times.ELAPSED_OFFSET.search(user_message) and not requests_execution_control(user_message):
                     # Keep the user's reference instant stable across planning,
                     # extraction and draft validation. Dispatch uses its own clock.
                     with evaluate_at(get_current_datetime()):
@@ -2745,7 +2747,23 @@ class DialogueManager:
             reply += "\n\n" + self._device_menu(key, after_edit=True)
         return reply + ("\n" + refusal if unsupported else "")
 
+    def _select_unit_card(self, unit, request_id):
+        key = self.task_state.get("task_type_key")
+        if not key or self.phase not in {"collecting", "confirming", "blocked_soft", "blocked_hard"}:
+            return self._record_urgency_reply(unit, "当前草稿不能选机。")
+        try:
+            options = compatible_units(self.kb, key, self.task_state)
+        except (RobotSelectionDataError, OSError):
+            return self._record_urgency_reply(unit, "暂时无法获取设备候选，请稍后重试查询。")
+        if unit not in options:
+            return self._record_urgency_reply(unit, "该机号已不在本单候选中，请重新选择。\n\n"
+                                              + device_authorization.menu(options))
+        return self._process_task_requests("指定机器人编号 " + unit, request_id)
+
     def _device_menu(self, key, *, after_edit=False):
+        # Asking which unit to use returns from a catalogue question to this worksheet.
+        if key and self.dialogue_mode != "task_collection" and self.phase not in {"done", "rejected"}:
+            self._switch_dialogue_mode("task_collection", source="user_input", reason="查看本单候选机号")
         try:
             options = compatible_units(self.kb, key, self.task_state)
             return device_authorization.menu(options, after_edit=after_edit)

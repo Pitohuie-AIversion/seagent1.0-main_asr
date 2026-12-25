@@ -44,6 +44,9 @@ class ChatTurns:
     def identity(data, first_scope=None):
         key = (data.get("session_id") or None, data["client_turn_id"])
         fields = {k: data.get(k) for k in ("message", "language", "source", "asr_request_id")}
+        if data.get("source") == "unit_card":
+            fields.update(unit_card_draft_id=data.get("unit_card_draft_id"),
+                          expected_slot_version=data.get("expected_slot_version"))
         if key[0] is None and first_scope is not None:
             fields["scope"] = first_scope
         return key, sha256(json.dumps(fields, sort_keys=True).encode()).digest()

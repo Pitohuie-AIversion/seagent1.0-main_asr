@@ -112,8 +112,49 @@ def exercise(page, url, artifact):
     located = chat(lambda: oilfield.locator("form").evaluate("(f) => {f.requestSubmit(); f.requestSubmit()}"))
     assert len(submissions) == 1
     assert located["collected"]["oilfield_name"] == "流花11-1油田" and located["collected"]["water_depth"] == 320
+    page.set_viewport_size({"width": 1440, "height": 950})
+    panel = page.locator("#robotCandidates")
+    listed = chat(panel.get_by_role("button", name="查看匹配的机器人").click)
+    assert listed["ui_state"]["slot_version"] == located["ui_state"]["slot_version"]
+    unit = "WROV-250-001"
+    choose = panel.get_by_role("button", name="选入本单 " + unit)
+    assert panel.locator("article").count() == 1 and panel.get_by_text("设备占用待核实。", exact=False).is_visible()
+    if artifact:
+        panel.screenshot(path=str(artifact.with_name("guided-intake-robot-card.png")))
+    page.reload()
+    choose.wait_for()
+    concurrent = page.request.post(url + "/api/chat", data={"session_id": sid, "message": "把水深改为325米"})
+    assert concurrent.ok and not concurrent.json()["collected"].get("equipment_unit_id")
+    with page.expect_response("**/api/chat") as old_card:
+        choose.click()
+    assert old_card.value.status == 409
+    page.get_by_text("草稿已更新，请查看当前候选并重新选择机号。", exact=True).wait_for(state="attached")
+    chat(panel.get_by_role("button", name="查看匹配的机器人").click)
+    count = len(submissions)
+    picked = chat(lambda: choose.evaluate("(b) => { b.click(); b.click(); }"))
+    assert len(submissions) == count + 1 and submissions[-1].post_data_json["source"] == "unit_card"
+    assert picked["collected"]["equipment_unit_id"] == unit
     assert not errors, errors
     print(json.dumps(replies, ensure_ascii=False, indent=2))
+
+
+def multi_card_browser(page, url):
+    page.goto(url)
+    page.locator("#messageInput").fill("创建管缆巡检，水深300米，机号待定")
+    with page.expect_response("**/api/chat"):
+        page.locator("#sendBtn").click()
+    panel = page.locator("#robotCandidates")
+    panel.get_by_text("查看匹配的机器人").click()
+    cards = panel.locator("article")
+    panel.locator("select").wait_for()
+    count = cards.count()
+    assert count > 3
+    panel.locator("select").select_option(label="轻型工作级深海机器人")
+    assert cards.count() == 2
+    panel.locator("select").select_option(value="")
+    assert cards.count() == count
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
 
 def main():
@@ -142,6 +183,8 @@ def main():
                     browser = playwright.chromium.launch(executable_path=args.chrome)
                     page = browser.new_page(viewport={"width": 1440, "height": 950}, locale="zh-CN")
                     exercise(page, f"http://127.0.0.1:{port}", args.screenshot)
+                    with browser.new_context() as context:
+                        multi_card_browser(context.new_page(), f"http://127.0.0.1:{port}")
                     browser.close()
                 assert not list(Path(tmp, "out").rglob("task_intent_*.json"))
             finally:

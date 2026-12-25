@@ -12,7 +12,8 @@ from __future__ import annotations
 from contextlib import nullcontext
 import logging
 from typing import TYPE_CHECKING, Any
-from . import coord_parser, intake_guidance, payload_editor
+from . import coord_parser, device_authorization, intake_guidance, payload_editor
+from .turn_decisions import compatible_unit_cards
 from .knowledge_retriever import RobotSelectionDataError
 from .publication_review import draft_version, has_conflict, missing_required
 from .mission_language import EN_CONSTRAINT_MESSAGES
@@ -100,6 +101,12 @@ def _compute_actions(phase: str, dialogue_mode: str) -> dict:
     if dialogue_mode != "task_collection":
         return dict(_NORMAL_CHAT_ACTIONS)
     return dict(_PHASE_ACTIONS.get(phase, _PHASE_ACTIONS["collecting"]))
+
+
+def can_select_unit_card(manager):
+    return (manager.phase in {"collecting", "confirming", "blocked_soft", "blocked_hard"}
+            and not getattr(manager, "archive_review_id", None)
+            and _compute_actions(manager.phase, manager.dialogue_mode)["can_modify"])
 
 
 def _compute_read_only(phase: str, dialogue_mode: str = "task_collection") -> bool:
@@ -585,6 +592,33 @@ def _build_constraint_state(manager: "DialogueManager") -> dict:
 # 主入口
 # ─────────────────────────────────────────────────────────────────────────────
 
+def _robot_candidates(manager, slots):
+    unit = next((slot for slot in slots if slot["key"] == "equipment_unit_id"), None)
+    draft_id = manager.task_state.get("internal_id")
+    if not unit or not draft_id:
+        return {}
+    history = getattr(manager, "conversation_history", ()) or ()
+    reply = history[-1].get("content", "") if history and history[-1].get("role") == "assistant" else ""
+    asked = len(history) >= 2 and device_authorization.asks_for_unit_options(history[-2].get("content", ""))
+    recovery = any(fragment in reply for fragment in ("机号已不在本单候选", "原选项已不在当前任务的候选", "无法获取设备候选", "无法核对设备候选",
+                                                    "机号未登记", "请核对机器人编号", "暂无可选设备"))
+    pending = [slot["key"] for slot in slots if "guidance" in slot and not slot["guidance"]["deferred"]]
+    expanded = (asked or recovery or bool(device_authorization.menu_rows(reply, explicit=True))
+                or unit["status"] in {"invalid", "conflict"}
+                or intake_guidance.next_field(pending) in {"equipment_class", "equipment_family",
+                                                          "equipment_type", "equipment_unit_id"})
+    if not expanded and unit["status"] == "valid":
+        return {}
+    result = dict(draft_id=draft_id, expanded=expanded, items=[], status="collapsed")
+    if expanded:
+        try:
+            result["items"] = compatible_unit_cards(manager.kb, manager.task_state["task_type_key"], manager.task_state)
+            result["status"] = "ready" if result["items"] else "empty"
+        except (RobotSelectionDataError, OSError):
+            result["status"] = "unavailable"
+    return {"robot_candidates": result}
+
+
 def _build_frontend_ui_state_locked(manager: "DialogueManager") -> dict:
     """
     从 DialogueManager 当前状态构建统一 ui_state 字典。
@@ -671,6 +705,7 @@ def _build_frontend_ui_state_locked(manager: "DialogueManager") -> dict:
             "task_type_key": task_type_key,
             "task_id": task_id,
             "task_id_preview": task_id_preview,
+            **(_robot_candidates(manager, slots) if not read_only and actions.get("can_modify") else {}),
             "slot_version": slot_version,
             "read_only": read_only,
             "slots": slots,

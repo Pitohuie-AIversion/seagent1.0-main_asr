@@ -1399,6 +1399,18 @@ Please describe your operational requirements directly, or ask the question you 
         applyInteractionState(uiState.actions, uiState.read_only);
       }
 
+      const candidates = uiState?.robot_candidates;
+      const cardGeneration = sessionGeneration;
+      const cardSession = data.session_id || sessionId;
+      const currentCard = () => cardGeneration === sessionGeneration && cardSession === sessionId &&
+        uiState.slot_version === displayedVersion() && currentActions.can_modify && !currentReadOnly &&
+        !isSending && !restoringSession && !trialEnded;
+      const cardHost = document.getElementById('robotCandidates');
+      window.renderRobotCards(cardHost, candidates, currentLang,
+        () => { if (currentCard()) sendMessage('有哪些匹配且可以选择的机器人编号？', { selection: true }); },
+        unit => {
+          if (currentCard()) sendMessage(unit, { selection: true, source: 'unit_card', draftId: candidates.draft_id });
+        });
       renderOptionChips(uiState);
       workspace.updateState(data, currentLang, { origin, formatSlotValue: formatUiStateValue, slotLabel: getSlotLabel });
     }
@@ -2458,6 +2470,7 @@ Please describe your operational requirements directly, or ask the question you 
       if (trialEnded || restoringSession || isSending || !msg.trim() || isDone) return;
       const source = options.source || 'text';
       const payload = { session_id: sessionId, message: msg, source, language: currentLang };
+      if (source === 'unit_card') payload.unit_card_draft_id = options.draftId;
       if (managedTrial && options.asrRequestId) payload.asr_request_id = options.asrRequestId;
       const signature = JSON.stringify(payload);
       if (!publicationUncertain && lastResponseData?.publication_token) {
@@ -2560,7 +2573,13 @@ Please describe your operational requirements directly, or ask the question you 
           if (data.error === 'RetryDraftChanged' || data.error === 'DraftVersionChanged') {
             submittedBubble?.remove();
             await refreshSessionStateAfterReload();
-            if (myGen === sessionGeneration) addMessage('bot', currentLang === 'zh'
+            if (myGen !== sessionGeneration) return;
+            if (source === 'unit_card') {
+              addMessage('bot', currentLang === 'zh' ? '草稿已更新，请查看当前候选并重新选择机号。'
+                : 'The draft changed. Review the current candidates and select a unit again.');
+              return;
+            }
+            addMessage('bot', currentLang === 'zh'
               ? '草稿已变化，本次操作未执行。请核对最新参数后再决定是否发送。'
               : 'The draft changed. This operation was skipped. Review the latest details before sending.');
             return;

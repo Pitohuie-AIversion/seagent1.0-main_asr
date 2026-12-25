@@ -1348,3 +1348,9 @@ button[data-icon], a[data-icon] { justify-content: center; }
 [data-theme="dark"] .intake-field summary { color: #9cbff0; }
 
 [data-theme="dark"] .intake-panel { color: #d3e2f4; }
+
+#robotCandidates p { margin: .45rem 0; font-size: .87rem; line-height: 1.5; }
+#robotCandidates button, #robotCandidates select { padding: .4rem .7rem; cursor: pointer; max-width: 100%; }
+.robot-choice { display: grid; gap: .3rem; margin-top: .7rem; border-top: 1px solid var(--border-color, #c9d4da); padding-top: .65rem; }
+.robot-choice p { color: var(--text-secondary); }
+.robot-choice button { justify-self: start; }

@@ -58,7 +58,7 @@ from src.result_paths import get_result_dir, get_task_dir
 from src.task_intent_builder import BEIJING_TZ, load_published_intent, needs_runtime_validation
 from src.asr_normalizer import normalize_terminology
 from src.asr_errors import ASRInputError, ASRUnavailableError
-from src.ui_state_builder import build_frontend_ui_state
+from src.ui_state_builder import build_frontend_ui_state, can_select_unit_card
 from src.exceptions import (
     StatePersistenceError,
     StateSelectorError,
@@ -995,6 +995,10 @@ def _process_chat(ticket=None):
                 "retryable": False
             }), 400
 
+        card = data.get("source") == "unit_card"
+        if card and not (data.get("session_id") and data.get("client_turn_id") and data.get("unit_card_draft_id")
+                         and type(data.get("expected_slot_version")) is int):
+            return _draft_changed()
         mgr = get_or_create_manager(sid)
         if mgr is None:
             return _discarded_session()
@@ -1048,12 +1052,15 @@ def _process_chat(ticket=None):
                                    catalogue_only=True, archive_review_id=review_id, newly_archived=False,
                                    ui_state=build_frontend_ui_state(mgr), publication_token=None)
                 raise ArchiveReviewRequired(review_id)
+            if card and (data["unit_card_draft_id"] != mgr.task_state.get("internal_id") or
+                         not can_select_unit_card(mgr)):
+                return _draft_changed()
             if _draft_conflict(data, mgr):
                 return _draft_changed()
             if getattr(mgr, "history_pending", False) is True and not _save_session_history(mgr, sid):
                 return _history_unavailable()
             new_draft = getattr(mgr, "starts_separate_urgency_draft", None)
-            if new_draft is not None and new_draft(msg) is True:
+            if not card and new_draft is not None and new_draft(msg) is True:
                 previous = sid
                 sid = str(uuid.uuid4())
                 mgr = get_or_create_manager(sid)
@@ -1078,7 +1085,9 @@ def _process_chat(ticket=None):
             language = data.get("language")
             history_start = len(mgr.conversation_history) if phase_before == "done" else 0
             try:
-                if language in ("en", "zh"):
+                if card:
+                    reply = mgr.process(msg, request_id=request_id, language=language, unit_card=True)
+                elif language in ("en", "zh"):
                     reply = mgr.process(msg, request_id=request_id, language=language)
                 else:
                     reply = mgr.process(msg, request_id=request_id)

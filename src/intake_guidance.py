@@ -11,18 +11,23 @@ QUESTIONS = {
 }
 
 
+def next_field(keys):
+    return next((k for k in ("start_time", "end_time", "water_depth", "oilfield_name", "wellhead_id", *keys)
+                 if k in keys), None)
+
+
 def next_question(fields, english=False, deferred=(), *, duration_known=False):
     by_key = {f["key"]: f for f in fields if f.get("key") and f["key"] not in deferred}
     if "start_time" in by_key and "end_time" in by_key and not duration_known:
         return ("When should the operation start, and how long will it take?" if english
                 else "准备什么时候开始，预计做多久？")
-    for key in ("start_time", "end_time", "water_depth", "oilfield_name", "wellhead_id", *by_key):
-        if key in by_key:
-            if key in QUESTIONS:
-                return QUESTIONS[key][bool(english)]
-            from .mission_language import EN_FIELD_LABELS
-            label = EN_FIELD_LABELS.get(key, key) if english else by_key[key].get("label") or key
-            return f"What would you like to enter for {label}?" if english else f"方便告诉我{label}吗？"
+    key = next_field(by_key)
+    if key:
+        if key in QUESTIONS:
+            return QUESTIONS[key][bool(english)]
+        from .mission_language import EN_FIELD_LABELS
+        label = EN_FIELD_LABELS.get(key, key) if english else by_key[key].get("label") or key
+        return f"What would you like to enter for {label}?" if english else f"方便告诉我{label}吗？"
     if fields:
         return "You can return to the deferred items later." if english else "暂缓的项目可以稍后再填。"
     return ""
