@@ -132,10 +132,11 @@ def test_read_source_can_only_reference_available_context(monkeypatch):
     references = []
 
     def classify(messages, **options):
-        references.append(options["json_schema"]["properties"]["reference"]["enum"])
+        references.append(set(options["json_schema"]["properties"]["target"]["enum"]) &
+                          {"menu_options", "prompt_options", "prompt_help"})
         return dict(target="tasks", reference="explicit", field=None, device=None)
 
     monkeypatch.setattr(dm.llm, "generate_json", classify)
     for ctx in ({}, {"menu": {"kind": "tasks"}}, {"prompt_fields": ["oilfield_name"]}):
         assert read_source.resolve(dm.llm, "你这儿能接的水下活都有什么？", ctx)["target"] == "tasks"
-    assert references == [["explicit"], ["explicit", "current_menu"], ["explicit", "current_prompt"]]
+    assert references == [set(), {"menu_options"}, {"prompt_options", "prompt_help"}]
