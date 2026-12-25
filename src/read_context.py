@@ -8,6 +8,7 @@ from . import decision_trace, worksheet_options
 from .query_context import last_query_context, task_history
 
 logger = logging.getLogger(__name__)
+_decisions = ContextVar("pending_read_decisions", default=None)
 _context = ContextVar("dialogue_read_context", default=None)
 
 
@@ -20,7 +21,9 @@ def capture(dm):
         fields = [key for key in fields if isinstance(key, str)]
     menu = worksheet_options.visible_menu(dm)
     task = dm.task_state.get("task_type_key")
-    missing = dm._missing_user_fields(task) if task and dm.phase not in {"done", "rejected"} else []
+    schema = dm.builder.get_schema(task, dm.mode) if task and dm.phase not in {"done", "rejected"} else []
+    # Capturing references must not open the fleet directory or resolve candidates.
+    missing = dm.slot_store.get_missing_slots([f for f in schema if f.get("type") not in {"auto", "fixed"}])
     return dict(worksheet_options.binding(dm), phase=dm.phase, prompt_fields=fields,
                 menu={key: menu[key] for key in ("id", "kind", "items")} if menu else None,
                 task=task, filled_fields=[key for key, value in dm.task_state.items() if value is not None],
@@ -36,10 +39,22 @@ def current():
 @contextmanager
 def bound(dm):
     token = _context.set(capture(dm))
+    pending = _decisions.set((dm.slot_store.version, dm._job_choices, dm.pending_fields,
+                              dm._pending_urgency, dm._decision_revision))
     try:
         yield
     finally:
+        _decisions.reset(pending)
         _context.reset(token)
+
+
+def preserve_pending_for_read(dm):
+    # The legacy write path tentatively consumes pending selections before calling the planner.
+    saved = _decisions.get()
+    ctx = current()
+    if (saved and ctx["session"] == dm.session_id and ctx["draft"] == dm.task_state.get("internal_id")
+            and dm.slot_store.version == saved[0]):
+        dm._job_choices, dm.pending_fields, dm._pending_urgency, dm._decision_revision = saved[1:]
 
 
 def shadow(dm, message, request_id):

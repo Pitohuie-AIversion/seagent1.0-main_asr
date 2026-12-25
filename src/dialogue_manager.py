@@ -269,7 +269,7 @@ from .publication_review import verify_publication_review, verify_warning_review
 from .publication_receipt import archive_headline
 from .telemetry_observations import equivalent_resample
 from .simulated_time import evaluate_at, get_current_datetime
-from . import catalogue_options, field_basis, read_context, repeat_guidance, worksheet_options
+from . import catalogue_options, field_basis, read_context, read_routing, repeat_guidance, worksheet_options
 from . import time_decision as times
 from .time_context import get_time_context, is_standalone_time_query
 from .coord_parser import ROUTE_KEYS, RouteEdit, inspect_route, parse_coordinate_updates
@@ -608,7 +608,7 @@ class DialogueManager:
     # --------------------------------------------------------------------------
 
     def process(self, user_message: str, request_id: str = "req_default", language: str | None = None, *, unit_card=False) -> str:
-        with self._session_lock:
+        with self._session_lock, read_context.bound(self):
             self.last_turn_result = None
             self.turn_control_request = None
             self._turn_start_version = draft_version(self)
@@ -1404,9 +1404,7 @@ class DialogueManager:
     ) -> str:
         # A projected read can reach retrieval without passing the standalone
         # worksheet handler. Resolve its explicit object before using a model label.
-        kind = catalogue_options.explicit_options(user_message)
-        if not kind and device_authorization.asks_for_unit_options(user_message):
-            kind = "robots"
+        kind = read_routing.explicit_list(user_message)
         if kind:
             reply, items = worksheet_options.options(self, kind)
             suggested = route.query_intent or "unknown"
@@ -2671,31 +2669,19 @@ class DialogueManager:
         return worksheet_options.options(self, kind)[0]
 
     def _process_requests(self, message: str, request_id: str) -> str:
+        request = read_routing.direct(self, message)
+        if request:
+            return read_routing.answer(self, message, request_id, request)
         menu_reply = worksheet_options.handle(self, message, request_id)
         if menu_reply is not None:
             return menu_reply
         if self.phase in {"collecting", "blocked_soft", "blocked_hard", "confirming"} and (task := self.task_state.get("task_type_key")):
             text = message.strip().rstrip("。？！?!").lower()
             english = self._reply_in_english
-            if text in {"机号是什么", "机号指什么", "机号怎么填", "机器人编号怎么填", "what is a unit id"}:
-                return self._record_urgency_reply(message, repeat_guidance.GUIDES["unit_unknown"][2 if english else 1]
-                                                  + "\n\n" + self._device_menu(task))
-            if text in {"作业时段指什么", "为什么需要时间", "what is the operation window"}:
-                reply = ("The operation window is the start and end time. You can also give a start and duration."
-                         if english else "作业时段是这次作业的开始时间和结束时间。也可以告诉我开始时间和预计时长。")
-                return self._record_urgency_reply(message, reply)
             if text in {"先不定时间", "稍后填写作业时段", "defer schedule"}:
                 self.deferred_guidance.update(("start_time", "end_time"))
                 prompt = self._next_intake_question(self._missing_user_fields(task))
                 return self._record_urgency_reply(message, ("We can set the schedule later. " if english else "作业时段可以稍后再定。") + prompt)
-            if text.endswith(("指什么", "是什么意思")) or text.startswith("为什么要填"):
-                for field in self.builder.get_schema(task, self.mode):
-                    if field["key"] not in intake_guidance.FIELD_HELP:
-                        continue
-                    guide = intake_guidance.field_guidance(field, ())
-                    names = {guide["term"], field.get("label") or guide["term"]}
-                    if any(text in {f"{name}指什么", f"{name}是什么意思", f"为什么要填{name}"} for name in names):
-                        return self._record_urgency_reply(message, guide["help"]["en" if english else "zh"])
             if text.startswith("稍后填写"):
                 fields = self._missing_user_fields(task)
                 for field in fields:
@@ -2704,17 +2690,6 @@ class DialogueManager:
                         self.deferred_guidance.add(field["key"])
                         prompt = self._next_intake_question(fields)
                         return self._record_urgency_reply(message, ("We can come back to this. " if english else f"{term}可以稍后填写。") + prompt)
-            if text in {"还差什么", "还缺什么", "还缺哪些字段", "what is still missing"}:
-                fields = self._missing_user_fields(task)
-                labels = [EN_FIELD_LABELS.get(f["key"], f["key"]) if english else f.get("label") or f["key"] for f in fields]
-                reply = ("Still to fill in: " + ", ".join(labels) if english else "这张草稿还需要填写" + "、".join(labels)) if labels else ("All required details are recorded." if english else "必填信息已经齐了。")
-                return self._record_urgency_reply(message, reply)
-        if device_authorization.asks_for_unit_options(message):
-            decision_trace.hold("device_recommendation")
-            key = self.task_state.get("task_type_key")
-            if key and self.phase not in {"done", "rejected"}:
-                return worksheet_options.show(self, "robots", message, request_id)
-            return self._record_urgency_reply(message, "当前没有待选机的任务草稿。请先创建任务，再查询匹配的机号。")
         selected = (self.task_state.get("equipment_unit_id") or self.task_state.get("equipment_type") or "")
         turn = read_turn(self.kb, message, **last_query_context(self.conversation_history), selected=selected,
                          task_key=self.task_state.get("task_type_key"))
@@ -3187,6 +3162,10 @@ class DialogueManager:
 
         decision_trace.routed(route)
         plan = route.interaction_plan
+        pure_read = read_routing.planned(self, original_turn, route)
+        if pure_read and not strict_scope and not execution_control_requested:
+            read_context.preserve_pending_for_read(self)
+            return read_routing.answer(self, original_turn, request_id, pure_read)
         if answer := standalone_read_answer(self.kb, route_text):
             decision_trace.direct_read()
             self._pending_urgency = pending_urgency

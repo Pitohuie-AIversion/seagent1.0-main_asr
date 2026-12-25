@@ -16,11 +16,6 @@ GENERIC = {"有哪些可选", "有哪些可选项", "有哪些可以选", "可�
 FOLLOW = {"那机器人呢": "robots", "那机号呢": "robots", "what about robots": "robots",
           "那油田呢": "oilfield_choices", "what about oilfields": "oilfield_choices",
           "那任务呢": "tasks", "那工具呢": "tools", "那管缆类型呢": "cables"}
-EXPLICIT = {"有哪些工具可选": "tools", "有哪些可选工具": "tools", "本单有哪些可选工具": "tools",
-            "有哪些管缆类型可选": "cables", "管缆类型有哪些": "cables", "有哪些管缆类型": "cables",
-            "which tools can i choose": "tools", "what cable types are available": "cables"}
-
-
 logger = logging.getLogger(__name__)
 SOURCES = {"tasks": "task_templates", "oilfield_choices": "oil_fields", "oilfield_catalogue": "oil_fields",
            "robots": "eligible_fleet", "tools": "task_payload_schema", "cables": "task_cable_schema"}
@@ -197,9 +192,7 @@ def handle(dm, message, request_id):
     if re.fullmatch(r"(?:我)?(?:还没(?:有)?|暂时没(?:有)?|暂未)(?:确定|定下来|定好|想好|决定)|"
                     r"暂时不确定|尚未确定|not sure yet|not decided yet", text):
         return defer_last_prompt(dm, message, prompt)
-    kind = catalogue_options.explicit_options(message) or EXPLICIT.get(text)
-    if not kind and (menu or prompt):
-        kind = FOLLOW.get(text)
+    kind = FOLLOW.get(text) if menu or prompt else None
     if text in GENERIC:
         if dm._job_choices:
             return dm._record_urgency_reply(message, "、".join(f"{i}. {j.task}" for i,j in enumerate(dm._job_choices,1)))

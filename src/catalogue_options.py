@@ -23,7 +23,7 @@ def _menu_pattern(noun):
     # or a hypothetical belongs to the normal knowledge/transaction path.
     return re.compile(
         rf"(?:(?:我)?(?:目前|现在|当前|一共)?(?:都|还)?(?:支持|收录了?|提供|适合|{_ACTION})?{_WHICH}"
-        rf"(?:可选的|可创建的|可用的|支持的)?{noun}(?:{_ACTION}|可用|可选)?"
+        rf"(?:可选的?|可创建的|可用的|支持的)?{noun}(?:{_ACTION}|可用|可选)?"
         rf"|(?:可选择的|可创建的|可选的|可用的)?{noun}(?:都)?(?:{_ACTION})?(?:{_WHICH}|可选项|列表|清单)(?:个|种|项)?(?:可选|能选)?"
         rf"|{_LIST}(?:(?:当前|本单|系统|目录)(?:中|里|内)?的?)?(?:所有|全部)?(?:可用|可选|可创建|支持|匹配|收录)?的?{noun}(?:清单|列表|选项)?)"
         r"(?:呢|吗|吧)?"
@@ -36,6 +36,16 @@ _EN = re.compile(
     r"(?:can (?:i|we) (?:create|choose|select|use)|are (?:available|supported|listed))"
     r"|(?:list|show)(?: me)? (?:all |available |supported )?(?P<list>task types|tasks|work orders|oil ?fields))"
     r"(?: for (?:this|the current) (?:task|order)| in the catalog(?:ue)?)?", re.I)
+
+
+_SCHEMA_LISTS = {kind: _menu_pattern(noun) for kind, noun in
+                 (("tools", "工具"), ("cables", "管缆类型"))}
+
+
+def schema_options(message):
+    compact = _PREFIX.sub("", re.sub(r"\s+", "", message.strip().rstrip("。！？?!")))
+    text = _SCOPE.sub("", compact)
+    return next((kind for kind, pattern in _SCHEMA_LISTS.items() if pattern.fullmatch(text)), None)
 
 
 def explicit_options(message):
