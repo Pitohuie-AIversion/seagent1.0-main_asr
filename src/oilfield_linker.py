@@ -155,6 +155,14 @@ class OilfieldEntityLinker:
             if isinstance(item, dict) and item.get("check_type")
         }
 
+    def site_point(self, text: str, field: str) -> dict:
+        """Bind the worksheet's standalone point edit to the current named area."""
+        match = re.fullmatch(r"(?:实际坐标|现场坐标|油田坐标)(?:改为|设为|为)\s*(.+?)[。！!]*", text.strip())
+        if not field or not match:
+            return {}
+        area = self.explicit_area(f"油田为{field}，坐标{match[1]}")
+        return area if "oilfield_coordinates" in area else {}
+
     def explicit_area(self, text: str, task: str | None = None) -> dict:
         """Ground a complete area assignment. Custom names need an explicit coordinate pair."""
         from .coord_parser import parse_coord_value

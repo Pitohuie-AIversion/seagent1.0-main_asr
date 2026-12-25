@@ -254,6 +254,10 @@ def _build_slots(
                     slot_entry["onboard_payload_groups"] = onboard_payload_groups
             except Exception as exc:
                 logger.debug("build_frontend_ui_state: payload_groups unavailable: %s", exc)
+        basis = getattr(manager, "field_basis", {}).get(key)
+        if basis and slot_entry["status"] == "valid" and basis["value"] == slot_val and all(
+                manager.task_state.get(k) == v for k, v in basis["inputs"].items()):
+            slot_entry["basis"] = basis
         result.append(slot_entry)
 
     return result

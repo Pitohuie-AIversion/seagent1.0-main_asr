@@ -95,6 +95,16 @@ def test_batch4_replay(case, kb, monkeypatch, tmp_path):
         reply = expected["history"][-1]["content"]
         assert reply.count(old) == 1 and expected["receipt"]["reply"] == reply
         expected["receipt"]["reply"] = expected["history"][-1]["content"] = reply.replace(old, new)
+    if case == "menu":
+        start, end = "2026-12-23T14:05:00", "2026-12-23T16:05:00"
+        zh = f"从 {start} 开始，按作业时长 120 分钟推算出结束时间 {end}。"
+        expected["receipt"]["field_basis"] = {"end_time": {
+            "kind": "duration", "previous": "2026-12-23T18:00:00", "value": end,
+            "inputs": {"start_time": start}, "duration_seconds": 7200, "zh": zh,
+            "en": f"Starting at {start}, a duration of 120 minutes gives an end of {end}.",
+        }}
+        reply = expected["receipt"]["reply"].replace("具体机号暂未选择。", "具体机号暂未选择。\n" + zh)
+        expected["receipt"]["reply"] = expected["history"][-1]["content"] = reply
     assert json.loads(json.dumps(result)) == expected
     assert not list(tmp_path.rglob("task_intent_*.json"))
 

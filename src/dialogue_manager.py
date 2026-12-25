@@ -269,6 +269,7 @@ from .publication_review import verify_publication_review, verify_warning_review
 from .publication_receipt import archive_headline
 from .telemetry_observations import equivalent_resample
 from .simulated_time import evaluate_at, get_current_datetime
+from . import field_basis
 from . import time_decision as times
 from .time_context import get_time_context, is_standalone_time_query
 from .coord_parser import ROUTE_KEYS, RouteEdit, inspect_route, parse_coordinate_updates
@@ -400,6 +401,7 @@ class DialogueManager:
         self._reply_in_english = False
         self.last_turn_result = None
         self.deferred_guidance = set()
+        self.field_basis = {}
         self.pending_fields = {}
         self.extractor = ParameterExtractor(llm)
         # LHL 归一化器采用确定性规则，不依赖 LLM 猜测合法字段值。
@@ -3184,6 +3186,8 @@ class DialogueManager:
                 and not (execution_control_requested or urgency.read_only or strict_scope or decision.hold)
                 and old_phase not in {"done", "rejected"} and (not draft_key or target_key == draft_key)):
             area = self.oilfield_linker.explicit_area(route_text, target)
+            if not area and draft_key:
+                area = self.oilfield_linker.site_point(route_text, self.task_state.get("oilfield_name"))
             if area and draft_key:
                 decision = replace(decision, write=True, strict=True, fields=frozenset(area))
         if decision.hold:
@@ -4506,6 +4510,9 @@ class DialogueManager:
                                            field_review, verified_fields, new_slots):
                 record_review(review, new_unresolved, turn_unresolved)
 
+        if not transition_state_active and field_basis.protects_end(self.field_basis, state_before_turn, time_decision):
+            time_decision = times.TimeDecision("clarify", issue=(
+                "你曾单独指定结束时间，按新条件推算会改变它。请同时确认开始和结束时间。"))
         if time_decision or previous_window:
             new_unresolved = [x for x in new_unresolved if x != previous_window]
             pending = times.reconcile(
@@ -4539,6 +4546,12 @@ class DialogueManager:
             curr_task_type_key, mode=proposed_mode, phase=progress.phase,
             whitelist=proposed_whitelist, candidates=proposed_pending_rov,
         )
+        if transition_state_active:
+            self.field_basis.clear()
+        self.field_basis = field_basis.current(self.field_basis, self.task_state)
+        basis_updates = field_basis.committed(state_before_turn, self.task_state, new_slots, time_decision,
+                                             device.unit, area)
+        self.field_basis.update(basis_updates)
         missing = self._last_missing
 
         pending_oilfield_reply = self._build_pending_oilfield_reply()
@@ -4549,7 +4562,7 @@ class DialogueManager:
             pending_oilfield_reply = self._receipt_reply(
                 request_id, state_before_turn,
                 self._get_committed_turn_updates(merged_updates, state_before_turn),
-                turn_unresolved, missing, prefix=pending_oilfield_reply,
+                turn_unresolved, missing, prefix=pending_oilfield_reply, basis_updates=basis_updates,
             )
             return self._record_urgency_reply(user_message, pending_oilfield_reply)
 
@@ -4575,7 +4588,7 @@ class DialogueManager:
         )
         reply = self._receipt_reply(
             request_id, state_before_turn, accepted_updates, turn_unresolved, missing,
-            prefix=reply, urgency_changed=self.mode != mode_before,
+            prefix=reply, urgency_changed=self.mode != mode_before, basis_updates=basis_updates,
             asks_missing=asks_missing,
             tool_receipt=(("已取消工具修改，候选清单未写入任务状态。" if resolution == "cancel" else "")
                           + payload_editor.receipt(saved_tools, self.task_state.get("payload") or [])
@@ -4790,7 +4803,7 @@ class DialogueManager:
     # --------------------------------------------------------------------------
     # 参数更新与规范化
     # --------------------------------------------------------------------------
-    def _receipt_reply(self, request_id, before, accepted, unresolved, missing, *, prefix="", urgency_changed=False, asks_missing=False, tool_receipt=""):
+    def _receipt_reply(self, request_id, before, accepted, unresolved, missing, *, prefix="", urgency_changed=False, asks_missing=False, tool_receipt="", basis_updates=None):
         english = self._reply_in_english
         labels = EN_FIELD_LABELS if english else FIELD_LABELS
         aliases = _field_aliases(missing, labels)
@@ -4812,6 +4825,11 @@ class DialogueManager:
         if creating and set(receipt["committed"]) == {"task_type"}:
             prefix = "Draft created." if english else "已创建草稿。"
         lines = [prefix] if prefix else []
+        if basis_updates:
+            receipt["field_basis"] = basis_updates
+            lang = "en" if english else "zh"
+            lines.extend(dict.fromkeys(item[lang] for item in basis_updates.values()
+                                       if item["kind"] not in {"explicit_end", "explicit_window"}))
         if tool_receipt:
             lines.append(tool_receipt)
         display = self._get_committed_update_display_values(receipt["committed"])
@@ -8629,6 +8647,7 @@ class DialogueManager:
             self.archive_review_id = None
             self.history_pending = False
             self.deferred_guidance.clear()
+            self.field_basis.clear()
             self.pending_fields = {}
             self.last_turn_result = None
             self.conversation_history = []
@@ -8747,6 +8766,7 @@ class DialogueManager:
 
         return {
             "snapshot_version": 2,
+            **({"field_basis": copy.deepcopy(self.field_basis)} if self.field_basis else {}),
             **({"deferred_guidance": sorted(self.deferred_guidance)} if self.deferred_guidance else {}),
             **({"job_choices": [dict(task=j.task, facts=list(j.facts), urgent=j.urgent)
                                 for j in self._job_choices]} if self._job_choices else {}),
@@ -8787,6 +8807,7 @@ class DialogueManager:
                 session_state_v2_active=session_state_v2_active,
                 resume_draft=resume_draft,
             )
+            candidate.field_basis = field_basis.current(snapshot.get("field_basis"), candidate.task_state)
             deferred = snapshot.get("deferred_guidance", [])
             if isinstance(deferred, list):
                 candidate.deferred_guidance = {k for k in deferred if isinstance(k, str) and k in FIELD_LABELS}
@@ -8812,7 +8833,7 @@ class DialogueManager:
     def _commit_snapshot_runtime_state(self, candidate: "DialogueManager") -> None:
         """Commit a fully validated candidate restore to the live manager."""
         runtime_fields = (
-            "deferred_guidance", "pending_fields", "last_turn_result", "_pending_urgency", "_job_choices",
+            "field_basis", "deferred_guidance", "pending_fields", "last_turn_result", "_pending_urgency", "_job_choices",
             "session_id",
             "conversation_history",
             "slot_store",

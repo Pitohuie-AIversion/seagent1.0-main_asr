@@ -68,6 +68,14 @@ def exercise(page, url, artifact):
     assert saved["collected"]["end_time"].startswith("2027-01-12T11:00")
     version = saved["ui_state"]["slot_version"]
 
+    basis = page.locator(".field-basis").filter(has_text="120 分钟")
+    basis.locator("summary").click()
+    assert basis.is_visible() and "11:00" in basis.inner_text()
+    assert page.locator("#messages .message.user").count() == 2
+    if artifact:
+        basis.scroll_into_view_if_needed()
+        basis.screenshot(path=str(artifact.with_name("guided-intake-basis.png")))
+
     depth = field("water_depth")
     depth.locator(":scope > summary").click()
     held = chat(depth.get_by_text("稍后填写", exact=True).click)

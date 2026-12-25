@@ -1094,6 +1094,14 @@ Please describe your operational requirements directly, or ask the question you 
           valueSpan.textContent = verifiedDevice ? formatUiStateValue(slot) : formatUiStateValue(slot, displayVal);
         }
         row.appendChild(valueSpan);
+        if (slot.basis) {
+          const details = document.createElement('details');
+          details.className = 'field-basis';
+          const heading = document.createElement('summary');
+          heading.textContent = currentLang === 'en' ? 'Why this value?' : '填写依据';
+          details.append(heading, document.createTextNode(slot.basis[currentLang]));
+          row.appendChild(details);
+        }
 
         if (slot.validation_error) {
           const errEl = document.createElement('div');
