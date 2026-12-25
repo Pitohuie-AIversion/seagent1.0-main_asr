@@ -107,6 +107,15 @@ def parse_request(text, catalog):
     standalone = True
     for raw in re.split(r"[，,；;。！!\n]|\.(?=\s|$)|(?:同时|并且|并)(?=添加|加装|携带|带上|带|增加|去掉|移除|删除)", text):
         part = _PREFIX.sub("", raw).strip().rstrip("吧。.")
+        part = re.sub(r"^(?:[-*]\s+|\d+[.)、]\s*)", "", part)
+        if re.fullmatch(r"[^。；;]*(?:维持默认不替换|均不添加|均不加选)", part):
+            continue
+        part = re.sub(r"^(?:我来)?(?:选择|配置)(?:携带工具|载荷|工具)(?:配置)?(?:如下)?\s*[:：]\s*", "携带", part)
+        part = re.sub(r"^(?:末端执行器|视觉传感器|声学传感器|其他传感器|作业工具)(?:[（(](?:替换|多选)[)）]|中|里|多选)?\s*"
+                      r"(?:替换目标|替换为|替换|加选|勾选|选择|选|[:：→])\s*(?:选择|勾选|选)?\s*(?:[:：→]|为)?\s*(?=\S)", "携带", part)
+        part = part.replace("「", "").replace("」", "").strip('"')
+        if part == "携带":
+            continue
         if not part:
             continue
         if re.search(r"还是留着|算了别改|先别改了", part):
@@ -152,7 +161,7 @@ def parse_request(text, catalog):
         if (m := _ADD.fullmatch(part)) and (tool(m[1]) or edits and not re.search(
                 r"水深|时间|优先级|船|任务|机器人", m[1])):
             if not re.fullmatch(r"(?:所有|全部)(?:工具|载荷|设备)",m[1]):
-                edits.append(Edit("add", _names(m[1])))
+                edits.append(Edit("add", tuple(x.strip(' ：:"“”') for x in _names(m[1]))))
                 continue
         standalone = False
     return Request(tuple(edits), read, standalone)
@@ -216,9 +225,18 @@ def evaluate(edits, original, field, catalog):
         if edit.action == "set":
             result = []
         for label in edit.items:
-            item = resolve(label)
-            if item not in result:
-                result.append(item)
+            try:
+                resolved = [resolve(label)]
+            except InvalidEdit:
+                # A space may be part of one official name. Try it as a list
+                # separator only when every complete piece resolves uniquely.
+                pieces = re.split(r"\s+", label.strip())
+                if len(pieces) < 2:
+                    raise
+                resolved = [resolve(piece) for piece in pieces]
+            for item in resolved:
+                if item not in result:
+                    result.append(item)
     # Also validate unchanged items. Changing the parent must never silently
     # drop one of the old entries, even if the user did not mention tools.
     return list(dict.fromkeys(resolve(item) for item in result))
@@ -258,7 +276,7 @@ def requests_selector(text):
 
 
 def is_selection_prompt(previous):
-    return bool(_PROMPT.search(previous or ""))
+    return bool(_PROMPT.search(previous or "") or "这次准备携带哪些工具" in (previous or ""))
 
 
 def selection_reply(text, previous, field, catalog):
@@ -297,7 +315,7 @@ def selection_reply(text, previous, field, catalog):
         if not labels:
             return Request()
     else:
-        labels = _names(answer)
+        labels = tuple(name for part in re.split(r"[，,]", answer) for name in _names(part))
     try:
         items = evaluate((Edit("add", tuple(labels)),), [], field, catalog)
     except InvalidEdit:

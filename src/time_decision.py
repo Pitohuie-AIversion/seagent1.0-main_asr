@@ -284,6 +284,14 @@ def decide(text, state, now, waiting=0):
     try:
         if now.utcoffset() is not None:
             now = now.astimezone(BEIJING_TZ)
+        # "明天（12月26日）上午九点" contains one date, expressed twice.
+        # Keep its calendar day attached to the clock and verify both expressions.
+        date_note = re.compile(r"(今天|明天|后天|大后天)\s*[（(]\s*(?:(\d{4})年)?(\d{1,2})月(\d{1,2})[日号]\s*[)）]")
+        for note in list(date_note.finditer(text)):
+            day = now.date() + timedelta(days={"今天": 0, "明天": 1, "后天": 2, "大后天": 3}[note[1]])
+            if (int(note[2] or day.year), int(note[3]), int(note[4])) != (day.year, day.month, day.day):
+                return _problem("相对日期和括号里的日期不一致，请确认具体作业日期。")
+            text = text.replace(note[0], note[1])
         if NEGATIVE.search(text) or AMBIGUOUS.search(text):
             text, _ = scope_field_holds(text)
         points = list(_points(text))

@@ -5,7 +5,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 
 from .mission_language import EN_MISSION_VALUES
-from .task_request_guard import task_aliases
+from .task_request_guard import described_task, task_aliases
 
 
 _PRIORITY_ZERO = re.compile(
@@ -250,9 +250,10 @@ def _is_action_clause(clause: str) -> bool:
 
 def mentioned_tasks(text: str, task_types: dict[str, str]) -> dict[str, str]:
     folded = text.casefold()
+    described = described_task(text)
     return {
         label: key for label, key in task_types.items()
-        if any(name and name.casefold() in folded
+        if label == described or any(name and name.casefold() in folded
                for name in task_aliases(label))
     }
 

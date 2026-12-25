@@ -946,6 +946,14 @@ class OutputBuilder:
                             res.append(item)
                             seen.add(k)
                     return res
+            if task_state and task_state.get("task_type_key"):
+                # With no specific model, offer extensions supported by at least one
+                # eligible model. Its onboard instruments cannot become optional tools.
+                supported = dict.fromkeys(
+                    tool for _, _, model in self.kb.worksheet_variants(task_type_key, task_state)
+                    for tool in self.kb.get_rov(model["full_name"])["supported_payloads"]
+                )
+                return list(dict.fromkeys([*(t for t in task_commons if t in supported), *supported]))
             return task_commons
 
         if ref in ("supported_payloads", "onboard_payloads", "all_payloads"):

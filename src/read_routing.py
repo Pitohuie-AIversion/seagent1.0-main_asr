@@ -29,6 +29,9 @@ def explicit_list(message):
 
 
 def direct(dm, message):
+    if (not dm.task_state.get("task_type_key") and message.strip().rstrip("。！!") in
+            {"我想创建一个任务", "我要创建一个任务", "我想建个工单", "我要建单"}):
+        return ReadRequest("tasks")
     kind = explicit_list(message)
     if kind:
         return ReadRequest(kind)

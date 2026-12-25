@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass
 
 from .key_field_evidence import assignment_fact, cable_request
-from .task_request_guard import analyze_task_request, task_aliases
+from .task_request_guard import analyze_task_request, described_task, task_aliases
 
 _SPLIT = re.compile(r"[，,；;。！!\n]+")
 _UNIT = re.compile(r"(?:具体)?(?:机器人编号|设备编号|机号)\s*(?:为|是|[:：])?\s*([A-Za-z0-9-]+)")
@@ -70,6 +70,12 @@ def inspect_form(text, kb):
             headers.append((i, task, cable_type))
     cable = None
     question, hold = bool(_READ.search(text)), bool(_HOLD.search(text))
+    if (not question and not hold and re.search(r"(?:创建|新建|办理|安排).{0,8}(?:工单|任务|作业)", text)
+            and not re.search(r"加急|紧急|另(?:外|一)|再建", text)):
+        described = described_task(text)
+        names = set(analyze_task_request(text, mapping).detected_task_types)
+        if described in mapping and not names - {described}:
+            return IntakeEvidence(task=described)
     if question and not hold and any(
         re.fullmatch(r"(?:(?:请|帮我|给我|现在|先)\s*)*(?:创建|新建|安排)(?:一项|一个)?(?:任务|作业|草稿)", part)
         for part in clauses

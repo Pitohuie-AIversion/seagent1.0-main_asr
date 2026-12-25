@@ -57,6 +57,8 @@ cable_types:
       - 油气管道
       - 管道
       - 输油管
+      - 海底输油管道
+      - 输油管道
       - 油管
       - 气管
       - submarine pipeline
@@ -76,6 +78,9 @@ cable_types:
       - 光纤
       - 光缆
       - 通信缆
+      - 通信光缆
+      - 海底通信电缆
+      - 光纤通信电缆
       - fiber
       - optical cable
 payload_options:

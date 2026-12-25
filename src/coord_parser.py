@@ -18,7 +18,7 @@ COORD_FIELDS = frozenset(COORD_FIELD_ORDER)
 FIELD_ALIASES: dict[str, tuple[str, ...]] = {
     "start_point": ("起始点", "开始点", "起点", "起始坐标", "开始坐标", "起始位置", "起始端"),
     "end_point": ("结束点", "终止点", "终点", "结束坐标", "终止坐标", "结束位置", "终止端"),
-    "oilfield_coordinates": ("油田经纬度坐标", "油田经纬度", "油田坐标", "油田位置"),
+    "oilfield_coordinates": ("油田经纬度坐标", "油田经纬度", "油田坐标", "油田位置", "作业点坐标", "作业坐标", "作业点在"),
 }
 # In "change the start point to (...)" the named endpoint owns "to".
 # Between two literals ("from (...) to (...)") it still labels the end.
@@ -51,7 +51,7 @@ _LON_LAT_RE = re.compile(
     re.IGNORECASE,
 )
 _HEMISPHERE_COORD_RE = re.compile(
-    rf"(?<![\w.+-])({_ARABIC_NUM})\s*°?\s*([NSEW])\b\s*[,，/ ]*\s*"
+    rf"(?<![\w.+-])({_ARABIC_NUM})\s*°?\s*([NSEW])\s*[,，/ ]*\s*"
     rf"({_ARABIC_NUM})\s*°?\s*([NSEW])\b", re.IGNORECASE,
 )
 
@@ -448,7 +448,7 @@ _PREFIX = re.compile(
     re.I,
 )
 _VALUE_PREFIX = re.compile(
-    r"\s*(?:的)?(?:经纬度|坐标|位置)?\s*(?:修改为|更改为|调整为|设置为|设为|改成|改为|改到|为|是|to|is)?\s*[:：=]?\s*", re.I)
+    r"\s*(?:的)?(?:经纬度|坐标|位置)?\s*(?:确认是|修改为|更改为|调整为|设置为|设为|改成|改为|改到|为|是|to|is)?\s*[:：=]?\s*", re.I)
 _AXES = re.compile(
     rf"(?:纬度|北纬|lat(?:itude)?)\s*[:：=为是]?\s*({_VALUE})\s*°?度?[,，、\s]*"
     rf"(?:经度|东经|lon(?:gitude)?)\s*[:：=为是]?\s*({_VALUE})\s*°?度?|"

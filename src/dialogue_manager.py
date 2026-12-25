@@ -3133,6 +3133,15 @@ class DialogueManager:
                 and old_phase not in {"done", "rejected"} and not urgency.read_only
                 and not reference_only):
             mismatch = selection_mismatch(self.kb, target_key, device)
+            if not mismatch and has_draft and device.models and len(device.models) == 1 and not device.unit:
+                variant = device_authorization.exact_variant(device.models[0], self.kb)
+                depth = self.task_state.get("water_depth")
+                limit = variant.get("hard_params", {}).get("max_depth_m") if variant else None
+                if (isinstance(depth, (float, int)) and isinstance(limit, (float, int)) and depth > limit
+                        and not re.search(r"水深|深度", route_text)):
+                    choices = [v["full_name"] for _, _, v in self.kb.worksheet_variants(target_key, {"water_depth": depth})]
+                    mismatch = (f"本单水深为 {depth:g} 米，{variant['full_name']} 的最大作业水深为 {limit:g} 米，无法选入。"
+                                + ("可选型号：" + "、".join(choices) + "。" if choices else "暂无匹配型号。"))
         incompatible = bool(mismatch)
         if incompatible and (has_draft or device.unit or device.models):
             decision_trace.hold("device_incompatible")
@@ -4117,6 +4126,13 @@ class DialogueManager:
                     tool_result = payload_editor.evaluate(tools.edits, prior_tools, payload_field, catalog)
                 except payload_editor.InvalidEdit as exc:
                     decision_trace.hold("payload_invalid")
+                    if projected_change and prior_tools and not tools.edits and payload_field:
+                        allowed = set(payload_field.get("allowed_values") or [])
+                        conflicts = [item for item in prior_tools if item not in allowed]
+                        if conflicts:
+                            model = effective_state.get("equipment_type") or "所选设备"
+                            return self._record_urgency_reply(user_message, f"已识别你选择的{model}。原清单中的"
+                                + "、".join(conflicts) + "不能作为该型号的额外选配。请先移除这些旧选配，再选择设备。设备和工具均未修改。")
                     return self._record_urgency_reply(
                         user_message, f"操作失败：{exc}。设备和工具均未修改。当前携带工具："
                         + payload_editor.describe(saved_tools) + "。",

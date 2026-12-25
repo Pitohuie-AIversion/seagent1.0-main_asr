@@ -1437,7 +1437,8 @@ Please describe your operational requirements directly, or ask the question you 
       if (!optionHost.hidden) {
         const heading = document.createElement('h3');
         const titles = { tasks: ['选择任务', 'Choose a task'], oilfield_choices: ['选择油田', 'Choose a site'],
-          tools: ['加选工具', 'Add a tool'], cables: ['选择管缆类型', 'Choose a cable type'] };
+          tools: ['加选工具', 'Add a tool'], cables: ['选择管缆类型', 'Choose a cable type'],
+          families: ['选择机器人系列', 'Choose a robot family'], models: ['选择设备型号', 'Choose a robot model'] };
         heading.textContent = titles[menu.kind][currentLang === 'en' ? 1 : 0];
         optionHost.append(heading);
         for (const value of menu.items) {

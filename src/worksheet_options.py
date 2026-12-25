@@ -9,7 +9,7 @@ from .publication_review import draft_version
 from .task_request_guard import unspecified_project
 
 FIELDS = {"tasks": "task_type", "oilfield_choices": "oilfield_name", "robots": "equipment_unit_id",
-          "tools": "payload", "cables": "cable_type"}
+          "tools": "payload", "cables": "cable_type", "families": "equipment_family", "models": "equipment_type"}
 KINDS = {field: kind for kind, field in FIELDS.items()}
 LABELS = {"tools": ("可选工具", "Optional tools"), "cables": ("可选管缆类型", "Cable types")}
 GENERIC = {"有哪些可选", "有哪些可选项", "有哪些可以选", "可以选哪些", "有哪些选项", "都有哪些",
@@ -19,7 +19,8 @@ FOLLOW = {"那机器人呢": "robots", "那机号呢": "robots", "what about rob
           "那任务呢": "tasks", "那工具呢": "tools", "那管缆类型呢": "cables"}
 logger = logging.getLogger(__name__)
 SOURCES = {"tasks": "task_templates", "oilfield_choices": "oil_fields", "oilfield_catalogue": "oil_fields",
-           "robots": "eligible_fleet", "tools": "task_payload_schema", "cables": "task_cable_schema"}
+           "robots": "eligible_fleet", "families": "eligible_fleet", "models": "eligible_fleet",
+           "tools": "task_payload_schema", "cables": "task_cable_schema"}
 DEPTH_EDIT = re.compile(r"(?:先|请)?(?:把|将)?(?:作业)?水深(?:改为|改成|设为|调整为|设置为)\s*"
                         r"(?P<depth>\d+(?:\.\d+)?)\s*(?:米|m)", re.I)
 EN_DEPTH_EDIT = re.compile(r"(?:please )?(?:change|set) (?:the )?(?:work )?depth to "
@@ -98,6 +99,16 @@ def options(dm, kind):
     if kind == "robots":
         reply = dm._device_menu(key)
         return reply, device_authorization.menu_rows(reply)
+    if kind in {"families", "models"}:
+        try:
+            variants = dm.kb.worksheet_variants(key, state)
+            items = list(dict.fromkeys((family if kind == "families" else variant)["full_name"]
+                                       for _, family, variant in variants))
+        except (ValueError, OSError):
+            return ("Equipment directory unavailable." if english else "暂时无法核对设备目录，请稍后再试。"), []
+        title = {"families": ("当前工单可选的作业机器人系列", "Available robot families"),
+                 "models": ("当前工单可选的设备型号", "Available robot models")}[kind][bool(english)]
+        return (title if items else title + (" (none)" if english else "：没有满足条件的候选。")), items
     field = next((s for s in dm.builder.get_required(key, dm.mode, state) if s["key"] == FIELDS[kind]), {})
     names = field.get("allowed_values", [])
     if not field or not names:
@@ -158,7 +169,8 @@ def unknown(dm, message, request_id):
 def choose(dm, menu, message, request_id):
     text = message.strip().rstrip("。！!")
     names = menu["items"]
-    choice = next((x for x in names if x.casefold() == text.casefold()), None)
+    selected_text = re.sub(r"^(?:那就|我就|我|就)?(?:选择|选用|选|用)\s*", "", text)
+    choice = next((x for x in names if x.casefold() == selected_text.casefold()), None)
     ordinal = device_authorization.ordinal_choice(text)
     number = ordinal.position if ordinal else None
     if number is None and text.isdecimal() and len(text) <= 4:
@@ -186,7 +198,7 @@ def choose(dm, menu, message, request_id):
         # Generate a fresh menu as a separate read-only turn.
         return msg + "\n" + show(dm, kind, message, request_id)
     command = {"tasks": "创建", "oilfield_choices": "油田改为", "robots": "指定机器人编号 ",
-               "tools": "添加", "cables": "管缆类型改为"}[kind] + choice
+               "tools": "添加", "cables": "管缆类型改为", "families": "选择系列", "models": "选择型号"}[kind] + choice
     return dm._process_task_requests(command, request_id)
 
 
@@ -215,10 +227,17 @@ def handle(dm, message, request_id):
     last = last_row(dm)
     menu = last.get("option_menu")
     prompt = last.get("option_prompt")
+    if current(dm, prompt) and prompt.get("field") in {"start_point", "end_point"}:
+        from .coord_parser import parse_coord_value
+        if re.fullmatch(r"\d+(?:\.\d+)?\s*[NSEW]\s*[,，/]?\s*\d+(?:\.\d+)?\s*[NSEW]", text, re.I):
+            point = parse_coord_value(text)
+            if point:
+                label = "起点" if prompt["field"] == "start_point" else "终点"
+                return dm._process_task_requests(f"{label}({point['lat']},{point['lon']})", request_id)
     if (not dm.task_state.get("task_type_key") and dm.phase == "collecting" and not dm._job_choices
             and unspecified_project(message, dm.kb.get_all_task_type_values())):
         return ask_task_choice(dm, message, request_id)
-    if re.fullmatch(r"(?:我)?(?:还没(?:有)?|暂时没(?:有)?|暂未)(?:确定|定下来|定好|想好|决定)|"
+    if re.fullmatch(r"(?:我|这个|这项)?(?:还没(?:有)?|暂时没(?:有)?|暂未)(?:确定|定下来|定好|想好|决定)|"
                     r"暂时不确定|尚未确定|not sure yet|not decided yet", text):
         return defer_last_prompt(dm, message, prompt)
     kind = FOLLOW.get(text) if menu or prompt else None

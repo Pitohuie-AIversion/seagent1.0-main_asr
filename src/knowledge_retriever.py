@@ -1203,6 +1203,25 @@ class KnowledgeBase:
             "classes": classes_node,
         }
 
+    def worksheet_variants(self, task_key, state):
+        """Enumerate deployed models matching the task, chosen hierarchy and working depth."""
+        domain = self.get_feasible_robot_selection_domain(task_key, state)
+        depth = state.get("water_depth")
+        for group in domain["classes"]:
+            if state.get("equipment_class") not in (None, group["class_id"], group["full_name"]):
+                continue
+            for family in group["families"]:
+                if state.get("equipment_family") not in (None, family["family_id"], family["full_name"]):
+                    continue
+                for variant in family["variants"]:
+                    if state.get("equipment_type") not in (None, variant["variant_id"], variant["full_name"]):
+                        continue
+                    limit = variant["hard_params"].get("max_depth_m")
+                    if depth is not None and (not isinstance(limit, (float, int)) or float(depth) > limit):
+                        continue
+                    if variant["units"]:
+                        yield group, family, variant
+
     def list_robot_classes(self, task_type_key: str | None = None) -> list[dict]:
         if task_type_key is not None:
             domain = self.get_feasible_robot_selection_domain(task_type_key)

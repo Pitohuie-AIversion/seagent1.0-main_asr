@@ -91,6 +91,25 @@ def unspecified_project(message, task_names):
 _INSPECTION_ALIASES = ("管线巡检", "海底管线巡检", "海底管缆巡检")
 
 
+def described_task(text):
+    """Read an ordinary verb and its physical object within the same clause."""
+    if _DRAFT_CONTEXT_BLOCK.search(text) or re.search(r"不要|或者|还是|不是|可否|能否", text):
+        return None
+    found = set()
+    for clause in re.split(r"[，,。；;！？?!\n]", text):
+        if "采油树" in clause and "面板" in clause:
+            if re.search(r"取出|拔出", clause):
+                found.add("采油树控制面板拔出")
+            if "插入" in clause:
+                found.add("采油树控制面板插入")
+        if re.search(r"管道|管线|电缆|通信缆|光缆|管缆", clause):
+            if re.search(r"巡查|巡检|检查", clause):
+                found.add("管缆巡检")
+            if re.search(r"埋设|埋好|埋入", clause):
+                found.add("管缆埋设")
+    return next(iter(found)) if len(found) == 1 else None
+
+
 def task_aliases(label: str) -> tuple[str, ...]:
     aliases = [label, EN_MISSION_VALUES.get(label)]
     if "控制面板" in label:

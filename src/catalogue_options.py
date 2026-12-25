@@ -61,6 +61,14 @@ def explicit_options(message):
         noun = en["which"] or en["list"]
         return "tasks" if "oil" not in noun.lower() else _site_scope(text)
     compact = _PREFIX.sub("", re.sub(r"\s+", "", text))
+    if re.fullmatch(r"(?:(?:当前任务和设备支持的|当前任务的|这单的|本单的|本次的))?(?:可携带|可选配|可选|选配|可加装)(?:的)?(?:工具|载荷)(?:都有|有)?哪些(?:呢|吗)?", compact):
+        return "tools"
+    hierarchy = re.fullmatch(
+        r"(?:(?:支持|适合|匹配|符合)?(?:当前任务|本次作业|这张工单|本单|这个任务|这次任务)的?)?"
+        r"(?:(?:有)?哪些)?(?:可选的?|可用的?)?(?:作业)?(?:机器人|设备)(系列|型号)"
+        r"(?:都)?(?:有哪些|有哪几种|可以选哪些|可选|可用|能选)?(?:呢|吗)?", compact)
+    if hierarchy and re.search(r"哪些|哪几种|可选|可用|能选", compact):
+        return "families" if hierarchy[1] == "系列" else "models"
     if _SITE_DEPTH_LIST.fullmatch(compact):
         return "oilfield_choices"
     for key, pattern in _PATTERNS:
