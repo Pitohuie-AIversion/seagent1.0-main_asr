@@ -177,8 +177,8 @@ def test_pending_duration_requests_only_one_anchor_and_preserves_checklist():
         "", accepted_updates={}, unresolved_inputs=[decision.issue], missing_fields=fields, classified=True
     )
     assert "结束时间将自动计算" in reply and reply.count("结束时间") == 1
-    assert "水深" in reply and "。。" not in reply
-    assert len(fields) == 3
+    assert "水深" not in reply and "。。" not in reply
+    assert [item["key"] for item in fields] == ["start_time", "end_time", "water_depth"]
 
 
 @pytest.mark.parametrize("prefix", ["同一天", "同日", "当日", "当天", "", "次日", "第二天"])

@@ -22,8 +22,8 @@ def test_dt075_missing_schema_labels_are_not_attempted_writes(draft):
     assert not draft.last_turn_result["diagnostics"]
     assert draft.last_turn_result["outcome"] == "committed"
     assert "未写入" not in reply and "设备型号" not in reply
-    assert reply.count("开始时间") == reply.count("结束时间") == 1
-    assert "仍需补充" in reply and "280" in reply
+    assert reply.count("预计做多久") == 1
+    assert "？" in reply and "280" in reply
 
 
 def test_explicit_failed_assignment_keeps_reason_once_and_remains_required(draft):
@@ -88,5 +88,5 @@ def test_task_only_has_one_acknowledgement():
     dm = DialogueManager(model(extraction_result(mission())), KnowledgeBase())
     answer = dm.process("创建管缆巡检")
     assert answer.count("管缆巡检") == 1
-    assert "已记录" in answer and "仍需补充" in answer
+    assert "已记录" in answer and "？" in answer
     assert dm.last_turn_result["committed"]["task_type"] == "管缆巡检"

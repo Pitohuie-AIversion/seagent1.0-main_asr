@@ -249,6 +249,7 @@ def sanitize_user_facing_json(data: dict) -> dict:
         if not str(k).startswith("_") and str(k) not in _USER_FACING_EXCLUDED_KEYS
     }
 
+from . import intake_guidance
 from .normalizer import FieldNormalizer
 from .output_builder import OutputBuilder
 from .validator import TaskValidator, Violation, ValidationResult, is_telemetry_readiness
@@ -398,6 +399,7 @@ class DialogueManager:
         self.session_id = session_id
         self._reply_in_english = False
         self.last_turn_result = None
+        self.deferred_guidance = set()
         self.pending_fields = {}
         self.extractor = ParameterExtractor(llm)
         # LHL 归一化器采用确定性规则，不依赖 LLM 猜测合法字段值。
@@ -2618,7 +2620,29 @@ class DialogueManager:
             self.conversation_history[-1]["knowledge_relation"] = turn.queries[-1].relation
         return reply
 
+    def _next_intake_question(self, missing):
+        window = times.review(self.slot_store.unresolved)
+        return intake_guidance.next_question(missing, getattr(self, "_reply_in_english", False),
+                                             getattr(self, "deferred_guidance", ()),
+                                             duration_known=bool(window and window.get("seconds")))
+
     def _process_requests(self, message: str, request_id: str) -> str:
+        if self.phase == "collecting" and (task := self.task_state.get("task_type_key")):
+            text = message.strip().rstrip("。？！?!").lower()
+            english = self._reply_in_english
+            if text in {"作业时段指什么", "为什么需要时间", "what is the operation window"}:
+                reply = ("The operation window is the start and end time. You can also give a start and duration."
+                         if english else "作业时段是这次作业的开始时间和结束时间。也可以告诉我开始时间和预计时长。")
+                return self._record_urgency_reply(message, reply)
+            if text in {"先不定时间", "稍后填写作业时段", "defer schedule"}:
+                self.deferred_guidance.update(("start_time", "end_time"))
+                prompt = self._next_intake_question(self._missing_user_fields(task))
+                return self._record_urgency_reply(message, ("We can set the schedule later. " if english else "作业时段可以稍后再定。") + prompt)
+            if text in {"还差什么", "还缺什么", "还缺哪些字段", "what is still missing"}:
+                fields = self._missing_user_fields(task)
+                labels = [EN_FIELD_LABELS.get(f["key"], f["key"]) if english else f.get("label") or f["key"] for f in fields]
+                reply = ("Still to fill in: " + ", ".join(labels) if english else "这张草稿还需要填写" + "、".join(labels)) if labels else ("All required details are recorded." if english else "必填信息已经齐了。")
+                return self._record_urgency_reply(message, reply)
         if device_authorization.asks_for_unit_options(message):
             decision_trace.hold("device_recommendation")
             key = self.task_state.get("task_type_key")
@@ -2789,14 +2813,9 @@ class DialogueManager:
                 self._switch_dialogue_mode("task_collection", source="continue_draft_collection")
                 missing = self._missing_user_fields(draft_key)
                 task_name = self.task_state.get("task_type") or draft_key
-                if self._reply_in_english:
-                    fields = [EN_FIELD_LABELS.get(field["key"], field["key"]) for field in missing[:3]]
-                    reply = f"Continuing the {EN_MISSION_VALUES.get(task_name, task_name)} draft."
-                    reply += " Still required: " + ", ".join(fields) + "." if fields else " The required fields are recorded."
-                else:
-                    fields = [field.get("label") or field["key"] for field in missing[:3]]
-                    reply = f"继续收集「{task_name}」草稿。"
-                    reply += "仍需补充：" + "、".join(fields) + "。" if fields else "必填字段已收齐。"
+                reply = (f"Continuing the {EN_MISSION_VALUES.get(task_name, task_name)} draft. "
+                         if self._reply_in_english else f"我们继续填写「{task_name}」。")
+                reply += self._next_intake_question(missing) or ("All required details are recorded." if self._reply_in_english else "必填信息已经齐了。")
             return self._record_urgency_reply(user_message, reply)
 
         if is_standalone_time_query(user_message):
@@ -2917,7 +2936,7 @@ class DialogueManager:
                 missing = [field.get("label") or FIELD_LABELS.get(field["key"], field["key"]) for field in missing_fields]
                 reply = "当前任务仍在收集参数，请补齐必填信息后再确认发布。"
                 if missing:
-                    reply += "仍需补充：" + "、".join(missing) + "。"
+                    reply += "发布前还要填写" + "、".join(missing) + "。"
             self.conversation_history.append({"role": "user", "content": user_message})
             self.conversation_history.append({"role": "assistant", "content": reply})
             return reply
@@ -4891,15 +4910,12 @@ class DialogueManager:
             ]
             if labels:
                 labels = list(dict.fromkeys(labels))
-                next_labels = labels if list_all_missing or asks_missing else labels[:3]
-                depth_label = field_labels["water_depth"]
-                if "water_depth" in missing_keys and depth_label not in next_labels and depth_label in labels:
-                    next_labels = [depth_label, *next_labels[:2]]
-                if english_reply:
-                    suffix_parts.append("Still required: " + ", ".join(next_labels) + ".")
+                if isinstance(self_obj, DialogueManager) and not (list_all_missing or asks_missing):
+                    if not unresolved:
+                        suffix_parts.append(self_obj._next_intake_question(prompts))
                 else:
-                    heading = "待补充：" if asks_missing else "仍需补充："
-                    suffix_parts.append(heading + "、".join(next_labels) + "。")
+                    heading = "Still required: " if english_reply else ("待补充：" if asks_missing else "仍需补充：")
+                    suffix_parts.append(heading + (", " if english_reply else "、").join(labels) + ("." if english_reply else "。"))
                 if not english_reply and any(isinstance(item, dict) and item.get("key") == "payload" for item in prompts[:3]):
                     eq_type = str(
                         (accepted_updates or {}).get("equipment_type")
@@ -8594,6 +8610,7 @@ class DialogueManager:
         with self._session_lock:
             self.archive_review_id = None
             self.history_pending = False
+            self.deferred_guidance.clear()
             self.pending_fields = {}
             self.last_turn_result = None
             self.conversation_history = []
@@ -8712,6 +8729,7 @@ class DialogueManager:
 
         return {
             "snapshot_version": 2,
+            **({"deferred_guidance": sorted(self.deferred_guidance)} if self.deferred_guidance else {}),
             **({"job_choices": [dict(task=j.task, facts=list(j.facts), urgent=j.urgent)
                                 for j in self._job_choices]} if self._job_choices else {}),
             **({"pending_urgency": self._pending_urgency} if self._pending_urgency is not None else {}),
@@ -8751,6 +8769,9 @@ class DialogueManager:
                 session_state_v2_active=session_state_v2_active,
                 resume_draft=resume_draft,
             )
+            deferred = snapshot.get("deferred_guidance", [])
+            if isinstance(deferred, list):
+                candidate.deferred_guidance = {k for k in deferred if isinstance(k, str) and k in FIELD_LABELS}
             jobs = snapshot.get("job_choices")
             if jobs is not None:
                 names = self.kb.get_all_task_type_values()
@@ -8773,7 +8794,7 @@ class DialogueManager:
     def _commit_snapshot_runtime_state(self, candidate: "DialogueManager") -> None:
         """Commit a fully validated candidate restore to the live manager."""
         runtime_fields = (
-            "pending_fields", "last_turn_result", "_pending_urgency", "_job_choices",
+            "deferred_guidance", "pending_fields", "last_turn_result", "_pending_urgency", "_job_choices",
             "session_id",
             "conversation_history",
             "slot_store",

@@ -46,7 +46,7 @@ def test_u07_03_dispatch_now_does_not_set_draft_operation_time(tmp_path):
     assert dm.task_state["task_type_key"] == INSPECTION_KEY
     assert dm.task_state.get("start_time") is None
     assert dm.task_state.get("end_time") is None
-    assert "仍需补充" in reply and "任务开始时间" in reply
+    assert "准备什么时候开始" in reply
     assert NOW not in reply
 
 

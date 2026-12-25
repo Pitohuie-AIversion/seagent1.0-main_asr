@@ -40,7 +40,7 @@ def assert_ordinary_draft(dm, reply):
     assert dm.task_state.get("start_time") is None
     assert dm.task_state.get("end_time") is None
     assert INSPECTION in reply
-    assert "已记录" in reply and "仍需补充" in reply
+    assert "已记录" in reply and "？" in reply
     assert "已下发" not in reply
 
 
@@ -94,7 +94,7 @@ def test_continue_collection_asks_for_target_or_preserves_existing_draft(tmp_pat
     if with_draft:
         assert dm.dialogue_mode == "task_collection"
         assert dm.task_state["water_depth"] == 300.
-        assert INSPECTION in reply and "仍需补充" in reply
+        assert INSPECTION in reply and "？" in reply
     else:
         assert dm.task_state.get("task_type_key") is None
         assert "当前没有草稿" in reply and "哪项任务" in reply

@@ -37,3 +37,14 @@ def test_collection_baseline(kb, request_text, task, minimum):
     assert all(code in menu for code in options)
     assert build_frontend_ui_state(dm)["slot_version"] == version
     assert not dm.final_result and not dm.turn_control_request
+
+
+def test_prompt_and_time_help(kb):
+    dm = manager(kb)
+    reply = dm.process("创建采油树控制面板插入，水深300米，机号待定")
+    assert "准备什么时候开始，预计做多久" in reply
+    version = dm.slot_store.version
+    assert "开始时间和结束时间" in dm.process("作业时段指什么？")
+    assert "油田" in dm.process("先不定时间")
+    assert "开始时间" in dm.process("还差什么？")
+    assert dm.slot_store.version == version
