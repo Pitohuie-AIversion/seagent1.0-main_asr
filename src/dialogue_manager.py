@@ -4665,6 +4665,7 @@ class DialogueManager:
             request_id, state_before_turn, accepted_updates, turn_unresolved, missing,
             prefix=reply, urgency_changed=self.mode != mode_before, basis_updates=basis_updates,
             asks_missing=asks_missing,
+            explicit_tool_edit=bool(tools.edits),
             tool_receipt=(("已取消工具修改，候选清单未写入任务状态。" if resolution == "cancel" else "")
                           + payload_editor.receipt(saved_tools, self.task_state.get("payload") or [])
                           if tool_result is not None and tools.edits and not self._reply_in_english else ""),
@@ -4878,7 +4879,7 @@ class DialogueManager:
     # --------------------------------------------------------------------------
     # 参数更新与规范化
     # --------------------------------------------------------------------------
-    def _receipt_reply(self, request_id, before, accepted, unresolved, missing, *, prefix="", urgency_changed=False, asks_missing=False, tool_receipt="", basis_updates=None):
+    def _receipt_reply(self, request_id, before, accepted, unresolved, missing, *, prefix="", urgency_changed=False, asks_missing=False, tool_receipt="", basis_updates=None, explicit_tool_edit=True):
         english = self._reply_in_english
         labels = EN_FIELD_LABELS if english else FIELD_LABELS
         aliases = _field_aliases(missing, labels)
@@ -4924,7 +4925,8 @@ class DialogueManager:
             else:
                 lines.append(f"{labels[key]} changed from {old} to {value}.")
         for key, rendered in self._get_committed_update_display_values(receipt["unchanged"]).items():
-            if tool_receipt and key == "payload":
+            # Revalidating the retained loadout is part of selecting a robot.
+            if key == "payload" and (tool_receipt or ("equipment_type" in accepted and not explicit_tool_edit)):
                 continue
             lines.append(f"{labels[key]} unchanged: {rendered}." if english
                          else f"{labels[key]}未变化，仍为{rendered}。")

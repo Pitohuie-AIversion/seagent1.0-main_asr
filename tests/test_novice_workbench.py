@@ -33,7 +33,8 @@ def test_admin_depth_tools_and_model_selection(kb):
     assert dm.slot_store.version == before
     dm.process("携带激光标尺 机械扫描声呐")
     assert dm.task_state["payload"] == ["激光标尺", "机械扫描声呐"]
-    dm.process("那就选特种工作级深海机器人 600HP")
+    reply = dm.process("那就选特种工作级深海机器人 600HP")
+    assert "特种工作级深海机器人" in reply and "携带工具未变化" not in reply
     assert dm.task_state["equipment_type"] == "特种工作级深海机器人 600HP"
     assert dm.task_state["payload"] == ["激光标尺", "机械扫描声呐"]
 
