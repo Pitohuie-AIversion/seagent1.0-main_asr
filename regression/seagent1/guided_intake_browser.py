@@ -1,4 +1,5 @@
 """Exercise the shipped worksheet against an isolated Flask server and scripted LLM."""
+from contextlib import contextmanager
 import argparse
 import json
 import os
@@ -11,7 +12,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def serve():
+def serve(configure=None):
     sys.path.insert(0, str(ROOT))
     import web_backend
     from tests.test_trial_intent_decisions import manager
@@ -21,7 +22,10 @@ def serve():
     from src.simulated_time import get_simulated_time
 
     get_simulated_time().set_current_time(datetime(2027, 1, 11, 9))
-    web_backend.init_manager(manager(KnowledgeBase()))
+    kb = KnowledgeBase()
+    web_backend.init_manager(manager(kb))
+    if configure:
+        configure(web_backend, kb)
     server = make_server("127.0.0.1", 0, web_backend.app, threaded=True)
     print(f"READY {server.server_port}", flush=True)
     server.serve_forever()
@@ -29,6 +33,7 @@ def serve():
 
 def exercise(page, url, artifact):
     page.set_default_timeout(15000)
+    page.set_default_navigation_timeout(60000)
     page.goto(url, wait_until="domcontentloaded")
     replies = []
     errors = []
@@ -190,12 +195,27 @@ def main():
     args = parser.parse_args()
     from playwright.sync_api import sync_playwright
 
+    with local_server(args.server_python, __file__) as (url, root):
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=args.chrome)
+            page = browser.new_page(viewport={"width": 1440, "height": 950}, locale="zh-CN")
+            exercise(page, url, args.screenshot)
+            with browser.new_context() as context:
+                multi_card_browser(context.new_page(), url)
+            with browser.new_context() as context:
+                repeat_time_browser(context.new_page(), url, args.screenshot)
+            browser.close()
+        assert not list((root / "out").rglob("task_intent_*.json"))
+
+
+@contextmanager
+def local_server(server_python, script):
     with tempfile.TemporaryDirectory(prefix="seagent-guided-browser-") as tmp:
-        env = dict(os.environ, SEAGENT_RESULT_DIR=tmp + "/out", SEAGENT_LOG_DIR=tmp + "/log",
+        env = dict(os.environ, SEAGENT_TEST_RESULT_DIR=tmp + "/out", SEAGENT_RESULT_DIR=tmp + "/out", SEAGENT_LOG_DIR=tmp + "/log",
                    SEAGENT_DRAFT_DB=tmp + "/draft.db", SEAGENT_ROS2_ID_DIR=tmp + "/ids",
                    ENABLE_MCP="0", DISABLE_HOT_RELOAD="1", PYTHONDONTWRITEBYTECODE="1")
         with open(tmp + "/server.log", "w") as log:
-            proc = subprocess.Popen([args.server_python, __file__, "--serve"], cwd=ROOT,
+            proc = subprocess.Popen([server_python, script, "--serve"], cwd=ROOT,
                                     env=env, stdout=subprocess.PIPE, stderr=log, text=True)
             try:
                 for line in proc.stdout:
@@ -204,16 +224,7 @@ def main():
                         break
                 else:
                     raise RuntimeError("Local test server failed to start")
-                with sync_playwright() as playwright:
-                    browser = playwright.chromium.launch(executable_path=args.chrome)
-                    page = browser.new_page(viewport={"width": 1440, "height": 950}, locale="zh-CN")
-                    exercise(page, f"http://127.0.0.1:{port}", args.screenshot)
-                    with browser.new_context() as context:
-                        multi_card_browser(context.new_page(), f"http://127.0.0.1:{port}")
-                    with browser.new_context() as context:
-                        repeat_time_browser(context.new_page(), f"http://127.0.0.1:{port}", args.screenshot)
-                    browser.close()
-                assert not list(Path(tmp, "out").rglob("task_intent_*.json"))
+                yield f"http://127.0.0.1:{port}", Path(tmp)
             finally:
                 proc.terminate()
                 proc.wait(timeout=10)

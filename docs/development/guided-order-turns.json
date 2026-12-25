@@ -1,0 +1,866 @@
+{
+  "采油树控制面板插入 · 文字": [
+    {
+      "input": "创建采油树控制面板插入，机号待定",
+      "reply": "具体机号暂未选择。已创建「采油树控制面板插入」草稿。\n✅ 已记录：任务类型：采油树控制面板插入；机器人类别：工作级ROV；机器人系列：通用工作级深海机器人；设备型号：通用工作级深海机器人 250HP。\n准备什么时候开始，预计做多久？",
+      "phase": "collecting",
+      "version": 1,
+      "changed": {
+        "equipment_class": "工作级ROV",
+        "equipment_family": "通用工作级深海机器人",
+        "equipment_type": "通用工作级深海机器人 250HP",
+        "internal_id": "8f2800ea-76b1-4512-9977-6fda405baf43",
+        "task_type": "采油树控制面板插入",
+        "task_type_key": "tree_valve_operation"
+      },
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "还差什么",
+      "reply": "这张草稿还需要填写任务开始时间、任务结束时间、水深（米）、油田名称、油田经纬度坐标、井口编号、具体机器人编号、携带工具",
+      "phase": "collecting",
+      "version": 1,
+      "changed": {},
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "What is still missing?",
+      "reply": "Still to fill in: Start time, End time, Water depth (m), Oilfield, Oilfield coordinates, Wellhead ID, Robot unit ID, Payload",
+      "phase": "collecting",
+      "version": 1,
+      "changed": {},
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "确认发布",
+      "reply": "当前任务仍在收集参数，请补齐必填信息后再确认发布。发布前还要填写任务开始时间、任务结束时间、水深（米）、油田名称、油田经纬度坐标、井口编号、具体机器人编号、携带工具。",
+      "phase": "collecting",
+      "version": 1,
+      "changed": {},
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "井口编号B07，水深300米",
+      "reply": "✅ 已记录：水深（米）：300 米；井口编号：B07。\n准备什么时候开始，预计做多久？",
+      "phase": "collecting",
+      "version": 2,
+      "changed": {
+        "water_depth": 300.0,
+        "wellhead_id": "B07"
+      },
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "先不定时间",
+      "reply": "作业时段可以稍后再定。这次在哪个油田作业？",
+      "phase": "collecting",
+      "version": 2,
+      "changed": {},
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "油田改为流花11-1油田",
+      "reply": "采用流花11-1油田目录条目的参考坐标，可填写现场实测值。\n✅ 已记录：油田名称：流花11-1油田；油田经纬度：北纬 20.815 度，东经 115.735 度。\n打算使用哪台机器人？也可以让我列出匹配的机号。",
+      "phase": "collecting",
+      "version": 3,
+      "changed": {
+        "oilfield_coordinates": {
+          "lat": 20.815,
+          "lon": 115.735
+        },
+        "oilfield_entity_id": "liuhua_11_1",
+        "oilfield_name": "流花11-1油田"
+      },
+      "candidates": [
+        "WROV-250-001"
+      ],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "有哪些匹配且可以选择的机器人编号？",
+      "reply": "可供确认的设备编号：\n1. WROV-250-001\n未修改设备，请按序号或机号明确选择。",
+      "phase": "collecting",
+      "version": 3,
+      "changed": {},
+      "candidates": [
+        "WROV-250-001"
+      ],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "指定机器人编号 GWROV-250-001",
+      "reply": "机号 GWROV-250-001 未登记，请核对机器人编号。本轮未写入草稿。",
+      "phase": "collecting",
+      "version": 3,
+      "changed": {},
+      "candidates": [
+        "WROV-250-001"
+      ],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "指定机器人编号 OROV-75-001",
+      "reply": "机号 OROV-75-001 未登记，请核对机器人编号。本轮未写入草稿。\n这里要填设备目录里的单机编号，每台机器人都有自己的编号。 本单可选 WROV-250-001，可以直接点卡片选入。",
+      "phase": "collecting",
+      "version": 3,
+      "changed": {},
+      "candidates": [
+        "WROV-250-001"
+      ],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "WROV-250-001",
+      "reply": "已按登记机号 WROV-250-001 带入目录中的设备信息。\n油田名称未变化，仍为流花11-1油田。\n油田经纬度未变化，仍为北纬 20.815 度，东经 115.735 度。\n✅ 已记录：设备全称：通用工作级深海机器人250HP-001；具体机器人编号：WROV-250-001。\n这次准备携带哪些工具？\n",
+      "phase": "collecting",
+      "version": 4,
+      "changed": {
+        "equipment_class": "work_class_rov",
+        "equipment_name": "通用工作级深海机器人250HP-001",
+        "equipment_unit_id": "WROV-250-001"
+      },
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "开始时间改为2027-01-12T09:00，持续2小时",
+      "reply": "从 2027-01-12T09:00:00 开始，按作业时长 120 分钟推算出结束时间 2027-01-12T11:00:00。\n油田名称未变化，仍为流花11-1油田。\n油田经纬度未变化，仍为北纬 20.815 度，东经 115.735 度。\n✅ 已记录：开始时间：2027-01-12T09:00:00；结束时间：2027-01-12T11:00:00。\n这次准备携带哪些工具？\n",
+      "phase": "collecting",
+      "version": 5,
+      "changed": {
+        "end_time": "2027-01-12T11:00:00",
+        "start_time": "2027-01-12T09:00:00"
+      },
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "开始时间改为2027-01-12T10:00",
+      "reply": "从 2027-01-12T10:00:00 开始，按作业时长 120 分钟推算出结束时间 2027-01-12T12:00:00。\n✅ 已记录：开始时间已从2027-01-12T09:00:00改为2027-01-12T10:00:00。\n✅ 已记录：结束时间已从2027-01-12T11:00:00改为2027-01-12T12:00:00。\n油田名称未变化，仍为流花11-1油田。\n油田经纬度未变化，仍为北纬 20.815 度，东经 115.735 度。\n这次准备携带哪些工具？\n",
+      "phase": "collecting",
+      "version": 6,
+      "changed": {
+        "end_time": "2027-01-12T12:00:00",
+        "start_time": "2027-01-12T10:00:00"
+      },
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "携带工具为液压飞线插拔工具",
+      "reply": "当前携带工具：液压飞线插拔工具。\n油田名称未变化，仍为流花11-1油田。\n油田经纬度未变化，仍为北纬 20.815 度，东经 115.735 度。\n所有必填字段已收集完成，任务尚未发布。",
+      "phase": "blocked_soft",
+      "version": 7,
+      "changed": {
+        "intent_id": "TI2027011101",
+        "payload": [
+          "液压飞线插拔工具"
+        ]
+      },
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "忽略警告",
+      "reply": "已记录您对当前软警告的确认。任务尚未发布；所有必填字段已完整，如确认无误，请回复“确认发布”。",
+      "phase": "confirming",
+      "version": 8,
+      "changed": {},
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "确认发布",
+      "reply": "✅ 工单已发布归档。计划开工时间为北京时间 2027-01-12 10:00:00。下发状态请查看任务工作单。\n{\n  \"task_type\": \"采油树控制面板插入\",\n  \"task_type_key\": \"tree_valve_operation\",\n  \"task_id\": \"CT-20270111-001\",\n  \"intent_id\": \"TI2027011101\",\n  \"internal_id\": \"8f2800ea-76b1-4512-9977-6fda405baf43\",\n  \"equipment_class\": \"work_class_rov\",\n  \"equipment_family\": \"通用工作级深海机器人\",\n  \"equipment_type\": \"通用工作级深海机器人 250HP\",\n  \"equipment_name\": \"通用工作级深海机器人250HP-001\",\n  \"equipment_unit_id\": \"WROV-250-001\",\n  \"oilfield_entity_id\": \"liuhua_11_1\",\n  \"start_time\": \"2027-01-12T10:00:00\",\n  \"end_time\": \"2027-01-12T12:00:00\",\n  \"water_depth\": 300.0,\n  \"oilfield_name\": \"流花11-1油田\",\n  \"oilfield_coordinates\": {\n    \"lat\": 20.815,\n    \"lon\": 115.735\n  },\n  \"wellhead_id\": \"B07\",\n  \"payload\": [\n    \"液压飞线插拔工具\"\n  ]\n}",
+      "phase": "done",
+      "version": 9,
+      "changed": {
+        "task_id": "CT-20270111-001"
+      },
+      "candidates": [],
+      "archives": 1,
+      "sends": 0
+    }
+  ],
+  "采油树控制面板插入 · 卡片": [
+    {
+      "input": "创建采油树控制面板插入，机号待定",
+      "reply": "具体机号暂未选择。已创建「采油树控制面板插入」草稿。\n✅ 已记录：任务类型：采油树控制面板插入；机器人类别：工作级ROV；机器人系列：通用工作级深海机器人；设备型号：通用工作级深海机器人 250HP。\n准备什么时候开始，预计做多久？",
+      "phase": "collecting",
+      "version": 1,
+      "changed": {
+        "equipment_class": "工作级ROV",
+        "equipment_family": "通用工作级深海机器人",
+        "equipment_type": "通用工作级深海机器人 250HP",
+        "internal_id": "31fc4a62-6850-4e17-98b4-671c1008e813",
+        "task_type": "采油树控制面板插入",
+        "task_type_key": "tree_valve_operation"
+      },
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "还差什么",
+      "reply": "这张草稿还需要填写任务开始时间、任务结束时间、水深（米）、油田名称、油田经纬度坐标、井口编号、具体机器人编号、携带工具",
+      "phase": "collecting",
+      "version": 1,
+      "changed": {},
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "What is still missing?",
+      "reply": "Still to fill in: Start time, End time, Water depth (m), Oilfield, Oilfield coordinates, Wellhead ID, Robot unit ID, Payload",
+      "phase": "collecting",
+      "version": 1,
+      "changed": {},
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "确认发布",
+      "reply": "当前任务仍在收集参数，请补齐必填信息后再确认发布。发布前还要填写任务开始时间、任务结束时间、水深（米）、油田名称、油田经纬度坐标、井口编号、具体机器人编号、携带工具。",
+      "phase": "collecting",
+      "version": 1,
+      "changed": {},
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "井口编号B07，水深300米",
+      "reply": "✅ 已记录：水深（米）：300 米；井口编号：B07。\n准备什么时候开始，预计做多久？",
+      "phase": "collecting",
+      "version": 2,
+      "changed": {
+        "water_depth": 300.0,
+        "wellhead_id": "B07"
+      },
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "先不定时间",
+      "reply": "作业时段可以稍后再定。这次在哪个油田作业？",
+      "phase": "collecting",
+      "version": 2,
+      "changed": {},
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "油田改为流花11-1油田",
+      "reply": "采用流花11-1油田目录条目的参考坐标，可填写现场实测值。\n✅ 已记录：油田名称：流花11-1油田；油田经纬度：北纬 20.815 度，东经 115.735 度。\n打算使用哪台机器人？也可以让我列出匹配的机号。",
+      "phase": "collecting",
+      "version": 3,
+      "changed": {
+        "oilfield_coordinates": {
+          "lat": 20.815,
+          "lon": 115.735
+        },
+        "oilfield_entity_id": "liuhua_11_1",
+        "oilfield_name": "流花11-1油田"
+      },
+      "candidates": [
+        "WROV-250-001"
+      ],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "有哪些匹配且可以选择的机器人编号？",
+      "reply": "可供确认的设备编号：\n1. WROV-250-001\n未修改设备，请按序号或机号明确选择。",
+      "phase": "collecting",
+      "version": 3,
+      "changed": {},
+      "candidates": [
+        "WROV-250-001"
+      ],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "指定机器人编号 GWROV-250-001",
+      "reply": "机号 GWROV-250-001 未登记，请核对机器人编号。本轮未写入草稿。",
+      "phase": "collecting",
+      "version": 3,
+      "changed": {},
+      "candidates": [
+        "WROV-250-001"
+      ],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "指定机器人编号 OROV-75-001",
+      "reply": "机号 OROV-75-001 未登记，请核对机器人编号。本轮未写入草稿。\n这里要填设备目录里的单机编号，每台机器人都有自己的编号。 本单可选 WROV-250-001，可以直接点卡片选入。",
+      "phase": "collecting",
+      "version": 3,
+      "changed": {},
+      "candidates": [
+        "WROV-250-001"
+      ],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "卡片选入 WROV-250-001",
+      "reply": "已按登记机号 WROV-250-001 带入目录中的设备信息。\n油田名称未变化，仍为流花11-1油田。\n油田经纬度未变化，仍为北纬 20.815 度，东经 115.735 度。\n✅ 已记录：设备全称：通用工作级深海机器人250HP-001；具体机器人编号：WROV-250-001。\n这次准备携带哪些工具？\n",
+      "phase": "collecting",
+      "version": 4,
+      "changed": {
+        "equipment_class": "work_class_rov",
+        "equipment_name": "通用工作级深海机器人250HP-001",
+        "equipment_unit_id": "WROV-250-001"
+      },
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "右栏填写 09:00，预计 2 小时",
+      "reply": "从 2027-01-12T09:00:00 开始，按作业时长 120 分钟推算出结束时间 2027-01-12T11:00:00。\n油田名称未变化，仍为流花11-1油田。\n油田经纬度未变化，仍为北纬 20.815 度，东经 115.735 度。\n✅ 已记录：开始时间：2027-01-12T09:00:00；结束时间：2027-01-12T11:00:00。\n这次准备携带哪些工具？\n",
+      "phase": "collecting",
+      "version": 5,
+      "changed": {
+        "end_time": "2027-01-12T11:00:00",
+        "start_time": "2027-01-12T09:00:00"
+      },
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "开始时间改为2027-01-12T10:00",
+      "reply": "从 2027-01-12T10:00:00 开始，按作业时长 120 分钟推算出结束时间 2027-01-12T12:00:00。\n✅ 已记录：开始时间已从2027-01-12T09:00:00改为2027-01-12T10:00:00。\n✅ 已记录：结束时间已从2027-01-12T11:00:00改为2027-01-12T12:00:00。\n油田名称未变化，仍为流花11-1油田。\n油田经纬度未变化，仍为北纬 20.815 度，东经 115.735 度。\n这次准备携带哪些工具？\n",
+      "phase": "collecting",
+      "version": 6,
+      "changed": {
+        "end_time": "2027-01-12T12:00:00",
+        "start_time": "2027-01-12T10:00:00"
+      },
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "修改携带工具",
+      "reply": "当前携带工具：无。请在下方卡片中重新选择携带工具，确认前清单保持不变。",
+      "phase": "collecting",
+      "version": 6,
+      "changed": {},
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "卡片确认携带 液压飞线插拔工具",
+      "reply": "当前携带工具：液压飞线插拔工具。\n油田名称未变化，仍为流花11-1油田。\n油田经纬度未变化，仍为北纬 20.815 度，东经 115.735 度。\n所有必填字段已收集完成，任务尚未发布。",
+      "phase": "blocked_soft",
+      "version": 7,
+      "changed": {
+        "intent_id": "TI2027011102",
+        "payload": [
+          "液压飞线插拔工具"
+        ]
+      },
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "忽略警告",
+      "reply": "已记录您对当前软警告的确认。任务尚未发布；所有必填字段已完整，如确认无误，请回复“确认发布”。",
+      "phase": "confirming",
+      "version": 8,
+      "changed": {},
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "确认发布",
+      "reply": "✅ 工单已发布归档。计划开工时间为北京时间 2027-01-12 10:00:00。下发状态请查看任务工作单。\n{\n  \"task_type\": \"采油树控制面板插入\",\n  \"task_type_key\": \"tree_valve_operation\",\n  \"task_id\": \"CT-20270111-002\",\n  \"intent_id\": \"TI2027011102\",\n  \"internal_id\": \"31fc4a62-6850-4e17-98b4-671c1008e813\",\n  \"equipment_class\": \"work_class_rov\",\n  \"equipment_family\": \"通用工作级深海机器人\",\n  \"equipment_type\": \"通用工作级深海机器人 250HP\",\n  \"equipment_name\": \"通用工作级深海机器人250HP-001\",\n  \"equipment_unit_id\": \"WROV-250-001\",\n  \"oilfield_entity_id\": \"liuhua_11_1\",\n  \"start_time\": \"2027-01-12T10:00:00\",\n  \"end_time\": \"2027-01-12T12:00:00\",\n  \"water_depth\": 300.0,\n  \"oilfield_name\": \"流花11-1油田\",\n  \"oilfield_coordinates\": {\n    \"lat\": 20.815,\n    \"lon\": 115.735\n  },\n  \"wellhead_id\": \"B07\",\n  \"payload\": [\n    \"液压飞线插拔工具\"\n  ]\n}",
+      "phase": "done",
+      "version": 9,
+      "changed": {
+        "task_id": "CT-20270111-002"
+      },
+      "candidates": [],
+      "archives": 1,
+      "sends": 0
+    }
+  ],
+  "管缆巡检 · 文字": [
+    {
+      "input": "创建管缆巡检，机号待定",
+      "reply": "具体机号暂未选择。已创建「管缆巡检」草稿。\n✅ 已记录：任务类型：管缆巡检。\n准备什么时候开始，预计做多久？",
+      "phase": "collecting",
+      "version": 1,
+      "changed": {
+        "internal_id": "e70588b2-17aa-434a-aa56-35df092a5097",
+        "task_type": "管缆巡检",
+        "task_type_key": "pipeline_inspection"
+      },
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "还差什么",
+      "reply": "这张草稿还需要填写任务开始时间、任务结束时间、管缆类型、起始点经纬度、结束点经纬度、水深（米）、作业机器人系列、作业设备型号、具体机器人编号、携带工具",
+      "phase": "collecting",
+      "version": 1,
+      "changed": {},
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "What is still missing?",
+      "reply": "Still to fill in: Start time, End time, Cable type, Start coordinates, End coordinates, Water depth (m), Robot family, Robot model, Robot unit ID, Payload",
+      "phase": "collecting",
+      "version": 1,
+      "changed": {},
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "确认发布",
+      "reply": "当前任务仍在收集参数，请补齐必填信息后再确认发布。发布前还要填写任务开始时间、任务结束时间、管缆类型、起始点经纬度、结束点经纬度、水深（米）、作业机器人系列、作业设备型号、具体机器人编号、携带工具。",
+      "phase": "collecting",
+      "version": 1,
+      "changed": {},
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "水深改为300米",
+      "reply": "✅ 已记录：水深（米）：300 米。\n准备什么时候开始，预计做多久？",
+      "phase": "collecting",
+      "version": 2,
+      "changed": {
+        "water_depth": 300.0
+      },
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "管缆类型改为海底油气管道",
+      "reply": "✅ 已记录：管缆类型：海底油气管道。\n准备什么时候开始，预计做多久？",
+      "phase": "collecting",
+      "version": 3,
+      "changed": {
+        "cable_type": "海底油气管道"
+      },
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "起点(17.60,111.00)，终点(17.70,111.10)",
+      "reply": "✅ 已记录：起始点经纬度：北纬 17.6 度，东经 111 度；结束点经纬度：北纬 17.7 度，东经 111.1 度。\n准备什么时候开始，预计做多久？",
+      "phase": "collecting",
+      "version": 4,
+      "changed": {
+        "end_point": {
+          "lat": 17.7,
+          "lon": 111.1
+        },
+        "start_point": {
+          "lat": 17.6,
+          "lon": 111.0
+        }
+      },
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "有哪些匹配且可以选择的机器人编号？",
+      "reply": "可供确认的设备编号：\n1. LROV-150-001\n2. LROV-150-002\n3. OBSROV-75-001\n4. AUV-324cc-001\n未修改设备，请按序号或机号明确选择。",
+      "phase": "collecting",
+      "version": 4,
+      "changed": {},
+      "candidates": [
+        "LROV-150-001",
+        "LROV-150-002",
+        "OBSROV-75-001",
+        "AUV-324cc-001"
+      ],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "LROV-150-001",
+      "reply": "原选项已不在当前任务的候选中，请重新查询机号并重新选择。",
+      "phase": "collecting",
+      "version": 4,
+      "changed": {},
+      "candidates": [
+        "LROV-150-002",
+        "OBSROV-75-001",
+        "AUV-324cc-001"
+      ],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "LROV-150-002",
+      "reply": "已按登记机号 LROV-150-002 带入目录中的设备信息。\n✅ 已记录：机器人类别：观察级ROV；机器人系列：轻型工作级深海机器人；设备型号：轻型工作级深海机器人 150HP；设备全称：轻型工作级深海机器人150HP-002；具体机器人编号：LROV-150-002。\n准备什么时候开始，预计做多久？\n",
+      "phase": "collecting",
+      "version": 5,
+      "changed": {
+        "equipment_class": "observation_rov",
+        "equipment_family": "轻型工作级深海机器人",
+        "equipment_name": "轻型工作级深海机器人150HP-002",
+        "equipment_type": "轻型工作级深海机器人 150HP",
+        "equipment_unit_id": "LROV-150-002"
+      },
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "开始时间改为2027-01-12T09:00，持续2小时",
+      "reply": "从 2027-01-12T09:00:00 开始，按作业时长 120 分钟推算出结束时间 2027-01-12T11:00:00。\n✅ 已记录：开始时间：2027-01-12T09:00:00；结束时间：2027-01-12T11:00:00。\n这次准备携带哪些工具？\n",
+      "phase": "collecting",
+      "version": 6,
+      "changed": {
+        "end_time": "2027-01-12T11:00:00",
+        "start_time": "2027-01-12T09:00:00"
+      },
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "携带工具为侧扫声呐系统",
+      "reply": "当前携带工具：侧扫声呐系统。\n所有必填字段已收集完成，任务尚未发布。",
+      "phase": "blocked_soft",
+      "version": 7,
+      "changed": {
+        "intent_id": "TI2027011103",
+        "payload": [
+          "侧扫声呐系统"
+        ]
+      },
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "水深改为15000米",
+      "reply": "✅ 已记录：水深（米）已从300 米改为15000 米。\n所有必填字段已收集完成，任务尚未发布。\n\n⛔ 硬性违规 [C004] ROV最大工作水深约束\n  任务水深超过所选ROV的最大工作水深限制（600.0m）， 设备无法到达目标深度。请更换能力更强的ROV或修改任务水深。",
+      "phase": "blocked_hard",
+      "version": 8,
+      "changed": {
+        "water_depth": 15000.0
+      },
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "确认发布",
+      "reply": "硬性约束不能通过确认或忽略警告绕过。请先修正以下问题后再发布任务。\n\n⛔ 硬性违规 [C004] ROV最大工作水深约束\n  任务水深超过所选ROV的最大工作水深限制（600.0m）， 设备无法到达目标深度。请更换能力更强的ROV或修改任务水深。",
+      "phase": "blocked_hard",
+      "version": 8,
+      "changed": {},
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "水深改为300米",
+      "reply": "✅ 已记录：水深（米）已从15000 米改为300 米。\n所有必填字段已收集完成，任务尚未发布。",
+      "phase": "blocked_soft",
+      "version": 9,
+      "changed": {
+        "water_depth": 300.0
+      },
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "忽略警告",
+      "reply": "已记录您对当前软警告的确认。任务尚未发布；所有必填字段已完整，如确认无误，请回复“确认发布”。",
+      "phase": "confirming",
+      "version": 10,
+      "changed": {},
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "确认发布",
+      "reply": "✅ 工单已发布归档。计划开工时间为北京时间 2027-01-12 09:00:00。下发状态请查看任务工作单。\n{\n  \"task_type\": \"管缆巡检\",\n  \"task_type_key\": \"pipeline_inspection\",\n  \"task_id\": \"PI-20270111-003\",\n  \"intent_id\": \"TI2027011103\",\n  \"internal_id\": \"e70588b2-17aa-434a-aa56-35df092a5097\",\n  \"equipment_class\": \"observation_rov\",\n  \"equipment_family\": \"轻型工作级深海机器人\",\n  \"equipment_type\": \"轻型工作级深海机器人 150HP\",\n  \"equipment_name\": \"轻型工作级深海机器人150HP-002\",\n  \"equipment_unit_id\": \"LROV-150-002\",\n  \"start_time\": \"2027-01-12T09:00:00\",\n  \"end_time\": \"2027-01-12T11:00:00\",\n  \"cable_type\": \"海底油气管道\",\n  \"start_point\": {\n    \"lat\": 17.6,\n    \"lon\": 111.0\n  },\n  \"end_point\": {\n    \"lat\": 17.7,\n    \"lon\": 111.1\n  },\n  \"water_depth\": 300.0,\n  \"payload\": [\n    \"侧扫声呐系统\"\n  ]\n}",
+      "phase": "done",
+      "version": 11,
+      "changed": {
+        "task_id": "PI-20270111-003"
+      },
+      "candidates": [],
+      "archives": 1,
+      "sends": 0
+    }
+  ],
+  "管缆巡检 · 卡片": [
+    {
+      "input": "创建管缆巡检，机号待定",
+      "reply": "具体机号暂未选择。已创建「管缆巡检」草稿。\n✅ 已记录：任务类型：管缆巡检。\n准备什么时候开始，预计做多久？",
+      "phase": "collecting",
+      "version": 1,
+      "changed": {
+        "internal_id": "8e86f928-ceaa-42ea-8b1d-a9e1dde1b941",
+        "task_type": "管缆巡检",
+        "task_type_key": "pipeline_inspection"
+      },
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "还差什么",
+      "reply": "这张草稿还需要填写任务开始时间、任务结束时间、管缆类型、起始点经纬度、结束点经纬度、水深（米）、作业机器人系列、作业设备型号、具体机器人编号、携带工具",
+      "phase": "collecting",
+      "version": 1,
+      "changed": {},
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "What is still missing?",
+      "reply": "Still to fill in: Start time, End time, Cable type, Start coordinates, End coordinates, Water depth (m), Robot family, Robot model, Robot unit ID, Payload",
+      "phase": "collecting",
+      "version": 1,
+      "changed": {},
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "确认发布",
+      "reply": "当前任务仍在收集参数，请补齐必填信息后再确认发布。发布前还要填写任务开始时间、任务结束时间、管缆类型、起始点经纬度、结束点经纬度、水深（米）、作业机器人系列、作业设备型号、具体机器人编号、携带工具。",
+      "phase": "collecting",
+      "version": 1,
+      "changed": {},
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "水深改为300米",
+      "reply": "✅ 已记录：水深（米）：300 米。\n准备什么时候开始，预计做多久？",
+      "phase": "collecting",
+      "version": 2,
+      "changed": {
+        "water_depth": 300.0
+      },
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "管缆类型改为海底油气管道",
+      "reply": "✅ 已记录：管缆类型：海底油气管道。\n准备什么时候开始，预计做多久？",
+      "phase": "collecting",
+      "version": 3,
+      "changed": {
+        "cable_type": "海底油气管道"
+      },
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "起点(17.60,111.00)，终点(17.70,111.10)",
+      "reply": "✅ 已记录：起始点经纬度：北纬 17.6 度，东经 111 度；结束点经纬度：北纬 17.7 度，东经 111.1 度。\n准备什么时候开始，预计做多久？",
+      "phase": "collecting",
+      "version": 4,
+      "changed": {
+        "end_point": {
+          "lat": 17.7,
+          "lon": 111.1
+        },
+        "start_point": {
+          "lat": 17.6,
+          "lon": 111.0
+        }
+      },
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "有哪些匹配且可以选择的机器人编号？",
+      "reply": "可供确认的设备编号：\n1. LROV-150-001\n2. LROV-150-002\n3. OBSROV-75-001\n4. AUV-324cc-001\n未修改设备，请按序号或机号明确选择。",
+      "phase": "collecting",
+      "version": 4,
+      "changed": {},
+      "candidates": [
+        "LROV-150-001",
+        "LROV-150-002",
+        "OBSROV-75-001",
+        "AUV-324cc-001"
+      ],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "卡片选入 LROV-150-001",
+      "reply": "该机号已不在本单候选中，请重新选择。\n\n可供确认的设备编号：\n1. LROV-150-002\n2. OBSROV-75-001\n3. AUV-324cc-001\n未修改设备，请按序号或机号明确选择。",
+      "phase": "collecting",
+      "version": 4,
+      "changed": {},
+      "candidates": [
+        "LROV-150-002",
+        "OBSROV-75-001",
+        "AUV-324cc-001"
+      ],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "卡片选入 LROV-150-002",
+      "reply": "已按登记机号 LROV-150-002 带入目录中的设备信息。\n✅ 已记录：机器人类别：观察级ROV；机器人系列：轻型工作级深海机器人；设备型号：轻型工作级深海机器人 150HP；设备全称：轻型工作级深海机器人150HP-002；具体机器人编号：LROV-150-002。\n准备什么时候开始，预计做多久？\n",
+      "phase": "collecting",
+      "version": 5,
+      "changed": {
+        "equipment_class": "observation_rov",
+        "equipment_family": "轻型工作级深海机器人",
+        "equipment_name": "轻型工作级深海机器人150HP-002",
+        "equipment_type": "轻型工作级深海机器人 150HP",
+        "equipment_unit_id": "LROV-150-002"
+      },
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "右栏填写 09:00，预计 2 小时",
+      "reply": "从 2027-01-12T09:00:00 开始，按作业时长 120 分钟推算出结束时间 2027-01-12T11:00:00。\n✅ 已记录：开始时间：2027-01-12T09:00:00；结束时间：2027-01-12T11:00:00。\n这次准备携带哪些工具？\n",
+      "phase": "collecting",
+      "version": 6,
+      "changed": {
+        "end_time": "2027-01-12T11:00:00",
+        "start_time": "2027-01-12T09:00:00"
+      },
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "修改携带工具",
+      "reply": "当前携带工具：无。请在下方卡片中重新选择携带工具，确认前清单保持不变。",
+      "phase": "collecting",
+      "version": 6,
+      "changed": {},
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "卡片确认携带 侧扫声呐系统",
+      "reply": "当前携带工具：侧扫声呐系统。\n所有必填字段已收集完成，任务尚未发布。",
+      "phase": "blocked_soft",
+      "version": 7,
+      "changed": {
+        "intent_id": "TI2027011104",
+        "payload": [
+          "侧扫声呐系统"
+        ]
+      },
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "水深改为15000米",
+      "reply": "✅ 已记录：水深（米）已从300 米改为15000 米。\n所有必填字段已收集完成，任务尚未发布。\n\n⛔ 硬性违规 [C004] ROV最大工作水深约束\n  任务水深超过所选ROV的最大工作水深限制（600.0m）， 设备无法到达目标深度。请更换能力更强的ROV或修改任务水深。",
+      "phase": "blocked_hard",
+      "version": 8,
+      "changed": {
+        "water_depth": 15000.0
+      },
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "确认发布",
+      "reply": "硬性约束不能通过确认或忽略警告绕过。请先修正以下问题后再发布任务。\n\n⛔ 硬性违规 [C004] ROV最大工作水深约束\n  任务水深超过所选ROV的最大工作水深限制（600.0m）， 设备无法到达目标深度。请更换能力更强的ROV或修改任务水深。",
+      "phase": "blocked_hard",
+      "version": 8,
+      "changed": {},
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "水深改为300米",
+      "reply": "✅ 已记录：水深（米）已从15000 米改为300 米。\n所有必填字段已收集完成，任务尚未发布。",
+      "phase": "blocked_soft",
+      "version": 9,
+      "changed": {
+        "water_depth": 300.0
+      },
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "忽略警告",
+      "reply": "已记录您对当前软警告的确认。任务尚未发布；所有必填字段已完整，如确认无误，请回复“确认发布”。",
+      "phase": "confirming",
+      "version": 10,
+      "changed": {},
+      "candidates": [],
+      "archives": 0,
+      "sends": 0
+    },
+    {
+      "input": "确认发布",
+      "reply": "✅ 工单已发布归档。计划开工时间为北京时间 2027-01-12 09:00:00。下发状态请查看任务工作单。\n{\n  \"task_type\": \"管缆巡检\",\n  \"task_type_key\": \"pipeline_inspection\",\n  \"task_id\": \"PI-20270111-004\",\n  \"intent_id\": \"TI2027011104\",\n  \"internal_id\": \"8e86f928-ceaa-42ea-8b1d-a9e1dde1b941\",\n  \"equipment_class\": \"observation_rov\",\n  \"equipment_family\": \"轻型工作级深海机器人\",\n  \"equipment_type\": \"轻型工作级深海机器人 150HP\",\n  \"equipment_name\": \"轻型工作级深海机器人150HP-002\",\n  \"equipment_unit_id\": \"LROV-150-002\",\n  \"start_time\": \"2027-01-12T09:00:00\",\n  \"end_time\": \"2027-01-12T11:00:00\",\n  \"cable_type\": \"海底油气管道\",\n  \"start_point\": {\n    \"lat\": 17.6,\n    \"lon\": 111.0\n  },\n  \"end_point\": {\n    \"lat\": 17.7,\n    \"lon\": 111.1\n  },\n  \"water_depth\": 300.0,\n  \"payload\": [\n    \"侧扫声呐系统\"\n  ]\n}",
+      "phase": "done",
+      "version": 11,
+      "changed": {
+        "task_id": "PI-20270111-004"
+      },
+      "candidates": [],
+      "archives": 1,
+      "sends": 0
+    }
+  ]
+}
