@@ -76,3 +76,13 @@ def test_unadopted_depth_is_read_only(dm, lead, hypothetical):
     assert "陵水17-2气田" in reply
     assert ("流花11-1油田" in reply) != hypothetical
     assert bool(worksheet_options.visible_menu(dm)) != hypothetical
+
+
+def test_ordinal_after_intervening_edit_reopens_current_list(dm):
+    tree(dm, depth=330)
+    assert "1. 流花11-1油田" in readonly(dm, SITE_MENU)
+    dm.process("水深改为500米")
+    reply = readonly(dm, "第一个")
+    assert "重新选择" in reply and "1. 陵水17-2气田" in reply
+    assert not dm.task_state.get("oilfield_name")
+    assert worksheet_options.visible_menu(dm)["items"] == ["陵水17-2气田"]

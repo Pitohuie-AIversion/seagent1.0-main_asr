@@ -158,7 +158,9 @@ def choose(dm, menu, message, request_id):
     if choice is None and number and abs(number) <= len(names):
         choice = names[number - 1 if number > 0 else number]
     kind = menu["kind"]
-    if not current(dm, menu) or not choice or choice not in options(dm, kind)[1]:
+    eligible = options(dm, kind)[1]
+    if not current(dm, menu) or not choice or choice not in eligible:
+        trace(dm, request_id, kind, len(eligible), conflict="expired_or_out_of_range")
         msg = "Options changed or the number is out of range. Please select again." if dm._reply_in_english else "候选已变化或序号不在列表中，请重新选择。"
         # Generate a fresh menu as a separate read-only turn.
         return msg + "\n" + show(dm, kind, message, request_id)
@@ -197,6 +199,14 @@ def handle(dm, message, request_id):
             return unknown(dm, message, request_id)
     if kind:
         return show(dm, kind, message, request_id)
+    retired = last.get("retired_option_kind")
+    if (retired in FIELDS and not menu and not dm._job_choices and device_authorization.ordinal_choice(message)
+            and not re.search(r"(?:^|\n|：)\s*1[.、]", last.get("content", ""))):
+        trace(dm, request_id, retired, 0, conflict="superseded_menu")
+        reply = show(dm, retired, message, request_id)
+        notice = ("That list belongs to an earlier revision. Please select again."
+                  if dm._reply_in_english else "刚才的列表对应修改前的工单，请按当前候选重新选择。")
+        return notice + "\n" + reply
     if menu and menu.get("kind") == "robots" and not current(dm, menu) and (
             device_authorization.ordinal_choice(message) or device_authorization.acceptance(message)
             or text.upper() in menu["items"]):

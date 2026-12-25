@@ -621,6 +621,7 @@ class DialogueManager:
             self._reply_in_english = wants_english_reply(user_message, language)
             try:
                 urgency = analyze_urgency(user_message)
+                prior_menu = worksheet_options.visible_menu(self)
                 history_start = len(self.conversation_history)
                 before_mode = self.mode
                 if unit_card:
@@ -658,6 +659,9 @@ class DialogueManager:
                             break
                     if self.conversation_history[-1]["role"] == "assistant":
                         self.conversation_history[-1]["content"] = reply
+                        if (prior_menu and prior_menu["version"] != draft_version(self)
+                                and "option_menu" not in self.conversation_history[-1]):
+                            self.conversation_history[-1]["retired_option_kind"] = prior_menu["kind"]
                         if self._intake_prompt and self._intake_prompt[0] in reply:
                             self.conversation_history[-1]["option_prompt"] = dict(
                                 worksheet_options.binding(self), field=self._intake_prompt[1])
