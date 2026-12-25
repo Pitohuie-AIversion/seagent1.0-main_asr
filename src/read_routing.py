@@ -71,6 +71,24 @@ def planned(dm, message, route):
             return None
         target, reference, field = source["target"], source["reference"], source.get("field") or ""
         subject_text = source.get("device") or subject_text
+    if target in {"device_knowledge", "device_payloads"} and (
+            plan.relation in {"compare", "status", "limitations"} or plan.source_policy == "realtime_state"):
+        return None
+    return resolve_reference(dm, message, ctx, target, field, reference, subject_text, route.query_intent)
+
+
+def payload_question(dm, message):
+    ctx = read_context.current()
+    if not ctx or len(turn_segments(message)) != 1 or scope_draft_turn(message).excluded:
+        return None
+    source = read_source.resolve(dm.llm, message, ctx)
+    if source and source["target"] in {"tools", "device_payloads"}:
+        return resolve_reference(dm, message, ctx, source["target"], "", source["reference"],
+                                 source.get("device"), "payload_query")
+    return None
+
+
+def resolve_reference(dm, message, ctx, target, field, reference, subject_text, suggested):
     if reference == "current_menu":
         menu = ctx["menu"]
         if not menu or not worksheet_options.current(dm, ctx):
@@ -84,8 +102,6 @@ def planned(dm, message, route):
         target = "field_help" if target == "field_help" else worksheet_options.KINDS.get(field, "field_help")
     if target in {"device_knowledge", "device_payloads"}:
         # Live status, comparisons and specialized telemetry keep their own evidence path.
-        if plan.relation in {"compare", "status", "limitations"} or plan.source_policy == "realtime_state":
-            return None
         alias, matches = dm.kb._find_query_entity_targets(message)
         subject = alias if matches else ""
         if not subject and subject_text:
@@ -96,8 +112,8 @@ def planned(dm, message, route):
                 subject = named
         if not subject:
             return ReadRequest("clarify_device")
-        return ReadRequest(target, subject=subject, suggested=route.query_intent)
-    return ReadRequest(target, field, suggested=route.query_intent)
+        return ReadRequest(target, subject=subject, suggested=suggested)
+    return ReadRequest(target, field, suggested=suggested)
 
 
 def answer(dm, message, request_id, request):

@@ -83,3 +83,15 @@ def test_confirmed_schedule_answer_cannot_be_diverted_to_missing_fields():
     end = datetime.fromisoformat(dm.task_state["end_time"])
     assert (end - start).total_seconds() == 10800
     readonly(dm, "如果5小时后开始，预计3小时呢？")
+
+
+@pytest.mark.parametrize("target,menu", [("tools", True), ("other", False)])
+def test_optional_tools_and_saved_inventory_use_distinct_sources(monkeypatch, target, menu):
+    dm = manager(KnowledgeBase())
+    tree(dm)
+    monkeypatch.setattr(dm.llm, "generate_json", lambda *a, **kw: dict(target=target, reference="explicit"))
+    reply = readonly(dm, "这次能额外带哪些工具下去？" if menu else "目前携带哪些工具？")
+    if menu:
+        assert dm.conversation_history[-1]["option_menu"]["kind"] == "tools"
+    else:
+        assert "当前携带工具" in reply and "option_menu" not in dm.conversation_history[-1]

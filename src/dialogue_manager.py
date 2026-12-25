@@ -3108,6 +3108,11 @@ class DialogueManager:
         if (has_draft and tools.read and not tools.edits and tools_only
                 and not execution_control_requested and self.phase not in {"done", "rejected"}):
             decision_trace.hold("tools_read")
+            if tools.read == "query" or (tools.read == "keep" and original_turn.rstrip().endswith(("？", "?"))):
+                request = read_routing.payload_question(self, original_turn)
+                if request:
+                    read_context.preserve_pending_for_read(self)
+                    return read_routing.answer(self, original_turn, request_id, request)
             reply = "当前携带工具：" + payload_editor.describe(saved_tools) + "。"
             if tools.read == "recommend":
                 options = self.builder.get_required(draft_key, self.mode, self.task_state)
