@@ -1334,3 +1334,17 @@ button[data-icon], a[data-icon] { justify-content: center; }
 .history-preview-actions { justify-content: flex-end; }
 #historyReturn { margin-top: 8px; }
 [data-theme="dark"] #historyPreview { background: #13223e; color: #e1eaff; }
+
+.field-row.missing.guided { display: grid; grid-template-columns: auto 1fr auto; align-items: baseline; }
+.intake-field { min-width: 0; }
+.intake-field summary { cursor: pointer; color: var(--brand-deep, #244a81); font-size: .85rem; }
+.intake-field[open] { grid-column: 1 / -1; }
+.intake-panel { color: var(--text-primary, #213b57); padding: .7rem; margin: .35rem 0; border: 1px solid #a4b9cc; border-radius: 8px; }
+.intake-panel label { display: grid; gap: .2rem; margin-top: .55rem; }
+.intake-panel input { box-sizing: border-box; width: 100%; min-width: 0; padding: .35rem; font: inherit; color: inherit; background: transparent; border: 1px solid #97abbc; border-radius: 4px; }
+.intake-actions { display: flex; flex-wrap: wrap; gap: .45rem; margin-top: .6rem; }
+.intake-actions button { cursor: pointer; padding: .35rem .6rem; border-radius: 5px; border: 1px solid #7895ae; background: transparent; color: inherit; }
+.intake-actions button[type=submit] { background: #215b85; color: white; }
+[data-theme="dark"] .intake-field summary { color: #9cbff0; }
+
+[data-theme="dark"] .intake-panel { color: #d3e2f4; }

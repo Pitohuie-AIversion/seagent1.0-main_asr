@@ -48,3 +48,42 @@ def test_prompt_and_time_help(kb):
     assert "油田" in dm.process("先不定时间")
     assert "开始时间" in dm.process("还差什么？")
     assert dm.slot_store.version == version
+
+
+def test_field_guidance_follows_draft_and_recovers(kb):
+    dm = manager(kb)
+    dm.process("创建采油树控制面板插入，机号待定")
+
+    def slots(manager):
+        return {s["key"]: s for s in build_frontend_ui_state(manager)["slots"]}
+
+    assert slots(dm)["start_time"]["guidance"]["kind"] == "start"
+    before = dm.slot_store.version
+    dm.process("稍后填写水深")
+    restored = manager(kb)
+    restored.load_snapshot(dm.export_snapshot(), resume_draft=True)
+    depth = slots(restored)["water_depth"]
+    assert depth["status"] == "missing" and depth["guidance"]["deferred"]
+    assert restored.slot_store.version == before
+    restored.process("把水深改为315米")
+    assert slots(restored)["water_depth"]["value"] == 315
+    assert "water_depth" not in restored.deferred_guidance
+    restored.phase = "done"
+    assert not any("guidance" in s for s in slots(restored).values())
+
+
+def test_help_and_legacy_draft(kb):
+    dm = manager(kb)
+    dm.process("创建采油树控制面板插入，机号待定")
+    before = dm.slot_store.version
+    assert "实际水深" in dm.process("水深指什么？")
+    assert dm.slot_store.version == before
+    legacy = dm.export_snapshot()
+    legacy.pop("deferred_guidance", None)
+    dm.process("稍后填写水深")
+    dm.load_snapshot(legacy, resume_draft=True)
+    assert not dm.deferred_guidance
+    dm.process("稍后填写水深")
+    assert dm.deferred_guidance
+    dm.reset()
+    assert not dm.deferred_guidance

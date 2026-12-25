@@ -639,6 +639,8 @@ class DialogueManager:
                     self.mode == "normal" or self.dialogue_mode != "task_collection"
                 ):
                     reply = self._current_urgency_summary()
+                if self.deferred_guidance:
+                    self.deferred_guidance.difference_update(self.slot_store.get_task_state())
                 if len(self.conversation_history) > history_start:
                     for message in self.conversation_history[history_start:]:
                         if message["role"] == "user":
@@ -2627,7 +2629,7 @@ class DialogueManager:
                                              duration_known=bool(window and window.get("seconds")))
 
     def _process_requests(self, message: str, request_id: str) -> str:
-        if self.phase == "collecting" and (task := self.task_state.get("task_type_key")):
+        if self.phase in {"collecting", "blocked_soft", "blocked_hard", "confirming"} and (task := self.task_state.get("task_type_key")):
             text = message.strip().rstrip("。？！?!").lower()
             english = self._reply_in_english
             if text in {"作业时段指什么", "为什么需要时间", "what is the operation window"}:
@@ -2638,6 +2640,22 @@ class DialogueManager:
                 self.deferred_guidance.update(("start_time", "end_time"))
                 prompt = self._next_intake_question(self._missing_user_fields(task))
                 return self._record_urgency_reply(message, ("We can set the schedule later. " if english else "作业时段可以稍后再定。") + prompt)
+            if text.endswith(("指什么", "是什么意思")) or text.startswith("为什么要填"):
+                for field in self.builder.get_schema(task, self.mode):
+                    if field["key"] not in intake_guidance.FIELD_HELP:
+                        continue
+                    guide = intake_guidance.field_guidance(field, ())
+                    names = {guide["term"], field.get("label") or guide["term"]}
+                    if any(text in {f"{name}指什么", f"{name}是什么意思", f"为什么要填{name}"} for name in names):
+                        return self._record_urgency_reply(message, guide["help"]["en" if english else "zh"])
+            if text.startswith("稍后填写"):
+                fields = self._missing_user_fields(task)
+                for field in fields:
+                    term = intake_guidance.field_guidance(field, ())["term"]
+                    if text == "稍后填写" + term:
+                        self.deferred_guidance.add(field["key"])
+                        prompt = self._next_intake_question(fields)
+                        return self._record_urgency_reply(message, ("We can come back to this. " if english else f"{term}可以稍后填写。") + prompt)
             if text in {"还差什么", "还缺什么", "还缺哪些字段", "what is still missing"}:
                 fields = self._missing_user_fields(task)
                 labels = [EN_FIELD_LABELS.get(f["key"], f["key"]) if english else f.get("label") or f["key"] for f in fields]

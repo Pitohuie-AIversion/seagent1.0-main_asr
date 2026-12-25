@@ -80,7 +80,22 @@ def test_batch4_replay(case, kb, monkeypatch, tmp_path):
     monkeypatch.setenv("SEAGENT_RESULT_DIR", str(tmp_path))
     with evaluate_at(NOW):
         result = replay(case, kb)
-    assert json.loads(json.dumps(result)) == json.loads(BASE.read_text(encoding="utf-8"))[case]
+    expected = json.loads(BASE.read_text(encoding="utf-8"))[case]
+    # The original oracle remains frozen. Only these four user-facing prompts
+    # changed in the guided intake rollout; compare the entire remainder.
+    old_time = "\n仍需补充：任务开始时间、任务结束时间、管缆类型。"
+    new_time = "\n准备什么时候开始，预计做多久？"
+    prompt_changes = {
+        "review": (old_time, ""),
+        "menu": ("\n仍需补充：管缆类型、起始点经纬度、结束点经纬度。", ""),
+        "route": (old_time, new_time), "conflict": (old_time, new_time),
+    }
+    if case in prompt_changes:
+        old, new = prompt_changes[case]
+        reply = expected["history"][-1]["content"]
+        assert reply.count(old) == 1 and expected["receipt"]["reply"] == reply
+        expected["receipt"]["reply"] = expected["history"][-1]["content"] = reply.replace(old, new)
+    assert json.loads(json.dumps(result)) == expected
     assert not list(tmp_path.rglob("task_intent_*.json"))
 
 

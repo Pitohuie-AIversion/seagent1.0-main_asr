@@ -12,7 +12,7 @@ from __future__ import annotations
 from contextlib import nullcontext
 import logging
 from typing import TYPE_CHECKING, Any
-from . import coord_parser, payload_editor
+from . import coord_parser, intake_guidance, payload_editor
 from .knowledge_retriever import RobotSelectionDataError
 from .publication_review import draft_version, has_conflict, missing_required
 from .mission_language import EN_CONSTRAINT_MESSAGES
@@ -650,6 +650,12 @@ def _build_frontend_ui_state_locked(manager: "DialogueManager") -> dict:
         if needs_review:
             actions = dict.fromkeys(actions, False)
             read_only = True
+
+        if not read_only and actions.get("can_modify"):
+            deferred = getattr(manager, "deferred_guidance", ())
+            for slot in slots:
+                if slot["status"] == "missing" and slot["schema_type"] not in ("auto", "fixed"):
+                    slot["guidance"] = intake_guidance.field_guidance(slot, deferred)
 
         return {
             "state_status": "ok",

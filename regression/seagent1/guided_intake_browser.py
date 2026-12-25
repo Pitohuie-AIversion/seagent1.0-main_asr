@@ -1,0 +1,145 @@
+"""Exercise the shipped worksheet against an isolated Flask server and scripted LLM."""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+from datetime import datetime
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def serve():
+    sys.path.insert(0, str(ROOT))
+    import web_backend
+    from tests.test_trial_intent_decisions import manager
+    from src.knowledge_retriever import KnowledgeBase
+    from werkzeug.serving import make_server
+
+    from src.simulated_time import get_simulated_time
+
+    get_simulated_time().set_current_time(datetime(2027, 1, 11, 9))
+    web_backend.init_manager(manager(KnowledgeBase()))
+    server = make_server("127.0.0.1", 0, web_backend.app, threaded=True)
+    print(f"READY {server.server_port}", flush=True)
+    server.serve_forever()
+
+
+def exercise(page, url, artifact):
+    page.set_default_timeout(15000)
+    page.goto(url, wait_until="domcontentloaded")
+    replies = []
+    errors = []
+    page.on("pageerror", lambda exc: errors.append(str(exc)))
+
+    def chat(click):
+        with page.expect_response("**/api/chat") as response:
+            click()
+        assert response.value.ok, response.value.text()
+        result = response.value.json()
+        page.locator("#sendBtn:enabled").wait_for()
+        replies.append(result["reply"])
+        assert not result.get("final_json") and not result.get("ros2_control")
+        return result
+
+    def field(key):
+        return page.locator(f'#missingFields [data-slot-key="{key}"] details.intake-field')
+
+    page.locator("#messageInput").fill("创建采油树控制面板插入，机号待定")
+    initial = chat(page.locator("#sendBtn").click)
+    assert "准备什么时候开始" in initial["reply"]
+    start = field("start_time")
+    summary = start.locator(":scope > summary")
+    summary.focus()
+    summary.press("Enter")
+    start.locator(".intake-panel summary").click()
+    assert start.locator(".intake-panel p").is_visible()
+    start.locator('input[type="datetime-local"]').fill("2027-01-12T09:00")
+    start.locator('input[type="number"]').fill("2")
+    start.scroll_into_view_if_needed()
+    if artifact:
+        page.screenshot(path=str(artifact), animations="disabled")
+    # Opening and preparing the form does not submit a turn.
+    assert page.locator("#messages .message.user").count() == 1
+    saved = chat(start.locator('button[type="submit"]').click)
+    assert saved["collected"]["start_time"].startswith("2027-01-12T09:00"), saved
+    assert saved["collected"]["end_time"].startswith("2027-01-12T11:00")
+    version = saved["ui_state"]["slot_version"]
+
+    depth = field("water_depth")
+    depth.locator(":scope > summary").click()
+    held = chat(depth.get_by_text("稍后填写", exact=True).click)
+    assert held["ui_state"]["slot_version"] == version
+    page.reload()
+    depth.locator(":scope > summary").get_by_text("已暂缓", exact=False).wait_for()
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.locator("#taskWorksheet").evaluate("(sheet) => sheet.open = true")
+    depth.locator(":scope > summary").click()
+    depth.locator("input").fill("315")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    if artifact:
+        depth.scroll_into_view_if_needed()
+        page.screenshot(path=str(artifact.with_name(artifact.stem + "-mobile.png")), animations="disabled")
+    updated = chat(lambda: depth.locator("input").press("Enter"))
+    assert updated["collected"]["water_depth"] == 315
+    assert updated["ui_state"]["slot_version"] > version
+    oilfield = field("oilfield_name")
+    oilfield.locator(":scope > summary").click()
+    oilfield.locator("input").fill("流花11-1油田")
+    # A second client advances the same draft while this worksheet is open.
+    sid = saved["session_id"]
+    concurrent = page.request.post(url + "/api/chat", data={"session_id": sid, "message": "把水深改为320米"})
+    assert concurrent.ok and concurrent.json()["collected"]["water_depth"] == 320
+    with page.expect_response("**/api/chat") as stale:
+        oilfield.locator("button[type=submit]").click()
+    assert stale.value.status == 409 and stale.value.json()["error"] == "DraftVersionChanged"
+    page.get_by_text("草稿已变化，本次操作未执行。", exact=False).wait_for(state="attached")
+    page.locator("#sendBtn:enabled").wait_for()
+    oilfield.locator(":scope > summary").click()
+    oilfield.locator("input").fill("流花11-1油田")
+    submissions = []
+    page.on("request", lambda request: submissions.append(request) if request.url.endswith("/api/chat") else None)
+    located = chat(lambda: oilfield.locator("form").evaluate("(f) => {f.requestSubmit(); f.requestSubmit()}"))
+    assert len(submissions) == 1
+    assert located["collected"]["oilfield_name"] == "流花11-1油田" and located["collected"]["water_depth"] == 320
+    assert not errors, errors
+    print(json.dumps(replies, ensure_ascii=False, indent=2))
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--server-python", default=sys.executable)
+    parser.add_argument("--screenshot", type=Path)
+    parser.add_argument("--chrome", default="/usr/bin/google-chrome")
+    args = parser.parse_args()
+    from playwright.sync_api import sync_playwright
+
+    with tempfile.TemporaryDirectory(prefix="seagent-guided-browser-") as tmp:
+        env = dict(os.environ, SEAGENT_RESULT_DIR=tmp + "/out", SEAGENT_LOG_DIR=tmp + "/log",
+                   SEAGENT_DRAFT_DB=tmp + "/draft.db", SEAGENT_ROS2_ID_DIR=tmp + "/ids",
+                   ENABLE_MCP="0", DISABLE_HOT_RELOAD="1", PYTHONDONTWRITEBYTECODE="1")
+        with open(tmp + "/server.log", "w") as log:
+            proc = subprocess.Popen([args.server_python, __file__, "--serve"], cwd=ROOT,
+                                    env=env, stdout=subprocess.PIPE, stderr=log, text=True)
+            try:
+                for line in proc.stdout:
+                    if line.startswith("READY "):
+                        port = int(line.split()[1])
+                        break
+                else:
+                    raise RuntimeError("Local test server failed to start")
+                with sync_playwright() as playwright:
+                    browser = playwright.chromium.launch(executable_path=args.chrome)
+                    page = browser.new_page(viewport={"width": 1440, "height": 950}, locale="zh-CN")
+                    exercise(page, f"http://127.0.0.1:{port}", args.screenshot)
+                    browser.close()
+                assert not list(Path(tmp, "out").rglob("task_intent_*.json"))
+            finally:
+                proc.terminate()
+                proc.wait(timeout=10)
+
+
+if __name__ == "__main__":
+    serve() if sys.argv[1:] == ["--serve"] else main()

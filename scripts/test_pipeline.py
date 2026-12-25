@@ -61,6 +61,7 @@ MAINTAINED = (
     "tests/test_translate_api.py",
     "tests/test_environment_config_contract.py",
     "tests/test_task_patch.py",
+    "tests/test_guided_intake.py",
     "tests/test_payload_mutation_restoration.py",
     "tests/test_robot_capability_preselection.py",
     "tests/test_robot_cascade_registry.py",

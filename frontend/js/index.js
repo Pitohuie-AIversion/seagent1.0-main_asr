@@ -1301,11 +1301,11 @@ Please describe your operational requirements directly, or ask the question you 
         }
 
         // 缺失字段（仅展示缺失字段，不再混杂阶段与警告）
-        let missingHtml = '';
+        missingDiv.replaceChildren();
         if (missingSlots.length === 0 && validSlots.length > 0 && candidateSlots.length === 0 && invalidSlots.length === 0) {
-          missingHtml = I18N[currentLang].allCollected;
+          missingDiv.textContent = I18N[currentLang].allCollected;
         } else if (missingSlots.length === 0) {
-          missingHtml = '-';
+          missingDiv.textContent = '-';
         } else {
           for (const slot of missingSlots) {
             const labelObj = slot.label || {};
@@ -1319,10 +1319,23 @@ Please describe your operational requirements directly, or ask the question you 
             const labelEl = document.createElement('span');
             labelEl.textContent = label;
             row.appendChild(labelEl);
-            missingHtml += row.outerHTML;
+            if (slot.guidance && uiState.actions?.can_modify && !uiState.read_only) {
+              const generation = sessionGeneration, sid = data.session_id || sessionId;
+              const current = () => row.isConnected && !trialEnded && !isSending && !restoringSession &&
+                !currentReadOnly && currentActions.can_modify && generation === sessionGeneration &&
+                sid === sessionId && uiState.slot_version === displayedVersion();
+              window.SEAgentIntakeFields.render(row, slot, currentLang,
+                message => { if (current()) sendMessage(message, { selection: true }); },
+                () => {
+                  if (!current()) return;
+                  if (!messageInput.value.trim()) messageInput.value = label + (currentLang === 'zh' ? '：' : ': ');
+                  messageInput.focus();
+                });
+            }
+            missingDiv.appendChild(row);
           }
         }
-        missingDiv.innerHTML = missingHtml;
+
 
       } else {
         // ── compat 路径：旧 collected/missing 字段 ────────────────────────

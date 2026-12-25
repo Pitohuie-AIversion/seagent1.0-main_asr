@@ -26,3 +26,30 @@ def next_question(fields, english=False, deferred=(), *, duration_known=False):
     if fields:
         return "You can return to the deferred items later." if english else "暂缓的项目可以稍后再填。"
     return ""
+
+
+# Values and permissions stay in the schema/transaction pipeline. These hints
+# describe how to enter a value and never provide a default value.
+FIELD_HELP = {
+    "start_time": ("start", "开始时间", "作业计划开始的北京时间。也可以一起给出预计时长。", "Planned start in Beijing time. You can include the duration.", "明天上午 9 点开始，持续 2 小时", "Tomorrow at 9 am for 2 hours"),
+    "end_time": ("end", "结束时间", "作业计划结束的北京时间，应晚于开始时间。", "Planned end in Beijing time, after the start.", "明天下午 3 点结束", "Tomorrow at 3 pm"),
+    "water_depth": ("depth", "水深", "填写作业点的实际水深，用于核对设备的作业范围。", "Site depth in metres, used to check equipment limits.", "300", "300"),
+    "oilfield_name": ("oilfield", "油田", "填写本次作业所在油田的名称。", "Name of the oilfield where this job will take place.", "流花11-1油田", "Liuhua 11-1"),
+    "wellhead_id": ("wellhead", "井口", "填写本次操作的井口编号。", "Identifier of the wellhead for this operation.", "A", "A"),
+    "start_point": ("point", "起点", "填写巡检起点的纬度和经度。", "Latitude and longitude of the start of the route.", "20.81, 115.73", "20.81, 115.73"),
+    "end_point": ("point", "终点", "填写巡检终点的纬度和经度。", "Latitude and longitude of the end of the route.", "20.82, 115.74", "20.82, 115.74"),
+    "oilfield_coordinates": ("point", "实际坐标", "填写作业位置的实际纬度和经度。", "Actual latitude and longitude of the work site.", "20.81, 115.73", "20.81, 115.73"),
+}
+
+
+def field_guidance(field, deferred):
+    key = field["key"]
+    spec = FIELD_HELP.get(key)
+    label = field.get("label") or key
+    if isinstance(label, dict):
+        label = label.get("zh") or key
+    kind, term, zh, en, example, example_en = spec or (
+        "conversation", label, f"可以在对话中说明{label}，也可以先询问它的含义。",
+        "Provide this detail in chat, or ask what it means.", "", "")
+    return dict(kind=kind, term=term, help={"zh": zh, "en": en}, example={"zh": example, "en": example_en},
+                deferred=key in deferred)
