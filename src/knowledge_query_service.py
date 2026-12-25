@@ -34,11 +34,24 @@ _EDIT = re.compile(
     r"(?:明确)?(?:设置为|设为|改为|改成|修改为|调整为|换成|定为|为|是)"
 )
 _CONTROL = re.compile(r"发布|下发|接受风险|忽略警告|确认执行|暂停|取消任务|终止|继续执行")
+_UNIT_AVAILABILITY = re.compile(
+    r"(?:请问|请帮我|帮我|请)?(?:查一下|查查|查询|看看)?(?P<family>[\w -]+?)(?:系列)?(?:下|中|里)?[，,]?\s*"
+    r"(?P<when>(?:今天|明天|后天)(?:上午|下午|晚上|早上)?)?(?:都有|有)?哪些(?:可用|可选|空闲)的?(?:单机|机号)"
+    r"(?:[，,]\s*(?:最好|请|能否)?(?:能)?(?:列出|告诉我)(?:单机)?(?:编号|机号)(?P<status>(?:和|及)(?:当前|实时)?状态)?)?[。？?]?"
+)
 
 
 def read_turn(kb, text, **context):
     if not isinstance(text, str):
         return None
+    fleet = _UNIT_AVAILABILITY.fullmatch(text.strip())
+    if fleet and (family := kb.resolve_robot_family(fleet["family"])):
+        name = family["full_name"]
+        queries = [Query(Scope.CATALOG, "unit_availability", name)]
+        if fleet["status"]:
+            queries.extend(Query(Scope.REALTIME, "status", unit, status_question="当前状态如何")
+                           for robot in device_records(kb, name) for unit in robot["unit_ids"])
+        return ReadTurn(tuple(queries))
     query = explicit_query(kb, text, **context)
     if query:
         return ReadTurn((query,))
@@ -142,6 +155,10 @@ def catalogue_answer(kb, query):
         if not compatible:
             return f"【{query.subject}】不满足{label}任务的设备能力要求，不在该任务的可选设备范围内。"
         return f"{'、'.join(compatible)}具备{label}所需的作业能力。实际准入仍需核对任务参数、单机和环境状态。"
+    if query.relation == "unit_availability":
+        units = "、".join(unit for robot in robots for unit in robot["unit_ids"])
+        return (f"{query.subject}登记的机号：{units or '无'}。"
+                "指定时段能否使用，还需按工单的任务、水深和起止时间核对。")
     return f"【{query.subject}】" + "\n".join(robot_facts(kb, r, query.relation) for r in robots)
 
 

@@ -75,3 +75,11 @@ def test_named_tools_with_explanation_and_joined_selection(kb):
     text = "携带工具方面，我需要侧扫声呐系统用于海底管线扫描，以及电磁检测传感器用于检测管道腐蚀情况。"
     req = payload_editor.parse_request(text,catalog)
     assert payload_editor.evaluate(req.edits, [], field, catalog) == ["侧扫声呐系统","电磁检测传感器"]
+
+
+def test_catalogue_availability_uses_only_registered_units(kb):
+    dm = manager(kb)
+    reply = dm.process("请帮我查一下通用工作级深海机器人系列下，明天上午有哪些可用的单机，最好能列出编号和当前状态。")
+    assert "WROV-250-001" in reply and "起止时间" in reply
+    assert "WROV-250-002" not in reply and "WROV-250-003" not in reply
+    assert not dm.task_state.get("equipment_unit_id")
