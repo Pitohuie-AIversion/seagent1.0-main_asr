@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 import logging
 
-from . import catalogue_options, device_authorization, intake_guidance, read_context, repeat_guidance, worksheet_options
+from . import catalogue_options, device_authorization, intake_guidance, read_context, read_source, repeat_guidance, worksheet_options
 from .draft_turn import scope_draft_turn, turn_segments
 from .knowledge_query_service import ReadTurn
 from .mission_language import EN_FIELD_LABELS
@@ -54,20 +54,29 @@ def direct(dm, message):
 
 def planned(dm, message, route):
     plan = route.interaction_plan
-    if (not plan or plan.operation != "READ" or not plan.read_target or plan.write_segments
+    if (not plan or plan.operation != "READ" or plan.write_segments
             or plan.request_scope not in {None, "task"} or scope_draft_turn(message).excluded
             or (plan.read_segments and set(turn_segments(message)) != set(plan.read_segments))):
         return None
     ctx = read_context.current()
     if not ctx:
         return None
-    target, field = plan.read_target, plan.read_field or ""
-    if plan.read_reference == "current_menu":
+    target, field, reference = plan.read_target, plan.read_field or "", plan.read_reference
+    subject_text = plan.subject_text
+    if not target:
+        if len(turn_segments(message)) != 1:
+            return None
+        source = read_source.resolve(dm.llm, message, ctx)
+        if source is None:
+            return None
+        target, reference, field = source["target"], source["reference"], source.get("field") or ""
+        subject_text = source.get("device") or subject_text
+    if reference == "current_menu":
         menu = ctx["menu"]
         if not menu or not worksheet_options.current(dm, ctx):
             return ReadRequest("clarify")
         target = menu["kind"]
-    if plan.read_reference == "current_prompt":
+    if reference == "current_prompt":
         keys = ctx["prompt_fields"]
         if len(keys) != 1 or not worksheet_options.current(dm, ctx):
             return ReadRequest("clarify")
@@ -79,8 +88,8 @@ def planned(dm, message, route):
             return None
         alias, matches = dm.kb._find_query_entity_targets(message)
         subject = alias if matches else ""
-        if not subject and plan.subject_text:
-            named, hits = dm.kb._find_query_entity_targets(plan.subject_text)
+        if not subject and subject_text:
+            named, hits = dm.kb._find_query_entity_targets(subject_text)
             authorized = {ctx["knowledge"].get("last"), dm.task_state.get("equipment_unit_id"),
                           dm.task_state.get("equipment_type")}
             if hits and named in authorized:

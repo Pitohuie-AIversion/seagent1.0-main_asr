@@ -9,6 +9,7 @@ from .query_context import last_query_context, task_history
 
 logger = logging.getLogger(__name__)
 _decisions = ContextVar("pending_read_decisions", default=None)
+_shadow = ContextVar("readonly_shadow", default=False)
 _context = ContextVar("dialogue_read_context", default=None)
 
 
@@ -30,6 +31,10 @@ def capture(dm):
                 missing_fields=[f["key"] for f in missing], deferred=sorted(dm.deferred_guidance),
                 pending_jobs=[j.task for j in dm._job_choices], pending_fields=list(dm.pending_fields),
                 pending_urgency=bool(dm._pending_urgency), knowledge=last_query_context(dm.conversation_history))
+
+
+def in_shadow():
+    return _shadow.get()
 
 
 def current():
@@ -61,12 +66,15 @@ def shadow(dm, message, request_id):
     if os.environ.get("SEAGENT_SHADOW_READ_ROUTER") != "1":
         return None
     # The secondary plan only observes. Its diagnostics have a separate scope.
+    shadow_token = _shadow.set(True)
     try:
         with bound(dm), decision_trace.observe(request_id, dm):
             route = dm.intent_router.route(message, task_history(dm.conversation_history), dm.task_state, phase=dm.phase)
     except Exception:
         logger.exception("Read-only shadow unavailable request_id=%s", request_id)
         return None
+    finally:
+        _shadow.reset(shadow_token)
     plan = route.interaction_plan
     return (plan.read_target or plan.query_intent or plan.operation) if plan else route.interaction_type
 

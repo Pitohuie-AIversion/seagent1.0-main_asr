@@ -51,3 +51,23 @@ def test_read_does_not_consume_multitask_order():
     assert "管缆巡检" in readonly(dm, "手头能开哪些活儿？")
     assert dm._job_choices == choices
     assert "option_menu" not in dm.conversation_history[-1]
+
+
+def test_source_choice_works_with_legacy_tool_label(monkeypatch):
+    dm = manager(KnowledgeBase(), make_plan("READ", query_intent="TOOL_QUERY"))
+    calls = []
+    def choose(messages, **options):
+        calls.append(messages[-1]["content"])
+        return dict(target="tasks", reference="explicit", field=None, device=None)
+    monkeypatch.setattr(dm.llm, "generate_json", choose)
+    reply = readonly(dm, "手头能开哪些活儿？")
+    assert "采油树控制面板拔出" in reply and len(calls) == 1
+
+
+def test_source_failure_cannot_change_a_write_plan(monkeypatch):
+    dm = manager(KnowledgeBase())
+    def unexpected(*args, **kwargs):
+        pytest.fail("a task write reached the read-source resolver")
+    monkeypatch.setattr(dm.llm, "generate_json", unexpected)
+    dm.process("创建采油树控制面板插入，水深300米")
+    assert dm.task_state["water_depth"] == 300

@@ -321,7 +321,7 @@ class IntentRouter:
             },
         }
         system = INTENT_ROUTER_SYSTEM
-        if read_context.current() is not None:
+        if read_context.in_shadow():
             context["worksheet"] = read_context.current()
             system += """
 纯只读问题另给 read_target：可开展的任务 tasks，本单油田 oilfield_choices，油田全目录 oilfield_catalogue，
