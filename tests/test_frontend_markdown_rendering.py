@@ -38,9 +38,11 @@ class TestFrontendMarkdownRendering(unittest.TestCase):
             "static/vendor/marked/marked.umd.js",
             "static/vendor/dompurify/purify.min.js",
             "static/js/markdown-renderer.js",
+            "static/js/robot-cards.js",
+            "static/js/intake-fields.js",
             "static/js/index.js",
         ]
-        self.assertEqual(script_sources[-4:], expected_order)
+        self.assertEqual(script_sources[-len(expected_order):], expected_order)
 
     def test_assistant_pipeline_parses_then_sanitizes(self):
         parse_position = self.renderer_js.index("global.marked.parse")
