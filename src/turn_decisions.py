@@ -235,8 +235,11 @@ def independent_of_depth(clause: str) -> bool:
 def compatible_units(kb, task_key, state):
     domain = kb.get_feasible_robot_selection_domain(task_key, state)
     return [unit["unit_id"] for group in domain["classes"]
-            for family in group["families"] for variant in family["variants"]
-            if state.get("equipment_type") in (None, variant["full_name"])
+            if state.get("equipment_class") in (None, group["class_id"], group["full_name"])
+            for family in group["families"]
+            if state.get("equipment_family") in (None, family["family_id"], family["full_name"])
+            for variant in family["variants"]
+            if state.get("equipment_type") in (None, variant["variant_id"], variant["full_name"])
             for unit in variant["units"]]
 
 

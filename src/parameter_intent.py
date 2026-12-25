@@ -10,7 +10,7 @@ import re
 
 from . import payload_editor, time_decision as times
 from .coord_parser import ROUTE_KEYS, inspect_route
-from .device_authorization import standalone_menu_request
+from .device_authorization import asks_for_unit_options, standalone_menu_request
 from .draft_turn import conditional_qualifier, local_hold, turn_segments
 from .intake_evidence import field_assignment
 from . import depth_decision
@@ -84,10 +84,11 @@ def _depth_instruction(text, parts, kb):
 
 def edit_with_menu(text, kb):
     """Only detach a read when the remaining turn independently authorizes an edit."""
-    if not re.search(r"推荐|建议", text) or re.search(r"[?？]", text):
+    if re.search(r"[?？]", text) or not re.search(r"(?:改|设置|设定|设|调整)[成为]", text):
         return None
     segments = turn_segments(text)
-    menus = [i for i, part in segments.items() if standalone_menu_request(part.strip(" ，,。；;！!\n"))]
+    menus = [i for i, part in segments.items() if standalone_menu_request(part.strip(" ，,。；;！!\n"))
+             or asks_for_unit_options(part.strip(" ，,。；;！!\n"))]
     if len(menus) != 1:
         return None
     edit = "".join(part for i, part in segments.items() if i != menus[0]).rstrip("，,；;。！!")

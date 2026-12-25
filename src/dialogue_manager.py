@@ -923,6 +923,16 @@ class DialogueManager:
                 if p_desc:
                     return f"已查询到相关载荷说明：{p_desc}"
 
+            selected = kb_evidence.get("selected_equipment_info")
+            if selected:
+                onboard = "、".join(selected["onboard_payloads"]) or "无"
+                supported = "、".join(selected["supported_payloads"]) or "无"
+                reply = f"【{selected['equipment_type']}】自带：{onboard}。支持加装：{supported}。"
+                recommended = selected["recommended_extension_payloads"]
+                if recommended:
+                    reply += "当前任务建议加装：" + "、".join(recommended) + "。"
+                return reply
+
             if tools:
                 return "当前机器人可搭载的工具与负载包括：" + "、".join(map(str, tools)) + "。"
 
@@ -1487,6 +1497,10 @@ class DialogueManager:
                 dev_name = dev.get("robot_class_name") or dev.get("full_name") or "目标设备"
                 max_d = dev.get("max_depth_m")
                 return f"已识别设备【{dev_name}】，其最大作业水深为 {max_d}米，无法满足您询问的 {target_depth}米 作业要求。"
+
+        if kb_evidence.get("query_type") == "TOOL_QUERY":
+            # Tool evidence describes payloads. Render only its structured facts.
+            return self._build_knowledge_fallback(kb_evidence)
 
         catalogue = scope_for(user_message, effective_query_type, context.get("relation"),
                               context.get("source_policy")) == Scope.CATALOG
@@ -2605,6 +2619,12 @@ class DialogueManager:
         return reply
 
     def _process_requests(self, message: str, request_id: str) -> str:
+        if device_authorization.asks_for_unit_options(message):
+            decision_trace.hold("device_recommendation")
+            key = self.task_state.get("task_type_key")
+            reply = (self._device_menu(key) if key and self.phase not in {"done", "rejected"}
+                     else "当前没有待选机的任务草稿。请先创建任务，再查询匹配的机号。")
+            return self._record_urgency_reply(message, reply)
         selected = (self.task_state.get("equipment_unit_id") or self.task_state.get("equipment_type") or "")
         turn = read_turn(self.kb, message, **last_query_context(self.conversation_history), selected=selected,
                          task_key=self.task_state.get("task_type_key"))
@@ -2937,11 +2957,15 @@ class DialogueManager:
             self.conversation_history[-1]["content"] if self.conversation_history
             and self.conversation_history[-1].get("role") == "assistant" else ""
         )
+        menu_rows = device_authorization.menu_rows(previous_reply, explicit=True)
         if draft_key and not execution_control_requested and not urgency.read_only and (
-                device_authorization.ordinal_choice(route_text) or device_authorization.acceptance(route_text)):
-            chosen_unit, issue = device_authorization.menu_choice(
-                route_text, previous_reply, compatible_units(self.kb, draft_key, self.task_state),
-            )
+                device_authorization.ordinal_choice(route_text) or device_authorization.acceptance(route_text)
+                or any(unit.casefold() == route_text.strip().casefold() for unit in menu_rows)):
+            try:
+                options = compatible_units(self.kb, draft_key, self.task_state)
+            except (RobotSelectionDataError, OSError):
+                return self._record_urgency_reply(user_message, "暂时无法核对设备候选，请稍后重新查询并重新选择。")
+            chosen_unit, issue = device_authorization.menu_choice(route_text, previous_reply, options)
             if issue:
                 decision_trace.hold("device_recommendation")
                 return self._record_urgency_reply(user_message, issue)

@@ -16,6 +16,7 @@ _ASSIGN = re.compile(
 _ACCEPT = re.compile(
     r"(?:好的?[，, ]*)?(?:那就|就|确认|同意|请)?(?:采用|用|接受|选|使用)(?:你|您)?(?:刚才|上面|刚刚)?"
     r"(?:推荐|建议)(?:的)?(?:那台|这台|那一个|那个|这个|设备|机器人|方案)?[。！!]*"
+    r"|就用刚才那台[。！!]*"
     r"|(?:好的?[，, ]*)?(?:就用这个推荐|确认采用该选择|确认采用|接受推荐|(?:那就)?按你刚才推荐的选)[。！!]*"
 )
 _MENU = "可供确认的设备编号"
@@ -113,6 +114,23 @@ def requests_advice(text):
                           text, re.I) and not re.search(r"(?:不要|不必|无需|别|不用|暂不|先不)(?:再)?(?:推荐|建议)", text))
 
 
+# Match a complete request. Catalog, telemetry and conditional edits carry
+# additional qualifiers and must keep their own handlers.
+_CANDIDATE_QUERY = re.compile(
+    r"(?:再|然后|顺便|另外)?(?:请|麻烦)?(?:帮我|给我)?(?:列出|列一下|看看|告诉我)?"
+    r"(?:这单|当前任务|本单|这项任务|这个任务)?(?:里|中)?"
+    r"(?:有哪些|有什么|哪些)?(?P<match>匹配|适配|符合条件|合适)?(?:的|且|并且)?"
+    r"(?P<select>可以选择|可以选|可选择|可选|能选|能用|可供选择|可以用)?(?:的)?"
+    r"(?:哪些)?(?:(?:哪几台|哪台)(?:机器人|设备|单机)?|机器人编号|设备编号|单机编号|机号|机器人|设备|单机)(?:有哪些|有哪几台|有哪些可选)?"
+)
+
+
+def asks_for_unit_options(text):
+    question = text.strip().rstrip("。？！?!")
+    match = _CANDIDATE_QUERY.fullmatch(question)
+    return bool(match and (match["match"] or match["select"] or question.endswith("有哪些可选")))
+
+
 def standalone_menu_request(part):
     """Recognize a whole request for choices, never a preference or condition."""
     return bool(re.fullmatch(
@@ -136,22 +154,42 @@ def menu_choice(message, previous, options):
     text = message.strip()
     accepts = _ACCEPT.fullmatch(text)
     ordinal = ordinal_choice(text)
-    if not accepts and not ordinal:
+    rows = menu_rows(previous, explicit=not (accepts or ordinal))
+    direct = next((unit for unit in rows if unit.casefold() == text.casefold()), None)
+    if not direct and not accepts and not ordinal:
         return None, None
-    if not previous.startswith(_MENU + "："):
+    if not rows:
+        if previous.startswith(_MENU + "："):
+            return None, "无法从上一轮选项中唯一确定设备，请明确指定机号。"
+        if text.rstrip("。！!") == "就用刚才那台":
+            return None, "上一轮没有可确认的设备，请查询候选后重新选择。"
         if ordinal and "台" in text:
             return None, "上一轮没有可用的设备列表，请明确指定机号。"
         return None, None
-    rows = re.findall(r"^\d+\. (\S+)$", previous, re.M)
-    if rows and previous == menu(rows):
-        if accepts and len(rows) == 1 and rows[0] in options:
-            return rows[0], None
-        if ordinal:
-            terms = {unit: {unit} for unit in rows}
-            for unit in rows:
-                if unit in options and visible_ordinal_matches_candidate(previous, ordinal, unit, terms):
-                    return unit, None
+    selected = direct or (rows[0] if accepts and len(rows) == 1 else None)
+    if ordinal:
+        terms = {unit: {unit} for unit in rows}
+        selected = next((unit for unit in rows
+                         if visible_ordinal_matches_candidate(previous, ordinal, unit, terms)), None)
+    if selected:
+        if selected in options:
+            return selected, None
+        return None, "原选项已不在当前任务的候选中，请重新查询机号并重新选择。"
     return None, "无法从上一轮选项中唯一确定设备，请明确指定机号。"
+
+
+def menu_rows(previous, *, explicit=False):
+    if explicit:
+        # A menu appended to an edit receipt only authorizes a literal ID.
+        tail = previous.rsplit("\n\n", 1)[-1]
+        if tail.startswith(_MENU + "："):
+            values = tail.removeprefix(_MENU + "：").partition("。")[0].split("、")
+            if tail == menu(values, after_edit=True):
+                return values
+    if not previous.startswith(_MENU + "："):
+        return []
+    rows = re.findall(r"^\d+\. (\S+)$", previous, re.M)
+    return rows if rows and previous == menu(rows) else []
 
 
 def acceptance(message):

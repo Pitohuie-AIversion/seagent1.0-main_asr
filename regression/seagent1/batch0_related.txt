@@ -14,6 +14,7 @@ tests/test_trial_operation_results.py
 tests/test_trial_draft_outcomes.py
 tests/test_device_hints.py
 tests/test_device_authorization.py
+tests/test_robot_candidate_grounding.py
 tests/test_coordinate_evidence.py
 tests/test_route_boundaries.py
 tests/test_device_consistency.py
