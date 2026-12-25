@@ -95,3 +95,31 @@ def test_optional_tools_and_saved_inventory_use_distinct_sources(monkeypatch, ta
         assert dm.conversation_history[-1]["option_menu"]["kind"] == "tools"
     else:
         assert "当前携带工具" in reply and "option_menu" not in dm.conversation_history[-1]
+
+
+def test_project_object_requires_user_to_choose_operation():
+    dm = manager(KnowledgeBase())
+    reply = readonly(dm, "我要创建采油管项目")
+    assert "巡检" in reply and "埋设" in reply and "采油树" in reply
+    readonly(dm, "光纤通信缆")
+    restored = manager(dm.kb)
+    restored.load_snapshot(dm.export_snapshot(), resume_draft=True)
+    restored.process("我选埋设")
+    assert restored.task_state["task_type"] == "管缆埋设"
+    assert not restored.task_state.get("cable_type") and not restored.task_state.get("oilfield_name")
+
+
+def test_tree_operation_in_choice_needs_direction():
+    dm = manager(KnowledgeBase())
+    readonly(dm, "我要创建采油管项目")
+    readonly(dm, "采油树操作")
+    assert dm.conversation_history[-1]["option_menu"]["items"] == ["采油树控制面板插入", "采油树控制面板拔出"]
+    dm.process("第二个")
+    assert dm.task_state["task_type"] == "采油树控制面板拔出"
+
+
+def test_named_robot_payload_does_not_read_saved_worksheet():
+    dm = manager(KnowledgeBase())
+    tree(dm)
+    reply = readonly(dm, "金牛座本身带了哪些载荷？")
+    assert "固有载荷" in reply and "履带式" in reply

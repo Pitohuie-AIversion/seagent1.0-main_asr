@@ -6,6 +6,7 @@ from uuid import uuid4
 from . import catalogue_options, device_authorization, intake_guidance
 from .draft_turn import scope_draft_turn, turn_segments
 from .publication_review import draft_version
+from .task_request_guard import unspecified_project
 
 FIELDS = {"tasks": "task_type", "oilfield_choices": "oilfield_name", "robots": "equipment_unit_id",
           "tools": "payload", "cables": "cable_type"}
@@ -105,11 +106,13 @@ def options(dm, kind):
     return LABELS[kind][bool(english)] + ("." if english else "。"), names
 
 
-def show(dm, kind, message, request_id, *, prefix=""):
+def show(dm, kind, message, request_id, *, prefix="", task_choices=None):
     if (kind != "oilfield_catalogue" and dm.mode == "normal" and dm.phase not in {"done", "rejected"}
             and dm.dialogue_mode != "task_collection"):
         dm._switch_dialogue_mode("task_collection", source="user_input", reason="查看本单候选")
     reply, items = options(dm, kind)
+    if task_choices is not None:
+        items = [item for item in items if item in task_choices]
     trace(dm, request_id, kind, len(items))
     selectable = (items and kind in FIELDS and dm.phase not in {"done", "rejected"}
                   and not dm._job_choices and (kind == "tasks" or dm.task_state.get("task_type_key")))
@@ -132,6 +135,20 @@ def show(dm, kind, message, request_id, *, prefix=""):
     return reply
 
 
+def ask_task_choice(dm, message, request_id, items=None):
+    reply = show(dm, "tasks", message, request_id, task_choices=items)
+    menu = last_row(dm).get("option_menu")
+    if menu:
+        menu["needs_task_choice"] = True
+    if items:
+        prompt = "采油树操作需要区分插入和拔出。你准备做哪一项？"
+    else:
+        prompt = "你打算做管缆巡检、管缆埋设，还是采油树控制面板操作？选定后我再建单。"
+    reply = prompt + "\n" + reply
+    last_row(dm)["content"] = reply
+    return reply
+
+
 def unknown(dm, message, request_id):
     trace(dm, request_id, "unknown", 0, conflict="ambiguous_object")
     return dm._record_urgency_reply(message, "Which options do you mean: tasks, oilfields, robots or tools?"
@@ -148,6 +165,15 @@ def choose(dm, menu, message, request_id):
         number = int(text)
     if not number and re.fullmatch(r"(?:the )?(first|second|third|fourth)(?: one)?", text, re.I):
         number = ["first", "second", "third", "fourth"].index(text.lower().removeprefix("the ").removesuffix(" one")) + 1
+    if not choice and number is None and menu.get("needs_task_choice") and current(dm, menu):
+        label = re.sub(r"^(?:我)?(?:选择|选|做)", "", text).removesuffix("操作")
+        matches = [name for name in names if label == name or (label in {"巡检", "埋设", "采油树", "插入", "拔出"} and label in name)]
+        if len(matches) == 1:
+            choice = matches[0]
+        elif matches:
+            return ask_task_choice(dm, message, request_id, matches)
+        elif not re.search(r"[？?]|为什么|如何|哪些", message) and not re.match(r"(?:我要|我想|请)?(?:创建|新建)", text):
+            return ask_task_choice(dm, message, request_id)
     if not choice and number is None:
         return None
     if choice is None and number and abs(number) <= len(names):
@@ -189,6 +215,9 @@ def handle(dm, message, request_id):
     last = last_row(dm)
     menu = last.get("option_menu")
     prompt = last.get("option_prompt")
+    if (not dm.task_state.get("task_type_key") and dm.phase == "collecting" and not dm._job_choices
+            and unspecified_project(message, dm.kb.get_all_task_type_values())):
+        return ask_task_choice(dm, message, request_id)
     if re.fullmatch(r"(?:我)?(?:还没(?:有)?|暂时没(?:有)?|暂未)(?:确定|定下来|定好|想好|决定)|"
                     r"暂时不确定|尚未确定|not sure yet|not decided yet", text):
         return defer_last_prompt(dm, message, prompt)

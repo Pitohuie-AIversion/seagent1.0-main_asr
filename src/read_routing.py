@@ -6,7 +6,7 @@ from . import catalogue_options, device_authorization, intake_guidance, read_con
 from .draft_turn import scope_draft_turn, turn_segments
 from .knowledge_query_service import ReadTurn
 from .mission_language import EN_FIELD_LABELS
-from .query_context import Query, Scope
+from .query_context import Query, Scope, scope_for
 
 logger = logging.getLogger(__name__)
 
@@ -81,6 +81,9 @@ def payload_question(dm, message):
     ctx = read_context.current()
     if not ctx or len(turn_segments(message)) != 1 or scope_draft_turn(message).excluded:
         return None
+    alias, entities = dm.kb._find_query_entity_targets(message)
+    if entities and scope_for(message, "TOOL_QUERY") == Scope.CATALOG:
+        return ReadRequest("device_payloads", subject=alias, suggested="payload_query")
     source = read_source.resolve(dm.llm, message, ctx)
     if source and source["target"] in {"tools", "device_payloads"}:
         # parse_request already grounded the object as payload in this turn.

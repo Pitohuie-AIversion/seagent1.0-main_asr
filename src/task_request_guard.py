@@ -78,6 +78,16 @@ def analyze_task_request(
     )
 
 
+def unspecified_project(message, task_names):
+    """A project object alone does not identify an operation in the task catalogue."""
+    match = re.fullmatch(r"(?:请|帮我|我想|我要|我需要|麻烦)*(?:新建|创建|建)(?:一[个项张]|个)?"
+                         r"([^，,。；;？！?！]{1,32})项目[。！!]*", message.strip())
+    if not match or _DRAFT_CONTEXT_BLOCK.search(message):
+        return False
+    name = match[1]
+    return not any(alias.startswith(name) or alias in name for task in task_names for alias in task_aliases(task))
+
+
 _INSPECTION_ALIASES = ("管线巡检", "海底管线巡检", "海底管缆巡检")
 
 

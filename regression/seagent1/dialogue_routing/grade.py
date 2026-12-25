@@ -7,10 +7,18 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 
 
-def grade(directory):
+def grade(directory, historical_admin=False):
     admin = json.loads((directory / "admin-replay.json").read_text())
     expected = json.loads((ROOT / "administrator.json").read_text())
     assert len(expected) == 12 and len(admin) >= len(expected)
+    if not historical_admin:
+        create_turn = expected[4]
+        assert create_turn["message"] == "我要创建采油管项目"
+        expected[4:5] = [
+            dict(message=create_turn["message"], changed=[], version=0, reply_contains=["巡检", "埋设", "采油树"]),
+            dict(create_turn, message="我选管缆埋设"),
+        ]
+        assert admin[5]["values"].get("task_type") == "管缆埋设"
     previous = {}
     for turn, row in zip(expected, admin):
         values = row["values"]
@@ -28,8 +36,8 @@ def grade(directory):
             assert row["version"] == step["version"] and row["refresh"] == step["refresh"], row["no"]
             assert all(word in row["reply"] for word in step["reply_contains"]), row["no"]
     assert hashlib.sha256((ROOT.parent / "excel_20260831.txt").read_bytes()).hexdigest() == "f6b01dc04af333f4e1fa9388c148ec72cada5a42b0de152d80049c994e8bf394"
-    print("PASS administrator 12, Excel mapping 20, complex 14/121")
+    print(f"PASS administrator {len(expected)} turns, Excel mapping 20, complex 14/121")
 
 
 if __name__ == "__main__":
-    grade(Path(sys.argv[1]))
+    grade(Path(sys.argv[1]), historical_admin="--historical-admin" in sys.argv[2:])
