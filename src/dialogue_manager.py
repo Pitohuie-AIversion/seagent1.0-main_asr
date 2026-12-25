@@ -1400,7 +1400,11 @@ class DialogueManager:
         # worksheet handler. Resolve its explicit object before using a model label.
         kind = catalogue_options.explicit_options(user_message)
         if kind:
-            return self._option_reply(kind)
+            reply, items = worksheet_options.options(self, kind)
+            suggested = route.query_intent or "unknown"
+            worksheet_options.trace(self, request_id, kind, len(items), suggested,
+                                    "subject_mismatch" if suggested == "TOOL_QUERY" else "none")
+            return reply
         grounded_recommendation = self._build_grounded_recommendation(
             route,
             user_message=user_message,

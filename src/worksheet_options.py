@@ -1,8 +1,10 @@
 """Worksheet lists refer only to the options shown for one session and revision."""
+import logging
 import re
 from uuid import uuid4
 
 from . import catalogue_options, device_authorization, intake_guidance
+from .draft_turn import scope_draft_turn, turn_segments
 from .publication_review import draft_version
 
 FIELDS = {"tasks": "task_type", "oilfield_choices": "oilfield_name", "robots": "equipment_unit_id",
@@ -17,6 +19,56 @@ FOLLOW = {"那机器人呢": "robots", "那机号呢": "robots", "what about rob
 EXPLICIT = {"有哪些工具可选": "tools", "有哪些可选工具": "tools", "本单有哪些可选工具": "tools",
             "有哪些管缆类型可选": "cables", "管缆类型有哪些": "cables", "有哪些管缆类型": "cables",
             "which tools can i choose": "tools", "what cable types are available": "cables"}
+
+
+logger = logging.getLogger(__name__)
+SOURCES = {"tasks": "task_templates", "oilfield_choices": "oil_fields", "oilfield_catalogue": "oil_fields",
+           "robots": "eligible_fleet", "tools": "task_payload_schema", "cables": "task_cable_schema"}
+DEPTH_EDIT = re.compile(r"(?:先|请)?(?:把|将)?(?:作业)?水深(?:改为|改成|设为|调整为|设置为)\s*"
+                        r"(?P<depth>\d+(?:\.\d+)?)\s*(?:米|m)", re.I)
+EN_DEPTH_EDIT = re.compile(r"(?:please )?(?:change|set) (?:the )?(?:work )?depth to "
+                           r"(?P<depth>\d+(?:\.\d+)?)\s*(?:m|metres?|meters?)", re.I)
+HYPOTHESIS = re.compile(r"(?:如果|假如|假设)(?:作业)?水深(?:为|是)?\s*(\d+(?:\.\d+)?)\s*(?:米|m)"
+                        r"|if (?:the )?depth (?:is|were) (\d+(?:\.\d+)?)\s*(?:m|metres?|meters?)", re.I)
+
+
+def trace(dm, request_id, kind, count, suggested="not_called", conflict="none"):
+    logger.info("worksheet_options request_id=%s suggested=%s kind=%s source=%s count=%d version=%d conflict=%s",
+                request_id, suggested, kind, SOURCES.get(kind, "none"), count, draft_version(dm), conflict)
+
+
+def mixed(dm, message, request_id):
+    parts = list(turn_segments(message).values())
+    if len(parts) < 2:
+        return None
+    tail = parts[-1].strip(" ，,。；;？！?!")
+    tail = re.sub(r"^(?:然后|再|顺便|并且|并|then\s+)", "", tail, flags=re.I)
+    tail = re.sub(r"^列(?=可选)", "列出", tail)
+    kind = catalogue_options.explicit_options(tail)
+    if not kind:
+        return None
+    lead = "".join(parts[:-1]).strip(" ，,。；;")
+    assignment = DEPTH_EDIT.fullmatch(lead) or EN_DEPTH_EDIT.fullmatch(lead)
+    hypothesis = HYPOTHESIS.fullmatch(lead)
+    english = dm._reply_in_english
+    if hypothesis and kind == "oilfield_choices":
+        depth = float(hypothesis[1] or hypothesis[2])
+        reply, names = catalogue_options.catalogue_list(kind, dm.kb, dm.oilfield_linker, {"water_depth": depth}, english)
+        trace(dm, request_id, kind, len(names), conflict="hypothetical")
+        reply = ("Hypothetical check only. " if english else "仅按假设水深试算，工单未修改。") + reply
+        return dm._record_urgency_reply(message, reply)
+    if assignment and dm.task_state.get("task_type_key") and dm.phase not in {"done", "rejected"}:
+        # Only a complete, independent assignment can reach the normal draft transaction.
+        expected = float(assignment["depth"])
+        receipt = dm._process_task_requests("水深改为" + assignment["depth"] + "米", request_id)
+        if dm.task_state.get("water_depth") != expected:
+            return receipt
+        return show(dm, kind, message, request_id, prefix=receipt)
+    if scope_draft_turn(lead).excluded or re.search(r"不要|先不|暂不|别改|do not|don't", lead, re.I):
+        reply = show(dm, kind, message, request_id)
+        note = "Using the current worksheet. " if english else "以下按当前工单查询，本轮未改字段。"
+        return note + reply
+    return None
 
 
 def last_row(dm):
@@ -63,6 +115,7 @@ def show(dm, kind, message, request_id, *, prefix=""):
             and dm.dialogue_mode != "task_collection"):
         dm._switch_dialogue_mode("task_collection", source="user_input", reason="查看本单候选")
     reply, items = options(dm, kind)
+    trace(dm, request_id, kind, len(items))
     selectable = (items and kind in FIELDS and dm.phase not in {"done", "rejected"}
                   and not dm._job_choices and (kind == "tasks" or dm.task_state.get("task_type_key")))
     if selectable and kind != "robots":
@@ -84,7 +137,8 @@ def show(dm, kind, message, request_id, *, prefix=""):
     return reply
 
 
-def unknown(dm, message):
+def unknown(dm, message, request_id):
+    trace(dm, request_id, "unknown", 0, conflict="ambiguous_object")
     return dm._record_urgency_reply(message, "Which options do you mean: tasks, oilfields, robots or tools?"
                                     if dm._reply_in_english else "你想看哪一类选项：任务、油田、机器人，还是携带工具？")
 
@@ -114,6 +168,9 @@ def choose(dm, menu, message, request_id):
 
 
 def handle(dm, message, request_id):
+    combined = mixed(dm, message, request_id)
+    if combined is not None:
+        return combined
     text = message.strip().rstrip("。？?!！").lower()
     last = last_row(dm)
     menu = last.get("option_menu")
@@ -126,7 +183,7 @@ def handle(dm, message, request_id):
             return dm._record_urgency_reply(message, "、".join(f"{i}. {j.task}" for i,j in enumerate(dm._job_choices,1)))
         if visible_menu(dm):
             if current(dm, prompt) and KINDS.get(prompt["field"]) != menu["kind"]:
-                return unknown(dm, message)
+                return unknown(dm, message, request_id)
             kind = menu["kind"]
         elif current(dm, prompt):
             key = prompt["field"]
@@ -137,7 +194,7 @@ def handle(dm, message, request_id):
                     "Please enter the value directly." if dm._reply_in_english else "这个字段需要你直接填写。")
                 return dm._record_urgency_reply(message, msg)
         if not kind:
-            return unknown(dm, message)
+            return unknown(dm, message, request_id)
     if kind:
         return show(dm, kind, message, request_id)
     if menu and menu.get("kind") == "robots" and not current(dm, menu) and (

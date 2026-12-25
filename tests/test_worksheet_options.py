@@ -55,3 +55,24 @@ def test_unknown_and_catalogue_cannot_authorize_selection(dm):
     assert menu["items"] == dm.kb.get_all_task_type_values()
     dm.process("1")
     assert dm.task_state.get("task_type") == menu["items"][0]
+
+
+@pytest.mark.parametrize("message", ["把水深改为500米，再列可选油田", "Change the depth to 500 m, then list available oilfields"])
+def test_mixed_updates_then_reads(dm, message):
+    tree(dm, depth=300)
+    before = dict(dm.task_state)
+    reply = dm.process(message)
+    assert dm.task_state == dict(before, water_depth=500)
+    assert "陵水17-2气田" in reply and "文昌16-2油田" not in reply
+    assert worksheet_options.visible_menu(dm)["items"] == ["陵水17-2气田"]
+    assert not dm.final_result and not dm.turn_control_request
+
+
+@pytest.mark.parametrize("lead,hypothetical", [("如果水深500米", True), ("If the depth is 500 m", True),
+                                               ("领导说把水深改为500米", False), ("先不要把水深改为500米", False)])
+def test_unadopted_depth_is_read_only(dm, lead, hypothetical):
+    tree(dm, depth=300)
+    reply = readonly(dm, lead + "，有哪些油田可选？")
+    assert "陵水17-2气田" in reply
+    assert ("流花11-1油田" in reply) != hypothetical
+    assert bool(worksheet_options.visible_menu(dm)) != hypothetical
