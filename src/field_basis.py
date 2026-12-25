@@ -26,7 +26,7 @@ def protects_end(records, state, timing):
         and c["normalized_value"] != prior["value"] for c in timing.candidates)
 
 
-def committed(before, state, slots, timing, unit, area, unique_matches):
+def committed(before, state, slots, timing, unit, area, unique_matches, template_label):
     changes = {}
 
     def add(key, kind, inputs, zh, en):
@@ -53,7 +53,7 @@ def committed(before, state, slots, timing, unit, area, unique_matches):
                     f"已按登记机号 {unit} 带入目录中的设备信息。",
                     f"Equipment details come from the directory entry for {unit}.")
     else:
-        task = state.get("task_type") or state.get("task_type_key")
+        task = state.get("task_type") or template_label or "当前工单"
         parents = ("task_type_key", "task_type")
         for key in HIERARCHY:
             inputs = {k: state[k] for k in parents if k in state}

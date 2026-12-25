@@ -4608,7 +4608,8 @@ class DialogueManager:
             self.field_attempts.clear()
         self.field_basis = field_basis.current(self.field_basis, self.task_state, new_slots)
         basis_updates = field_basis.committed(state_before_turn, self.task_state, new_slots, time_decision,
-                                             device.unit, area, unique_matches)
+                                             device.unit, area, unique_matches,
+                                             self.kb.get_task_schema(curr_task_type_key).get("display_name"))
         self.field_basis.update(basis_updates)
         self._turn_rejections.update(input_errors)
         if time_decision and time_decision.rejection:
