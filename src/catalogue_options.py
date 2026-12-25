@@ -2,12 +2,14 @@
 import logging
 import re
 
+from .device_authorization import asks_for_unit_options
+
 logger = logging.getLogger(__name__)
 
-_TASK = r"(?:作业任务|任务|工单|作业)(?:类型|种类|模板)?"
+_TASK = r"(?:水下|海底)?(?:作业任务|任务|工单|作业)(?:类型|种类|模板)?"
 _SITE = r"(?:油气田|油田|气田|作业油田)(?:名称)?"
 _WHICH = r"(?:有哪些|哪些|有哪几[个种类项处座]|哪几[个种类项处座]|有什么|什么)"
-_ACTION = r"(?:可以|能够|可供|能|可)?(?:创建|新建|建立|选择|选用|选|开展|执行)"
+_ACTION = r"(?:可以|能够|可供|能|可)?(?:创建|新建|建立|建|选择|选用|选|开展|执行)"
 _PREFIX = re.compile(r"^(?:你好[，,]?)?(?:请问|我想知道|麻烦你|麻烦|请帮我|帮我|请)?")
 _SCOPE = re.compile(r"^(?:本单|本次任务|本工单|当前任务|这个任务|这张工单|这张单|这单|"
                     r"(?:系统|项目|目录|知识库)(?:中|里)?)(?:的)?")
@@ -30,7 +32,7 @@ def _menu_pattern(noun):
 
 _PATTERNS = [(key, _menu_pattern(noun)) for key, noun in (("tasks", _TASK), ("oilfields", _SITE))]
 _EN = re.compile(
-    r"(?:please )?(?:(?:which|what) (?:types of )?(?P<which>tasks?|work orders?|oil ?fields?) "
+    r"(?:please )?(?:(?:which|what) (?:types of )?(?:underwater )?(?P<which>tasks?|work orders?|oil ?fields?) "
     r"(?:can (?:i|we) (?:create|choose|select|use)|are (?:available|supported|listed))"
     r"|(?:list|show)(?: me)? (?:all |available |supported )?(?P<list>task types|tasks|work orders|oil ?fields))"
     r"(?: for (?:this|the current) (?:task|order)| in the catalog(?:ue)?)?", re.I)
@@ -109,8 +111,16 @@ def catalogue_list(kind, kb, linker, state, english=False):
 def conflicting_tool_subject(message, context):
     """A model's tool label alone cannot ground a list of tasks or sites."""
     subject = context.get("subject_text") or ""
-    if context.get("subject_type") not in {"task", "system_rule", "environment"}:
+    if re.search(r"工具|载荷|负载|搭载|加装|携带|tools?|payloads?", message, re.I):
+        return False
+    if asks_for_unit_options(message):
+        return True
+    # A task list is incompatible with payload evidence regardless of the
+    # planner's subject category (including general_concept).
+    if (re.search(r"任务|工单", message) and re.search(r"任务|工单", subject)
+            and re.search(r"能建|可建|创建|新建", message)):
+        return bool(re.search(r"什么|哪|有啥|清单|列出", message))
+    if context.get("subject_type") not in {"task", "system_rule", "environment", "general_concept"}:
         return False
     return bool(re.search(r"任务类型|可创建的任务|油田|气田|task types?|oil ?fields?", subject, re.I)
-                and re.search(r"哪些|列出|清单|有啥|可选|which|list", message, re.I)
-                and not re.search(r"工具|载荷|搭载|加装|携带|tools?|payloads?", message, re.I))
+                and re.search(r"哪些|列出|清单|有啥|可选|which|list", message, re.I))

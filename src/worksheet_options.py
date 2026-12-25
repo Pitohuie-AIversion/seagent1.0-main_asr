@@ -169,6 +169,23 @@ def choose(dm, menu, message, request_id):
     return dm._process_task_requests(command, request_id)
 
 
+def defer_last_prompt(dm, message, prompt):
+    english = dm._reply_in_english
+    if dm.phase not in {"done", "rejected"} and current(dm, prompt):
+        task = dm.task_state.get("task_type_key")
+        missing = dm._missing_user_fields(task) if task else []
+        field = next((f for f in missing if f["key"] == prompt.get("field")), None)
+        if field:
+            key = field["key"]
+            dm.deferred_guidance.add(key)
+            term = intake_guidance.FIELD_HELP.get(key)
+            label = term[1] if term else field.get("label", key)
+            note = ("We can come back to that later. " if english else f"好的，{label}可以稍后填写。")
+            return dm._record_urgency_reply(message, note + dm._next_intake_question(missing))
+    note = ("Which detail would you like to leave for later?" if english else "可以稍后再定。你想先留空哪一项？")
+    return dm._record_urgency_reply(message, note)
+
+
 def handle(dm, message, request_id):
     combined = mixed(dm, message, request_id)
     if combined is not None:
@@ -177,6 +194,9 @@ def handle(dm, message, request_id):
     last = last_row(dm)
     menu = last.get("option_menu")
     prompt = last.get("option_prompt")
+    if re.fullmatch(r"(?:我)?(?:还没(?:有)?|暂时没(?:有)?|暂未)(?:确定|定下来|定好|想好|决定)|"
+                    r"暂时不确定|尚未确定|not sure yet|not decided yet", text):
+        return defer_last_prompt(dm, message, prompt)
     kind = catalogue_options.explicit_options(message) or EXPLICIT.get(text)
     if not kind and (menu or prompt):
         kind = FOLLOW.get(text)

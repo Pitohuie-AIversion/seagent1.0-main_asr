@@ -1403,6 +1403,8 @@ class DialogueManager:
         # A projected read can reach retrieval without passing the standalone
         # worksheet handler. Resolve its explicit object before using a model label.
         kind = catalogue_options.explicit_options(user_message)
+        if not kind and device_authorization.asks_for_unit_options(user_message):
+            kind = "robots"
         if kind:
             reply, items = worksheet_options.options(self, kind)
             suggested = route.query_intent or "unknown"
@@ -1476,8 +1478,8 @@ class DialogueManager:
         if not kb_evidence.get("found"):
             reason = kb_evidence.get("reason")
             if reason == "catalogue_subject_mismatch":
-                return ("Which options would you like to see: task types, oilfields or tools?"
-                        if self._reply_in_english else "你想查看可创建的任务、可选油田，还是可携带的工具？")
+                return ("Which options would you like to see: task types, oilfields, robots or tools?"
+                        if self._reply_in_english else "你想查看可创建的任务、可选油田、机器人，还是可携带的工具？")
             is_system_query = (
                 reason == "system_identity"
                 or (not scoped_read and context.get("subject_type") in {"system_rule", "device_family"})

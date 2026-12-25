@@ -121,14 +121,17 @@ _CANDIDATE_QUERY = re.compile(
     r"(?:这单|当前任务|本单|这项任务|这个任务)?(?:里|中)?"
     r"(?:有哪些|有什么|哪些)?(?P<match>匹配|适配|符合条件|合适)?(?:的|且|并且)?"
     r"(?P<select>可以选择|可以选|可选择|可选|能选|能用|可供选择|可以用)?(?:的)?"
-    r"(?:哪些)?(?:(?:哪几台|哪台)(?:机器人|设备|单机)?|机器人编号|设备编号|单机编号|机号|机器人|设备|单机)(?:有哪些|有哪几台|有哪些可选)?"
+    r"(?:哪些)?(?:(?:哪几台|哪台)(?:机器人|设备|单机)?|机器人编号|设备编号|单机编号|机号|机器人|设备|单机)(?:有哪些|有哪几台)?(?P<postselect>可选|可以选(?:择)?|能选|能用|可以用)?"
 )
 
 
 def asks_for_unit_options(text):
     question = text.strip().rstrip("。？！?!")
+    if re.fullmatch(r"(?:which|what) (?:robots|units) (?:are available|can (?:I|we) (?:use|choose|select))"
+                    r"(?: for (?:this|the current) (?:order|task|job))?", question, re.I):
+        return True
     match = _CANDIDATE_QUERY.fullmatch(question)
-    return bool(match and (match["match"] or match["select"] or question.endswith("有哪些可选")))
+    return bool(match and (match["match"] or match["select"] or match["postselect"]))
 
 
 def standalone_menu_request(part):
