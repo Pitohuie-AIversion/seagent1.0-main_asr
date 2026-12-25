@@ -89,7 +89,7 @@ def test_confirmed_schedule_answer_cannot_be_diverted_to_missing_fields():
 def test_optional_tools_and_saved_inventory_use_distinct_sources(monkeypatch, target, menu):
     dm = manager(KnowledgeBase())
     tree(dm)
-    monkeypatch.setattr(dm.llm, "generate_json", lambda *a, **kw: dict(target=target, reference="explicit"))
+    monkeypatch.setattr(dm.llm, "generate_json", lambda *a, **kw: dict(target=target, reference="current_menu"))
     reply = readonly(dm, "这次能额外带哪些工具下去？" if menu else "目前携带哪些工具？")
     if menu:
         assert dm.conversation_history[-1]["option_menu"]["kind"] == "tools"

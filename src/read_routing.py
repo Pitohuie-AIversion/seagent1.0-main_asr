@@ -83,7 +83,9 @@ def payload_question(dm, message):
         return None
     source = read_source.resolve(dm.llm, message, ctx)
     if source and source["target"] in {"tools", "device_payloads"}:
-        return resolve_reference(dm, message, ctx, source["target"], "", source["reference"],
+        # parse_request already grounded the object as payload in this turn.
+        # A reference to "this job" scopes the list; it need not name a prior menu.
+        return resolve_reference(dm, message, ctx, source["target"], "", "explicit",
                                  source.get("device"), "payload_query")
     return None
 
