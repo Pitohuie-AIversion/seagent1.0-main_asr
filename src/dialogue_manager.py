@@ -269,7 +269,7 @@ from .publication_review import verify_publication_review, verify_warning_review
 from .publication_receipt import archive_headline
 from .telemetry_observations import equivalent_resample
 from .simulated_time import evaluate_at, get_current_datetime
-from . import catalogue_options, field_basis, repeat_guidance, worksheet_options
+from . import catalogue_options, field_basis, read_context, repeat_guidance, worksheet_options
 from . import time_decision as times
 from .time_context import get_time_context, is_standalone_time_query
 from .coord_parser import ROUTE_KEYS, RouteEdit, inspect_route, parse_coordinate_updates
@@ -622,6 +622,7 @@ class DialogueManager:
             try:
                 urgency = analyze_urgency(user_message)
                 prior_menu = worksheet_options.visible_menu(self)
+                prediction = read_context.shadow(self, user_message, request_id)
                 history_start = len(self.conversation_history)
                 before_mode = self.mode
                 if unit_card:
@@ -664,7 +665,7 @@ class DialogueManager:
                             self.conversation_history[-1]["retired_option_kind"] = prior_menu["kind"]
                         if self._intake_prompt and self._intake_prompt[0] in reply:
                             self.conversation_history[-1]["option_prompt"] = dict(
-                                worksheet_options.binding(self), field=self._intake_prompt[1])
+                                worksheet_options.binding(self), field=self._intake_prompt[1], fields=self._intake_prompt[2])
             finally:
                 self._reply_in_english = False
                 if self._pending_urgency is not previous_urgency:
@@ -672,6 +673,7 @@ class DialogueManager:
             if self.last_turn_result is not None:
                 self.last_turn_result["version_after"] = draft_version(self)
                 self.last_turn_result["reply"] = reply
+            read_context.compare(self, request_id, prediction, self._turn_start_version)
             self._run_session_state_shadow_check(checkpoint="process", request_id=request_id)
             return reply
 
@@ -2660,7 +2662,9 @@ class DialogueManager:
                                                duration_known=bool(window and window.get("seconds")))
         field = intake_guidance.next_field([f["key"] for f in missing if f.get("key") and f["key"] not in deferred])
         if field and prompt:
-            self._intake_prompt = prompt, field
+            keys = {f["key"] for f in missing} - set(deferred)
+            paired = {"start_time", "end_time"} <= keys and not (window and window.get("seconds"))
+            self._intake_prompt = prompt, field, ["start_time", "end_time"] if paired else [field]
         return prompt
 
     def _option_reply(self, kind):

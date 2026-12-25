@@ -40,6 +40,11 @@ SourcePolicyType = Literal[
     "hybrid", "none",
 ]
 
+TARGETS = ("tasks", "oilfield_choices", "oilfield_catalogue", "robots", "tools", "cables",
+           "field_help", "missing_fields", "device_knowledge", "device_payloads")
+REFERENCES = ("explicit", "current_prompt", "current_menu")
+
+
 VALID_OPERATIONS = {"READ", "WRITE", "CONTROL", "CLARIFY"}
 VALID_SUBJECT_TYPES = {
     "general_concept", "system_rule", "task", "device", "device_class",
@@ -83,12 +88,16 @@ class InteractionPlan:
     draft_evidence: tuple[str, ...] = ()
     read_segments: tuple[int, ...] = ()
     write_segments: tuple[int, ...] = ()
+    read_target: str | None = None
+    read_reference: str | None = None
+    read_field: str | None = None
     read_followup: InteractionPlan | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "schema_version": self.schema_version,
             "operation": self.operation,
+            **({k: getattr(self, k) for k in ("read_target", "read_reference", "read_field") if getattr(self, k)}),
             "dialogue_mode": self.dialogue_mode,
             "query_intent": self.query_intent,
             "subject_type": self.subject_type,
@@ -352,6 +361,9 @@ def validate_interaction_plan(
             request_scope=request_scope,
             draft_evidence=draft_evidence,
             read_segments=_segment_ids(data.get("read_segments")),
+            read_target=data.get("read_target") if operation == "READ" and data.get("read_target") in TARGETS else None,
+            read_reference=data.get("read_reference") if data.get("read_reference") in REFERENCES else None,
+            read_field=_optional_string(data, "read_field") if operation == "READ" else None,
             write_segments=_segment_ids(data.get("write_segments")),
             read_followup=read_followup,
             warning_action=warning_action,

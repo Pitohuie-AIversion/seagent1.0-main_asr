@@ -74,6 +74,9 @@ INTERACTION_PLAN_JSON_SCHEMA: dict[str, Any] = {
             "enum": ["task", "off_topic", "reported", "mixed", "mixed_off_topic", None],
         },
         "draft_evidence": {"type": ["array", "null"], "items": {"type": "string"}},
+        "read_target": {"type": ["string", "null"]},
+        "read_reference": {"type": ["string", "null"]},
+        "read_field": {"type": ["string", "null"]},
         "read_segments": {"type": ["array", "null"], "items": {"type": "integer"}},
         "write_segments": {"type": ["array", "null"], "items": {"type": "integer"}},
         "read_followup": {

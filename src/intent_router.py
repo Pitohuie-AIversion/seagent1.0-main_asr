@@ -13,6 +13,7 @@ from typing import Any
 
 from . import decision_trace
 from .draft_turn import answers_water_depth_question, asks_for_selection_advice, turn_segments
+from . import read_context
 from .interaction_plan import (
     build_clarify_fallback_plan,
     validate_interaction_plan,
@@ -319,8 +320,18 @@ class IntentRouter:
                 }
             },
         }
+        system = INTENT_ROUTER_SYSTEM
+        if read_context.current() is not None:
+            context["worksheet"] = read_context.current()
+            system += """
+纯只读问题另给 read_target：可开展的任务 tasks，本单油田 oilfield_choices，油田全目录 oilfield_catalogue，
+本单可派机号 robots，本单选配 tools，管缆类别 cables，解释字段 field_help，工单缺项 missing_fields，
+具体设备固有或支持搭载的工具 device_payloads，设备规格或介绍 device_knowledge。其它请求省略此键。
+read_reference 表示对象来自本句 explicit、实际追问 current_prompt 或上一份列表 current_menu。
+field_help 请给 read_field 的工单字段键。明确对象优先。并列追问或过期指代不能猜测。
+知识插问中的设备不是工单指定的设备。写入、混合、假设和转述仍遵守分句及证据约束。"""
         messages = [
-            {"role": "system", "content": INTENT_ROUTER_SYSTEM},
+            {"role": "system", "content": system},
             *conversation_history[-8:],
             {
                 "role": "user",
