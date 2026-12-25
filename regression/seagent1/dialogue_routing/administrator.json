@@ -1,0 +1,130 @@
+[
+  {
+    "message": "金牛座一号机的最大作业水深是多少？",
+    "goal": "rating",
+    "changed": [],
+    "version": 0,
+    "reply_contains": [
+      "500"
+    ]
+  },
+  {
+    "message": "金牛座是说明",
+    "goal": "device_description",
+    "changed": [],
+    "version": 0,
+    "reply_contains": [
+      "金牛座"
+    ]
+  },
+  {
+    "message": "可以创建什么水下任务？",
+    "goal": "task_templates",
+    "changed": [],
+    "version": 0,
+    "reply_contains": [
+      "管缆巡检",
+      "管缆埋设",
+      "采油树控制面板插入",
+      "采油树控制面板拔出"
+    ]
+  },
+  {
+    "message": "可以创建什么水下任务？",
+    "goal": "task_templates",
+    "changed": [],
+    "version": 0,
+    "reply_contains": [
+      "管缆巡检",
+      "管缆埋设",
+      "采油树控制面板插入",
+      "采油树控制面板拔出"
+    ]
+  },
+  {
+    "message": "我要创建采油管项目",
+    "goal": "create",
+    "changed": [
+      "equipment_class",
+      "internal_id",
+      "task_type",
+      "task_type_key"
+    ],
+    "version": 1,
+    "reply_contains": [
+      "管缆埋设"
+    ]
+  },
+  {
+    "message": "5小时后开始，预计3小时",
+    "goal": "schedule",
+    "changed": [
+      "end_time",
+      "start_time"
+    ],
+    "version": 2,
+    "reply_contains": []
+  },
+  {
+    "message": "300米",
+    "goal": "depth",
+    "changed": [
+      "water_depth"
+    ],
+    "version": 3,
+    "reply_contains": [
+      "300"
+    ]
+  },
+  {
+    "message": "有哪些管缆类型？",
+    "goal": "cable_types",
+    "changed": [],
+    "version": 3,
+    "reply_contains": [
+      "光纤通信缆",
+      "电力电缆"
+    ]
+  },
+  {
+    "message": "光纤通信缆",
+    "goal": "cable_type",
+    "changed": [
+      "cable_type"
+    ],
+    "version": 4,
+    "reply_contains": [
+      "光纤通信缆"
+    ]
+  },
+  {
+    "message": "还没确定",
+    "goal": "defer_start",
+    "changed": [],
+    "version": 4,
+    "reply_contains": [
+      "起点",
+      "稍后"
+    ]
+  },
+  {
+    "message": "有哪些机器人可选？",
+    "goal": "eligible_units",
+    "changed": [],
+    "version": 4,
+    "reply_contains": [
+      "CRAWLER-1600-001",
+      "SPECIAL-600-001"
+    ]
+  },
+  {
+    "message": "有哪些机器人可选？",
+    "goal": "eligible_units",
+    "changed": [],
+    "version": 4,
+    "reply_contains": [
+      "CRAWLER-1600-001",
+      "SPECIAL-600-001"
+    ]
+  }
+]
