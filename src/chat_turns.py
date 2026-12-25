@@ -47,6 +47,8 @@ class ChatTurns:
         if data.get("source") == "unit_card":
             fields.update(unit_card_draft_id=data.get("unit_card_draft_id"),
                           expected_slot_version=data.get("expected_slot_version"))
+        if data.get("source") == "option_card":
+            fields.update(option_menu_id=data.get("option_menu_id"), expected_slot_version=data.get("expected_slot_version"))
         if key[0] is None and first_scope is not None:
             fields["scope"] = first_scope
         return key, sha256(json.dumps(fields, sort_keys=True).encode()).digest()

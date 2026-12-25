@@ -1430,6 +1430,27 @@ Please describe your operational requirements directly, or ask the question you 
         unit => {
           if (currentCard()) sendMessage(unit, { selection: true, source: 'unit_card', draftId: candidates.draft_id });
         });
+      const optionHost = document.getElementById('worksheetOptions');
+      const menu = uiState?.option_menu;
+      optionHost.replaceChildren();
+      optionHost.hidden = !menu || menu.kind === 'robots';
+      if (!optionHost.hidden) {
+        const heading = document.createElement('h3');
+        const titles = { tasks: ['选择任务', 'Choose a task'], oilfield_choices: ['选择油田', 'Choose a site'],
+          tools: ['加选工具', 'Add a tool'], cables: ['选择管缆类型', 'Choose a cable type'] };
+        heading.textContent = titles[menu.kind][currentLang === 'en' ? 1 : 0];
+        optionHost.append(heading);
+        for (const value of menu.items) {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'payload-option-btn';
+          button.textContent = value;
+          button.onclick = () => {
+            if (button.isConnected && currentCard()) sendMessage(value, { selection: true, source: 'option_card', menuId: menu.id });
+          };
+          optionHost.append(button);
+        }
+      }
       renderOptionChips(uiState);
       workspace.updateState(data, currentLang, { origin, formatSlotValue: formatUiStateValue, slotLabel: getSlotLabel });
     }
@@ -2489,6 +2510,7 @@ Please describe your operational requirements directly, or ask the question you 
       if (trialEnded || restoringSession || isSending || !msg.trim() || isDone) return;
       const source = options.source || 'text';
       const payload = { session_id: sessionId, message: msg, source, language: currentLang };
+      if (source === 'option_card') payload.option_menu_id = options.menuId;
       if (source === 'unit_card') payload.unit_card_draft_id = options.draftId;
       if (managedTrial && options.asrRequestId) payload.asr_request_id = options.asrRequestId;
       const signature = JSON.stringify(payload);
@@ -2593,6 +2615,10 @@ Please describe your operational requirements directly, or ask the question you 
             submittedBubble?.remove();
             await refreshSessionStateAfterReload();
             if (myGen !== sessionGeneration) return;
+            if (source === 'option_card') {
+              addMessage('bot', currentLang === 'zh' ? '候选列表已更新，请重新选择。' : 'The options changed. Please select again.');
+              return;
+            }
             if (source === 'unit_card') {
               addMessage('bot', currentLang === 'zh' ? '草稿已更新，请查看当前候选并重新选择机号。'
                 : 'The draft changed. Review the current candidates and select a unit again.');

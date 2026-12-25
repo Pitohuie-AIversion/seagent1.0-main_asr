@@ -269,7 +269,7 @@ from .publication_review import verify_publication_review, verify_warning_review
 from .publication_receipt import archive_headline
 from .telemetry_observations import equivalent_resample
 from .simulated_time import evaluate_at, get_current_datetime
-from . import catalogue_options, field_basis, repeat_guidance
+from . import catalogue_options, field_basis, repeat_guidance, worksheet_options
 from . import time_decision as times
 from .time_context import get_time_context, is_standalone_time_query
 from .coord_parser import ROUTE_KEYS, RouteEdit, inspect_route, parse_coordinate_updates
@@ -614,6 +614,7 @@ class DialogueManager:
             self._turn_start_version = draft_version(self)
             self._turn_evidence = set()
             self._turn_rejections = {}
+            self._intake_prompt = None
             previous_urgency = self._pending_urgency
             previous_version = self.slot_store.version
             # State refreshes belong to telemetry updates and task transitions.
@@ -657,6 +658,9 @@ class DialogueManager:
                             break
                     if self.conversation_history[-1]["role"] == "assistant":
                         self.conversation_history[-1]["content"] = reply
+                        if self._intake_prompt and self._intake_prompt[0] in reply:
+                            self.conversation_history[-1]["option_prompt"] = dict(
+                                worksheet_options.binding(self), field=self._intake_prompt[1])
             finally:
                 self._reply_in_english = False
                 if self._pending_urgency is not previous_urgency:
@@ -2641,24 +2645,21 @@ class DialogueManager:
 
     def _next_intake_question(self, missing):
         window = times.review(self.slot_store.unresolved)
-        return intake_guidance.next_question(missing, getattr(self, "_reply_in_english", False),
-                                             getattr(self, "deferred_guidance", ()),
-                                             duration_known=bool(window and window.get("seconds")))
+        deferred = getattr(self, "deferred_guidance", ())
+        prompt = intake_guidance.next_question(missing, getattr(self, "_reply_in_english", False), deferred,
+                                               duration_known=bool(window and window.get("seconds")))
+        field = intake_guidance.next_field([f["key"] for f in missing if f.get("key") and f["key"] not in deferred])
+        if field and prompt:
+            self._intake_prompt = prompt, field
+        return prompt
 
     def _option_reply(self, kind):
-        state = self.task_state if self.phase not in {"done", "rejected"} else {}
-        return catalogue_options.answer(kind, self.kb, self.oilfield_linker, state, self._reply_in_english)
+        return worksheet_options.options(self, kind)[0]
 
     def _process_requests(self, message: str, request_id: str) -> str:
-        kind = catalogue_options.explicit_options(message)
-        if kind:
-            if (kind != "oilfield_catalogue" and self.mode == "normal"
-                    and self.phase not in {"done", "rejected"} and self.dialogue_mode != "task_collection"):
-                self._switch_dialogue_mode("task_collection", source="user_input", reason="查看任务或油田候选")
-            options = self._option_reply(kind)
-            self._record_urgency_reply(message, options)
-            self._tag_knowledge_pair()
-            return options
+        menu_reply = worksheet_options.handle(self, message, request_id)
+        if menu_reply is not None:
+            return menu_reply
         if self.phase in {"collecting", "blocked_soft", "blocked_hard", "confirming"} and (task := self.task_state.get("task_type_key")):
             text = message.strip().rstrip("。？！?!").lower()
             english = self._reply_in_english
@@ -2697,9 +2698,9 @@ class DialogueManager:
         if device_authorization.asks_for_unit_options(message):
             decision_trace.hold("device_recommendation")
             key = self.task_state.get("task_type_key")
-            reply = (self._device_menu(key) if key and self.phase not in {"done", "rejected"}
-                     else "当前没有待选机的任务草稿。请先创建任务，再查询匹配的机号。")
-            return self._record_urgency_reply(message, reply)
+            if key and self.phase not in {"done", "rejected"}:
+                return worksheet_options.show(self, "robots", message, request_id)
+            return self._record_urgency_reply(message, "当前没有待选机的任务草稿。请先创建任务，再查询匹配的机号。")
         selected = (self.task_state.get("equipment_unit_id") or self.task_state.get("equipment_type") or "")
         turn = read_turn(self.kb, message, **last_query_context(self.conversation_history), selected=selected,
                          task_key=self.task_state.get("task_type_key"))

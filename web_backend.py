@@ -59,6 +59,7 @@ from src.task_intent_builder import BEIJING_TZ, load_published_intent, needs_run
 from src.asr_normalizer import normalize_terminology
 from src.asr_errors import ASRInputError, ASRUnavailableError
 from src.ui_state_builder import build_frontend_ui_state, can_select_unit_card
+from src.worksheet_options import visible_menu
 from src.exceptions import (
     StatePersistenceError,
     StateSelectorError,
@@ -996,6 +997,10 @@ def _process_chat(ticket=None):
             }), 400
 
         card = data.get("source") == "unit_card"
+        option_card = data.get("source") == "option_card"
+        if option_card and not (data.get("session_id") and data.get("client_turn_id") and data.get("option_menu_id")
+                                and type(data.get("expected_slot_version")) is int):
+            return _draft_changed()
         if card and not (data.get("session_id") and data.get("client_turn_id") and data.get("unit_card_draft_id")
                          and type(data.get("expected_slot_version")) is int):
             return _draft_changed()
@@ -1052,6 +1057,10 @@ def _process_chat(ticket=None):
                                    catalogue_only=True, archive_review_id=review_id, newly_archived=False,
                                    ui_state=build_frontend_ui_state(mgr), publication_token=None)
                 raise ArchiveReviewRequired(review_id)
+            if option_card:
+                menu = visible_menu(mgr)
+                if not menu or menu["kind"] == "robots" or menu["id"] != data["option_menu_id"] or msg not in menu["items"]:
+                    return _draft_changed()
             if card and (data["unit_card_draft_id"] != mgr.task_state.get("internal_id") or
                          not can_select_unit_card(mgr)):
                 return _draft_changed()
@@ -1060,7 +1069,7 @@ def _process_chat(ticket=None):
             if getattr(mgr, "history_pending", False) is True and not _save_session_history(mgr, sid):
                 return _history_unavailable()
             new_draft = getattr(mgr, "starts_separate_urgency_draft", None)
-            if not card and new_draft is not None and new_draft(msg) is True:
+            if not (card or option_card) and new_draft is not None and new_draft(msg) is True:
                 previous = sid
                 sid = str(uuid.uuid4())
                 mgr = get_or_create_manager(sid)

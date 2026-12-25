@@ -12,7 +12,7 @@ from __future__ import annotations
 from contextlib import nullcontext
 import logging
 from typing import TYPE_CHECKING, Any
-from . import coord_parser, device_authorization, intake_guidance, payload_editor
+from . import coord_parser, device_authorization, intake_guidance, payload_editor, worksheet_options
 from .turn_decisions import compatible_unit_cards
 from .knowledge_retriever import RobotSelectionDataError
 from .publication_review import draft_version, has_conflict, missing_required
@@ -707,6 +707,7 @@ def _build_frontend_ui_state_locked(manager: "DialogueManager") -> dict:
                             "en": "Check both endpoints in Beijing time, including the date for an overnight job."})
 
         return {
+            **({"option_menu": menu} if not read_only and (menu := worksheet_options.visible_menu(manager)) else {}),
             "state_status": "ok",
             "dialogue_mode": dialogue_mode,
             "mode": mode,

@@ -56,7 +56,7 @@ def _site_scope(text):
     return "oilfield_catalogue" if _CATALOG.search(text) else "oilfield_choices"
 
 
-def answer(kind, kb, linker, state, english=False):
+def catalogue_list(kind, kb, linker, state, english=False):
     source = "task templates" if kind == "tasks" else "oilfield directory"
     separator = ", " if english else "、"
     try:
@@ -65,9 +65,9 @@ def answer(kind, kb, linker, state, english=False):
             if not all(isinstance(name, str) and name.strip() for name in names):
                 raise ValueError("Invalid task type")
             if not names:
-                return "No task types are configured." if english else "当前没有已配置的可创建任务类型。"
+                return ("No task types are configured." if english else "当前没有已配置的可创建任务类型。"), []
             return ("You can create: " if english else "可以创建的任务有：") + separator.join(names) + (
-                ". Which task would you like to create?" if english else "。你想创建哪一项？")
+                ". Which task would you like to create?" if english else "。你想创建哪一项？"), names
 
         depth = state.get("water_depth") if kind == "oilfield_choices" else None
         names = []
@@ -75,7 +75,7 @@ def answer(kind, kb, linker, state, english=False):
         if not isinstance(sites, list):
             raise ValueError("Invalid oilfield directory")
         if not sites:
-            return "The oilfield directory is empty." if english else "油气田目录目前没有登记条目。"
+            return ("The oilfield directory is empty." if english else "油气田目录目前没有登记条目。"), []
         for site in sites:
             name = site["name"]
             if not isinstance(name, str) or not name.strip() or not site["id"]:
@@ -91,19 +91,19 @@ def answer(kind, kb, linker, state, english=False):
     except (KeyError, TypeError, ValueError, OSError):
         logger.warning("Could not read %s for option list", source, exc_info=True)
         return ("The directory is unavailable. Please try again." if english
-                else "暂时无法核实目录，请稍后重试。")
+                else "暂时无法核实目录，请稍后重试。"), []
 
     items = separator.join(names)
     if depth is not None:
         if not names:
             return (f"No registered site meets the depth limit for {depth:g} m." if english
-                    else f"按这张工单的水深 {depth:g} 米核对，没有登记油气田满足水深上限。")
+                    else f"按这张工单的水深 {depth:g} 米核对，没有登记油气田满足水深上限。"), []
         return (f"Sites meeting the directory depth limit for {depth:g} m: {items}." if english
-                else f"按这张工单的水深 {depth:g} 米核对，满足目录水深上限的有：{items}。")
+                else f"按这张工单的水深 {depth:g} 米核对，满足目录水深上限的有：{items}。"), names
     result = ("Registered sites: " if english else "目录已登记的油气田有：") + items + ("." if english else "。")
     if kind == "oilfield_choices":
         result += (" Provide the work depth to narrow the list." if english else "提供作业水深后，可以进一步筛选。")
-    return result
+    return result, names
 
 
 def conflicting_tool_subject(message, context):
