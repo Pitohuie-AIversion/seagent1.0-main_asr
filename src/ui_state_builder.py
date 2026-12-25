@@ -603,7 +603,9 @@ def _robot_candidates(manager, slots):
     recovery = any(fragment in reply for fragment in ("机号已不在本单候选", "原选项已不在当前任务的候选", "无法获取设备候选", "无法核对设备候选",
                                                     "机号未登记", "请核对机器人编号", "暂无可选设备"))
     pending = [slot["key"] for slot in slots if "guidance" in slot and not slot["guidance"]["deferred"]]
-    expanded = (asked or recovery or bool(device_authorization.menu_rows(reply, explicit=True))
+    unit_help = getattr(manager, "field_attempts", {}).get("equipment_unit_id", {})
+    expanded = (asked or recovery or unit_help.get("count") == 2
+                or bool(device_authorization.menu_rows(reply.rsplit("\n\n", 1)[-1], explicit=True))
                 or unit["status"] in {"invalid", "conflict"}
                 or intake_guidance.next_field(pending) in {"equipment_class", "equipment_family",
                                                           "equipment_type", "equipment_unit_id"})
@@ -694,6 +696,15 @@ def _build_frontend_ui_state_locked(manager: "DialogueManager") -> dict:
             for slot in slots:
                 if slot["status"] == "missing" and slot["schema_type"] not in ("auto", "fixed"):
                     slot["guidance"] = intake_guidance.field_guidance(slot, deferred)
+                attempt = getattr(manager, "field_attempts", {}).get(slot["key"], {})
+                if attempt.get("count") == 2 and slot["key"] != "equipment_unit_id" and slot["key"] not in deferred:
+                    slot["repair"] = intake_guidance.field_guidance(slot, deferred)
+                    if slot["key"] == "cable_type":
+                        slot["repair"].update(kind="enum", term="管缆类型")
+                    if slot["key"] == "end_time":
+                        slot["repair"].update(kind="window", term="作业时段", help={
+                            "zh": "请一起核对开始和结束的北京时间。跨日时选好两个日期。",
+                            "en": "Check both endpoints in Beijing time, including the date for an overnight job."})
 
         return {
             "state_status": "ok",

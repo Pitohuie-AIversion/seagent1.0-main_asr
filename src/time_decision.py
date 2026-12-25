@@ -68,6 +68,7 @@ class TimeDecision:
     issue: str = ""
     pending_seconds: int = 0
     inherited: bool = False
+    rejection: str = ""
 
     def audit(self):
         return {
@@ -89,8 +90,8 @@ def _candidate(key, raw, point, method):
     )
 
 
-def _problem(message=PROBLEM):
-    return TimeDecision("clarify", issue=message)
+def _problem(message=PROBLEM, reason=""):
+    return TimeDecision("clarify", issue=message, rejection=reason)
 
 
 def _seconds(text):
@@ -141,7 +142,7 @@ def _shift(text, delta, state):
     if not end or (move_window and not start):
         return _problem("缺少可调整的原作业时间，请指定开始时间和结束时间。")
     if not move_window and start and task_instant(end + step) <= task_instant(start):
-        return _problem("调整后结束时间必须晚于开始时间，请重新指定时间。")
+        return _problem("调整后结束时间必须晚于开始时间，请重新指定时间。", "time_order")
     changes = [_candidate(END, delta[0], end + step, "duration_incremental_arithmetic")]
     if move_window:
         changes.insert(0, _candidate(START, delta[0], start + step, "start_time_shifted"))
@@ -234,9 +235,9 @@ def _finish(bounds, state, now, text, duration, waiting):
     if start and end:
         # An explicit reversed new window must reach C031, not get silently rolled into tomorrow.
         if seconds and (task_instant(end) - task_instant(start)).total_seconds() != seconds:
-            return _problem("开始时间、持续时间和结束时间不一致，请重新指定作业时间。")
+            return _problem("开始时间、持续时间和结束时间不一致，请重新指定作业时间。", "time_duration")
         if (old_start or old_end) and task_instant(end) <= task_instant(start):
-            return _problem("结束时间必须晚于开始时间，原时间未修改。")
+            return _problem("结束时间必须晚于开始时间，原时间未修改。", "time_order")
     elif seconds:
         step = timedelta(seconds=seconds)
         if start:
@@ -264,7 +265,7 @@ def _finish(bounds, state, now, text, duration, waiting):
             end = start + (task_instant(old_end) - task_instant(old_start))
     if not (raw_start and raw_end) and (start or old_start) and (end or old_end):
         if task_instant(end or old_end) <= task_instant(start or old_start):
-            return _problem("结束时间必须晚于开始时间，请重新指定作业时间。")
+            return _problem("结束时间必须晚于开始时间，请重新指定作业时间。", "time_order")
     changes = []
     for key, raw, value in ((START, raw_start, start), (END, raw_end, end)):
         if value:
@@ -273,7 +274,8 @@ def _finish(bounds, state, now, text, duration, waiting):
                 how = "rule_parser" if re.fullmatch(ISO, raw) else "relative_date_parsed"
             changes.append(_candidate(key, raw or duration or raw_start or raw_end, value, how))
     return TimeDecision(
-        "set_window" if len(changes) == 2 else "set_boundary", tuple(changes), inherited=prior
+        "set_window" if len(changes) == 2 else "set_boundary", tuple(changes), inherited=prior,
+        rejection="time_order" if start and end and task_instant(end) <= task_instant(start) else "",
     )
 
 

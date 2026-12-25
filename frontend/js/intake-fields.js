@@ -37,7 +37,20 @@
     const primary = element('button', tr('确认填写', 'Save detail'));
     primary.type = 'submit';
     let makeMessage;
-    if (g.kind === 'conversation') {
+    if (g.kind === 'enum') {
+      const choice = element('select');
+      choice.setAttribute('aria-label', zh ? g.term : slot.key);
+      choice.required = true;
+      choice.add(new Option(tr('请选择', 'Choose one'), ''));
+      for (const option of slot.allowed_values) choice.add(new Option(option, option));
+      form.append(choice);
+      makeMessage = () => g.term + '改为' + choice.value;
+    } else if (g.kind === 'window') {
+      const start = input(tr('开始（北京时间）', 'Start (Beijing time)'), 'datetime-local');
+      const end = input(tr('结束（北京时间）', 'End (Beijing time)'), 'datetime-local');
+      start.required = end.required = true;
+      makeMessage = () => '开始时间改为' + start.value + '，结束时间改为' + end.value;
+    } else if (g.kind === 'conversation') {
       primary.textContent = tr('在对话中填写', 'Enter in chat');
     } else {
       const time = ['start', 'end'].includes(g.kind);

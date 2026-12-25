@@ -269,7 +269,7 @@ from .publication_review import verify_publication_review, verify_warning_review
 from .publication_receipt import archive_headline
 from .telemetry_observations import equivalent_resample
 from .simulated_time import evaluate_at, get_current_datetime
-from . import field_basis
+from . import field_basis, repeat_guidance
 from . import time_decision as times
 from .time_context import get_time_context, is_standalone_time_query
 from .coord_parser import ROUTE_KEYS, RouteEdit, inspect_route, parse_coordinate_updates
@@ -402,6 +402,7 @@ class DialogueManager:
         self.last_turn_result = None
         self.deferred_guidance = set()
         self.field_basis = {}
+        self.field_attempts = {}
         self.pending_fields = {}
         self.extractor = ParameterExtractor(llm)
         # LHL 归一化器采用确定性规则，不依赖 LLM 猜测合法字段值。
@@ -612,6 +613,7 @@ class DialogueManager:
             self.turn_control_request = None
             self._turn_start_version = draft_version(self)
             self._turn_evidence = set()
+            self._turn_rejections = {}
             previous_urgency = self._pending_urgency
             previous_version = self.slot_store.version
             # State refreshes belong to telemetry updates and task transitions.
@@ -643,6 +645,9 @@ class DialogueManager:
                     self.mode == "normal" or self.dialogue_mode != "task_collection"
                 ):
                     reply = self._current_urgency_summary()
+                guidance = repeat_guidance.update(self, {} if unit_card else self._turn_rejections, request_id)
+                if guidance:
+                    reply += "\n" + guidance
                 if self.deferred_guidance:
                     self.deferred_guidance.difference_update(self.slot_store.get_task_state())
                 if len(self.conversation_history) > history_start:
@@ -2636,6 +2641,9 @@ class DialogueManager:
         if self.phase in {"collecting", "blocked_soft", "blocked_hard", "confirming"} and (task := self.task_state.get("task_type_key")):
             text = message.strip().rstrip("。？！?!").lower()
             english = self._reply_in_english
+            if text in {"机号是什么", "机号指什么", "机号怎么填", "机器人编号怎么填", "what is a unit id"}:
+                return self._record_urgency_reply(message, repeat_guidance.GUIDES["unit_unknown"][2 if english else 1]
+                                                  + "\n\n" + self._device_menu(task))
             if text in {"作业时段指什么", "为什么需要时间", "what is the operation window"}:
                 reply = ("The operation window is the start and end time. You can also give a start and duration."
                          if english else "作业时段是这次作业的开始时间和结束时间。也可以告诉我开始时间和预计时长。")
@@ -3447,7 +3455,7 @@ class DialogueManager:
         # per-field problems live on Slot.status/validation_error instead.
         # A pending operation window is part of the versioned snapshot, unlike ordinary diagnostics.
         previous_fields = evidence.pending(_previous_unresolved)
-        field_review, verified_fields = [], {}
+        field_review, verified_fields, input_errors = [], {}, {}
         previous_window = times.review(_previous_unresolved)
         new_unresolved = [previous_window] if previous_window else []
         new_unresolved.extend(evidence.reviews(previous_fields, (), {}, new_slots))
@@ -3701,6 +3709,7 @@ class DialogueManager:
                 ]
             time_decision = extraction_res.get("time_decision")
             field_review = extraction_res.get("field_review", [])
+            input_errors = extraction_res.get("input_errors", {})
             verified_fields = extraction_res.get("verified_fields", {})
             date_without_time = False
             if ordinary_draft_task:
@@ -3845,6 +3854,7 @@ class DialogueManager:
                     return reply_write_without_candidates()
                 time_decision = target_extraction.get("time_decision")
                 field_review = target_extraction.get("field_review", [])
+                input_errors = target_extraction.get("input_errors", {})
                 verified_fields = target_extraction.get("verified_fields", {})
                 extraction_res = self._merge_task_transition_extractions(
                     extraction_res,
@@ -3927,6 +3937,8 @@ class DialogueManager:
             elif not (unknown_unit or incompatible or device.recommend):
                 issue = apply_device_evidence(device, extraction_res, effective_task_type_key, self.kb)
                 if issue:
+                    if reason := extraction_res.get("unit_rejection"):
+                        self._turn_rejections["equipment_unit_id"] = reason
                     decision_trace.hold("device_invalid")
                     return self._record_urgency_reply(user_message, issue + "本轮未写入草稿。")
             extraction_res = self._scope_visible_ordinal_selections(
@@ -4566,10 +4578,16 @@ class DialogueManager:
         )
         if transition_state_active:
             self.field_basis.clear()
+            self.field_attempts.clear()
         self.field_basis = field_basis.current(self.field_basis, self.task_state)
         basis_updates = field_basis.committed(state_before_turn, self.task_state, new_slots, time_decision,
                                              device.unit, area)
         self.field_basis.update(basis_updates)
+        self._turn_rejections.update(input_errors)
+        if time_decision and time_decision.rejection:
+            self._turn_rejections["end_time"] = time_decision.rejection
+        if decision.depth_limit and decision.depth_limit.reason == "ambiguous":
+            self._turn_rejections["water_depth"] = "depth_ambiguous"
         missing = self._last_missing
 
         pending_oilfield_reply = self._build_pending_oilfield_reply()
@@ -8666,6 +8684,7 @@ class DialogueManager:
             self.history_pending = False
             self.deferred_guidance.clear()
             self.field_basis.clear()
+            self.field_attempts.clear()
             self.pending_fields = {}
             self.last_turn_result = None
             self.conversation_history = []
@@ -8784,6 +8803,7 @@ class DialogueManager:
 
         return {
             "snapshot_version": 2,
+            **({"field_attempts": copy.deepcopy(self.field_attempts)} if self.field_attempts else {}),
             **({"field_basis": copy.deepcopy(self.field_basis)} if self.field_basis else {}),
             **({"deferred_guidance": sorted(self.deferred_guidance)} if self.deferred_guidance else {}),
             **({"job_choices": [dict(task=j.task, facts=list(j.facts), urgent=j.urgent)
@@ -8825,6 +8845,7 @@ class DialogueManager:
                 session_state_v2_active=session_state_v2_active,
                 resume_draft=resume_draft,
             )
+            candidate.field_attempts = repeat_guidance.restore(snapshot.get("field_attempts"), candidate.task_state.get("internal_id"))
             candidate.field_basis = field_basis.current(snapshot.get("field_basis"), candidate.task_state)
             deferred = snapshot.get("deferred_guidance", [])
             if isinstance(deferred, list):
@@ -8851,7 +8872,7 @@ class DialogueManager:
     def _commit_snapshot_runtime_state(self, candidate: "DialogueManager") -> None:
         """Commit a fully validated candidate restore to the live manager."""
         runtime_fields = (
-            "field_basis", "deferred_guidance", "pending_fields", "last_turn_result", "_pending_urgency", "_job_choices",
+            "field_attempts", "field_basis", "deferred_guidance", "pending_fields", "last_turn_result", "_pending_urgency", "_job_choices",
             "session_id",
             "conversation_history",
             "slot_store",

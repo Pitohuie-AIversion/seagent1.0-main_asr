@@ -397,12 +397,12 @@ class ParameterExtractor:
                 c for c in raw_candidates if isinstance(c, dict) and c.get("canonical_key") in times.KEYS
             ), issue=time_unresolved[0] if time_unresolved else "")
 
-        blocked, verified = [], {}
+        blocked, verified, input_errors = [], {}, {}
         if task_type_key:
             ambiguous_depth = not (depth_binding or depth_limit) and uncertain_depth(user_message)
             raw_candidates, blocked, verified = evidence.reconcile(
                 user_message, extraction_required, raw_candidates,
-                depth_binding=depth_binding, depth_limit=depth_limit, uncertain=ambiguous_depth,
+                depth_binding=depth_binding, depth_limit=depth_limit, uncertain=ambiguous_depth, input_errors=input_errors,
                 literal_depth=None if depth_binding or depth_limit else explicit_depth_metres(user_message),
                 current_depth=current_state.get("water_depth"),
                 strict_scope=restrict_to_message, excluded_depths=excluded_depths,
@@ -466,6 +466,7 @@ class ParameterExtractor:
         return {
             "slot_candidates": normalized_candidates,
             **({"rejected_device": rejected_device} if rejected_device else {}),
+            **({"input_errors": input_errors} if input_errors else {}),
             **({"field_review": blocked} if blocked else {}),
             **({"verified_fields": verified} if verified else {}),
             **({"time_decision": decision} if decision and decision.operation != "unrelated" else {}),

@@ -157,6 +157,31 @@ def multi_card_browser(page, url):
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
 
+def repeat_time_browser(page, url, artifact):
+    page.goto(url)
+    def send(message):
+        page.locator("#messageInput").fill(message)
+        with page.expect_response("**/api/chat") as response:
+            page.locator("#sendBtn").click()
+        assert response.value.ok
+        return response.value.json()
+    send("创建采油树控制面板插入，机号待定")
+    send("开始时间改为2027-01-12T09:00，持续2小时")
+    send("结束时间改为2027-01-12T08:00")
+    assert "跨过午夜" in send("结束时间改为2027-01-12T08:00")["reply"]
+    page.reload()
+    repair = page.locator("#fieldRepairs")
+    fields = repair.locator('input[type="datetime-local"]')
+    fields.nth(0).fill("2027-01-12T09:00")
+    fields.nth(1).fill("2027-01-12T14:00")
+    if artifact:
+        repair.screenshot(path=str(artifact.with_name("guided-intake-time-repair.png")))
+    with page.expect_response("**/api/chat") as response:
+        repair.locator("button[type=submit]").click()
+    assert response.value.json()["collected"]["end_time"].startswith("2027-01-12T14:00")
+    repair.wait_for(state="hidden")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--server-python", default=sys.executable)
@@ -185,6 +210,8 @@ def main():
                     exercise(page, f"http://127.0.0.1:{port}", args.screenshot)
                     with browser.new_context() as context:
                         multi_card_browser(context.new_page(), f"http://127.0.0.1:{port}")
+                    with browser.new_context() as context:
+                        repeat_time_browser(context.new_page(), f"http://127.0.0.1:{port}", args.screenshot)
                     browser.close()
                 assert not list(Path(tmp, "out").rglob("task_intent_*.json"))
             finally:

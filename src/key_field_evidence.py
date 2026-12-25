@@ -123,7 +123,7 @@ def _supported(key, text, candidate, catalog):
 
 def reconcile(text, required, candidates, *, literal_depth=None, current_depth=None, uncertain=False,
               allow_implicit_cable=True, strict_scope=False, excluded_depths=frozenset(), depth_binding=None,
-              depth_limit=None):
+              depth_limit=None, input_errors=None):
     """Return canonical candidates, fields needing review and verified keys.
 
     Compare every proposal before the extractor collapses duplicate keys.
@@ -176,6 +176,8 @@ def reconcile(text, required, candidates, *, literal_depth=None, current_depth=N
                 )]
             continue
         result = [c for c in result if c not in proposals]
+        if ambiguous and related and input_errors is not None and key in {"cable_type", "wellhead_id"}:
+            input_errors[key] = key + "_ambiguous"
         if ambiguous or found[0].value is None or not all(_matches(key, p, found[0], catalog) for p in proposals):
             blocked.add(key)
             continue

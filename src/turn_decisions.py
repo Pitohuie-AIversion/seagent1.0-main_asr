@@ -304,9 +304,11 @@ def apply_device_evidence(intent, extraction, task_key, kb):
         if intent.unit:
             unit = kb._resolve_robot_unit_exact(intent.unit)
             if not unit:
+                extraction["unit_rejection"] = "unit_unknown"
                 return f"机号 {intent.unit} 未登记，请核对机器人编号。"
             variant = unit["robot"]
             if not kb.robot_matches_task(variant, task_key):
+                extraction["unit_rejection"] = "unit_capability"
                 label = f"{unit['unit_id']}（{variant['full_name']}）"
                 return device_mismatch_reply(kb, task_key, label)
         for name in intent.models:

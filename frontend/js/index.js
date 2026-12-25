@@ -1405,6 +1405,25 @@ Please describe your operational requirements directly, or ask the question you 
       const currentCard = () => cardGeneration === sessionGeneration && cardSession === sessionId &&
         uiState.slot_version === displayedVersion() && currentActions.can_modify && !currentReadOnly &&
         !isSending && !restoringSession && !trialEnded;
+      const repairs = document.getElementById('fieldRepairs');
+      repairs.replaceChildren();
+      repairs.hidden = true;
+      for (const slot of uiState?.slots || []) {
+        if (!slot.repair) continue;
+        repairs.hidden = false;
+        const row = document.createElement('div');
+        row.dataset.slotKey = slot.key;
+        const heading = document.createElement('h3');
+        heading.className = 'info-title';
+        heading.textContent = currentLang === 'zh' ? '一起核对' + slot.repair.term : 'Review ' + getSlotLabel(slot);
+        row.append(heading);
+        repairs.append(row);
+        window.SEAgentIntakeFields.render(row, { ...slot, guidance: slot.repair }, currentLang,
+          message => { if (row.isConnected && currentCard()) sendMessage(message, { selection: true }); },
+          () => messageInput.focus());
+        row.querySelector('details').open = true;
+        row.querySelector('.intake-panel details').open = true;
+      }
       const cardHost = document.getElementById('robotCandidates');
       window.renderRobotCards(cardHost, candidates, currentLang,
         () => { if (currentCard()) sendMessage('有哪些匹配且可以选择的机器人编号？', { selection: true }); },

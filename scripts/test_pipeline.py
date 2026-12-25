@@ -63,6 +63,7 @@ MAINTAINED = (
     "tests/test_task_patch.py",
     "tests/test_guided_intake.py",
     "tests/test_field_basis.py",
+    "tests/test_repeat_guidance.py",
     "tests/test_robot_cards.py",
     "tests/test_payload_mutation_restoration.py",
     "tests/test_robot_capability_preselection.py",
