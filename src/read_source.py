@@ -38,9 +38,15 @@ def resolve(llm, message, context):
         targets.extend(("prompt_options", "prompt_help"))
     schema = {**SCHEMA, "properties": {**SCHEMA["properties"],
                                       "target": {"type": "string", "enum": targets}}}
+    # Provenance identifiers authorize the selected source in the executor.
+    # They have no linguistic meaning and should not change classification between sessions.
+    worksheet = {key: context.get(key) for key in ("task", "phase", "prompt_fields",
+                                                   "filled_fields", "missing_fields", "knowledge")}
+    menu = context.get("menu")
+    worksheet["menu"] = menu["kind"] if menu else None
     try:
         result = generate([{"role": "system", "content": INSTRUCTION},
-                           {"role": "user", "content": json.dumps({"worksheet": context, "utterance": message},
+                           {"role": "user", "content": json.dumps({"worksheet": worksheet, "utterance": message},
                                                                 ensure_ascii=False)}],
                           temperature=0, max_tokens=125, role=ModelRole.ROUTER, json_schema=schema)
     except Exception as exc:

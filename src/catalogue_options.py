@@ -14,6 +14,12 @@ _PREFIX = re.compile(r"^(?:你好[，,]?)?(?:请问|我想知道|麻烦你|麻�
 _SCOPE = re.compile(r"^(?:本单|本次任务|本工单|当前任务|这个任务|这张工单|这张单|这单|"
                     r"(?:系统|项目|目录|知识库)(?:中|里)?)(?:的)?")
 _LIST = r"(?:列出|列一下|展示|显示|查看|列举|告诉我|给我看看|给我列出)"
+# A filter on the worksheet's saved depth selects from the same site menu.
+# Hypotheticals and new numeric limits belong to the ordinary projected read/write path.
+_SITE_DEPTH_LIST = re.compile(
+    rf"(?:本次|这次|这趟|本单|这单)?(?:作业)?{_WHICH}{_SITE}(?:能|可以)?(?:符合|匹配|适合|满足)"
+    r"(?:当前|刚才|本单|此次|这次|该|这个)(?:填写|提供|记录)?的?(?:作业)?水深(?:要求)?(?:呢|吗)?"
+)
 _TASK_INTRO = re.compile(r"^(?:我想|我要|我准备|我打算|我需要)(?:创建|新建|建)(?:一个|一张|个)?(?:任务|工单)[，,。；;]")
 _CATALOG = re.compile(r"系统|项目|目录|知识库|收录|所有|全部|完整|all |catalog", re.I)
 
@@ -55,6 +61,8 @@ def explicit_options(message):
         noun = en["which"] or en["list"]
         return "tasks" if "oil" not in noun.lower() else _site_scope(text)
     compact = _PREFIX.sub("", re.sub(r"\s+", "", text))
+    if _SITE_DEPTH_LIST.fullmatch(compact):
+        return "oilfield_choices"
     for key, pattern in _PATTERNS:
         query = _TASK_INTRO.sub("", compact) if key == "tasks" else compact
         if pattern.fullmatch(_SCOPE.sub("", query)):

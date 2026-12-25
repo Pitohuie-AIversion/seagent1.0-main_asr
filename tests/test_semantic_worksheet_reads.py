@@ -140,3 +140,15 @@ def test_read_source_can_only_reference_available_context(monkeypatch):
     for ctx in ({}, {"menu": {"kind": "tasks"}}, {"prompt_fields": ["oilfield_name"]}):
         assert read_source.resolve(dm.llm, "你这儿能接的水下活都有什么？", ctx)["target"] == "tasks"
     assert references == [set(), {"menu_options"}, {"prompt_options", "prompt_help"}]
+
+
+def test_site_list_filtered_by_saved_depth_uses_current_worksheet():
+    from src.catalogue_options import explicit_options
+
+    dm = manager(KnowledgeBase(), plan("tools"))
+    tree(dm)
+    reply = readonly(dm, "这趟有哪些油田符合刚才的水深？")
+    assert dm.conversation_history[-1]["option_menu"]["kind"] == "oilfield_choices"
+    assert "陵水17-2气田" in reply
+    assert explicit_options("假如有哪些油田符合刚才的水深？") is None
+    assert explicit_options("有哪些油田符合100米水深？") is None
