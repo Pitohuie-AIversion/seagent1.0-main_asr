@@ -8,6 +8,7 @@ import logging
 import os
 from pathlib import Path
 import sys
+import tempfile
 import threading
 from typing import TextIO
 
@@ -34,7 +35,13 @@ class TeeStream:
         if isinstance(data, bytes):
             data = data.decode(self.encoding or "utf-8", errors="replace")
         with self._lock:
-            self._stream.write(data)
+            try:
+                self._stream.write(data)
+            except UnicodeEncodeError as exc:
+                # A legacy console may reject a Unicode project path at startup.
+                # Escape only the console copy and keep the UTF-8 log lossless.
+                escaped = data.encode(exc.encoding, errors="backslashreplace").decode(exc.encoding)
+                self._stream.write(escaped)
             self._log_file.write(data)
         return written
 
@@ -68,21 +75,22 @@ def setup_backend_logging(
     else:
         target_dir = DEFAULT_LOG_DIR.expanduser().resolve()
 
-    try:
-        target_dir.mkdir(parents=True, exist_ok=True)
-    except (PermissionError, OSError):
-        # 目标路径不可写时，安全 fallback 到仓库根目录下的 log 或临时目录
-        target_dir = REPO_ROOT / "log"
-        try:
-            target_dir.mkdir(parents=True, exist_ok=True)
-        except (PermissionError, OSError):
-            import tempfile
-            target_dir = Path(tempfile.gettempdir()) / "seagent_log"
-            target_dir.mkdir(parents=True, exist_ok=True)
-
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    log_path = target_dir / f"{app_name}_{timestamp}.log"
-    log_file = log_path.open("a", encoding="utf-8", buffering=1)
+    filename = f"{app_name}_{timestamp}.log"
+    for directory in dict.fromkeys((target_dir, REPO_ROOT / "log")):
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+            log_path = directory / filename
+            log_file = log_path.open("a", encoding="utf-8", buffering=1)
+            break
+        except OSError as exc:
+            # Existing directories may allow traversal but deny file creation.
+            print(f"Cannot open backend log in {directory!a} (errno {exc.errno}), trying fallback", file=sys.stderr)
+    else:
+        directory = Path(tempfile.gettempdir()) / "seagent_log"
+        directory.mkdir(parents=True, exist_ok=True)
+        log_path = directory / filename
+        log_file = log_path.open("a", encoding="utf-8", buffering=1)
 
     original_stdout = sys.stdout
     original_stderr = sys.stderr

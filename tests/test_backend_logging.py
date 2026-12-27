@@ -19,6 +19,35 @@ def test_tee_stream():
     assert out2.getvalue() == "hello world\n"
 
 
+def test_legacy_console_preserves_original_log():
+    console = io.TextIOWrapper(io.BytesIO(), encoding="gbk", errors="strict")
+    log = io.StringIO()
+    tee = TeeStream(console, log)
+    text = "📁 项目\n"
+    assert tee.write(text) == len(text)
+    tee.flush()
+    assert console.buffer.getvalue().decode("gbk").splitlines() == [r"\U0001f4c1 项目"]
+    assert log.getvalue() == text
+
+
+def test_existing_dir_denies_file_creation(monkeypatch, tmp_path, capsys):
+    denied = tmp_path / "denied"
+    denied.mkdir()
+    monkeypatch.setattr("backend_logging.REPO_ROOT", tmp_path)
+    original_open = Path.open
+
+    def selective_open(self, *args, **kwargs):
+        if self.parent == denied:
+            raise PermissionError(13, "Permission denied")
+        return original_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", selective_open)
+    log_path = setup_backend_logging(log_dir=denied)
+    assert log_path.parent == tmp_path / "log"
+    assert "trying fallback" in capsys.readouterr().err
+    assert "Backend log file:" in log_path.read_text(encoding="utf-8")
+
+
 def test_setup_backend_logging_explicit_dir(tmp_path):
     target_dir = tmp_path / "custom_logs"
     log_path = setup_backend_logging(log_dir=target_dir, app_name="test_app")
