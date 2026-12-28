@@ -59,7 +59,7 @@ from src.task_intent_builder import BEIJING_TZ, load_published_intent, needs_run
 from src.asr_normalizer import normalize_terminology
 from src.asr_errors import ASRInputError, ASRUnavailableError
 from src.ui_state_builder import build_frontend_ui_state, can_select_unit_card
-from src.worksheet_options import visible_menu
+from src.worksheet_options import click_menu
 from src.exceptions import (
     StatePersistenceError,
     StateSelectorError,
@@ -1058,8 +1058,8 @@ def _process_chat(ticket=None):
                                    ui_state=build_frontend_ui_state(mgr), publication_token=None)
                 raise ArchiveReviewRequired(review_id)
             if option_card:
-                menu = visible_menu(mgr)
-                if not menu or menu["kind"] == "robots" or menu["id"] != data["option_menu_id"] or msg not in menu["items"]:
+                menu = click_menu(mgr)
+                if not menu or menu["id"] != data["option_menu_id"] or msg not in menu["items"]:
                     return _draft_changed()
             if card and (data["unit_card_draft_id"] != mgr.task_state.get("internal_id") or
                          not can_select_unit_card(mgr)):
@@ -1094,7 +1094,9 @@ def _process_chat(ticket=None):
             language = data.get("language")
             history_start = len(mgr.conversation_history) if phase_before == "done" else 0
             try:
-                if card:
+                if option_card:
+                    reply = mgr.process(msg, request_id=request_id, language=language, option_card=menu)
+                elif card:
                     reply = mgr.process(msg, request_id=request_id, language=language, unit_card=True)
                 elif language in ("en", "zh"):
                     reply = mgr.process(msg, request_id=request_id, language=language)

@@ -88,6 +88,30 @@ def visible_menu(dm):
     return None
 
 
+def prompt_choices(dm, field):
+    """Only a finite, enumerated worksheet field can offer a one-click answer."""
+    kind = KINDS.get(field)
+    if kind not in {"tasks", "cables", "families", "models", "robots"}:
+        return None
+    if dm.phase != "collecting" or dm._job_choices:
+        return None
+    _, items = options(dm, kind)
+    if items:
+        return dict(binding(dm), kind=kind, items=list(items), id=uuid4().hex)
+
+
+def click_menu(dm):
+    if dm.phase in {"done", "rejected"} or getattr(dm, "archive_review_id", None):
+        return None
+    menu = visible_menu(dm)
+    if menu:
+        return menu
+    menu = last_row(dm).get("prompt_choices")
+    if current(dm, menu) and menu.get("kind") in FIELDS and menu.get("items"):
+        return menu
+    return None
+
+
 def options(dm, kind):
     english = dm._reply_in_english
     state = dm.task_state if dm.phase not in {"done", "rejected"} else {}

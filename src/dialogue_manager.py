@@ -607,7 +607,7 @@ class DialogueManager:
     # 主入口
     # --------------------------------------------------------------------------
 
-    def process(self, user_message: str, request_id: str = "req_default", language: str | None = None, *, unit_card=False) -> str:
+    def process(self, user_message: str, request_id: str = "req_default", language: str | None = None, *, unit_card=False, option_card=None) -> str:
         with self._session_lock, read_context.bound(self):
             self.last_turn_result = None
             self.turn_control_request = None
@@ -625,7 +625,9 @@ class DialogueManager:
                 prediction = read_context.shadow(self, user_message, request_id)
                 history_start = len(self.conversation_history)
                 before_mode = self.mode
-                if unit_card:
+                if option_card is not None:
+                    reply = worksheet_options.choose(self, option_card, user_message, request_id)
+                elif unit_card:
                     reply = self._select_unit_card(user_message, request_id)
                 elif times.ELAPSED_OFFSET.search(user_message) and not requests_execution_control(user_message):
                     # Keep the user's reference instant stable across planning,
@@ -666,6 +668,10 @@ class DialogueManager:
                         if self._intake_prompt and self._intake_prompt[0] in reply:
                             self.conversation_history[-1]["option_prompt"] = dict(
                                 worksheet_options.binding(self), field=self._intake_prompt[1], fields=self._intake_prompt[2])
+                            if len(self._intake_prompt[2]) == 1:
+                                choices = worksheet_options.prompt_choices(self, self._intake_prompt[1])
+                                if choices:
+                                    self.conversation_history[-1]["prompt_choices"] = choices
             finally:
                 self._reply_in_english = False
                 if self._pending_urgency is not previous_urgency:

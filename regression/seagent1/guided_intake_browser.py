@@ -187,6 +187,44 @@ def repeat_time_browser(page, url, artifact):
     repair.wait_for(state="hidden")
 
 
+def finite_choice_browser(page, url):
+    page.goto(url, wait_until="domcontentloaded")
+    group = page.locator("#messages .worksheet-choices")
+
+    def turn(message, click=False):
+        if not click:
+            page.locator("#messageInput").fill(message)
+        with page.expect_response("**/api/chat") as response:
+            if click:
+                group.get_by_role("button", name=message, exact=True).click()
+            else:
+                page.locator("#sendBtn").click()
+        assert response.value.ok, response.value.text()
+        page.locator("#sendBtn:enabled").wait_for()
+        return response.value.json()
+
+    def free_input(result):
+        assert not result["ui_state"].get("option_menu")
+        assert group.count() == 0 and page.locator("#seagent-option-chips-bar").count() == 0
+        assert page.locator("#messageInput").is_enabled()
+
+    turn("能建哪些任务？")
+    assert group.get_by_role("button").count() == 4
+    free_input(turn("管缆埋设", click=True))
+    free_input(turn("明天5点开始，做6个小时"))
+    turn("水深500米")
+    assert group.get_by_role("button").count() == 3
+    free_input(turn("光纤通信缆", click=True))
+    free_input(turn("起点(20.81,115.73)"))
+    turn("终点(20.82,115.74)")
+    assert group.get_by_role("button").count() == 2
+    turn("履带式海底重载作业机器人", click=True)
+    turn("列出匹配的机号")
+    assert group.get_by_role("button").count() == 1
+    chosen = turn("CRAWLER-1600-001", click=True)
+    assert chosen["collected"]["equipment_unit_id"] == "CRAWLER-1600-001"
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--server-python", default=sys.executable)
@@ -200,6 +238,8 @@ def main():
             browser = playwright.chromium.launch(executable_path=args.chrome)
             page = browser.new_page(viewport={"width": 1440, "height": 950}, locale="zh-CN")
             exercise(page, url, args.screenshot)
+            with browser.new_context() as context:
+                finite_choice_browser(context.new_page(), url)
             with browser.new_context() as context:
                 multi_card_browser(context.new_page(), url)
             with browser.new_context() as context:

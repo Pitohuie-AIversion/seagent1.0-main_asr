@@ -716,8 +716,11 @@ def _build_frontend_ui_state_locked(manager: "DialogueManager") -> dict:
                             "zh": "请一起核对开始和结束的北京时间。跨日时选好两个日期。",
                             "en": "Check both endpoints in Beijing time, including the date for an overnight job."})
 
+        prompt = worksheet_options.last_row(manager).get("option_prompt")
         return {
-            **({"option_menu": menu} if not read_only and (menu := worksheet_options.visible_menu(manager)) else {}),
+            **({"option_menu": menu} if not read_only and actions.get("can_modify")
+               and (menu := worksheet_options.click_menu(manager)) else {}),
+            "prompt_fields": (prompt.get("fields", []) if worksheet_options.current(manager, prompt) else []),
             "state_status": "ok",
             "dialogue_mode": dialogue_mode,
             "mode": mode,

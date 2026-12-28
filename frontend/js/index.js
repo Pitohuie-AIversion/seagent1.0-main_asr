@@ -719,7 +719,10 @@ Please describe your operational requirements directly, or ask the question you 
 
     function addMessage(role, content, options = {}) {
       const follow = role === 'user' || workspace.isNearBottom();
-      if (role === 'user') workspace.onUserMessage();
+      if (role === 'user') {
+        window.renderWorksheetChoices(messageContainer, null, currentLang);
+        workspace.onUserMessage();
+      }
       const div = document.createElement('div');
       const displayRole = role === 'assistant' ? 'bot' : role;
       div.className = `message ${displayRole}`;
@@ -1430,28 +1433,12 @@ Please describe your operational requirements directly, or ask the question you 
         unit => {
           if (currentCard()) sendMessage(unit, { selection: true, source: 'unit_card', draftId: candidates.draft_id });
         });
-      const optionHost = document.getElementById('worksheetOptions');
       const menu = uiState?.option_menu;
-      optionHost.replaceChildren();
-      optionHost.hidden = !menu || menu.kind === 'robots';
-      if (!optionHost.hidden) {
-        const heading = document.createElement('h3');
-        const titles = { tasks: ['选择任务', 'Choose a task'], oilfield_choices: ['选择油田', 'Choose a site'],
-          tools: ['加选工具', 'Add a tool'], cables: ['选择管缆类型', 'Choose a cable type'],
-          families: ['选择机器人系列', 'Choose a robot family'], models: ['选择设备型号', 'Choose a robot model'] };
-        heading.textContent = titles[menu.kind][currentLang === 'en' ? 1 : 0];
-        optionHost.append(heading);
-        for (const value of menu.items) {
-          const button = document.createElement('button');
-          button.type = 'button';
-          button.className = 'payload-option-btn';
-          button.textContent = value;
-          button.onclick = () => {
-            if (button.isConnected && currentCard()) sendMessage(value, { selection: true, source: 'option_card', menuId: menu.id });
-          };
-          optionHost.append(button);
+      window.renderWorksheetChoices(messageContainer, menu, currentLang, value => {
+        if (currentCard() && lastResponseData?.ui_state?.option_menu?.id === menu.id) {
+          sendMessage(value, { selection: true, source: 'option_card', menuId: menu.id });
         }
-      }
+      });
       renderOptionChips(uiState);
       workspace.updateState(data, currentLang, { origin, formatSlotValue: formatUiStateValue, slotLabel: getSlotLabel });
     }
@@ -1908,8 +1895,8 @@ Please describe your operational requirements directly, or ask the question you 
       const slots = Array.isArray(uiState.slots) ? uiState.slots : [];
       const requested = slots.find(s => s.key === 'payload' && s.selection_requested && s.status !== 'conflict');
       if (uiState.phase === 'confirming' && !requested) return;
-      const missingSlots = slots.filter(s => s.status !== 'valid');
-      const currentlyAskedSlots = requested ? [requested] : missingSlots.slice(0, 3);
+      if (uiState.option_menu || uiState.phase === 'blocked_hard') return;
+      const currentlyAskedSlots = requested ? [requested] : slots.filter(s => uiState.prompt_fields?.includes(s.key));
 
       const listSlotsWithAllowed = currentlyAskedSlots.filter(s => {
         const schemaType = s.schema_type || s.type;

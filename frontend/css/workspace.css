@@ -1354,3 +1354,7 @@ button[data-icon], a[data-icon] { justify-content: center; }
 .robot-choice { display: grid; gap: .3rem; margin-top: .7rem; border-top: 1px solid var(--border-color, #c9d4da); padding-top: .65rem; }
 .robot-choice p { color: var(--text-secondary); }
 .robot-choice button { justify-self: start; }
+
+.worksheet-choices { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; max-width: 100%; }
+.worksheet-choices .option-chip-btn { white-space: normal; text-align: start; }
+.worksheet-choice-list { display: none; }

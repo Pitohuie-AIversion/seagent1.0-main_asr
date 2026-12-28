@@ -82,3 +82,48 @@ def test_directory_refresh_restored_menu_and_changed_capability(monkeypatch):
     assert build_frontend_ui_state(restored)["robot_candidates"]["status"] == "unavailable"
     restored.phase = "done"
     assert "robot_candidates" not in build_frontend_ui_state(restored)
+
+
+def test_finite_choices_stop_at_free_input(monkeypatch, tmp_path):
+    import web_backend
+
+    sid = uuid4().hex
+    monkeypatch.setenv("SEAGENT_DRAFT_DB", str(tmp_path / "draft.db"))
+    seed = manager(KnowledgeBase())
+    dm = web_backend.DialogueManager(seed.llm, seed.kb, session_id=sid)
+    monkeypatch.setitem(web_backend._sessions_manager, sid, dm)
+    client = web_backend.app.test_client()
+
+    def click(ui, value, **overrides):
+        body = dict(session_id=sid, source="option_card", message=value, client_turn_id=uuid4().hex,
+                    option_menu_id=ui["option_menu"]["id"], expected_slot_version=ui["slot_version"])
+        return client.post("/api/chat", json={**body, **overrides})
+
+    dm.process("能建哪些任务？")
+    ui = build_frontend_ui_state(dm)
+    assert ui["option_menu"]["items"] == dm.kb.get_all_task_type_values()
+    assert click(ui, "任意坐标").status_code == 409
+    response = click(ui, "管缆埋设")
+    assert response.status_code == 200 and "option_menu" not in response.json["ui_state"]
+    assert click(ui, "管缆巡检").status_code == 409
+    dm.process("明天5点开始，做6个小时")
+    assert "option_menu" not in build_frontend_ui_state(dm)
+    dm.process("水深500米")
+    cables = build_frontend_ui_state(dm)
+    assert cables["option_menu"]["kind"] == "cables"
+    response = click(cables, "光纤通信缆")
+    assert response.json["collected"]["cable_type"] == "光纤通信缆"
+    assert response.json["ui_state"]["prompt_fields"] == ["start_point"]
+    assert "option_menu" not in response.json["ui_state"]
+    assert click(cables, "电力电缆").status_code == 409
+    dm.process("起点(20.81,115.73)")
+    assert build_frontend_ui_state(dm)["prompt_fields"] == ["end_point"]
+    assert "option_menu" not in build_frontend_ui_state(dm)
+    dm.process("终点(20.82,115.74)")
+    families = build_frontend_ui_state(dm)
+    assert families["option_menu"]["kind"] == "families"
+    assert click(families, "履带式海底重载作业机器人").status_code == 200
+    dm.process("列出匹配的机号")
+    robots = build_frontend_ui_state(dm)
+    assert robots["option_menu"]["items"] == ["CRAWLER-1600-001"]
+    assert click(robots, "CRAWLER-1600-001").json["collected"]["equipment_unit_id"] == "CRAWLER-1600-001"

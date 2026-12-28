@@ -102,3 +102,10 @@ H15:
   observed: 系统列出目录中全部六款机型，用户选回列表中的 150HP 后才提示能力不匹配。
   expected: 沿当前工单的选机步骤列出可选机号 CRAWLER-1600-001，选回后写入机号并保留载荷；用户明确询问系统目录时仍可查看全库。
   nodes: [tests/test_admin_context_routes.py::test_robot_list_follows_the_current_equipment_choice]
+H16:
+  source: 用户提供任务、管缆类型、机器人系列和匹配机号四张截图，并要求坐标等自由输入不显示选择菜单。
+  evidence: [regression/seagent1/human_reports/conversation/finite-tasks.png, regression/seagent1/human_reports/conversation/finite-cables.png, regression/seagent1/human_reports/conversation/finite-families.png, regression/seagent1/human_reports/conversation/finite-units.png]
+  input: 从“能建哪些任务？”开始填写管缆埋设工单，选择管缆类型、机器人系列及机号。
+  observed: 助手列出有限候选，用户在聊天里仍要输入名称或序号。
+  expected: 当前候选可以直接点击，过期选择不得写入。时间、水深、起点和终点等自由输入无选择按钮。
+  nodes: [tests/test_robot_cards.py::test_finite_choices_stop_at_free_input]
