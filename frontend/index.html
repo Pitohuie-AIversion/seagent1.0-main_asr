@@ -94,14 +94,14 @@
             <div class="empty-task-note"><svg class="tech-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 8 4v5c0 5-8 9-8 9s-8-4-8-9V7Z"/><path d="m8 12 3 3 5-6"/></svg><span data-ui="emptyNote">知识查询不会创建或修改任务</span></div>
           </div>
           <div id="taskDetails" hidden>
-            <section class="info-card task-summary"><div class="card-heading"><h3 class="info-title" id="title-curtask">当前任务</h3><button type="button" class="overview-trigger" id="openOverview" aria-haspopup="dialog" hidden>查看完整工单</button></div><div id="taskInfo">-</div></section>
+            <section class="info-card task-summary"><h3 class="info-title" id="title-curtask">当前任务</h3><div id="taskInfo">-</div>
+              <div id="worksheetCounts" class="worksheet-counts" aria-live="polite"></div>
+            </section>
             <section id="taskNextStepCard" class="info-card task-next-step" aria-labelledby="taskNextStepTitle" hidden>
               <h3 id="taskNextStepTitle" class="info-title">当前待办</h3>
               <div id="taskNextStepBody"></div>
             </section>
             <section id="fieldRepairs" class="info-card" hidden></section>
-            <section id="robotCandidates" class="info-card" hidden></section>
-            <div id="worksheetCounts" class="worksheet-counts" aria-live="polite"></div>
             <section id="confirmationCard" class="info-card confirmation-card" hidden>
               <h3 data-ui="confirmTitle">任务已就绪，等待你的确认</h3>
               <p data-ui="confirmBody">请核对下方参数。确认后归档任务，发送结果将单独显示。</p>
@@ -109,14 +109,15 @@
               <div id="confirmationReview" class="confirmation-review"></div>
               <div class="confirmation-actions"><button id="publishTaskBtn" type="button" class="primary-button" disabled data-ui="publish" data-icon="publish">确认发布</button><button id="modifyTaskBtn" type="button" disabled data-ui="modify" data-icon="edit">修改参数</button></div>
             </section>
+            <section class="info-card" id="constraintsCard" hidden><h3 class="info-title" id="title-constraints">冲突与警告</h3><div id="constraintWarnings">-</div></section>
+            <section class="info-card" id="missingCard" hidden><h3 class="info-title" id="title-missing">缺失字段</h3><div id="missingFields">-</div></section>
+            <section class="info-card" id="collectedCard" hidden><div class="card-heading"><h3 class="info-title" id="title-collected">已收集字段</h3><span id="fieldCount" class="field-count"></span></div><div id="collectedFields">暂无</div></section>
+            <section id="robotCandidates" class="info-card" hidden></section>
             <details id="taskChangesCard" class="info-card task-changes" hidden>
               <summary class="info-title" data-ui="changesTitle">本轮参数变更</summary>
               <ul id="taskChangesList" class="task-changes-list"></ul>
             </details>
             <section class="info-card phase-card"><h3 class="info-title" id="title-status">阶段</h3><div id="phaseWarnings">-</div><ol id="taskProgress" class="task-progress" aria-label="任务流程"></ol></section>
-            <section class="info-card" id="constraintsCard" hidden><h3 class="info-title" id="title-constraints">冲突与警告</h3><div id="constraintWarnings">-</div></section>
-            <section class="info-card" id="missingCard" hidden><h3 class="info-title" id="title-missing">缺失字段</h3><div id="missingFields">-</div></section>
-            <section class="info-card" id="collectedCard" hidden><div class="card-heading"><h3 class="info-title" id="title-collected">已收集字段</h3><span id="fieldCount" class="field-count"></span></div><div id="collectedFields">暂无</div></section>
             <section class="info-card" id="dispatchCard" hidden>
               <h3 class="info-title" id="dispatchTitle" data-ui="dispatchTitle">任务发送状态</h3>
               <div id="dispatchStatus" role="status" aria-live="polite"></div><div id="dispatchDetail"></div>
@@ -139,13 +140,6 @@
         <p class="sidebar-note" data-ui="archiveNote">任务归档、指令发送与执行结果分别记录</p>
       </aside>
     </main>
-    <dialog id="worksheetOverview" aria-labelledby="overviewTitle">
-      <header class="overview-header"><div><h2 id="overviewTitle">完整工单</h2><p id="overviewContext"></p></div><form method="dialog"><button id="closeOverview" autofocus>关闭</button></form></header>
-      <div class="overview-body" tabindex="0">
-        <p id="overviewValidation"></p>
-        <div id="overviewGroups"></div>
-      </div>
-    </dialog>
   </div>
   <script src="static/js/task-insights.js" defer></script>
   <script src="static/js/workspace.js" defer></script>

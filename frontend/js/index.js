@@ -1232,7 +1232,11 @@ Please describe your operational requirements directly, or ask the question you 
           const row = document.createElement('div');
           row.className = 'field-row payload-onboard';
           row.dataset.slotKey = 'onboard_payload';
-          row.textContent = (currentLang === 'zh' ? '固有载荷（默认搭载）：' : 'Default onboard payloads: ') + onboard.join('、');
+          const details = document.createElement('details');
+          const heading = document.createElement('summary');
+          heading.textContent = currentLang === 'zh' ? `固有载荷（${onboard.length} 项）` : `Default onboard payloads (${onboard.length})`;
+          details.append(heading, document.createTextNode(onboard.join(currentLang === 'zh' ? '、' : ', ')));
+          row.append(details);
           collectedDiv.appendChild(row);
         }
 

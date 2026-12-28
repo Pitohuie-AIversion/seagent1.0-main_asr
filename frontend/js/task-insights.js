@@ -11,7 +11,6 @@
   };
   const copy = {
     zh: {
-      overview: '完整工单', viewOverview: '查看完整工单', close: '关闭',
       valid: '已确认', review: '待核对', missing: '待补充', candidate: '待确认候选',
       conflict: '存在冲突', invalid: '无效', unresolved: '待解析', unknown: '状态未知',
       before: '之前', after: '现在', added: '新增', removed: '已移除', changed: '本轮更新',
@@ -37,7 +36,6 @@
       expandParameters: count => `展开其余 ${count} 项参数`, collapseParameters: count => `收起其余 ${count} 项参数`,
     },
     en: {
-      overview: 'Full worksheet', viewOverview: 'View full worksheet', close: 'Close',
       valid: 'Confirmed', review: 'Review', missing: 'Missing', candidate: 'Candidate',
       conflict: 'Conflict', invalid: 'Invalid', unresolved: 'Unresolved', unknown: 'Unknown status',
       before: 'Before', after: 'Now', added: 'Added', removed: 'Removed', changed: 'Updated this turn',
@@ -262,41 +260,6 @@
     return parts.join(' · ');
   }
 
-  const overview = $('worksheetOverview');
-  const overviewTrigger = $('openOverview');
-  overviewTrigger?.addEventListener('click', () => {
-    overview.showModal();
-    overview.querySelector('.overview-body').scrollTop = 0;
-  });
-
-  function renderOverview(ui) {
-    if (!overview || !overviewTrigger) return;
-    overviewTrigger.hidden = !ui.slots.length;
-    if (overviewTrigger.hidden && overview.open) overview.close();
-    overviewTrigger.textContent = t().viewOverview;
-    $('overviewTitle').textContent = t().overview;
-    $('closeOverview').textContent = t().close;
-    const context = [...$('taskInfo').children].map(el => el.textContent);
-    $('overviewContext').textContent = [...context, $('worksheetState').textContent].filter(Boolean).join(' · ');
-    const cs = ui.constraint_state || {};
-    const check = $('overviewValidation');
-    check.textContent = [validationText(cs), ...(cs.hard_violations || []).map(localizeIssue),
-      ...(cs.soft_warnings || []).map(localizeIssue)].filter(Boolean).join(' · ');
-    const container = $('overviewGroups');
-    container.replaceChildren();
-    for (const [name, members] of grouped(ui.slots, slot => slot.key)) {
-      const section = node('section');
-      const list = node('dl');
-      for (const slot of members) {
-        const detail = node('dd', slot.status === 'valid' ? '' : 'overview-pending',
-          slot.status === 'valid' ? value(slot) : describe(slot));
-        pair(list, label(slot), detail);
-      }
-      section.append(node('h3', '', t()[name]), list);
-      container.append(section);
-    }
-  }
-
   function renderChanges(animate = false) {
     const list = $('taskChangesList');
     if (!list) return;
@@ -314,7 +277,7 @@
       if (row) {
         row.classList.add('field-changed');
         if (animate) row.classList.add('field-change-flash');
-        const badge = node('span', 'field-change-label', t().changed);
+        const badge = node('span', 'field-change-label sr-only', t().changed);
         (row.querySelector('.field-metadata') || row).append(badge);
       }
     });
@@ -440,7 +403,6 @@
     const sameSnapshot = baseline?.session === current.session && stable(baseline.ui) === stable(current.ui);
     if (!sameTask(baseline, current) && !(reason === 'render' && sameSnapshot)) {
       confirmationExpanded = false;
-      if (overview?.open) overview.close();
       if ($('taskChangesCard')) $('taskChangesCard').open = false;
     }
     if (reason !== 'render') {
@@ -461,8 +423,10 @@
         cell.append(node('strong', '', number), node('span', '', t()[key]));
         counter.append(cell);
       });
+      if ($('constraintsCard') && !$('constraintsCard').hidden) {
+        counter.append(sectionLink('constraintsCard', $('title-constraints').textContent));
+      }
     }
-    renderOverview(current.ui);
     groupFields();
     renderNextStep(current.ui);
     renderChanges(reason === 'reply');
@@ -479,9 +443,6 @@
 
   function reset() {
     baseline = null;
-    if (overview?.open) overview.close();
-    if (overviewTrigger) overviewTrigger.hidden = true;
-    $('overviewGroups')?.replaceChildren();
     confirmationExpanded = false;
     beginTurn();
     if ($('taskNextStepCard')) $('taskNextStepCard').hidden = true;

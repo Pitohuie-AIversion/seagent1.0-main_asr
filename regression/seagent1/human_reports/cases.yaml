@@ -127,5 +127,6 @@ H19:
   source: 用户在 18666 的 bfafbfd 版试用右栏后的文字反馈。
   input: 我觉得右边栏要往下滚好久才能看完完整的工单，感觉不方便
   observed: 作业参数分散在多个纵向区块，查看整张工单需要滚过待办、变更和字段详情。
-  expected: 工单顶部有整单入口，打开后可分组核对每个字段及其当前值，区分待填、候选与冲突；关闭后继续原任务。
+  followup: 能不能直接优化现有的展示逻辑，不要这么长，信息紧凑一些，可以让聊天窗口不要占用这么多地方。
+  expected: 桌面聊天和工单并排，在原面板直接查看和操作字段；典型 12 项工单可在 1440×900 首屏核对，依据按需展开，硬性违规优先展示。
   nodes: [tests/test_worksheet_overview.py::test_complete_worksheet_from_top_of_sidebar]
