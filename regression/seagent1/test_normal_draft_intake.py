@@ -40,7 +40,7 @@ def assert_ordinary_draft(dm, reply):
     assert dm.task_state.get("start_time") is None
     assert dm.task_state.get("end_time") is None
     assert INSPECTION in reply
-    assert "已记录" in reply and "？" in reply
+    assert "草稿" in reply and "？" in reply
     assert "已下发" not in reply
 
 
