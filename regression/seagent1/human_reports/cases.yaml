@@ -123,3 +123,9 @@ H18:
   observed: 聊天仍泛问要用哪台机器人，并让用户再次索取匹配机号。
   expected: 同一条回复确认井口、说明本单只有一台匹配的机器人并显示准确机号。用户点选后才写入设备，继续引导填单。
   nodes: [tests/test_admin_context_routes.py::test_reported_wellhead_options_follow_the_selected_oilfield]
+H19:
+  source: 用户在 18666 的 bfafbfd 版试用右栏后的文字反馈。
+  input: 我觉得右边栏要往下滚好久才能看完完整的工单，感觉不方便
+  observed: 作业参数分散在多个纵向区块，查看整张工单需要滚过待办、变更和字段详情。
+  expected: 工单顶部有整单入口，打开后可分组核对每个字段及其当前值，区分待填、候选与冲突；关闭后继续原任务。
+  nodes: [tests/test_worksheet_overview.py::test_complete_worksheet_from_top_of_sidebar]

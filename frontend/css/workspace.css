@@ -1358,3 +1358,33 @@ button[data-icon], a[data-icon] { justify-content: center; }
 .worksheet-choices { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; max-width: 100%; }
 .worksheet-choices .option-chip-btn { white-space: normal; text-align: start; }
 .worksheet-choice-list { display: none; }
+
+.overview-trigger, #closeOverview {
+  padding: 6px 12px; border: 1px solid var(--border-strong); border-radius: 6px;
+  color: var(--text-primary); background: var(--surface-subtle); font: inherit; cursor: pointer;
+}
+.overview-trigger:hover, #closeOverview:hover { background: var(--surface-hover); }
+.task-changes > summary { cursor: pointer; }
+#worksheetOverview {
+  box-sizing: border-box; width: min(880px, calc(100% - 24px)); max-height: min(85dvh, 850px);
+  margin: auto; padding: 0; border: 1px solid var(--border-cyan); border-radius: 14px;
+  background: var(--bg-card); color: var(--text-primary); overflow: hidden;
+}
+#worksheetOverview[open] { display: flex; flex-direction: column; }
+#worksheetOverview::backdrop { background: rgb(10 25 66 / 48%); }
+.overview-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding: 18px 22px; border-bottom: 1px solid var(--border-cyan); }
+.overview-header form { flex: none; }
+.overview-header h2 { margin: 0; font-size: 19px; }
+#overviewContext { margin: 4px 0 0; color: var(--text-secondary); overflow-wrap: anywhere; }
+.overview-body { overflow: auto; overscroll-behavior: contain; padding: 12px 22px 20px; }
+#overviewValidation { margin: 0 0 14px; font-size: 13px; }
+#overviewGroups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 16px 24px; }
+#overviewGroups h3 { background: var(--surface-subtle); padding: 6px 8px; margin: 0; font-size: 14px; }
+#overviewGroups dl { display: grid; grid-template-columns: minmax(70px, 36%) 1fr; margin: 0; }
+#overviewGroups :is(dt, dd) { margin: 0; padding: 6px 8px; border-bottom: 1px solid var(--border-cyan); overflow-wrap: anywhere; font-size: 13px; line-height: 1.45; }
+#overviewGroups dt { color: var(--text-secondary); }
+.overview-pending { font-weight: 600; color: var(--accent-amber); }
+@media (max-width: 650px) {
+  #overviewGroups { grid-template-columns: 1fr; }
+  .overview-header, .overview-body { padding-inline: 14px; }
+}

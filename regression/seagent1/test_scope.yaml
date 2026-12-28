@@ -56,6 +56,7 @@ modules:
   - tests/test_filter_reply_root_cause.py
   - tests/test_frontend_history_closeout.py
   - tests/test_frontend_integrity.py
+  - tests/test_worksheet_overview.py
   - tests/test_frontend_markdown_rendering.py
   - tests/test_frontend_welcome_message.py
   - tests/test_global_paradigm_alignment.py
