@@ -109,3 +109,17 @@ H16:
   observed: 助手列出有限候选，用户在聊天里仍要输入名称或序号。
   expected: 当前候选可以直接点击，过期选择不得写入。时间、水深、起点和终点等自由输入无选择按钮。
   nodes: [tests/test_robot_cards.py::test_finite_choices_stop_at_free_input]
+H17:
+  source: 用户在 18666 版本 0bd9636 上创建采油树控制面板插入工单时的人工实测。
+  evidence: [regression/seagent1/human_reports/conversation/wellhead-options.png]
+  input: 选定陵水17-2气田后，助手追问作业井口；用户依次询问“有哪些井口可选？”和“有哪些井口可以作业？”。
+  observed: 第一次回复草稿摘要，第二次列出机器人可搭载的工具。
+  expected: 回答该气田的井口清单登记情况。没有清单时说明需按现场作业单填写，查询保留草稿，不生成候选按钮；收到用户填写的编号后正常记录。
+  nodes: [tests/test_admin_context_routes.py::test_reported_wellhead_options_follow_the_selected_oilfield]
+H18:
+  source: 用户在同一采油树控制面板插入工单填写井口后，于 18666 版本 0bd9636 实测。
+  evidence: [regression/seagent1/human_reports/conversation/single-matching-unit.png]
+  input: 填写“1号井口”后，页面仅显示 WROV-250-001。
+  observed: 聊天仍泛问要用哪台机器人，并让用户再次索取匹配机号。
+  expected: 同一条回复确认井口、说明本单只有一台匹配的机器人并显示准确机号。用户点选后才写入设备，继续引导填单。
+  nodes: [tests/test_admin_context_routes.py::test_reported_wellhead_options_follow_the_selected_oilfield]

@@ -169,3 +169,35 @@ def test_robot_list_follows_the_current_equipment_choice():
     assert dm.task_state["equipment_unit_id"] == "CRAWLER-1600-001"
     assert dm.task_state["payload"] == tools
     assert "150HP" in readonly(dm, "系统有哪些机器人？")
+
+
+def test_reported_wellhead_options_follow_the_selected_oilfield():
+    dm = manager(KnowledgeBase())
+    dm.process("创建采油树控制面板插入")
+    dm.process("明天15点开始，持续3小时")
+    dm.process("水深500米")
+    dm.process("油田改为陵水17-2气田")
+    assert dm.task_state["oilfield_name"] == "陵水17-2气田"
+    assert dm.conversation_history[-1]["option_prompt"]["field"] == "wellhead_id"
+
+    for question in ("有哪些井口可选？", "有哪些井口可以作业？", "有哪些可选项？"):
+        dm.llm.default_plan = wrong("device_class", "机器人载荷")
+        reply = readonly(dm, question)
+        assert "陵水17-2气田" in reply and "井口清单" in reply and "现场" in reply
+        assert "CTD" not in reply and "待补充" not in reply
+        assert worksheet_options.click_menu(dm) is None
+        assert not dm.task_state.get("wellhead_id")
+
+    dm.llm.default_plan = make_plan("WRITE")
+    reply = dm.process("1号井口")
+    assert dm.task_state["wellhead_id"] == "1号井口"
+    menu = worksheet_options.click_menu(dm)
+    assert menu["items"] == ["WROV-250-001"]
+    assert "只有一台" in reply and menu["items"][0] in reply
+    assert "哪台机器人" not in reply and "1号井口" in reply
+    assert not dm.task_state.get("equipment_unit_id")
+    assert dm.conversation_history[-1]["content"] == reply
+    dm.process(menu["items"][0], option_card=menu)
+    assert dm.task_state["equipment_unit_id"] == "WROV-250-001"
+    assert dm.task_state["wellhead_id"] == "1号井口"
+    assert dm.task_state["oilfield_name"] == "陵水17-2气田"

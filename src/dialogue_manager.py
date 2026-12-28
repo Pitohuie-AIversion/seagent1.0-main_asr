@@ -661,17 +661,12 @@ class DialogueManager:
                             message["content"] = user_message
                             break
                     if self.conversation_history[-1]["role"] == "assistant":
-                        self.conversation_history[-1]["content"] = reply
                         if (prior_menu and prior_menu["version"] != draft_version(self)
                                 and "option_menu" not in self.conversation_history[-1]):
                             self.conversation_history[-1]["retired_option_kind"] = prior_menu["kind"]
                         if self._intake_prompt and self._intake_prompt[0] in reply:
-                            self.conversation_history[-1]["option_prompt"] = dict(
-                                worksheet_options.binding(self), field=self._intake_prompt[1], fields=self._intake_prompt[2])
-                            if len(self._intake_prompt[2]) == 1:
-                                choices = worksheet_options.prompt_choices(self, self._intake_prompt[1])
-                                if choices:
-                                    self.conversation_history[-1]["prompt_choices"] = choices
+                            reply = worksheet_options.attach_prompt(self, reply, *self._intake_prompt)
+                        self.conversation_history[-1]["content"] = reply
             finally:
                 self._reply_in_english = False
                 if self._pending_urgency is not previous_urgency:

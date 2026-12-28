@@ -48,6 +48,18 @@ _SCHEMA_LISTS = {kind: _menu_pattern(noun) for kind, noun in
                  (("tools", "工具"), ("cables", "管缆类型"))}
 
 
+_WELLHEADS = _menu_pattern(r"井口(?:编号)?(?:(?:可以|可|能)作业)?")
+_WELLHEADS_EN = re.compile(r"(?:which|what) wellheads? (?:are available|can (?:I|we) (?:choose|use|work on))|"
+                           r"(?:list|show)(?: me)? (?:the )?(?:available )?wellheads?", re.I)
+
+
+def asks_for_wellheads(message):
+    text = message.strip().rstrip("。！？?!.")
+    compact = _SCOPE.sub("", _PREFIX.sub("", re.sub(r"\s+", "", text)))
+    compact = re.sub(r"^(?:当前|这个|本)(?:油气田|油田|气田)(?:的)?", "", compact)
+    return bool(_WELLHEADS.fullmatch(compact) or _WELLHEADS_EN.fullmatch(text))
+
+
 _ROBOTS = _menu_pattern(r"(?:作业)?(?:机器人|设备)")
 
 
@@ -65,6 +77,8 @@ def schema_options(message):
 
 def explicit_options(message):
     text = message.strip().rstrip("。！？?!．.").strip()
+    if asks_for_wellheads(text):
+        return "wellheads"
     en = _EN.fullmatch(text)
     if en:
         noun = en["which"] or en["list"]

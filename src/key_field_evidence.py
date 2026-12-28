@@ -16,7 +16,7 @@ _ASSIGN = {
     "cable_type": re.compile(_PREFIX + r"(?:修改|设置|调整)?(?:管缆|电缆|管道)类型" + _SET + r"(.+)"),
     "wellhead_id": re.compile(_PREFIX + r"(?:(?:修改|设置|调整)|[一-龥A-Za-z0-9-]{1,25}(?:气田|油田))?井口(?:编号)?" + _SET + r"(.+)"),
 }
-_WELL = re.compile(r"[A-Za-z]{1,5}-?\d{1,6}(?:-[A-Za-z0-9]{1,6})?")
+_WELL = re.compile(r"[A-Za-z]{1,5}-?\d{1,6}(?:-[A-Za-z0-9]{1,6})?|[0-9]{1,6}号井口")
 _HOLD = re.compile(r"不要|别改|先别|暂不|暂缓|不改|不用|无需|不写|不设置|不是|不确定|不超过|不少于|大于|小于|至少|最多|禁止|保持不变|取消|"
                    r"假如|比如|如果|例如|假设|示例|转述|原话|[？?“”‘]|或者|还是|也许|可能|待定|能否|是否|不填|不变|参考原值|稍后提供|还没想好")
 _ALTERNATIVES = re.compile(r"或|还是|[、~～]|(?:至|到|和)(?=\s*[A-Za-z0-9])")
@@ -34,9 +34,13 @@ def _catalog(field):
     return {FieldNormalizer.make_match_key(k): v for k, v in aliases.items() if v in allowed}
 
 
+def wellhead_id(raw):
+    return raw.upper() if _WELL.fullmatch(raw) else None
+
+
 def _parse(key, raw, catalog):
     if key == "wellhead_id":
-        return raw.upper() if _WELL.fullmatch(raw) else None
+        return wellhead_id(raw)
     return catalog.get(FieldNormalizer.make_match_key(raw))
 
 

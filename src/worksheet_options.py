@@ -5,12 +5,15 @@ from uuid import uuid4
 
 from . import catalogue_options, device_authorization, intake_guidance
 from .draft_turn import scope_draft_turn, turn_segments
+from .key_field_evidence import wellhead_id
 from .publication_review import draft_version
 from .task_request_guard import unspecified_project
 
 FIELDS = {"tasks": "task_type", "oilfield_choices": "oilfield_name", "robots": "equipment_unit_id",
           "tools": "payload", "cables": "cable_type", "families": "equipment_family", "models": "equipment_type"}
 KINDS = {field: kind for kind, field in FIELDS.items()}
+# A wellhead options query is valid even though the field has no enumerable menu.
+KINDS["wellhead_id"] = "wellheads"
 LABELS = {"tools": ("可选工具", "Optional tools"), "cables": ("可选管缆类型", "Cable types")}
 GENERIC = {"有哪些可选", "有哪些可选项", "有哪些可以选", "可以选哪些", "有哪些选项", "都有哪些",
            "what are my options", "which can i choose", "what are the options"}
@@ -20,7 +23,7 @@ FOLLOW = {"那机器人呢": "robots", "那机号呢": "robots", "what about rob
 logger = logging.getLogger(__name__)
 SOURCES = {"tasks": "task_templates", "oilfield_choices": "oil_fields", "oilfield_catalogue": "oil_fields",
            "robots": "eligible_fleet", "families": "eligible_fleet", "models": "eligible_fleet",
-           "tools": "task_payload_schema", "cables": "task_cable_schema"}
+           "tools": "task_payload_schema", "cables": "task_cable_schema", "wellheads": "wellhead_id"}
 DEPTH_EDIT = re.compile(r"(?:先|请)?(?:把|将)?(?:作业)?水深(?:改为|改成|设为|调整为|设置为)\s*"
                         r"(?P<depth>\d+(?:\.\d+)?)\s*(?:米|m)", re.I)
 EN_DEPTH_EDIT = re.compile(r"(?:please )?(?:change|set) (?:the )?(?:work )?depth to "
@@ -100,6 +103,26 @@ def prompt_choices(dm, field):
         return dict(binding(dm), kind=kind, items=list(items), id=uuid4().hex)
 
 
+def attach_prompt(dm, reply, prompt, field, fields):
+    row = last_row(dm)
+    row["option_prompt"] = dict(binding(dm), field=field, fields=fields)
+    choices = prompt_choices(dm, field) if len(fields) == 1 else None
+    if not choices:
+        return reply
+    row["prompt_choices"] = choices
+    if choices["kind"] != "robots":
+        return reply
+    units = choices["items"]
+    if len(units) == 1:
+        question = (f"Only one robot matches this order: {units[0]}. Select or enter its ID to confirm."
+                    if dm._reply_in_english else f"这张工单只有一台匹配的机器人：{units[0]}。请点选或回复机号确认。")
+    else:
+        question = (f"{len(units)} robots match this order. Select or enter a unit ID."
+                    if dm._reply_in_english else f"有 {len(units)} 台机器人匹配这张工单，请点选或回复你要使用的机号。")
+    before, _, after = reply.rpartition(prompt)
+    return before + question + after
+
+
 def click_menu(dm):
     if dm.phase in {"done", "rejected"} or getattr(dm, "archive_review_id", None):
         return None
@@ -112,9 +135,27 @@ def click_menu(dm):
     return None
 
 
+def needs_wellhead(dm):
+    key = dm.task_state.get("task_type_key")
+    return (dm.phase == "collecting" and key and not dm.task_state.get("wellhead_id")
+            and any(f["key"] == "wellhead_id" for f in dm.builder.get_required(key, dm.mode, dm.task_state)))
+
+
 def options(dm, kind):
     english = dm._reply_in_english
     state = dm.task_state if dm.phase not in {"done", "rejected"} else {}
+    if kind == "wellheads":
+        site = state.get("oilfield_name")
+        if english:
+            scope = f" for {site}" if site else ""
+            reply = f"I don't have a wellhead list{scope} to confirm which ones are available."
+        else:
+            scope = f"{site}的" if site else "按油气田登记的"
+            reply = f"系统里还没有{scope}井口清单，我无法确认哪些井口可以作业。"
+        if needs_wellhead(dm):
+            reply += (" Please enter the wellhead ID from the field work order." if english else
+                      "请按现场作业单填写目标井口编号。")
+        return reply, []
     if kind in ("tasks", "oilfield_choices", "oilfield_catalogue"):
         return catalogue_options.catalogue_list(kind, dm.kb, dm.oilfield_linker, state, english)
     key = state.get("task_type_key")
@@ -172,6 +213,8 @@ def show(dm, kind, message, request_id, *, prefix="", task_choices=None, introdu
         dm._record_urgency_reply(message, reply)
         if kind != "robots":
             dm._tag_knowledge_pair()
+    if kind == "wellheads" and needs_wellhead(dm):
+        last_row(dm)["option_prompt"] = dict(binding(dm), field="wellhead_id", fields=["wellhead_id"])
     if selectable:
         dm.conversation_history[-1]["option_menu"] = dict(binding(dm), kind=kind, items=list(items), id=uuid4().hex)
     return reply
@@ -275,6 +318,10 @@ def handle(dm, message, request_id):
                 return dm._process_task_requests(command, request_id)
     menu = last.get("option_menu")
     prompt = last.get("option_prompt")
+    if dm.phase == "collecting" and current(dm, prompt) and prompt.get("field") == "wellhead_id":
+        identifier = wellhead_id(message.strip())
+        if identifier:
+            return dm._process_task_requests("井口编号 " + identifier, request_id)
     point_prompt = last.get("route_correction") if dm.phase == "blocked_hard" else prompt
     if current(dm, point_prompt) and point_prompt.get("field") in {"start_point", "end_point"}:
         from .coord_parser import inspect_route
