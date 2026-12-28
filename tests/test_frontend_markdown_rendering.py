@@ -38,6 +38,7 @@ class TestFrontendMarkdownRendering(unittest.TestCase):
             "static/vendor/marked/marked.umd.js",
             "static/vendor/dompurify/purify.min.js",
             "static/js/markdown-renderer.js",
+            "static/js/worksheet-choices.js",
             "static/js/robot-cards.js",
             "static/js/intake-fields.js",
             "static/js/index.js",

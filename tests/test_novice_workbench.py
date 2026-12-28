@@ -55,7 +55,7 @@ def test_admin_depth_tools_and_model_selection(kb):
 
 @pytest.fixture(scope="module")
 def trials():
-    wanted = {"01-1", "01-3", "01-4", "01-5", "02-2", "06-5", "07-2", "08-4", "13-4"}
+    wanted = json.loads((Path(__file__).resolve().parents[1] / "regression/seagent1/novice_traces/retained.json").read_text())
     return {entry["session"]: list(map(json.loads, raw.splitlines())) for entry, raw in read_sessions()
             if entry["session"] in wanted}
 
@@ -79,11 +79,10 @@ def test_novice_payload_selection(kb, trials, session, expected):
     assert set(payload_editor.evaluate(request.edits, state.get("payload") or [], field, catalog)) == set(expected)
 
 
-@pytest.mark.parametrize("session", ["06-5", "07-2", "13-4"])
-def test_explicit_worksite_in_first_message(kb, trials, session):
+def test_explicit_worksite_in_first_message(kb, trials):
     dm = manager(kb)
     with evaluate_at(datetime(2026, 12, 25, 18)):
-        dm.process(trials[session][0]["message"])
+        dm.process(trials["06-5"][0]["message"])
     assert dm.task_state["task_type"] == "采油树控制面板拔出"
     assert dm.task_state["oilfield_coordinates"] == {"lat": 17.52, "lon": 110.15}
     assert dm.task_state["water_depth"] == 800

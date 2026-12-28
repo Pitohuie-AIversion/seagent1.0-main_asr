@@ -77,5 +77,5 @@ def test_task_only_has_one_acknowledgement():
     dm = DialogueManager(model(extraction_result(mission())), KnowledgeBase())
     answer = dm.process("创建管缆巡检")
     assert answer.count("管缆巡检") == 1
-    assert "已记录" in answer and "？" in answer
+    assert "草稿" in answer and "准备什么时候开始" in answer
     assert dm.last_turn_result["committed"]["task_type"] == "管缆巡检"

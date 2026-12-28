@@ -1,0 +1,10 @@
+{
+  "01-1": {"check": "recover_payload", "reason": "同一轮替换两个部件并加选两个载荷，恢复后发布", "payload": ["腐蚀检测探头", "双目水下成像系统", "侧扫声呐系统", "电磁检测传感器"]},
+  "01-3": {"check": "recover_payload", "reason": "补填带斜杠的单个载荷名称后发布", "payload": ["六维力 / 力矩传感器"]},
+  "01-4": {"check": "recover_payload", "reason": "只加选一种传感器，显式维持其他默认项后发布", "payload": ["电磁检测传感器"]},
+  "01-5": {"check": "recover_payload", "reason": "替换末端工具并勾选含斜杠的传感器后发布", "payload": ["阀门扭矩工具", "六维力 / 力矩传感器"]},
+  "02-2": {"check": "unit_query", "reason": "第九轮原话询问可用机号，答复只列登记机号且不代选"},
+  "03-1": {"check": "publish", "reason": "从新会话提交管缆埋设，选机号与工具，处理软警告后核对归档"},
+  "06-5": {"check": "worksite", "reason": "首次报参同时给油田和现场点位，保留实测坐标和水深", "duplicates": ["07-2", "13-4"]},
+  "08-4": {"check": "calendar", "reason": "首轮把明天与括号中的日期交叉核对，检查开工与收工时间"}
+}
