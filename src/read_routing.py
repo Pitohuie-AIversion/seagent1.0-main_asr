@@ -39,6 +39,17 @@ def direct(dm, message):
     task = dm.task_state.get("task_type_key")
     if not task or dm.phase in {"done", "rejected"}:
         return None
+    if catalogue_options.worksheet_robot_list(message):
+        row = worksheet_options.last_row(dm)
+        prompt = row.get("option_prompt")
+        if worksheet_options.current(dm, prompt):
+            kind = worksheet_options.KINDS.get(prompt.get("field"))
+            if kind in {"families", "models", "robots"}:
+                return ReadRequest(kind)
+        menu = worksheet_options.visible_menu(dm)
+        if menu and menu["kind"] in {"families", "models", "robots"}:
+            return ReadRequest(menu["kind"])
+        return ReadRequest("robots")
     text = message.strip().rstrip("。？！?!").lower()
     if text in {"机号是什么", "机号指什么", "机号怎么填", "机器人编号怎么填", "what is a unit id"}:
         return ReadRequest("field_help", "equipment_unit_id")

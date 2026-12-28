@@ -150,3 +150,22 @@ def test_forbidden_endpoint_pauses_intake_until_corrected():
     assert resumed.task_state["end_point"] == {"lat": 20.82, "lon": 115.74}
     assert resumed.phase == "collecting" and "C008" not in reply
     assert "机器人系列" in reply and resumed.conversation_history[-1]["option_prompt"]["field"] == "equipment_family"
+
+
+def test_robot_list_follows_the_current_equipment_choice():
+    dm = manager(KnowledgeBase())
+    query = "有哪些机器人？"
+    assert "150HP" in readonly(dm, query)
+    for message in ("创建管缆埋设", "水深500米", "有哪些系列", "履带式海底重载作业机器人",
+                    "确认选择载荷：海床地质探测设备、机械切割开沟模块"):
+        dm.process(message)
+    assert dm.task_state["equipment_type"] == "履带式海底重载作业机器人 1600HP"
+    tools = list(dm.task_state["payload"])
+    assert set(tools) == {"海床地质探测设备", "机械切割开沟模块"}
+    reply = readonly(dm, query)
+    assert worksheet_options.visible_menu(dm)["items"] == ["CRAWLER-1600-001"]
+    assert "CRAWLER-1600-001" in reply and "150HP" not in reply
+    dm.process("第一个")
+    assert dm.task_state["equipment_unit_id"] == "CRAWLER-1600-001"
+    assert dm.task_state["payload"] == tools
+    assert "150HP" in readonly(dm, "系统有哪些机器人？")

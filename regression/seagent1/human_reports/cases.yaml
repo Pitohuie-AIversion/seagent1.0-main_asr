@@ -95,3 +95,10 @@ H14:
   observed: 确认坐标后先问作业机器人系列，随后又提示 C008 硬性违规。
   expected: 保留坐标回执并说明禁入区限制及修改办法。待用户更正位置、校验通过后再询问机器人系列。
   nodes: [tests/test_admin_context_routes.py::test_forbidden_endpoint_pauses_intake_until_corrected]
+H15:
+  source: 18666 管理员实测，395800b，req_ec23c722a029ddfa、req_f9ec8fd1060b2ceb；对照 req_7dd11508c9419fd9、req_3078e9ec3dae02cc。
+  evidence: [regression/seagent1/human_reports/conversation/robot-list.png]
+  input: 500 米管缆埋设，选定履带式 1600HP 及工具后，助手追问机号。用户问“有哪些机器人？”，再选“轻型工作级深海机器人 150HP”。
+  observed: 系统列出目录中全部六款机型，用户选回列表中的 150HP 后才提示能力不匹配。
+  expected: 沿当前工单的选机步骤列出可选机号 CRAWLER-1600-001，选回后写入机号并保留载荷；用户明确询问系统目录时仍可查看全库。
+  nodes: [tests/test_admin_context_routes.py::test_robot_list_follows_the_current_equipment_choice]

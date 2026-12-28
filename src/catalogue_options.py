@@ -48,6 +48,15 @@ _SCHEMA_LISTS = {kind: _menu_pattern(noun) for kind, noun in
                  (("tools", "工具"), ("cables", "管缆类型"))}
 
 
+_ROBOTS = _menu_pattern(r"(?:作业)?(?:机器人|设备)")
+
+
+def worksheet_robot_list(message):
+    """An unqualified equipment list can refer to the active order's selection step."""
+    text = _PREFIX.sub("", re.sub(r"\s+", "", message.strip().rstrip("。！？?!")))
+    return not _CATALOG.search(text) and bool(_ROBOTS.fullmatch(_SCOPE.sub("", text)))
+
+
 def schema_options(message):
     compact = _PREFIX.sub("", re.sub(r"\s+", "", message.strip().rstrip("。！？?!")))
     text = _SCOPE.sub("", compact)
