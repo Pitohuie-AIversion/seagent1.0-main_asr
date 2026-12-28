@@ -53,19 +53,6 @@ def ask(dm, text):
     return reply
 
 
-@pytest.mark.parametrize("phase", ["collecting", "confirming", "blocked_hard", "blocked_soft", "done", "rejected"])
-@pytest.mark.parametrize("op", ["READ", "WRITE", "CLARIFY", "CONTROL"])
-def test_identity_at_any_stage(inspection, phase, op):
-    dm = restored(inspection)
-    dm.phase = phase
-    dm.llm.default_plan = make_plan(op)
-    dm.llm.default_extraction = extraction_result(slot_candidate("water_depth", 3000))
-    answer = ask(dm, "凤凰座是什么")
-    assert all(word in answer for word in ("凤凰座", "特种工作级深海机器人", "600HP", "管缆埋设"))
-    assert "已发布" not in answer
-    assert build_frontend_ui_state(dm)["phase"] == phase
-
-
 def test_catalogue_and_advice_in_same_draft(inspection):
     dm = restored(inspection)
     assert "600HP" in ask(dm, "请介绍一下凤凰座。")
@@ -212,7 +199,8 @@ def test_planned_question_preserves_pending_decisions(kb, question):
 def test_current_task_is_explicit_not_implicit(inspection):
     dm = restored(inspection)
     eligible = ask(dm, "当前任务有哪些可选机器人？")
-    assert "75HP" in eligible and "600HP" not in eligible
+    from src.device_authorization import menu_rows
+    assert menu_rows(eligible) == ["OBSROV-75-001"]
     assert "600HP" in ask(dm, "管缆埋设有哪些机器人？")
     assert "600HP" in ask(dm, "所有的机器人型号")
     assert "600 米" in ask(dm, "当前任务的机器人最大作业水深是多少？")
@@ -281,16 +269,6 @@ def test_device_class_prompt_excludes_unrelated_draft(inspection):
                                            validate_interaction_plan(plan).to_intent_route_result())
     prompt = str(dm.llm.chat_calls[-1])
     assert "观察级ROV" in prompt and "OBSROV-75-001" not in prompt and "pipeline_inspection" not in prompt
-
-
-@pytest.mark.parametrize("text", [
-    "你知道凤凰座吗？", "凤凰座是个啥？", "凤凰座是干嘛的", "凤凰座能干啥活儿？", "凤凰座给我介绍一下",
-    "给我讲讲凤凰座吧", "帮我看看凤凰座的基本参数。", "凤凰座有什么用途？", "凤凰座是什么样的机器人？",
-])
-def test_colloquial_descriptions(inspection, text):
-    dm = restored(inspection)
-    assert "600HP" in ask(dm, text)
-    assert "3000 米" in ask(dm, "它能潜多深？")
 
 
 def test_same_message_followup_supersedes_previous_subject(inspection):

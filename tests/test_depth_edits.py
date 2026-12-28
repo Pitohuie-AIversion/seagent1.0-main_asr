@@ -1,10 +1,9 @@
 """Exercise the real draft transaction with a missing or misleading model answer."""
 import json
-from collections import Counter
 
 import pytest
 
-from regression.seagent1.depth_edit_cases import DATA, SETUP, generate, proposals
+from regression.seagent1.depth_edit_cases import SETUP, load_cases, proposals
 from src import decision_trace
 from src.knowledge_retriever import KnowledgeBase
 from src.ui_state_builder import build_frontend_ui_state
@@ -31,14 +30,7 @@ def restored(kb, snapshot):
     return dm
 
 
-def test_sample_integrity():
-    rows = list(map(json.loads, DATA.read_text(encoding="utf-8").splitlines()))
-    assert rows == generate()
-    assert len({(c["text"], c["fault"]) for c in rows}) == len(rows) == 240
-    assert list(Counter(c["category"] for c in rows).values()) == [30, 40, 50, 30, 30, 40, 20]
-
-
-@pytest.mark.parametrize("case", generate(), ids=lambda c: c["id"])
+@pytest.mark.parametrize("case", load_cases(), ids=lambda c: c["id"])
 def test_depth_edit(case, kb, draft):
     dm = restored(kb, draft)
     if case["before"] != 300:

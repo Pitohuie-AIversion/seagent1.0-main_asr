@@ -7,7 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 
 
-def grade(directory, historical_admin=False):
+def grade_admin(directory, historical_admin=False):
     admin = json.loads((directory / "admin-replay.json").read_text())
     expected = json.loads((ROOT / "administrator.json").read_text())
     assert len(expected) == 12 and len(admin) >= len(expected)
@@ -26,6 +26,10 @@ def grade(directory, historical_admin=False):
         assert changed == turn["changed"] and row["version"] == turn["version"], turn["message"]
         assert turn["message"] == row["message"] and all(t in row["reply"] for t in turn["reply_contains"]), turn
         previous = values
+    return len(expected)
+
+
+def grade_complex(directory):
     cases = json.loads((ROOT / "complex.json").read_text())
     assert len(cases) == 14 and sum(len(c["steps"]) for c in cases) == 121
     for index, case in enumerate(cases, 1):
@@ -36,8 +40,16 @@ def grade(directory, historical_admin=False):
             assert row["version"] == step["version"] and row["refresh"] == step["refresh"], row["no"]
             assert all(word in row["reply"] for word in step["reply_contains"]), row["no"]
     assert hashlib.sha256((ROOT.parent / "excel_20260831.txt").read_bytes()).hexdigest() == "f6b01dc04af333f4e1fa9388c148ec72cada5a42b0de152d80049c994e8bf394"
-    print(f"PASS administrator {len(expected)} turns, Excel mapping 20, complex 14/121")
+    print("PASS Excel mapping 20, complex 14/121")
+
+
+def grade(directory, historical_admin=False):
+    print(f"PASS administrator {grade_admin(directory, historical_admin)} turns")
+    grade_complex(directory)
 
 
 if __name__ == "__main__":
-    grade(Path(sys.argv[1]), historical_admin="--historical-admin" in sys.argv[2:])
+    if "--complex-only" in sys.argv[2:]:
+        grade_complex(Path(sys.argv[1]))
+    else:
+        grade(Path(sys.argv[1]), historical_admin="--historical-admin" in sys.argv[2:])

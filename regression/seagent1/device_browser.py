@@ -10,7 +10,7 @@ import traceback
 
 from playwright.async_api import async_playwright
 
-from device_cases import DATA, generate, FLEET
+from device_cases import DATA, FLEET
 from safety_browser import worker
 
 
@@ -175,13 +175,13 @@ async def main():
     suite.add_argument("--unit-selection", action="store_true")
     args = parser.parse_args()
     cases = list(map(json.loads, DATA.read_text(encoding="utf-8").splitlines()))
-    assert cases == generate()
+
     if args.identity:
-        from regression.seagent1.device_identity_cases import generate as identities
+        from regression.seagent1.device_identity_cases import load_cases as identities
         cases = [dict(case, kind="identity") for case in identities()]
         os.environ["DEVICE_IDENTITY_TRIAL"] = "1"
     if args.unit_selection:
-        from regression.seagent1.unit_selection_cases import generate as selections
+        from regression.seagent1.unit_selection_cases import load_cases as selections
         cases = [dict(case, kind="unit") for case in selections()]
         os.environ["UNIT_SELECTION_TRIAL"] = "1"
     if args.ids:

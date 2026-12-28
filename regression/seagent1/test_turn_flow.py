@@ -7,7 +7,7 @@ from uuid import UUID
 import pytest
 
 from regression.seagent1.batch0_baseline import NOW, seed
-from regression.seagent1.payload_conflict_cases import generate, restore_conflict
+from regression.seagent1.payload_conflict_cases import load_cases, restore_conflict
 from src.knowledge_retriever import KnowledgeBase
 from src.simulated_time import evaluate_at
 from src.ui_state_builder import build_frontend_ui_state
@@ -33,7 +33,7 @@ def kb():
 
 def replay(case, kb):
     if case == "conflict":
-        example = generate()[0]
+        example = load_cases()[0]
         dm = manager(kb, results=[extraction_result(slot_candidate("task_type", "管缆巡检"))])
         dm.process(example["setup"])
         restore_conflict(dm, example)
@@ -62,6 +62,12 @@ def replay(case, kb):
     assert copy.task_state == dm.task_state, (case, copy.task_state, dm.task_state)
     assert copy.conversation_history == dm.conversation_history
     assert copy.slot_store.unresolved == dm.slot_store.unresolved
+    history = deepcopy(dm.conversation_history[start:])
+    if case in {"route", "conflict"}:
+        assert history[-1].pop("option_prompt") == {
+            "session": dm.session_id, "draft": original_id, "version": dm.slot_store.version,
+            "field": "start_time", "fields": ["start_time", "end_time"],
+        }
     return {
         "delta": {k: dm.task_state.get(k) for k in before.keys() | dm.task_state.keys()
                   if before.get(k) != dm.task_state.get(k)},
@@ -71,7 +77,7 @@ def replay(case, kb):
         "phase": dm.phase, "mode": dm.mode, "dialogue": dm.dialogue_mode,
         "pending": dm.slot_store.unresolved, "review": dm.pending_fields,
         "actions": ui["actions"], "receipt": dm.last_turn_result,
-        "control": dm.turn_control_request, "history": dm.conversation_history[start:],
+        "control": dm.turn_control_request, "history": history,
     }
 
 

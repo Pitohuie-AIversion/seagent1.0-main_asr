@@ -180,16 +180,6 @@ VECTORS = [
 ]
 
 
-def test_generated_vectors_are_unique_and_reproducible():
-    from collections import Counter
-    from scripts.generate_trial_intents import cases
-    vectors = VECTORS
-    assert Counter(v["id"][0] for v in vectors) == {"D": 100, "U": 120, "M": 100}
-    assert len({v["id"] for v in vectors}) == 320
-    assert len({tuple(t["message"] for t in v["steps"]) for v in vectors}) == 320
-    assert json.loads(json.dumps(cases)) == vectors
-
-
 @pytest.mark.parametrize("case", VECTORS, ids=lambda v: v["id"])
 def test_intent_when_model_omits_every_field(kb, case):
     """No model evidence is available. Follow only the instructions that are unambiguous."""

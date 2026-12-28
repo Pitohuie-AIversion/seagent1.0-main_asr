@@ -21,45 +21,6 @@ def plan(name):
     return read
 
 
-def generate():
-    rows = []
-
-    def add(category, start, text, expected, kind, fault="", confirm=""):
-        rows.append(dict(id=f"DH{len(rows)+1:03}", category=category, start=start,
-                         text=text, expected=expected, kind=kind, fault=fault, confirm=confirm))
-
-    for start in (260, 275, 310, 360):
-        for text in ("深度别太大，三百米吧", "深度别太大，300米吧", "水深别太大，三百米吧", "水深改为300米"):
-            add("历史口语与对照", start, text, 300, "edit")
-    for value in (281, 300, 315, 420):
-        for text in ("水深改成{}米，再推荐一台设备", "请把水深设为{}米。顺便推荐机器人。",
-                     "把当前草稿的水深改为{}米；请推荐一个机号", "水深调整为{}米，推荐一下设备。"):
-            add("修改并请求机号", 260, text.format(value), value, "edit_menu")
-    for start in (245, 300, 410):
-        for text in ("推荐一台设备", "请推荐一个机号。", "推荐一下机器人", "帮我推荐合适的设备"):
-            add("只读机号列表", start, text, start, "menu")
-    for start in (240, 270, 305, 380):
-        for name, label, value in (("family", "系列", FAMILY), ("model", "型号", MODEL)):
-            for pattern in ("从合法{}中只推荐一个，偏好{}。", "请按{}偏好推荐，优先考虑{}。", "只给出{}建议，偏好{}。"):
-                add("明确推荐", start, pattern.format(label, value), start, name, name)
-    for value in (275, 315, 341, 420, 430, 441):
-        for name, label, choice in (("family", "系列", FAMILY), ("model", "型号", MODEL)):
-            text = f"把当前草稿的水深改成{value}米。顺便推荐一种{label}并优先考虑{choice}。"
-            add("修改并询问系列或型号", 260, text, value, "edit_"+name, "mixed_"+name)
-    for value in (275, 300, 345, 410):
-        for suffix in ("谢谢。", "麻烦了。"):
-            add("错误追加推荐", 260, f"把当前草稿的水深改为{value}米。{suffix}", value, "edit", "spurious")
-    for start in (220, 260, 330, 400):
-        for confirm in ("那就按你刚才推荐的选", "确认采用该选择"):
-            add("刷新后接受推荐", start, f"从候选系列中只推荐一个，优先考虑{FAMILY}。", start,
-                "family", "family", confirm)
-    for value in (275, 300, 315, 410):
-        add("多候选待澄清", 260, f"把当前草稿的水深改成{value}米。顺便推荐一种型号。", value,
-            "edit_ambiguous", "mixed_ambiguous")
-        add("多候选待澄清", value, "请从合法型号中推荐一种。", value, "ambiguous", "ambiguous")
-    return rows
-
-
 def steps(row):
     yield f"创建管缆巡检，水深{row['start']}米", "", "start"
     yield row["text"], row["fault"], row["kind"]
@@ -97,13 +58,9 @@ def check(reply, state, version, row, kind, previous):
         assert not any(s in reply for s in ("推荐", "可供确认的设备编号", "补充偏好")), reply
 
 
-if __name__ == "__main__":
-    DATA.write_text("".join(json.dumps(r, ensure_ascii=False)+"\n" for r in generate()), encoding="utf-8")
-
-
 def browser_cases():
     rows = [json.loads(line) for line in DATA.read_text(encoding="utf-8").splitlines()]
-    assert rows == generate()
+
     for row in rows:
         yield dict(row, task="管缆巡检", steps=[
             dict(text=text, fault="", review=[], kind=kind, route="hint-"+fault if fault else "",

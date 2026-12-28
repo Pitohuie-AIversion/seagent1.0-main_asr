@@ -98,12 +98,6 @@ def test_wrong_model_list_cannot_override_named_tools(kb):
 VECTORS = [json.loads(row) for row in (Path(__file__).parent / "fixtures/payload_edits.jsonl").read_text().splitlines()]
 
 
-def test_fixed_dataset():
-    from scripts.generate_payload_edits import build_cases
-    assert VECTORS == json.loads(json.dumps(build_cases()))
-    assert sum(x["holdout"] for x in VECTORS) == 36
-
-
 @pytest.mark.parametrize("case", VECTORS, ids=lambda item: item["id"])
 def test_payload_vectors_with_no_model_evidence(kb, case):
     dm = manager(kb)

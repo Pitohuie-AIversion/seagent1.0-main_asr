@@ -7,7 +7,7 @@ from pathlib import Path
 
 from playwright.async_api import async_playwright
 from safety_browser import worker
-from key_field_cases import DATA, KEYS, generate
+from key_field_cases import DATA, KEYS
 
 
 def projection(values):
@@ -186,7 +186,7 @@ async def main():
         cases = list(depth_cases())
     else:
         cases = list(map(json.loads, DATA.read_text(encoding="utf-8").splitlines()))
-        assert cases == generate()
+
     if args.ids:
         cases = [c for c in cases if c["id"] in args.ids]
         assert len(cases) == len(args.ids)

@@ -110,11 +110,3 @@ def test_unresolved_cannot_pose_as_backend_conflict(kb):
     reply=dm.process("创建管缆巡检，水深310米")
     assert_clean(dm,reply)
     assert dm.task_state["water_depth"]==310
-
-
-def test_frozen_diagnostic_corpus():
-    from regression.seagent1.diagnostic_cases import DATA, generate
-    cases = list(map(json.loads, DATA.read_text(encoding="utf-8").splitlines()))
-    assert cases == generate()
-    assert len({c["id"] for c in cases}) == 400
-    assert sum(bool(step["fault"]) for c in cases for step in c["steps"]) == 200

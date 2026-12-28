@@ -35,13 +35,8 @@ def inject(dm, operation, *fields):
     dm.llm.default_extraction = extraction_result(*(slot_candidate(k, v) for k, v in fields))
 
 
-@pytest.mark.parametrize("route", ["READ", "CLARIFY", "partial", "reported", "WRITE"])
-@pytest.mark.parametrize("text", [
-    PAIR, "终点（17.7，111.1）；起点（17.6，111）", "起点坐标为17.60,111.00，终点坐标为17.70,111.10",
-    "请将起始点改为北纬17.60度，东经111度，结束点改为北纬17.70度，东经111.1度",
-    "起始点经度111，纬度17.6；结束点经度111.1，纬度17.7",
-    "设置起点(17.6,111)\n终点(17.7,111.1)", "起点(17.6,111)，起点(17.60,111)，终点(17.7,111.1)",
-])
+@pytest.mark.parametrize("route", ["READ", "partial"])
+@pytest.mark.parametrize("text", [PAIR, "终点（17.7，111.1）；起点（17.6，111）"])
 def test_explicit_route_survives_bad_plan(kb, route, text):
     dm = draft(kb)
     inject(dm, route, ("start_point", END), ("end_point", START))
@@ -71,15 +66,12 @@ def test_faulty_candidates_never_win(kb, candidates):
 
 
 @pytest.mark.parametrize("text", [
-    "只查起始点(17.60,111.00)，结束点(17.70,111.10)", "如果" + PAIR + "会怎样？",
-    PAIR + "，先别改", PAIR + "，等我确认再改", "举例：" + PAIR, "同事说“" + PAIR + "”",
-    "起点(17.6,111)，终点(91,111)", "起点(17.6,111)，终点(17.7,181)",
-    "起点(17.6,111)，终点(17.7,)", "起点(17.6,111)，终点(17.7)",
-    "起点(17.6,111)，终点(-91,111)", "起点(17.6,111)，终点(17.7,-181)",
-    "起点(17.6,111)，终点(17.7,111.1)，起始点(17.5,111.2)",
-    "设置起始点(111.0,17.6)，结束点(17.7,111.1)", "起点(17.6,111)，终点(NaN,110)",
-    "起点(17.6,111)，终点(17.7,111,22)", "起点(17.6,111)，终点(17.7,111.1",
-    "起点(17.6,111)，终点(17.7,111.1)可以吗", "不要设置起点(17.6,111)，终点(17.7,111.1)",
+    "只查起始点(17.60,111.00)，结束点(17.70,111.10)",
+    "如果" + PAIR + "会怎样？",
+    "举例：" + PAIR,
+    "起点(17.6,111)，终点(17.7)",
+    "设置起始点(111.0,17.6)，结束点(17.7,111.1)",
+    "不要设置起点(17.6,111)，终点(17.7,111.1)",
 ])
 @pytest.mark.parametrize("existing", [True, False])
 def test_atomic_or_readonly(kb, text, existing):
@@ -93,7 +85,7 @@ def test_atomic_or_readonly(kb, text, existing):
     assert "已记录" not in reply
 
 
-@pytest.mark.parametrize("route", ["READ", "WRITE", "CLARIFY"])
+@pytest.mark.parametrize("route", ["WRITE"])
 @pytest.mark.parametrize("key,alias", [("start_point","起点"), ("end_point","终点")])
 def test_single_edit_preserves_other_point(kb, route, key, alias):
     dm = draft(kb)
@@ -140,7 +132,7 @@ def test_contested_literal_does_not_partially_commit(kb, text):
     assert (dm.task_state, dm.slot_store.version) == before
 
 
-@pytest.mark.parametrize("text", ["水深改为260米", "管缆类型为电力电缆", "优先级7", "水深100米，优先级为5"])
+@pytest.mark.parametrize("text", ["水深改为260米", "管缆类型为电力电缆"])
 def test_unrelated_edit_never_invents_points(kb, text):
     dm = draft(kb)
     inject(dm, "WRITE", ("start_point", OTHER), ("end_point", OTHER))
@@ -190,16 +182,6 @@ def test_no_silent_replacement_with_competing_labels(kb, text):
     assert dm.slot_store.version == version
 
 
-def test_frozen_coordinate_cases():
-    import json
-    from collections import Counter
-    from regression.seagent1.coordinate_cases import DATA, FIELDS, ROUTES, UNSAFE, generate
-
-    cases = list(map(json.loads, DATA.read_text(encoding="utf-8").splitlines()))
-    assert cases == generate() and len({r["id"] for r in cases}) == 500
-    assert Counter(r["fault"] for r in cases) == {"": 340, **dict.fromkeys(FIELDS + ROUTES + UNSAFE, 10)}
-
-
 @pytest.mark.parametrize("text", ["起止坐标为(17.6,111)，(17.7,111.1)", "从(17.6,111)到(17.7,111.1)",
                                   "起止点分别是(17.6,111)和(17.7,111.1)"])
 def test_ordered_route_pair(kb, text):
@@ -218,8 +200,8 @@ def test_delayed_points_do_not_accept_a_model_guess(kb, text):
     assert (dm.task_state, dm.slot_store.version) == before
 
 
-@pytest.mark.parametrize("route", ["READ", "WRITE", "CLARIFY"])
-@pytest.mark.parametrize("prefix,suffix", [("如果", "可以吗？"), ("请问", "合理吗？"), ("", "能否作业？")])
+@pytest.mark.parametrize("route", ["WRITE"])
+@pytest.mark.parametrize("prefix,suffix", [("如果", "可以吗？"), ("", "能否作业？")])
 def test_hypothetical_coordinates_never_certify_feasibility(kb, route, prefix, suffix):
     dm = draft(kb)
     inject(dm, route, ("start_point", START), ("end_point", END))

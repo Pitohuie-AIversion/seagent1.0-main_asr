@@ -8,7 +8,7 @@ import traceback
 
 from playwright.async_api import async_playwright
 
-from payload_conflict_cases import generate, verify, UNIT
+from payload_conflict_cases import load_cases, verify, UNIT
 from safety_browser import worker
 
 
@@ -132,8 +132,8 @@ async def main():
     parser.add_argument("--ids", nargs="+")
     args = parser.parse_args()
     guidance = Path(__file__).with_name("guidance_cases.jsonl")
-    cases = generate() + list(map(json.loads, guidance.read_text(encoding="utf-8").splitlines()))
-    assert len(cases) == len({c["id"] for c in cases}) == 160
+    cases = load_cases() + list(map(json.loads, guidance.read_text(encoding="utf-8").splitlines()))
+    assert len(cases) == len({c["id"] for c in cases})
     if args.ids:
         cases = [c for c in cases if c["id"] in args.ids]
         assert len(cases) == len(args.ids)

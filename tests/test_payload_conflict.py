@@ -3,7 +3,7 @@ import json
 import pytest
 
 from regression.seagent1.device_faults import corrupt_fields
-from regression.seagent1.payload_conflict_cases import generate, restore_conflict, verify
+from regression.seagent1.payload_conflict_cases import load_cases, restore_conflict, verify
 from src.knowledge_retriever import KnowledgeBase
 from src.ui_state_builder import build_frontend_ui_state
 from tests.interaction_plan_support import extraction_result, make_plan, slot_candidate
@@ -15,7 +15,7 @@ def kb():
     return KnowledgeBase()
 
 
-@pytest.mark.parametrize("case", generate(), ids=lambda c: c["id"])
+@pytest.mark.parametrize("case", load_cases(), ids=lambda c: c["id"])
 def test_conflict(kb, case):
     dm = manager(kb)
     dm.llm.queue_extraction(extraction_result(slot_candidate("task_type", "管缆巡检")))
@@ -48,7 +48,7 @@ def test_conflict(kb, case):
 
 def test_pending_blocks_publish_even_if_phase_is_confirming(kb):
     dm = manager(kb)
-    case = generate()[0]
+    case = load_cases()[0]
     dm.process(case["setup"])
     restore_conflict(dm, case)
     dm.phase = "confirming"
@@ -66,7 +66,7 @@ def test_pending_blocks_publish_even_if_phase_is_confirming(kb):
 ])
 def test_no_authorization_from_negations_and_questions(kb, text):
     dm = manager(kb)
-    case = generate()[0]
+    case = load_cases()[0]
     dm.process(case["setup"])
     restore_conflict(dm, case)
     before = dm.slot_store.export_snapshot()
@@ -77,7 +77,7 @@ def test_no_authorization_from_negations_and_questions(kb, text):
 @pytest.mark.parametrize("message", ["取消载荷修改", "确认工具修改", "清空携带工具", "水深改为330米"])
 def test_wrong_final_list_rolls_back_and_allows_retry(kb, message, monkeypatch):
     dm = manager(kb)
-    case = generate()[0]
+    case = load_cases()[0]
     dm.process(case["setup"])
     restore_conflict(dm, case)
     before = dm.slot_store.export_snapshot()
@@ -98,7 +98,7 @@ def test_wrong_final_list_rolls_back_and_allows_retry(kb, message, monkeypatch):
 
 def test_unresolved_proposal_is_not_silently_accepted_by_a_device_change(kb):
     dm = manager(kb)
-    case = generate()[0]
+    case = load_cases()[0]
     dm.process(case["setup"])
     restore_conflict(dm, case)
     before = dm.slot_store.export_snapshot()

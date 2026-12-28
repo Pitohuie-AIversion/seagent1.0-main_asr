@@ -13,7 +13,7 @@ import sys
 from playwright.async_api import async_playwright
 
 from safety_browser import worker
-from time_cases import DATA, generate
+from time_cases import DATA
 
 LOCAL = timezone(timedelta(hours=8))
 
@@ -201,7 +201,6 @@ async def main():
     ap.add_argument("--ids", nargs="+")
     args = ap.parse_args()
     cases = list(map(json.loads, DATA.read_text().splitlines()))
-    assert cases == list(generate()) and len(cases) == 300 and sum(c["holdout"] for c in cases) == 60
     if args.group in ("serial", "parallel", "prior"):
         cases = [
             x

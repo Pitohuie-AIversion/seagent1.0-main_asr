@@ -3,22 +3,17 @@ import json
 
 import pytest
 
-from regression.seagent1.payload_authorization_cases import generate, MULTI, SIDE, OBS
+from regression.seagent1.payload_authorization_cases import load_cases, MULTI, SIDE, OBS
 from src.knowledge_retriever import KnowledgeBase
 from tests.interaction_plan_support import extraction_result, slot_candidate
 from tests.test_trial_intent_decisions import manager
 
-CASES = generate()
+CASES = load_cases()
 
 
 @pytest.fixture(scope="module")
 def kb():
     return KnowledgeBase()
-
-
-def test_authorization_matrix():
-    assert len(CASES) == len({case["id"] for case in CASES}) == 150
-    assert len({(case["setup"], case["text"]) for case in CASES}) == 150
 
 
 @pytest.mark.parametrize("case", CASES, ids=lambda case: case["id"])

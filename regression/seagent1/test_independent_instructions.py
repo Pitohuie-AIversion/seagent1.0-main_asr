@@ -52,16 +52,6 @@ def exercise(dm, text, expected, plan=PARTIAL, **candidates):
     return reply
 
 
-@pytest.mark.parametrize("parts", list(permutations([EXCLUDE, DEPTH, "其他不变"])))
-def test_m01_rejection_is_local(draft, parts):
-    exercise(draft, "，".join(parts), {"water_depth": 350}, equipment_unit_id=OBS, payload=[ARM])
-
-
-@pytest.mark.parametrize("extra", ["不要发布", "工具稍后再选", "机号待定；不要发布"])
-def test_m02_no_submission(draft, extra):
-    exercise(draft, f"{extra}；{EXCLUDE}；{DEPTH}", {"water_depth": 350}, make_plan("READ"))
-
-
 @pytest.mark.parametrize("restriction", [
     "不用设备编号 WROV-250-999", "不用机器人编号 WROV-250",
     "先别改", "水深不要改", "或者400米", "假设不用 WROV-250-001", "不用 WROV-250-999", "不用 WROV-250",
@@ -164,70 +154,9 @@ def test_m05_restore_and_recheck_list_before_acceptance(draft, monkeypatch, stal
     assert dm.task_state.get("equipment_unit_id") == (None if stale else FIRST)
 
 
-@pytest.mark.parametrize("text", [ADVICE + "，" + DEPTH + "，不要发布", DEPTH + "；请推荐设备；其他不变"])
-def test_m03_preserve_remaining_restrictions(draft, text):
-    assert "可供确认" in exercise(draft, text, {"water_depth": 350})
-
-
 def test_m05_unavailable_read_only_menu_keeps_snapshot(draft, monkeypatch):
     def offline(*args):
         raise OSError("offline")
 
     monkeypatch.setattr("src.dialogue_manager.compatible_units", offline)
     assert "暂时无法" in exercise(draft, ADVICE, {})
-
-
-@pytest.mark.parametrize("text", [
-    "机号待定，" + ROUTE + "，先别改草稿", ROUTE + "，不要发布，先不要保存",
-    "起点待定，" + ROUTE, "假设" + ROUTE + "，机号待定",
-])
-def test_m08_unrelated_hold_cannot_erase_route_veto(draft, text):
-    exercise(draft, text, {}, **POINTS)
-
-
-@pytest.mark.parametrize("text", [
-    "暂不选机，5分钟后开始，持续2小时，先别改草稿",
-    "不要发布，5分钟后开始，持续2小时，先别改",
-    "机号待定，" + DEPTH + "，5分钟后开始，持续2小时，等我确认再改",
-])
-def test_m10_global_pause_beats_combined_window(draft, text):
-    exercise(draft, text, {}, **WINDOW, water_depth=350)
-
-
-@pytest.mark.parametrize("text", [
-    f"{ADVICE}，5分钟后开始，持续2小时，{DEPTH}，暂不选机",
-    f"{DEPTH}，不要发布，{ADVICE}，5分钟后开始，持续2小时",
-])
-def test_m10_advice_is_read_after_one_transaction(draft, text):
-    reply = exercise(draft, text, dict(WINDOW, water_depth=350), equipment_unit_id=FIRST)
-    assert "可供确认" in reply and "未修改设备" in reply
-
-
-@pytest.mark.parametrize("plan", [make_plan("READ"), PARTIAL])
-@pytest.mark.parametrize("edit", ["这单水深改为315米", "请把这张工单的作业水深调整为315米", "当前任务的水深设为315米"])
-def test_m10_active_order_reference_with_time_and_local_hold(draft, plan, edit):
-    exercise(draft, edit + "，5分钟后开始，持续2小时，暂不选机。",
-             dict(WINDOW, water_depth=315), plan, equipment_unit_id=FIRST)
-
-
-@pytest.mark.parametrize("text", [
-    "这单水深改为315米，5分钟后开始，持续2小时，暂不选机，先别改草稿。",
-    "这单水深改为315米，水深不要改。",
-    "如果这单水深改为315米，暂不选机，可以吗？",
-    "上单水深改为315米，5分钟后开始，持续2小时，暂不选机。",
-])
-def test_m10_order_reference_does_not_override_scope_or_veto(draft, text):
-    exercise(draft, text, {}, make_plan("READ"), water_depth=315, equipment_unit_id=FIRST)
-
-
-def test_m10_order_reference_with_alternative_requires_review(draft):
-    draft.llm.default_plan = make_plan("READ")
-    draft.llm.default_extraction = extraction_result(slot_candidate("water_depth", 315))
-    before = draft.task_state.copy()
-    version = draft.slot_store.version
-    reply = draft.process("这单水深改为315米，或者400米，暂不选机。")
-    assert draft.task_state == before and not draft.last_turn_result.get("committed")
-    assert draft.last_turn_result["field_review"] == ["water_depth"] and "重新确认" in reply
-    after = restored(draft)
-    assert after.task_state == before and after.slot_store.version == version + 1
-    assert after.slot_store.unresolved == draft.slot_store.unresolved

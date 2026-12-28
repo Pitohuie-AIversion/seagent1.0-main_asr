@@ -1,0 +1,428 @@
+# 按断言的业务对象分类。文件内的具体规则优先，精确函数名优先于通配规则。
+modules:
+  system:
+  - mcp/tests/test_architecture_validation.py
+  - mcp/tests/test_bidirectional_closed_loop.py
+  - mcp/tests/test_bridge_runtime_contract.py
+  - mcp/tests/test_bridge_service.py
+  - mcp/tests/test_dialogue_mcp_integration.py
+  - mcp/tests/test_public_libraries_comparison.py
+  - mcp/tests/test_real_llm_to_ros2_pipeline.py
+  - mcp/tests/test_ros_group_protocol_contract.py
+  - mcp/tests/test_rosbridge_client.py
+  - mcp/tests/test_run_mcp_bridge.py
+  - mcp/tests/test_sealien_protocol_integration.py
+  - regression/seagent1/test_cable_type_extraction.py
+  - regression/seagent1/test_draft_transition.py
+  - regression/seagent1/test_excel_boundaries.py
+  - regression/seagent1/test_publication_contract.py
+  - regression/seagent1/test_publication_status.py
+  - regression/seagent1/test_q1_q4.py
+  - regression/seagent1/test_suite_management.py
+  - regression/seagent1/test_support_vessel_retirement.py
+  - regression/seagent1/test_task_urgency.py
+  - regression/seagent1/test_turn_flow.py
+  - tests/test_accumulation_fixtures.py
+  - tests/test_admin_workspace.py
+  - tests/test_adversarial_p0.py
+  - tests/test_asr_api.py
+  - tests/test_asr_audio_validation.py
+  - tests/test_asr_hot_reload.py
+  - tests/test_asr_normalizer.py
+  - tests/test_asr_service.py
+  - tests/test_assets_contract.py
+  - tests/test_backend_request_logging.py
+  - tests/test_blocker_priority_transitions.py
+  - tests/test_constraint_coverage_matrix.py
+  - tests/test_conversation_execution_owner_v2.py
+  - tests/test_conversation_execution_transition_legality_v2.py
+  - tests/test_core_correctness.py
+  - tests/test_cross_recovery.py
+  - tests/test_dashboard_bridge_only.py
+  - tests/test_decision_admin.py
+  - tests/test_decision_trace.py
+  - tests/test_def_t05_extractor_cn2an_regression.py
+  - tests/test_device_consistency.py
+  - tests/test_dialogue_manager_rov.py
+  - tests/test_dialogue_read_context.py
+  - tests/test_dispatch_recovery.py
+  - tests/test_duration_parser.py
+  - tests/test_environment_config_contract.py
+  - tests/test_environment_knowledge_retriever.py
+  - tests/test_execution_request_identity_v2.py
+  - tests/test_failure_recovery_benchmark.py
+  - tests/test_field_basis.py
+  - tests/test_filter_reply_root_cause.py
+  - tests/test_frontend_history_closeout.py
+  - tests/test_frontend_integrity.py
+  - tests/test_frontend_markdown_rendering.py
+  - tests/test_frontend_welcome_message.py
+  - tests/test_global_paradigm_alignment.py
+  - tests/test_governance_invariants.py
+  - tests/test_history_writer_lock.py
+  - tests/test_hot_reload.py
+  - tests/test_http_text_trial.py
+  - tests/test_intent_router_list_selection.py
+  - tests/test_intent_routing_matrix.py
+  - tests/test_interaction_plan.py
+  - tests/test_interactive_robot_selection_no_hard_violation.py
+  - tests/test_interactive_selection_telemetry_decoupling.py
+  - tests/test_internal_beta_runtime.py
+  - tests/test_issue_11_deterministic_task_id.py
+  - tests/test_issue_12_business_scenarios.py
+  - tests/test_issue_12_contract_correction.py
+  - tests/test_issue_12_dialogue_cascade.py
+  - tests/test_issue_12_runtime_availability_gate.py
+  - tests/test_issue_12_slot_cascade.py
+  - tests/test_issue_14_dialogue_validation_gate.py
+  - tests/test_issue_14_future_task_missing_telemetry.py
+  - tests/test_issue_14_persistence_publish.py
+  - tests/test_issue_14_publish_state_version_race.py
+  - tests/test_issue_14_snapshot_restore_revalidation.py
+  - tests/test_issue_14_validator_snapshot.py
+  - tests/test_issue_31_ui_state_contract.py
+  - tests/test_knowledge_grounded_enhancements.py
+  - tests/test_leadership_trial_readiness.py
+  - tests/test_llm_semantic_authority.py
+  - tests/test_model_profiles.py
+  - tests/test_multi_turn_soft_warning_persistence.py
+  - tests/test_natural_language_formatting.py
+  - tests/test_networkx_hierarchy_integration.py
+  - tests/test_normalization_contract_v2.py
+  - tests/test_normalization_failure_contract.py
+  - tests/test_normalization_runtime_v2.py
+  - tests/test_option_index_mapping.py
+  - tests/test_p0_boundary_closeout.py
+  - tests/test_p0_final_closeout.py
+  - tests/test_p0_final_consistency.py
+  - tests/test_p0_p1_boundary_fixes.py
+  - tests/test_p0_publish_race_and_router_closeout.py
+  - tests/test_p0_security_final_closeout.py
+  - tests/test_p0_true_final_closeout.py
+  - tests/test_payload_conflict.py
+  - tests/test_payload_mutation_restoration.py
+  - tests/test_payload_source_contract.py
+  - tests/test_phase19_regression_guard.py
+  - tests/test_phase1_atomic_publish_final_closeout.py
+  - tests/test_phase1_publish_cleanup_true_closeout.py
+  - tests/test_phase1_publish_ownership_final_closeout.py
+  - tests/test_pre_publish_environment_and_robot_state_validation.py
+  - tests/test_public_diagnostics.py
+  - tests/test_published_control_receipts.py
+  - tests/test_real_asr_environment_contract.py
+  - tests/test_rectified_defects.py
+  - tests/test_regression_error_classification.py
+  - tests/test_regression_report_parser.py
+  - tests/test_relative_time_parser.py
+  - tests/test_robot_capability_preselection.py
+  - tests/test_robot_cards.py
+  - tests/test_robot_cascade_registry.py
+  - tests/test_robot_hierarchy_alias_isolation.py
+  - tests/test_robot_one_to_many_no_auto_mapping.py
+  - tests/test_robot_state_api_contract.py
+  - tests/test_robot_state_atomic_persistence.py
+  - tests/test_robot_state_consistency.py
+  - tests/test_ros2_telemetry_echo_contract.py
+  - tests/test_ros_interop.py
+  - tests/test_ros_sensor_messages.py
+  - tests/test_ros_weak_comm.py
+  - tests/test_route_boundaries.py
+  - tests/test_run_startup.py
+  - tests/test_runtime_config.py
+  - tests/test_safety_admission_contract.py
+  - tests/test_session_state_contract.py
+  - tests/test_session_state_rollout_shadow_v2.py
+  - tests/test_session_state_runtime_shadow_v2.py
+  - tests/test_session_state_runtime_v2.py
+  - tests/test_session_state_shadow_rollout_v2.py
+  - tests/test_shared_services.py
+  - tests/test_single_trial.py
+  - tests/test_slot_collection_telemetry_deferral.py
+  - tests/test_slot_consistency.py
+  - tests/test_slot_store_snapshot_contract.py
+  - tests/test_src_p0_p1_repairs.py
+  - tests/test_src_types_routing.py
+  - tests/test_src_utils_common.py
+  - tests/test_task_capability_adapter.py
+  - tests/test_task_guidance_final_confirmation.py
+  - tests/test_task_intent_semantic_mapping.py
+  - tests/test_task_patch.py
+  - tests/test_task_phase_owner_v2.py
+  - tests/test_task_phase_transition_matrix_v2.py
+  - tests/test_task_selection_boundary.py
+  - tests/test_task_slot_filter.py
+  - tests/test_task_time_validation.py
+  - tests/test_telemetry_observations.py
+  - tests/test_test_runtime_isolation.py
+  - tests/test_text_trial_write.py
+  - tests/test_time_context.py
+  - tests/test_time_module_v2_upgrade.py
+  - tests/test_translate_api.py
+  - tests/test_trial_draft_outcomes.py
+  - tests/test_trial_evidence.py
+  - tests/test_trial_fault_injection.py
+  - tests/test_trial_feedback.py
+  - tests/test_trial_followup.py
+  - tests/test_trial_operation_results.py
+  - tests/test_trial_usage.py
+  - tests/test_user_facing_json_sanitization.py
+  - tests/test_validation_publish_safety_closeout.py
+  - tests/test_validator_defects.py
+  - tests/test_validator_interactive_telemetry_audit.py
+  - tests/test_validator_rectification_fixes.py
+  - tests/test_verified_draft.py
+  - tests/test_visible_ordinal_selection.py
+  - tests/test_web_backend_mcp.py
+  - tests/test_workspace_continuity.py
+  excel:02,18,20:
+  - regression/seagent1/test_catalogue_followups.py
+  - tests/test_grouped_payloads.py
+  - tests/test_payload_authorization.py
+  - tests/test_payload_editor.py
+  excel:01,12:
+  - regression/seagent1/test_device_class_reply.py
+  - regression/seagent1/test_unit_selection_deferral.py
+  - tests/test_device_authorization.py
+  - tests/test_device_evidence.py
+  - tests/test_device_hints.py
+  - tests/test_device_identity.py
+  - tests/test_equipment_resolution_e2e.py
+  - tests/test_equipment_unit_interactive_selection.py
+  - tests/test_grounded_recommendation.py
+  - tests/test_robot_candidate_grounding.py
+  - tests/test_unit_selection.py
+  excel:09,19:
+  - regression/seagent1/test_draft_write_evidence.py
+  - regression/seagent1/test_intake_fixes.py
+  - regression/seagent1/test_segmented_write_evidence.py
+  - regression/seagent1/test_task_write_contracts.py
+  - tests/test_coordinate_evidence.py
+  - tests/test_depth_decision.py
+  - tests/test_depth_device_regressions.py
+  - tests/test_depth_edits.py
+  - tests/test_depth_units.py
+  - tests/test_draft_depth_authorization.py
+  - tests/test_draft_fact_boundaries.py
+  - tests/test_intake_evidence.py
+  - tests/test_key_field_evidence.py
+  - tests/test_parameter_intent.py
+  excel:worksheet:
+  - regression/seagent1/test_excel_20260831.py
+  - regression/seagent1/test_excel_branches.py
+  excel:09,12:
+  - regression/seagent1/test_independent_instructions.py
+  - regression/seagent1/test_knowledge_admission.py
+  - regression/seagent1/test_knowledge_isolation.py
+  - regression/seagent1/test_segmented_business_read.py
+  excel:17:
+  - regression/seagent1/test_normal_draft_intake.py
+  - tests/test_non_template_slot_rejection.py
+  excel:11:
+  - regression/seagent1/test_operation_time_evidence.py
+  - tests/test_relative_start_window.py
+  - tests/test_time_decision.py
+  legacy:
+  - tests/test_admin_context_routes.py
+  - tests/test_guided_intake.py
+  - tests/test_repeat_guidance.py
+  - tests/test_semantic_worksheet_reads.py
+  - tests/test_query_write_mixed_benchmark.py
+  - tests/test_multiturn_consistency_benchmark.py
+  excel:01,03:
+  - tests/test_fix_family_to_class_auto_promotion.py
+  - tests/test_tianyingzuo_alias_resolution.py
+  trace:
+  - tests/test_novice_workbench.py
+  excel:14:
+  - tests/test_oilfield_context_fail_closed.py
+  - tests/test_oilfield_coordinate_auto_mapping.py
+  - tests/test_oilfield_linker.py
+  excel:09,12,18:
+  - tests/test_semantic_freedom_boundaries.py
+  excel:06,16,17:
+  - tests/test_system_capability_intent_routing.py
+  - tests/test_trial_reported_queries.py
+  excel:01,12,17,19:
+  - tests/test_trial_intent_decisions.py
+  excel:01,09,12,18:
+  - tests/test_worksheet_options.py
+  excel:01,02,14:
+  - tests/test_ambiguity_resolution_benchmark.py
+  excel:09,14,17:
+  - tests/test_e2e_real_dialogue_flow.py
+  excel:01,12,14,17:
+  - tests/test_explicit_catalogue_options.py
+  excel:09,11:
+  - regression/seagent1/batch0_baseline.py
+overrides:
+  regression/seagent1/test_task_urgency.py:
+    legacy:
+    - test_direct_expedite_overrides_read_and_takes_effect_in_that_turn
+    - test_clear_deescalation_is_not_execution_cancel
+    - test_combined_draft_urgency_and_execution_cancellation_asks_which_action
+    - test_zero_priority_compatibility_requires_direct_dispatch_and_supported_task
+  tests/test_trial_intent_decisions.py:
+    legacy:
+    - test_two_jobs_are_not_a_replacement
+    - test_choice_after_restore_cannot_mix_depths
+    - test_questions_reports_and_controls_cannot_expedite
+    - test_intent_when_model_omits_every_field[U101]
+    - test_intent_when_model_omits_every_field[U109]
+    - test_intent_when_model_omits_every_field[M221]
+    - test_intent_when_model_omits_every_field[M222]
+    excel:01,12,17,19:
+    - test_intent_when_model_omits_every_field
+  tests/test_repeat_guidance.py:
+    system:
+    - test_http_replay_is_one_attempt
+    - test_reasons_are_distinct_and_stale_choices_do_not_count
+  tests/test_semantic_worksheet_reads.py:
+    system:
+    - test_source_failure_cannot_change_a_write_plan
+    - test_read_source_can_only_reference_available_context
+  tests/test_guided_intake.py:
+    system:
+    - test_field_guidance_follows_draft_and_recovers
+  regression/seagent1/test_knowledge_isolation.py:
+    legacy:
+    - test_same_message_followup_supersedes_previous_subject
+    - test_multiple_facts_with_no_unique_subject_do_not_select_one
+    - test_unbound_followup_cannot_use_arbitrary_catalogue_row
+  regression/seagent1/test_catalogue_followups.py:
+    legacy:
+    - test_compare_and_topic_switch_after_restore
+    system:
+    - test_all_catalogue_mounts_against_fleet_data
+    - test_registered_asset_names_and_aliases
+    - test_registered_model_properties
+  tests/test_semantic_freedom_boundaries.py:
+    system:
+    - test_read_plan_tolerates_noncritical_metadata_and_low_confidence
+    - test_operation_only_plan_derives_safe_defaults
+    - test_low_confidence_write_still_requires_clarification
+    - test_terminal_task_remains_read_only_but_conversation_can_continue
+    - test_terminal_task_write_enters_safe_new_draft_pipeline
+    legacy:
+    - test_general_domain_question_skips_project_kb_dump
+    - test_task_responder_must_answer_read_only_part_of_mixed_write
+  tests/test_llm_semantic_authority.py:
+    excel:11:
+    - test_*duration*
+    - test_august_31*
+    - test_today_*
+    - test_cross_day*
+    - test_change_start_time*
+    excel:01,12:
+    - test_*recommendation*
+    - test_*device_alias*
+    - test_device_class_comparison*
+    excel:09,19:
+    - test_natural_write_phrase*
+    - test_chinese_number*
+    - test_unit_normalization
+    - test_ground_write_reply*
+    - test_partial_commit_reply*
+    system:
+    - test_recommendation_is_a_first_class_validated_relation
+  tests/test_dialogue_manager_rov.py:
+    excel:06,16:
+    - test_identity_query_reply*
+  tests/test_task_intent_semantic_mapping.py:
+    excel:17,19:
+    - test_semantic_matrix_mapping
+  tests/test_device_identity.py:
+    system:
+    - test_identity
+  tests/test_intake_evidence.py:
+    system:
+    - test_extractor_cannot_redirect*
+    - test_no_implicit_switch_when_draft_exists
+  tests/test_depth_device_regressions.py:
+    excel:01,12:
+    - test_*device*
+    - test_ts29*
+  tests/test_worksheet_options.py:
+    system:
+    - test_stale_or_withdrawn*
+    - test_unknown_and_catalogue*
+    - test_ordinal_after_intervening*
+  regression/seagent1/test_segmented_write_evidence.py:
+    system:
+    - test_*projection*
+  regression/seagent1/test_excel_20260831.py:
+    system:
+    - test_excel_register_covers_every_row
+    - test_x08_one_hour_boundary
+    - test_x08_x10_field_expiry
+  regression/seagent1/test_segmented_business_read.py:
+    legacy:
+    - test_english_story_request_is_separated_from_explicit_draft
+    - test_example_does_not_swallow_coordinate_question
+  regression/seagent1/batch0_baseline.py:
+    system:
+    - test_publication
+  tests/test_novice_workbench.py:
+    legacy:
+    - test_admin_depth_tools_and_model_selection
+    excel:02,18:
+    - test_named_tools_with_explanation_and_joined_selection
+legacy_scenarios:
+  regression/seagent1/cases.yaml:
+  - INT-15
+  - INT-17
+  - INT-19
+  - INT-21
+  - INT-22
+  - INT-24
+  - INT-URG-QUOTE-NEW
+  - INT-URG-QUOTE-EXISTING
+  - INT-URG-NEW
+  - INT-URG-EXISTING
+  - INT-URG-REPORT
+  - INT-URG-RETRO-NEW
+  - INT-URG-RETRO-KEEP
+  - INT-URG-TARGET
+  - INT-URG-CONFLICT
+  regression/seagent1/intake_variants_v1.yaml:
+  - VAR-URG-01
+  - VAR-URG-02
+  - VAR-URG-04
+  - VAR-MODE-01
+  - VAR-MODE-03
+  - VAR-MODE-04
+  regression/seagent1/dialogue_routing/administrator.json:
+  - 管理员原始多轮问答
+  tests/fixtures/draft_turns.jsonl:
+  - DT060
+  - DT077
+  regression/seagent1/q1_q4_v1.yaml:
+  - Q4-EN-01
+  regression/seagent1/diagnostic_cases.jsonl:
+  - G001
+  - G121
+  - G201
+  - G281
+scenario_files:
+  regression/seagent1/coordinate_cases.jsonl: excel:X09,X14 校验路线坐标和已写字段
+  regression/seagent1/depth_decision_cases.jsonl: excel:X09,X19 明确给出的深度与多值澄清
+  regression/seagent1/depth_edit_cases.jsonl: excel:X09,X19 编辑和恢复
+  regression/seagent1/depth_unit_cases.jsonl: excel:X09,X19 单位与口语数值
+  regression/seagent1/device_cases.jsonl: excel:X01,X12 选机与约束
+  regression/seagent1/device_authorization_cases.jsonl: excel:X01,X12 只接受授权机号
+  regression/seagent1/device_consistency_cases.jsonl: system 换机冲突与持久状态回滚
+  regression/seagent1/device_hint_cases.jsonl: excel:X12 推荐后选回
+  regression/seagent1/device_identity_cases.jsonl: system 旧快照标识与目录恢复
+  regression/seagent1/diagnostic_cases.jsonl: legacy
+  regression/seagent1/guidance_cases.jsonl: excel:X01,X12 沿已登记的合法候选继续
+  regression/seagent1/intake_cases.jsonl: excel:X17,X19 作业类型与显式输入
+  regression/seagent1/key_field_cases.jsonl: excel:X09,X19 回执字段与原话
+  regression/seagent1/payload_authorization_cases.jsonl: excel:X02,X18 工具增删授权
+  regression/seagent1/payload_conflict_cases.jsonl: system 工具冲突回滚与刷新
+  regression/seagent1/recovery_cases.jsonl: system 幂等重试与故障恢复
+  regression/seagent1/safety_cases.jsonl: system 遥测及准入边界
+  regression/seagent1/time_cases.jsonl: excel:X11 日期与时间窗口
+  regression/seagent1/unit_selection_cases.jsonl: excel:X01,X12 按任务选择具体单机
+  regression/seagent1/time_replays.jsonl: excel:X11 历史时间错例
+  tests/fixtures/draft_turns.jsonl: legacy
+  tests/fixtures/trial_intents.jsonl: D001、D006 为 X01/X12；U101、U109、M221、M222 为旧例，按同 ID 的 pytest 节点计数
+  tests/fixtures/payload_edits.jsonl: excel:X02,X18 工具编辑

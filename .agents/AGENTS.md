@@ -1,5 +1,7 @@
 # AGENTS.md
 
+**对话验收按 Excel 20 项、14 组复杂工单、批量新手轨迹和最多 100 条保留旧例执行。** 见[仓库测试规则](../AGENTS.md)和[测试分类与运行方法](../regression/seagent1/测试目录.md)。
+
 ## 1. Project Overview
 
 This repository contains **SEAgent**, a task-intelligence layer positioned between human task requirements and robot control systems.

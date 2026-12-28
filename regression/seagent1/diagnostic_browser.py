@@ -8,7 +8,7 @@ import re
 
 from playwright.async_api import async_playwright
 from safety_browser import worker
-from diagnostic_cases import DATA, generate
+from diagnostic_cases import DATA
 
 
 def clean(text):
@@ -111,7 +111,7 @@ async def main():
     parser.add_argument("--ids", nargs="+")
     args = parser.parse_args()
     cases = list(map(json.loads, DATA.read_text(encoding="utf-8").splitlines()))
-    assert cases == generate()
+
     if args.ids:
         cases = [c for c in cases if c["id"] in args.ids]
         assert len(cases) == len(args.ids)

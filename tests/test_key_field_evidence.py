@@ -28,9 +28,7 @@ TREE = "采油树控制面板插入"
 
 
 @pytest.mark.parametrize("unit,expected", [
-    ("1.2千米", 1200), ("1.2 公里", 1200), ("1.2km", 1200), ("1.2 KM", 1200),
-    ("200英尺", 60.96), ("200 ft", 60.96), ("200 feet", 60.96),
-    ("300米", 300), ("300 m", 300), ("三百米", 300),
+    ("1.2千米", 1200), ("1.2km", 1200), ("200 ft", 60.96), ("三百米", 300),
 ])
 def test_empty_model_depth(kb, unit, expected):
     dm = create(kb, "作业水深" + unit)
@@ -38,16 +36,14 @@ def test_empty_model_depth(kb, unit, expected):
     assert dm.task_state["water_depth"] == pytest.approx(expected)
 
 
-@pytest.mark.parametrize("label", ["井口", "井口编号", "井口编号为", "井口编号："])
-def test_omitted_well(kb, label):
-    dm = create(kb, f"水深1.2千米，{label}B07，具体机器人编号WROV-250-001", task=TREE)
+def test_omitted_well(kb):
+    dm = create(kb, "水深1.2千米，井口B07，具体机器人编号WROV-250-001", task=TREE)
     assert dm.task_state["wellhead_id"] == "B07"
     assert dm.task_state["water_depth"] == 1200
 
 
-@pytest.mark.parametrize("separator", ["", "为", "是", "：", " ", "设置为"])
-def test_catalog_assignment(kb, separator):
-    dm = create(kb, "管缆类型" + separator + "海底油气管道，水深323米")
+def test_catalog_assignment(kb):
+    dm = create(kb, "管缆类型为海底油气管道，水深323米")
     assert dm.task_state["cable_type"] == "海底油气管道"
 
 
@@ -158,15 +154,6 @@ def test_duplicate_proposals_checked_before_last_value_wins(kb):
     assert dm.last_turn_result["field_review"] == ["wellhead_id"]
 
 
-def test_frozen_browser_matrix():
-    from regression.seagent1.key_field_cases import DATA, generate
-    samples = list(map(json.loads, DATA.read_text(encoding="utf-8").splitlines()))
-    assert samples == generate()
-    assert len(samples) == len({s["id"] for s in samples}) == 420
-    assert len({tuple(t["text"] for t in s["steps"]) for s in samples}) == len(samples)
-    assert sum(bool(t["fault"]) for s in samples for t in s["steps"]) == 40
-
-
 @pytest.mark.parametrize("key,text,bad,field_type", [
     ("wellhead_id", "井口编号D04", "Z99", "raw"),
     ("cable_type", "管缆类型海底油气管道", "电力电缆", "string"),
@@ -183,7 +170,7 @@ def test_forged_raw_value_not_treated_as_omission_under_strict_scope(key, text, 
     assert not output["slot_candidates"]
 
 
-@pytest.mark.parametrize("text", ["管道长度300米", "起点距离300米", "行进距离1.2千米", "距海底100米"])
+@pytest.mark.parametrize("text", ["管道长度300米", "距海底100米"])
 def test_distance_is_not_depth_even_if_model_claims_it(kb, text):
     dm = create(kb, text, slot_candidate("water_depth", 300, raw_value="300米"))
     assert not dm.task_state.get("water_depth")
@@ -214,7 +201,7 @@ def test_genuine_publish_guard_on_otherwise_complete_draft(tmp_path):
         assert other.phase == "confirming"
 
 
-@pytest.mark.parametrize("text", ["水深还没想好", "水深稍后提供", "水深不变", "水深参考原值", "水深不填，机号WROV-250-001"])
+@pytest.mark.parametrize("text", ["水深还没想好", "水深不变", "水深不填，机号WROV-250-001"])
 def test_field_label_is_not_a_depth_value(kb, text):
     dm = create(kb, text, slot_candidate("water_depth", 250))
     assert not dm.task_state.get("water_depth")

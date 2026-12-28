@@ -61,14 +61,14 @@ if os.environ.get("DEVICE_TRIAL") == "1":
     from src.llm_client import LLMClient
     instrument(LLMClient)
 if os.environ.get("PAYLOAD_CONFLICT_TRIAL") == "1":
-    from payload_conflict_cases import generate, restore_conflict as restore_history
-    histories = {c["id"]: c for c in generate()}
+    from payload_conflict_cases import load_cases, restore_conflict as restore_history
+    histories = {c["id"]: c for c in load_cases()}
 elif os.environ.get("DEVICE_IDENTITY_TRIAL") == "1" or os.environ.get("UNIT_SELECTION_TRIAL") == "1":
     if os.environ.get("UNIT_SELECTION_TRIAL") == "1":
-        from regression.seagent1.unit_selection_cases import generate, restore_history
+        from regression.seagent1.unit_selection_cases import load_cases, restore_history
     else:
-        from regression.seagent1.device_identity_cases import generate, restore_history
-    histories = {c["id"]: c for c in generate() if c["historical"] is not None}
+        from regression.seagent1.device_identity_cases import load_cases, restore_history
+    histories = {c["id"]: c for c in load_cases() if c["historical"] is not None}
 else:
     histories = {}
 

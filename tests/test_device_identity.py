@@ -3,7 +3,7 @@ import json
 import pytest
 
 from regression.seagent1.device_faults import corrupt_fields
-from regression.seagent1.device_identity_cases import check_state, generate, restore_history
+from regression.seagent1.device_identity_cases import check_state, load_cases, restore_history
 from src.knowledge_retriever import KnowledgeBase
 from src.ui_state_builder import build_frontend_ui_state
 from tests.interaction_plan_support import extraction_result, slot_candidate
@@ -15,7 +15,7 @@ def kb():
     return KnowledgeBase()
 
 
-@pytest.mark.parametrize("case", generate(), ids=lambda case: case["id"])
+@pytest.mark.parametrize("case", load_cases(), ids=lambda case: case["id"])
 def test_identity(kb, case):
     dm = manager(kb)
     task = extraction_result(slot_candidate("task_type", case["expected"]["task_type"]))

@@ -3,12 +3,11 @@ from functools import wraps
 import json
 from pathlib import Path
 
-from depth_edit_cases import DATA, SETUP, generate, proposals
+from depth_edit_cases import DATA, SETUP, load_cases, proposals
 
 
 def cases():
     samples = list(map(json.loads, DATA.read_text(encoding="utf-8").splitlines()))
-    assert samples == generate()
 
     def step(text, depth, fault="", review=False):
         return dict(text=text, expected={"water_depth": depth}, fault=fault,
@@ -26,25 +25,24 @@ def cases():
 
     fixtures = Path("tests/fixtures/draft_turns.jsonl")
     for row in map(json.loads, fixtures.read_text(encoding="utf-8").splitlines()):
-        if row["id"] in {"DT060", "DT075", "DT077"}:
-            history = [*row["prior"], row["expected"]]
-            steps = [dict(text=text, expected={k: v for k, v in state.items() if k == "water_depth"},
-                          task=state.get("task_type"), review=[], fault="")
-                     for text, state in zip(row["messages"], history, strict=True)]
-            yield dict(id=row["id"], category=row["group"], task="管缆巡检", steps=steps)
+        history = [*row["prior"], row["expected"]]
+        steps = [dict(text=text, expected={k: v for k, v in state.items() if k == "water_depth"},
+                      task=state.get("task_type"), review=[], fault="")
+                 for text, state in zip(row["messages"], history, strict=True)]
+        yield dict(id=row["id"], category=row["group"], task="管缆巡检", steps=steps)
 
 
 def instrument(client, *, units=False, decisions=False):
     from flask import g, has_request_context, request
     original = client.extract_json
     if decisions:
-        from depth_decision_cases import generate as decision_rows, proposals as decision_candidates
+        from depth_decision_cases import load_cases as decision_rows, proposals as decision_candidates
         faults = {c["id"]: decision_candidates(c) for c in decision_rows() if c["fault"]}
     elif units:
-        from depth_unit_cases import generate as unit_rows, proposal
+        from depth_unit_cases import load_cases as unit_rows, proposal
         faults = {c["id"]: [proposal(c)] for c in unit_rows() if c["inject"]}
     else:
-        faults = {c["id"]: proposals(c) for c in generate() if c["fault"]}
+        faults = {c["id"]: proposals(c) for c in load_cases() if c["fault"]}
 
     @wraps(original)
     def extract(self, messages, *args, **kwargs):

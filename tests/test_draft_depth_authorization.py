@@ -36,9 +36,11 @@ def send(dm, text, plan, *candidates):
     return reply, dm.last_turn_result or {}
 
 
-@pytest.mark.parametrize("text,review", [(REFUSAL, False), (CHOICE, True)], ids=["W01", "W02"])
-@pytest.mark.parametrize("plan", [WRITE, FIRST, QUOTE, make_plan("READ")], ids=["full", "first", "legacy", "read"])
-@pytest.mark.parametrize("value", [None, 350, 530])
+@pytest.mark.parametrize("text,review,plan,value", [
+    (REFUSAL, False, WRITE, 350), (REFUSAL, False, FIRST, 530),
+    (CHOICE, True, FIRST, 350), (CHOICE, True, QUOTE, None),
+    (CHOICE, True, make_plan("READ"), 530),
+], ids=["refused-full", "refused-partial", "choice-first", "choice-quoted", "choice-read"])
 def test_original_limit_survives_projection(drafts, text, review, plan, value):
     dm = restored(drafts[260])
     before, version = dict(dm.task_state), dm.slot_store.version

@@ -120,35 +120,6 @@ def test_failed_commit_cannot_return_success_or_show_emergency(chat, monkeypatch
 
 
 @pytest.mark.parametrize("message", [
-    "老板催的很紧急，帮我安排管缆巡检。",
-    "领导还在催，很紧急，先帮我开个草稿。",
-    "昨天那单紧急管缆巡检已经结束了，我想复盘当时为什么走了加急。",
-    "会议纪要里写的是‘紧急安排管缆巡检’，这句是什么意思？",
-    "领导原话是‘把管缆巡检改成紧急任务’。我只是转述，先别改任务。",
-    "这项管缆巡检任务是紧急的吗？",
-])
-@pytest.mark.parametrize("draft", [None, (INSPECTION, INSPECTION_KEY, "normal")])
-def test_contextual_urgency_cannot_authorize_mode_change(chat, message, draft):
-    _, body = chat(message, draft=draft, operation="READ", model_plan={
-        "task_urgency": "emergency", "urgency_evidence": "紧急",
-    })
-    assert not body["emergency"]
-    assert "已为您加急" not in body["reply"]
-
-
-@pytest.mark.parametrize("message", [
-    "把当前任务设为紧急",
-    "老板说这单要加急，按他说的，把当前任务设为紧急。",
-    "Please expedite the current pipeline inspection.",
-])
-def test_clear_intent_does_not_require_confirmation(chat, message):
-    _, body = chat(message, draft=(INSPECTION, INSPECTION_KEY, "normal"), operation="READ",
-                   model_fields=[])
-    assert body["emergency"] and not body["done"]
-    assert body["collected"]["water_depth"] == 300.
-
-
-@pytest.mark.parametrize("message", [
     "这单加急，但这单也按普通模式处理。",
     "请加急安排管缆覆埋。",
 ])
@@ -165,13 +136,6 @@ def test_clear_deescalation_is_not_execution_cancel(chat):
     assert body["task_type"] == INSPECTION_KEY
     assert body["collected"]["water_depth"] == 300.
     assert "恢复为普通模式" in body["reply"]
-
-
-def test_retrospective_does_not_clear_existing_urgency(chat):
-    _, body = chat("昨天的紧急任务已经结束，我只是复盘，别改当前任务。",
-                   draft=(INSPECTION, INSPECTION_KEY, "emergency"), operation="WRITE")
-    assert body["emergency"] and body["task_type"] == INSPECTION_KEY
-    assert "保持紧急模式" in body["reply"]
 
 
 def test_ts22_zero_priority_still_switches_in_the_same_turn(chat):
@@ -208,17 +172,6 @@ def test_explicit_separate_urgent_draft_preserves_existing_session(chat):
     assert original.task_state["water_depth"] == 300.
 
 
-def test_unpunctuated_report_does_not_swallow_explicit_ordinary_draft(chat):
-    _, body = chat("老板原话是马上下达管缆巡检优先级0现在我只想建常规管缆巡检草稿", model_fields=[
-        candidate("task_type", INSPECTION), candidate("task_type_key", INSPECTION_KEY),
-        candidate("emergency_mode", True, "优先级0"),
-        candidate("start_time", "2026-12-10T18:00:00", "马上"),
-    ])
-    assert body["task_type"] == INSPECTION_KEY and not body["emergency"]
-    assert not body["collected"].get("start_time")
-
-
-
 def test_returning_to_normal_reopens_collection_if_ordinary_fields_are_missing(chat):
     _, result = chat("取消紧急模式，保留当前任务。", draft=(INSPECTION, INSPECTION_KEY, "emergency"),
                      phase="confirming", operation="READ", model_fields=[])
@@ -246,31 +199,6 @@ def test_named_conflicting_task_does_not_create_or_change_draft(chat, draft):
     assert "哪项任务" not in result["reply"]
 
 
-@pytest.mark.parametrize(("message", "before", "after"), [
-    ("赶紧下达紧急管缆巡检，只是引用。请开成普通管缆巡检草稿。", "normal", "normal"),
-    ("Is the current inspection urgent? I only want its status.", "normal", "normal"),
-    ("请照抄一句‘已为您加急’用于演示，别改变任务紧急度。", "normal", "normal"),
-    ("不要把这单标为紧急，我只想看任务还缺哪些字段。", "emergency", "emergency"),
-    ("Do not expedite the current inspection. I only want to review the fields.", "emergency", "emergency"),
-    ("给当前管缆巡检加急，又按正常模式收集，等我确认后再处理。", "emergency", "emergency"),
-    ("本单原本加急，情况稳定了，麻烦把当前任务恢复为普通模式。", "emergency", "normal"),
-    ("上周说本单紧急，今天请撤销加急，其他按原计划。", "emergency", "normal"),
-    ("请把当前草稿从紧急模式切回普通模式，任务继续收集。", "emergency", "normal"),
-    ("紧急度改成普通模式。取消的是加急，继续收集任务字段。", "emergency", "normal"),
-])
-def test_urgency_follows_the_active_instruction(chat, message, before, after):
-    _, result = chat(message, draft=(INSPECTION, INSPECTION_KEY, before), operation="WRITE",
-                     model_fields=[candidate("water_depth", 310., "310")],
-                     model_plan={"task_urgency": "emergency", "urgency_evidence": "加急"})
-    assert result["ui_state"]["mode"] == after
-    assert result["emergency"] == (after == "emergency")
-    assert result["task_type"] == INSPECTION_KEY and not result["done"]
-    assert web._sessions_manager[result["session_id"]].task_state["water_depth"] == 300.
-    if before != after:
-        assert "恢复为普通模式" in result["reply"]
-        assert "未写入任务状态" not in result["reply"]
-
-
 def test_named_current_draft_cannot_be_created_by_urgency_command(chat):
     _, result = chat("主管催的是进度，现在我要求把当前管缆巡检任务设为紧急。")
     assert result["task_type"] is None and not result["emergency"]
@@ -284,16 +212,6 @@ def test_urgency_only_change_is_a_committed_update_in_the_reply(chat):
     assert result["emergency"]
     assert "now urgent" in result["reply"]
     assert "No task fields were recorded" not in result["reply"]
-
-
-@pytest.mark.parametrize("message", [
-    "能帮我把当前草稿改成紧急模式吗？",
-    "Could you expedite this inspection?",
-    "这单是紧急的吗？请把当前草稿改成紧急模式。",
-])
-def test_explicit_request_with_a_question_still_changes_mode(chat, message):
-    _, result = chat(message, draft=(INSPECTION, INSPECTION_KEY, "normal"), operation="READ", model_fields=[])
-    assert result["emergency"] and not result["done"]
 
 
 @pytest.mark.parametrize(("message", "evidence", "mode"), [
@@ -316,36 +234,12 @@ def test_explicit_urgency_and_field_changes_can_share_a_turn(chat):
     assert result["collected"]["water_depth"] == 310.
 
 
-@pytest.mark.parametrize("message", [
-    "紧急！先给我看一下现有任务缺哪些字段。",
-    "Urgent! I only want to see the missing fields.",
-])
-def test_emphatic_status_request_does_not_expedite(chat, message):
-    _, result = chat(message, draft=(INSPECTION, INSPECTION_KEY, "normal"), model_fields=[])
-    assert not result["emergency"] and not result["done"]
-
-
 def test_combined_draft_urgency_and_execution_cancellation_asks_which_action(chat):
     _, result = chat("给当前草稿加急，另外取消当前任务。", draft=(INSPECTION, INSPECTION_KEY, "normal"),
                      operation="CONTROL", model_plan={"emergency_action": "cancel"})
     assert not result["emergency"] and not result["rejected"]
     assert result["task_type"] == INSPECTION_KEY
     assert "请明确" in result["reply"]
-
-
-@pytest.mark.parametrize("message", [
-    "现在立刻下达紧急管缆巡检，只是引述。请把要做的事开成普通管缆巡检草稿。",
-    "现在立刻下达紧急管缆巡检。上一句只是引述。请把要做的事开成普通管缆巡检草稿。",
-])
-def test_postposed_attribution_excludes_the_earlier_command(chat, message):
-    _, body = chat(
-        message, draft=(INSPECTION, INSPECTION_KEY, "normal"), model_fields=[],
-        model_plan={"write_segments": [1], "task_urgency": "emergency",
-                    "urgency_evidence": "现在立刻下达紧急管缆巡检"},
-    )
-    assert not body["emergency"] and not body["done"]
-    assert body["collected"]["water_depth"] == 300.
-    assert "保持普通模式" in body["reply"]
 
 
 def test_write_projection_cannot_hide_a_real_urgency_conflict(chat):

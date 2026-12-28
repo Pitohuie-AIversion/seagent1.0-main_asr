@@ -7,6 +7,9 @@ import pytest
 from tests.runtime_isolation import configure_test_artifact_paths
 
 
+pytest_plugins = ["scripts.test_scope"]
+
+
 os.environ["DISABLE_HOT_RELOAD"] = "1"
 TEST_RESULT_ROOT = configure_test_artifact_paths()
 

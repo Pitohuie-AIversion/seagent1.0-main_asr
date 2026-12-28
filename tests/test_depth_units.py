@@ -1,10 +1,8 @@
 """Check field evidence through real transactions and snapshot reloads."""
-import json
-from collections import Counter
 
 import pytest
 
-from regression.seagent1.depth_unit_cases import DATA, SETUP, generate, proposal
+from regression.seagent1.depth_unit_cases import SETUP, load_cases, proposal
 from src.knowledge_retriever import KnowledgeBase
 from src.ui_state_builder import build_frontend_ui_state
 from tests.interaction_plan_support import extraction_result, make_plan, slot_candidate
@@ -19,15 +17,7 @@ def draft():
     return dm
 
 
-def test_frozen_depth_units():
-    rows = [json.loads(line) for line in DATA.read_text(encoding="utf-8").splitlines()]
-    assert rows == generate()
-    assert len({row["id"] for row in rows}) == len(rows) == 96
-    assert len({(c["text"], c["raw"], c["normalized"]) for c in rows}) == 96
-    assert list(Counter(c["category"] for c in rows).values()) == [24] * 4
-
-
-@pytest.mark.parametrize("case", generate(), ids=lambda c: c["id"])
+@pytest.mark.parametrize("case", load_cases(), ids=lambda c: c["id"])
 def test_depth_units(draft, case):
     dm = restored(draft)
     if case["id"] == "DU002":

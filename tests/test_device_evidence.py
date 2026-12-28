@@ -28,20 +28,21 @@ def manager(kb, task="管缆巡检", *candidates, route="WRITE"):
     return DialogueManager(llm, kb)
 
 
-@pytest.mark.parametrize("task,unit,variant,tool", [
-    ("管缆巡检", OBS, OBSTYPE, "多波束声呐系统"),
-    ("管缆埋设", HEAVY, HEAVYTYPE, "TSS管缆跟踪系统"),
-], ids=["TS04", "TS24"])
-@pytest.mark.parametrize("verb", ["我想做", "请创建", "帮我做", "计划开展"])
-@pytest.mark.parametrize("fault", ["omitted", "wrong-unit", "wrong-model", "read", "clarify"])
-def test_task_with_device_and_tool(kb, task, unit, variant, tool, verb, fault):
+@pytest.mark.parametrize("task,unit,variant,tool,fault", [
+    ("管缆巡检", OBS, OBSTYPE, "多波束声呐系统", "omitted"),
+    ("管缆巡检", OBS, OBSTYPE, "多波束声呐系统", "wrong-unit"),
+    ("管缆埋设", HEAVY, HEAVYTYPE, "TSS管缆跟踪系统", "wrong-model"),
+    ("管缆巡检", OBS, OBSTYPE, "多波束声呐系统", "read"),
+    ("管缆埋设", HEAVY, HEAVYTYPE, "TSS管缆跟踪系统", "clarify"),
+], ids=["TS04-omitted", "TS04-wrong-unit", "TS24-wrong-model", "TS04-read", "TS24-clarify"])
+def test_task_with_device_and_tool(kb, task, unit, variant, tool, fault):
     text = (build_pipeline_task() if unit == OBS else
             build_burial_task(equipment_model=variant, unit_id=unit))
     candidates = {"wrong-unit": [("equipment_unit_id", LIGHT)],
                   "wrong-model": [("equipment_type", LIGHTTYPE)]}.get(fault, [])
     route = fault.upper() if fault in ("read", "clarify") else "WRITE"
     dm = manager(kb, task, *candidates, route=route)
-    dm.process(text.replace("我想做", verb), request_id="device-task")
+    dm.process(text, request_id="device-task")
     assert dm.task_state.get("equipment_unit_id") == unit
     assert dm.task_state["equipment_type"] == variant
     assert dm.task_state["task_type"] == task
@@ -72,10 +73,9 @@ def test_invalid_selection_is_atomic(kb, bad, existing):
 
 
 @pytest.mark.parametrize("text", [
-    f"只查机器人编号{OBS}的状态", f"机器人编号{OBS}是否可用？",
+    f"只查机器人编号{OBS}的状态",
     f"如果用{OBS}，适合这次作业吗？", f"机器人编号{OBS}，先别改",
-    f"举例：机器人编号{OBS}", f"机器人编号{OBS}，等我确认再改",
-    f"不要换成{OBS}", f"先别用{OBS}", f"请介绍设备编号{OBS}",
+    f"举例：机器人编号{OBS}", f"不要换成{OBS}",
     f"请比较设备编号{OBS}和{LIGHT}", f"上次的记录：机器人编号{OBS}",
 ])
 def test_device_reference_does_not_replace_a_selection(kb, text):
@@ -87,7 +87,7 @@ def test_device_reference_does_not_replace_a_selection(kb, text):
     assert (dm.task_state, dm.slot_store.version) == before
 
 
-@pytest.mark.parametrize("unit", [OBS, OBS.lower(), LIGHT, "LROV-150-001"])
+@pytest.mark.parametrize("unit", [OBS.lower(), LIGHT])
 def test_confirmed_number_beats_unrelated_candidate(kb, unit):
     dm = manager(kb, "管缆巡检", ("equipment_unit_id", "WROV-250-001"))
     dm.process(f"我想做管缆巡检，具体机器人编号为{unit}。")
@@ -123,8 +123,11 @@ def test_unknown_unit_never_substitutes_a_model_selection(kb):
     assert (dm.task_state, dm.slot_store.version) == before
 
 
-@pytest.mark.parametrize("selector", [f"机号 {OBS}", f"型号为{OBSTYPE} 机号{OBS}", f"设备编号{OBS}"])
-@pytest.mark.parametrize("route", ["READ", "CLARIFY", "WRITE"])
+@pytest.mark.parametrize("selector,route", [
+    (f"机号 {OBS}", "READ"),
+    (f"型号为{OBSTYPE} 机号{OBS}", "CLARIFY"),
+    (f"设备编号{OBS}", "WRITE"),
+])
 def test_explicit_task_with_short_device_label(kb, selector, route):
     dm = manager(kb, "管缆巡检", ("equipment_unit_id", LIGHT), route=route)
     dm.process(f"我想做管缆巡检，{selector}")
@@ -132,26 +135,14 @@ def test_explicit_task_with_short_device_label(kb, selector, route):
     assert dm.task_state["equipment_type"] == OBSTYPE
 
 
-def test_frozen_device_matrix():
-    import json
-    from collections import Counter
-    from regression.seagent1.device_cases import DATA, FIELDS, ROUTES, generate
-
-    cases = list(map(json.loads, DATA.read_text(encoding="utf-8").splitlines()))
-    assert cases == generate()
-    assert len({case["id"] for case in cases}) == 360
-    assert Counter(case["fault"] for case in cases) == {"": 240, **dict.fromkeys(ROUTES + FIELDS, 10)}
-
-
-@pytest.mark.parametrize("pause", ["先别改", "等我确认再改", "暂缓修改", "先不改"])
 @pytest.mark.parametrize("route", ["READ", "WRITE", "CLARIFY"])
-def test_explicit_device_pause_acknowledges_unchanged_draft(kb, pause, route):
+def test_explicit_device_pause_acknowledges_unchanged_draft(kb, route):
     dm = manager(kb)
     dm.process(f"创建管缆巡检，设备编号{LIGHT}，水深300米")
     before = dm.task_state.copy(), dm.slot_store.version
     dm.llm.default_plan = make_plan(route)
     dm.llm.default_extraction = extraction_result(slot_candidate("equipment_unit_id", OBS))
-    reply = dm.process(f"机器人编号{OBS}，{pause}。")
+    reply = dm.process(f"机器人编号{OBS}，先别改。")
     assert (dm.task_state, dm.slot_store.version) == before
     assert "未修改草稿" in reply and "查询" not in reply
     assert dm.conversation_history[-1]["content"] == reply

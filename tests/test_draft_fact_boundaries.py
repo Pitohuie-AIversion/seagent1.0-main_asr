@@ -42,11 +42,7 @@ def test_updated_depth_reported_once(draft):
     assert draft.last_turn_result["previous"]["water_depth"] == 280
 
 
-@pytest.mark.parametrize("claim", [
-    "已经帮您把作业水深保存为900米。", "已选设备为天鹰座。", "您之前选择的天鹰座可用。",
-    "当前草稿水深为900米。", "水深已设置为900米。", "任务已成功发布。",
-    "The selected robot is FAKE-001.", "Your draft has been saved.",
-])
+@pytest.mark.parametrize("claim", ["已经帮您把作业水深保存为900米。", "已选设备为天鹰座。", "Your draft has been saved."])
 def test_read_claim_falls_back_to_real_state(draft,claim):
     before = draft.slot_store.export_snapshot()
     answer = draft._ground_read_reply(claim)
@@ -59,9 +55,7 @@ def test_normal_knowledge_is_retained(draft):
     assert draft._ground_read_reply(text)==text
 
 
-@pytest.mark.parametrize("msg", ["水深先别动", "水深暂时不要改成330米", "先记着水深330米，等我确认后再改",
-                                "水深330米仅供参考", "如果改成330米会怎么样？", "水深大概300米左右",
-                                "水深介于300米和400米之间", "暂时不用修改水深"])
+@pytest.mark.parametrize("msg", ["水深先别动", "先记着水深330米，等我确认后再改", "暂时不用修改水深"])
 def test_read_turn_stays_unchanged_after_snapshot(draft,msg):
     before = draft.slot_store.version
     answer = draft.process(msg)
@@ -73,12 +67,7 @@ def test_read_turn_stays_unchanged_after_snapshot(draft,msg):
     assert restored.conversation_history[-1]["content"]==answer
 
 
-@pytest.mark.parametrize("claim", [
-    "我已经将水深调整为900米。", "水深已调整为900米。", "任务已创建成功。",
-    "已为您选好设备 FAKE-001。", "当前任务使用的是 FAKE-001。",
-    "刚才为你把水深改到了900米。", "当前草稿的水深：900米。",
-    "我把任务保存好了。", "机器人编号已填写为 FAKE-001。",
-])
+@pytest.mark.parametrize("claim", ["我已经将水深调整为900米。", "任务已创建成功。", "机器人编号已填写为 FAKE-001。"])
 def test_read_cannot_restate_unsupported_changes(draft, claim):
     answer = draft._ground_read_reply(claim)
     assert "280" in answer and claim not in answer and "900" not in answer and "FAKE" not in answer

@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 import pytest
 
-from regression.seagent1.device_consistency_cases import corrupt, generate
+from regression.seagent1.device_consistency_cases import corrupt, load_cases
 from src import decision_trace
 from src.knowledge_retriever import KnowledgeBase
 from tests.interaction_plan_support import extraction_result, slot_candidate
@@ -16,7 +16,7 @@ def kb():
     return KnowledgeBase()
 
 
-@pytest.mark.parametrize("case", generate(), ids=lambda c: c["id"])
+@pytest.mark.parametrize("case", load_cases(), ids=lambda c: c["id"])
 def test_consistency(case, kb):
     dm = manager(kb)
     messages = [*case["setup"], case["text"]]

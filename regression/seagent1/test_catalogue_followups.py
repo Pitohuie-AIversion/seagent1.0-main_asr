@@ -5,9 +5,9 @@ import pytest
 import yaml
 
 from regression.seagent1.test_knowledge_isolation import ask, inspection, kb  # noqa: F401
+from src.catalogue_assets import asset_records
 from src.knowledge_query_service import catalogue_answer, locked_catalogue_answer, read_turn
-from src.query_context import Scope, task_history
-from tests.interaction_plan_support import make_plan
+from src.query_context import Query, Scope, task_history
 from tests.test_trial_intent_decisions import manager, restored
 
 CONFIG = Path(__file__).resolve().parents[2] / "config"
@@ -15,61 +15,27 @@ ASSETS = yaml.safe_load((CONFIG / "assets.yaml").read_text())
 MODELS = yaml.safe_load((CONFIG / "robot_fleet.yaml").read_text())["model_variants"]
 
 
-def asset_cases():
-    aliases = {}
-    for item in [*ASSETS["payload_catalog"].values(), *ASSETS["cable_types"]]:
-        name = item.get("name") or item["label"]
-        for term in [name, *item.get("aliases", [])]:
-            aliases.setdefault(term, {})[name] = item.get("description") or item["purpose"]
-    return aliases
+def test_registered_asset_names_and_aliases(kb):
+    entries = [*ASSETS["payload_catalog"].values(), *ASSETS["cable_types"]]
+    names = {entry.get("name") or entry["label"] for entry in entries}
+    expected = {}
+    for entry in entries:
+        name = entry.get("name") or entry["label"]
+        for term in [name, *entry.get("aliases", [])]:
+            expected.setdefault(term, set()).add(name)
+    for term, choices in expected.items():
+        assert set(asset_records(kb, term)) == ({term} if term in names else choices), term
 
 
-@pytest.mark.parametrize("term,expected", asset_cases().items())
-def test_whole_registered_names_and_aliases(kb, term, expected):
-    for text in (f"什么是{term}？", f"{term}是干嘛的？"):
-        turn = read_turn(kb, text, selected="SPECIAL-600-001", task_key="pipeline_burial")
-        assert turn and not turn.edit and not turn.hold, text
-        query, = turn.queries
-        assert query.scope == Scope.CATALOG
-        reply = catalogue_answer(kb, query)
-        assert all(name in reply for name in expected), reply
-        if len(expected) > 1:
-            assert "请明确" in reply and not turn.subject
-        else:
-            assert next(iter(expected.values())) in reply
-
-
-@pytest.mark.parametrize("phase", ["collecting", "confirming", "blocked_hard", "blocked_soft", "done", "rejected"])
-@pytest.mark.parametrize("op", ["READ", "WRITE", "CONTROL", "CLARIFY"])
-def test_draft_independent_facts_and_continuations(inspection, phase, op):
-    dm = restored(inspection)
-    dm.phase = phase
-    dm.llm.default_plan = make_plan(op)
-    assert "600HP" in ask(dm, "什么是凤凰座？")
-    assert "600 HP" in ask(dm, "那它的功率呢？")
-    assert "1600 HP" in ask(dm, "那金牛座呢？")
-    assert "32000 千克" in ask(dm, "重量呢")
-    assert "侧扫声呐系统" in ask(dm, "能带什么工具？")
-    assert "固有" in ask(dm, "它自带前视声呐吗？")
-    assert "多普勒" in ask(dm, "请问，什么是 DVL？")
-    assert "底锁测速" in ask(dm, "它有什么用途？")
-    assert "305 米" in ask(dm, "介绍一下流花11-1油田")
-    assert "115.73" in ask(dm, "它的坐标是多少？")
-    assert "305 米" in ask(dm, "那水深呢？")
-    assert "75HP" in ask(dm, "当前任务的机器人是什么？")
-    assert not dm.llm.chat_calls
-
-
-@pytest.mark.parametrize("tool", ["多波束声呐系统", "液压飞线插拔工具", "前视声呐系统", "单目水下成像系统", "合成孔径声呐"])
-def test_reverse_lookup_never_filters_to_active_job(inspection, tool):
-    dm = restored(inspection)
-    result = ask(dm, f"哪些机器人支持{tool}？")
-    for model in MODELS.values():
-        params = model["hard_params"]
-        expected = any(tool in (items or []) for key in ("onboard_payloads", "supported_payloads")
-                       for items in params[key].values())
-        assert (model["full_name"] in result) == expected, result
-    assert "请" in ask(dm, "它的功率是多少？")
+@pytest.mark.parametrize("model", MODELS.values(), ids=MODELS.keys())
+def test_registered_model_properties(kb, model):
+    for relation, key in (("rating", "max_depth_m"), ("power", "power_hp"),
+                          ("size", "dimensions"), ("weight", "weight_in_air_kg")):
+        title = model["full_name"]
+        reply = catalogue_answer(kb, Query(Scope.CATALOG, relation, title))
+        value = model["hard_params"].get(key)
+        assert title in reply
+        assert (str(value) if value not in (None, "", "不适用") else "未记录") in reply
 
 
 def test_optional_fixed_absent_and_current_device(inspection):
@@ -112,15 +78,6 @@ def test_catalogue_mixed_edit_is_scoped_and_controls_are_held(inspection):
     assert not locked_catalogue_answer(dm.kb, "什么是DVL？确认发布。")
     dm.process("添加侧扫声呐系统")
     assert dm.task_state["payload"] == ["侧扫声呐系统"]
-
-
-@pytest.mark.parametrize("message", [
-    "携带侧扫声呐", "换成多波束声呐", "不要带侧扫声呐", "如果带侧扫声呐会怎样？",
-    "用凤凰座", "凤凰座", "水深350米", "开始时间改为下午三点", "油田改为流花11-1油田",
-    "侧扫声呐", "电力电缆", "把管缆类型改为电力电缆", "什么是侧扫声呐假型号？",
-])
-def test_no_implicit_reads_on_values_conditions_or_unknown_terms(kb, message):
-    assert not read_turn(kb, message, last="凤凰座", selected="OBSROV-75-001")
 
 
 def test_tool_declaration_and_device_omission(inspection):

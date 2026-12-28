@@ -12,15 +12,13 @@ def wrong(subject, label):
     return make_plan("READ", query_intent="TOOL_QUERY", subject_type=subject, subject_text=label)
 
 
-@pytest.mark.parametrize("query", ["可以创建什么水下任务？", "能建哪些水下工单？", "可以创建哪几类水下任务？",
-                                    "What underwater tasks can I create?"])
+@pytest.mark.parametrize("query", ["可以创建什么水下任务？", "What underwater tasks can I create?"])
 def test_task_object_precedes_tool_label(query):
     dm = manager(KnowledgeBase(), wrong("general_concept", "可创建的水下任务类型"))
     readonly(dm, "金牛座一号机的最大作业水深是多少？")
-    for _ in range(2):
-        reply = readonly(dm, query)
-        assert all(n in reply for n in dm.kb.get_all_task_type_values()) and "CTD" not in reply
-        assert worksheet_options.visible_menu(dm)["kind"] == "tasks"
+    reply = readonly(dm, query)
+    assert all(n in reply for n in dm.kb.get_all_task_type_values()) and "CTD" not in reply
+    assert worksheet_options.visible_menu(dm)["kind"] == "tasks"
 
 
 def test_coordinate_reply_and_eligible_burial_units():
@@ -37,10 +35,9 @@ def test_coordinate_reply_and_eligible_burial_units():
     assert dm.conversation_history[-1]["option_prompt"]["field"] != "start_point"
     dm.llm.default_plan = wrong("device_class", "管缆埋设机器人")
     expected = compatible_units(dm.kb, "pipeline_burial", dm.task_state)
-    for query in ["有哪些机器人可选？", "有哪些机器人可选？", "哪些设备可以选？", "Which robots are available for this job?"]:
-        reply = readonly(dm, query)
-        assert expected and worksheet_options.visible_menu(dm)["items"] == list(expected)
-        assert all(item in reply for item in expected) and "支持加装" not in reply
+    reply = readonly(dm, "有哪些机器人可选？")
+    assert expected and worksheet_options.visible_menu(dm)["items"] == list(expected)
+    assert all(item in reply for item in expected) and "支持加装" not in reply
 
 
 def test_typed_lookup_rejects_contradictory_object():

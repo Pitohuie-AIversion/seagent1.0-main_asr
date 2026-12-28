@@ -1,0 +1,702 @@
+[
+  {
+    "session": "01-1",
+    "task": "管缆巡检",
+    "turns": 50,
+    "archived": false,
+    "sha256": "8c814021b39163fe059917c7c6832bafe44d78095d2a0fc7914558e067429cab"
+  },
+  {
+    "session": "01-2",
+    "task": "管缆埋设",
+    "turns": 6,
+    "archived": true,
+    "sha256": "ef3e319e550b00e1d3544958db5207e5180e0159494e26afbacde987fedca895"
+  },
+  {
+    "session": "01-3",
+    "task": "采油树控制面板插入",
+    "turns": 50,
+    "archived": false,
+    "sha256": "4ad628db7d99b5f637f22f9eae495fddd8e51dd60ce09aa1283d287e903cd534"
+  },
+  {
+    "session": "01-4",
+    "task": "管缆巡检",
+    "turns": 50,
+    "archived": false,
+    "sha256": "bc2174adbde74bfe20a5616b41b230e7fd6e6c7d6f3c1fcf23a3eaebf983c3e5"
+  },
+  {
+    "session": "01-5",
+    "task": "采油树控制面板拔出",
+    "turns": 50,
+    "archived": false,
+    "sha256": "a2f24ab3778ce15bb856e99355632f5ca3ee50690445bf066b25ee793be527d2"
+  },
+  {
+    "session": "02-1",
+    "task": "管缆巡检",
+    "turns": 5,
+    "archived": true,
+    "sha256": "6cb44c6b8ad99ae811ca0fb62ddadef523fe04d9bf8b1ca61b97ea72ed8e8c7f"
+  },
+  {
+    "session": "02-2",
+    "task": "采油树控制面板拔出",
+    "turns": 29,
+    "archived": true,
+    "sha256": "7a2f626eba4c25157c5a7cb263cd802abda9c35cedb8ff1ad93b1d56d14fc0d5"
+  },
+  {
+    "session": "02-3",
+    "task": "管缆巡检",
+    "turns": 23,
+    "archived": true,
+    "sha256": "5284a1130d7b296a758a083d9fd773b1879b9c8924e51b74105b3a4f8c9847e5"
+  },
+  {
+    "session": "02-4",
+    "task": "管缆埋设",
+    "turns": 9,
+    "archived": true,
+    "sha256": "2ba16ec0d7c0c59cbf3c76eb9f83ec3f9a82abdee5c29be63a4ec1d4f29d57a4"
+  },
+  {
+    "session": "02-5",
+    "task": "采油树控制面板插入",
+    "turns": 7,
+    "archived": true,
+    "sha256": "35fba31c6e869cb4d3fff33d3de143a6f3f96d845484c23076c75577569f1027"
+  },
+  {
+    "session": "03-1",
+    "task": "管缆埋设",
+    "turns": 7,
+    "archived": true,
+    "sha256": "b05d690e2d7d0e78712105650fafe1ac5037fce7faef729ca5c221c29100f42a"
+  },
+  {
+    "session": "03-2",
+    "task": "采油树控制面板插入",
+    "turns": 7,
+    "archived": true,
+    "sha256": "438868c3e51da9b385067397733cbbabfffd25d7b1127abe8a382a7970d81b54"
+  },
+  {
+    "session": "03-3",
+    "task": "管缆巡检",
+    "turns": 12,
+    "archived": true,
+    "sha256": "ea813b6d84eee969b2987da3695aceccd49b92767944a7c76f78720ef8664a45"
+  },
+  {
+    "session": "03-4",
+    "task": "采油树控制面板拔出",
+    "turns": 8,
+    "archived": true,
+    "sha256": "c3605463077b57a2f896ff0eceecb9802bc22a4848c721e3b06383c3085b22ea"
+  },
+  {
+    "session": "03-5",
+    "task": "管缆巡检",
+    "turns": 7,
+    "archived": true,
+    "sha256": "47afaec8ffef72f82da4201f9f3799766e50562c0b36ef9fea06db9d3133d809"
+  },
+  {
+    "session": "04-1",
+    "task": "采油树控制面板拔出",
+    "turns": 6,
+    "archived": true,
+    "sha256": "efe4e22b3e67a84e18e2aecafa195232878aa0a06ba9983661ee1e87ea1ad1bc"
+  },
+  {
+    "session": "04-2",
+    "task": "管缆巡检",
+    "turns": 14,
+    "archived": true,
+    "sha256": "ba3368deb16d5d5374efc6ee0ffef6a35f077d62d624bfe7ecfca49d09c75121"
+  },
+  {
+    "session": "04-3",
+    "task": "管缆埋设",
+    "turns": 6,
+    "archived": true,
+    "sha256": "1bce2e65f9fd568aa20c8e64536607802a33851b8ff3892a7d9d55a1fb6b01dc"
+  },
+  {
+    "session": "04-4",
+    "task": "采油树控制面板插入",
+    "turns": 7,
+    "archived": true,
+    "sha256": "53cdda29f1c2ae9ea6bfb899f6f87082cfc77ddf08e01159396b698c6e886348"
+  },
+  {
+    "session": "04-5",
+    "task": "管缆巡检",
+    "turns": 6,
+    "archived": true,
+    "sha256": "09e8ffc60cb0aecda790a7a664dfdafab721d1d3c65da0089d1002b9cead5fa8"
+  },
+  {
+    "session": "05-1",
+    "task": "采油树控制面板插入",
+    "turns": 5,
+    "archived": true,
+    "sha256": "621f1b28c5593c42abda7f864c3d1c1a92b38525dafbcfea90b67b0781314bd2"
+  },
+  {
+    "session": "05-2",
+    "task": "管缆巡检",
+    "turns": 5,
+    "archived": true,
+    "sha256": "e8aceb973785679fe7c8d68513f8da24ed022707ea481ed247f4a40058941bd3"
+  },
+  {
+    "session": "05-3",
+    "task": "采油树控制面板拔出",
+    "turns": 6,
+    "archived": true,
+    "sha256": "83c41f2fe329b8686a67b288c8a9870ef43974ce142eab800e7bb4014155322b"
+  },
+  {
+    "session": "05-4",
+    "task": "管缆巡检",
+    "turns": 11,
+    "archived": true,
+    "sha256": "d8b06640cd416b489d8acd310747fc48f2c8ee4d85f0f4136e0fbb6d592c6cde"
+  },
+  {
+    "session": "05-5",
+    "task": "管缆埋设",
+    "turns": 12,
+    "archived": true,
+    "sha256": "da92dac3b9907331f5e1e41280ae6f6caf8199fcd41536501c6cda54de746822"
+  },
+  {
+    "session": "06-1",
+    "task": "管缆巡检",
+    "turns": 17,
+    "archived": true,
+    "sha256": "05fa9f500bfcafd546e632f7ab65d913a9f12c39b3889680fadf352f679bb560"
+  },
+  {
+    "session": "06-2",
+    "task": "管缆埋设",
+    "turns": 6,
+    "archived": true,
+    "sha256": "66a8bf2a51798ddbcc55eaacd218370b601074b974aa777c00ce50cd03b3df94"
+  },
+  {
+    "session": "06-3",
+    "task": "采油树控制面板插入",
+    "turns": 5,
+    "archived": true,
+    "sha256": "4d17ad68d42195df12f42318a4a61b1200b7cf58c93369e62b96c58c979135fd"
+  },
+  {
+    "session": "06-4",
+    "task": "管缆巡检",
+    "turns": 15,
+    "archived": true,
+    "sha256": "70981ad71cba790d8c834aeac992844e035bf637af508a41caac09b5038ba296"
+  },
+  {
+    "session": "06-5",
+    "task": "采油树控制面板拔出",
+    "turns": 12,
+    "archived": true,
+    "sha256": "2f1893e2ec7a6fc2ef8182d12882c3375d32a7b117b54274c2e4bceb880f6a3d"
+  },
+  {
+    "session": "07-1",
+    "task": "管缆巡检",
+    "turns": 15,
+    "archived": true,
+    "sha256": "d2660d61db7f59ef505f17483fcbfa7cc642fc203ee375f00c04605987064c8a"
+  },
+  {
+    "session": "07-2",
+    "task": "采油树控制面板拔出",
+    "turns": 10,
+    "archived": true,
+    "sha256": "f9e4ffc65d079dbfd227e302cd187a4875f2924c2188ee3c17bd0efe00d852ef"
+  },
+  {
+    "session": "07-3",
+    "task": "管缆巡检",
+    "turns": 7,
+    "archived": true,
+    "sha256": "6b405409a8bf2ffbbff6461f4cf18c12bd8aeef93d507730c31a7b1231f55df9"
+  },
+  {
+    "session": "07-4",
+    "task": "管缆埋设",
+    "turns": 5,
+    "archived": true,
+    "sha256": "cdd3c3f63e4bb1a15070da7951be61e456607cdfd80a527e753cd86ad8d450ef"
+  },
+  {
+    "session": "07-5",
+    "task": "采油树控制面板插入",
+    "turns": 5,
+    "archived": true,
+    "sha256": "ab8d12647fece9e9b13cf95d33ea4c6d9bff58988a00645a98e64845b489d6fb"
+  },
+  {
+    "session": "08-1",
+    "task": "管缆埋设",
+    "turns": 5,
+    "archived": true,
+    "sha256": "ce7769460512139f1b6387bda7c0a0d968d93c886653e36f72b02c1a0f987f30"
+  },
+  {
+    "session": "08-2",
+    "task": "采油树控制面板插入",
+    "turns": 9,
+    "archived": true,
+    "sha256": "67f3eebbdf667f13a8045f6f0ee391c71b952e056e39685347ed60a9b174dee7"
+  },
+  {
+    "session": "08-3",
+    "task": "管缆巡检",
+    "turns": 6,
+    "archived": true,
+    "sha256": "fb3de17dceee3fd16a3fb85381dcd354f7a662390ed18aeeface09d4af387096"
+  },
+  {
+    "session": "08-4",
+    "task": "采油树控制面板拔出",
+    "turns": 8,
+    "archived": true,
+    "sha256": "8f04f30a57c276225eb8cf6db0b85aca6b006ed8cc301565e61d43ec1bfee53a"
+  },
+  {
+    "session": "08-5",
+    "task": "管缆巡检",
+    "turns": 13,
+    "archived": true,
+    "sha256": "6d9f3548676c28f9b73bd57e48c27a641720a4c14ee3ea597095dc1ed6b8137f"
+  },
+  {
+    "session": "09-1",
+    "task": "采油树控制面板拔出",
+    "turns": 5,
+    "archived": true,
+    "sha256": "b8a4d275f47196cdfa2f36dda924bfa1243bd4b08ddedbac46195b59f49229fe"
+  },
+  {
+    "session": "09-2",
+    "task": "管缆巡检",
+    "turns": 13,
+    "archived": true,
+    "sha256": "06919d421150fe585f4ac1e0495222025dbb7466e4b733f6c69fd16e181f1509"
+  },
+  {
+    "session": "09-3",
+    "task": "管缆埋设",
+    "turns": 12,
+    "archived": true,
+    "sha256": "5ef35046cfd7631537daed4d427ec9f444f28c1c9f2c2fa489b11db8dbef5f16"
+  },
+  {
+    "session": "09-4",
+    "task": "采油树控制面板插入",
+    "turns": 5,
+    "archived": true,
+    "sha256": "8eb82679c6fdf26de003cf9c1562b837014b54ae0bea465af8e50baf09eb7659"
+  },
+  {
+    "session": "09-5",
+    "task": "管缆巡检",
+    "turns": 6,
+    "archived": true,
+    "sha256": "4dffd1c3f3a1c9e079c5b6b68ecebe5d536cdb6aac545edd45fb32814154cf55"
+  },
+  {
+    "session": "10-1",
+    "task": "采油树控制面板插入",
+    "turns": 6,
+    "archived": true,
+    "sha256": "3e9c5cd8a911f683bd5a4bd93dae10f3754634ee3d3ba7087a6c86501ed502be"
+  },
+  {
+    "session": "10-2",
+    "task": "管缆巡检",
+    "turns": 19,
+    "archived": true,
+    "sha256": "0750f5ec900c63d6777a99f19e278bca1564dfbe65dd3647ef8459096895bbec"
+  },
+  {
+    "session": "10-3",
+    "task": "采油树控制面板拔出",
+    "turns": 5,
+    "archived": true,
+    "sha256": "63e97b02ee22c8a65b35c523e45ff6ebcc1baf5e5920aa2fd0e8cb83b71d04ef"
+  },
+  {
+    "session": "10-4",
+    "task": "管缆巡检",
+    "turns": 7,
+    "archived": true,
+    "sha256": "ddf1c57db3097551654ea57244b8e858706a4fbe645deb7962d6529c470224ce"
+  },
+  {
+    "session": "10-5",
+    "task": "管缆埋设",
+    "turns": 5,
+    "archived": true,
+    "sha256": "e0581a731869e53e52ae032105e69b4c391cf891f5a415a0614c46c4d5c6178b"
+  },
+  {
+    "session": "11-1",
+    "task": "管缆巡检",
+    "turns": 11,
+    "archived": true,
+    "sha256": "6f77e3fe6ac36f0b7fb9c541440ebb6c44ea093980f3bf166bc5941d29bb6a69"
+  },
+  {
+    "session": "11-2",
+    "task": "管缆埋设",
+    "turns": 5,
+    "archived": true,
+    "sha256": "a6e0428cced4646c89facf1e80d33b47a5fd92683a50cd590b68be0f0a550c7b"
+  },
+  {
+    "session": "11-3",
+    "task": "采油树控制面板插入",
+    "turns": 6,
+    "archived": true,
+    "sha256": "53e4f9db6a11083c6479ae23299228fad8eeca3b8c9343a4e0fd4aca6cee6971"
+  },
+  {
+    "session": "11-4",
+    "task": "管缆巡检",
+    "turns": 5,
+    "archived": true,
+    "sha256": "97a800a620a6797aa6536a68b7f6ce042a17f3369e5b6ce7ff4a03ea897c63c0"
+  },
+  {
+    "session": "11-5",
+    "task": "采油树控制面板拔出",
+    "turns": 5,
+    "archived": true,
+    "sha256": "23520e3403721e2b0c3a1b402963a444bb4fe9b319c7e3b3d20aa72cf6e396c6"
+  },
+  {
+    "session": "12-1",
+    "task": "管缆巡检",
+    "turns": 12,
+    "archived": true,
+    "sha256": "cd3271d31b6c117195ef7633c557d4deda2b42953bf56497d84677b8ed4b676d"
+  },
+  {
+    "session": "12-2",
+    "task": "采油树控制面板拔出",
+    "turns": 5,
+    "archived": true,
+    "sha256": "871df4069365796b98c8b165710e8a36d410c2486d140d58367aeeab67f94fd3"
+  },
+  {
+    "session": "12-3",
+    "task": "管缆巡检",
+    "turns": 10,
+    "archived": true,
+    "sha256": "b7ae4ca1a8860fec9070aadace01e7fc30277c1973e262f5f593da111081e5e3"
+  },
+  {
+    "session": "12-4",
+    "task": "管缆埋设",
+    "turns": 9,
+    "archived": true,
+    "sha256": "4b33741b5508e47b3c36a4d85eeaaf5884a35040efc45e085d4f6160567c6999"
+  },
+  {
+    "session": "12-5",
+    "task": "采油树控制面板插入",
+    "turns": 14,
+    "archived": true,
+    "sha256": "f7a5000750a2265d9578e173dcbe04e07461de1e1a081ef29f3e4621eb1bac94"
+  },
+  {
+    "session": "13-1",
+    "task": "管缆埋设",
+    "turns": 5,
+    "archived": true,
+    "sha256": "f1daa253316ae89425a9cb82aa9e19b229a562d800c83caa3b8c31731d71b332"
+  },
+  {
+    "session": "13-2",
+    "task": "采油树控制面板插入",
+    "turns": 5,
+    "archived": true,
+    "sha256": "ef7444f7c7539dacc112b3035f4ac90f3a023b122da62d3b1102085fbe765e8f"
+  },
+  {
+    "session": "13-3",
+    "task": "管缆巡检",
+    "turns": 14,
+    "archived": true,
+    "sha256": "df86763ad903fed9660779fce21e5c5b35dae2a90eb81e35ca04c9bce6691591"
+  },
+  {
+    "session": "13-4",
+    "task": "采油树控制面板拔出",
+    "turns": 8,
+    "archived": true,
+    "sha256": "22f74f836cc9d74d2f2f77a57ba4e5f49d7567fe2402107f2f6c69330fc78c0d"
+  },
+  {
+    "session": "13-5",
+    "task": "管缆巡检",
+    "turns": 7,
+    "archived": true,
+    "sha256": "18c64e42daa9cef6a3d8c21e12f6a074b587fd5502ebe344cc3684b8ea16c3ec"
+  },
+  {
+    "session": "14-1",
+    "task": "采油树控制面板拔出",
+    "turns": 4,
+    "archived": true,
+    "sha256": "0aaf05a4bdae53b0420c80f0db12d9a8a9f7f3035653cc79067ea7d27c2e1125"
+  },
+  {
+    "session": "14-2",
+    "task": "管缆巡检",
+    "turns": 7,
+    "archived": true,
+    "sha256": "40fee05c54aa7dd281ce34695910bfcfd0d73fc649c3420bc1ac168238d063fd"
+  },
+  {
+    "session": "14-3",
+    "task": "管缆埋设",
+    "turns": 5,
+    "archived": true,
+    "sha256": "e8892386bb0a6b7271e5bcbc99fb906fc033eb0517fd18f3190c43c50af2a526"
+  },
+  {
+    "session": "14-4",
+    "task": "采油树控制面板插入",
+    "turns": 8,
+    "archived": true,
+    "sha256": "060af0dbb4f6aa027e078b2d9b6238d78619f5b8c19c8e64d3bc96570267e9d3"
+  },
+  {
+    "session": "14-5",
+    "task": "管缆巡检",
+    "turns": 5,
+    "archived": true,
+    "sha256": "f202d1ee3ba10532ce187a42f97a06e0ccd462b47363814cc6028caaf0999ca1"
+  },
+  {
+    "session": "15-1",
+    "task": "采油树控制面板插入",
+    "turns": 13,
+    "archived": true,
+    "sha256": "3fb08258088d019a199d3836458fb463f9924ac80849751a21571bc22379bdce"
+  },
+  {
+    "session": "15-2",
+    "task": "管缆巡检",
+    "turns": 5,
+    "archived": true,
+    "sha256": "fbe32ac74b10e6f5c4f536f0f052dc31c1c3cd2a983b0ccd81f7283fd4a75bb6"
+  },
+  {
+    "session": "15-3",
+    "task": "采油树控制面板拔出",
+    "turns": 9,
+    "archived": true,
+    "sha256": "27988ee0817c0cce3184c6868cf8406ec9003aaa877b911c2cb31c75756879d4"
+  },
+  {
+    "session": "15-4",
+    "task": "管缆巡检",
+    "turns": 11,
+    "archived": true,
+    "sha256": "a5a8290d2bc202499b4a10db0171802393415515a7eeb74f7f5e5156a6e0392a"
+  },
+  {
+    "session": "15-5",
+    "task": "管缆埋设",
+    "turns": 11,
+    "archived": true,
+    "sha256": "b68069403c335a7932be59168ce997392dc3d9f01a5d6cba99d282159b8d8ff7"
+  },
+  {
+    "session": "16-1",
+    "task": "管缆巡检",
+    "turns": 10,
+    "archived": true,
+    "sha256": "642bc271540f5b2c6e4ee4946d585c69b5448dfdbb3dbdf7294beb52de5bf3a1"
+  },
+  {
+    "session": "16-2",
+    "task": "管缆埋设",
+    "turns": 6,
+    "archived": true,
+    "sha256": "d5c496ca9a9198ec5ca26f3895a2a4817934ae495e7e02a52e572d14bc4dca13"
+  },
+  {
+    "session": "16-3",
+    "task": "采油树控制面板插入",
+    "turns": 5,
+    "archived": true,
+    "sha256": "cf06d9a02d5df98a69d9ad6f2df2410acb87b3959ee8a634013ce8db48928d89"
+  },
+  {
+    "session": "16-4",
+    "task": "管缆巡检",
+    "turns": 13,
+    "archived": true,
+    "sha256": "5bcd99c0faada65ad3ba70c1e32087e28648fb3d29ed5df74987a36b2c5a502c"
+  },
+  {
+    "session": "16-5",
+    "task": "采油树控制面板拔出",
+    "turns": 6,
+    "archived": true,
+    "sha256": "ef3287cad09e5da37868c69fb684d3e94452028d0ba9759513715cc7b276248e"
+  },
+  {
+    "session": "17-1",
+    "task": "管缆巡检",
+    "turns": 13,
+    "archived": true,
+    "sha256": "41ff90cc3760055726426b31f69228869eb58c9824fcbeb498bdb08fae40ab46"
+  },
+  {
+    "session": "17-2",
+    "task": "采油树控制面板拔出",
+    "turns": 5,
+    "archived": true,
+    "sha256": "1ef72ad45b38c0e55be69d6d17ab99cef094f0ce85f9e664424db32f7f1787f9"
+  },
+  {
+    "session": "17-3",
+    "task": "管缆巡检",
+    "turns": 5,
+    "archived": true,
+    "sha256": "34134fcefe9a8fa63231817b327572db0e4453841f5bc1421c4bc08f3ac06150"
+  },
+  {
+    "session": "17-4",
+    "task": "管缆埋设",
+    "turns": 5,
+    "archived": true,
+    "sha256": "a2231521c32d9269a2802fff7145f68270e8ea7a2e27c06898dc1a3d3795598d"
+  },
+  {
+    "session": "17-5",
+    "task": "采油树控制面板插入",
+    "turns": 8,
+    "archived": true,
+    "sha256": "dd30573d7f708d66f71e11b43032371a888c3945203740860f1ed547a5170257"
+  },
+  {
+    "session": "18-1",
+    "task": "管缆埋设",
+    "turns": 5,
+    "archived": true,
+    "sha256": "7d6f1c5e17caf2355c61247ad030b4bcfa66dd622f357e373436d582934c58c9"
+  },
+  {
+    "session": "18-2",
+    "task": "采油树控制面板插入",
+    "turns": 7,
+    "archived": true,
+    "sha256": "c534732770278b4303c56ce07ab2bff5a7f0d7f9c10625138f18583ce9c5be2b"
+  },
+  {
+    "session": "18-3",
+    "task": "管缆巡检",
+    "turns": 5,
+    "archived": true,
+    "sha256": "ef70bd3e95c967174171b2c71eef27c2e986e90229fb65b7c24fd81b797437d7"
+  },
+  {
+    "session": "18-4",
+    "task": "采油树控制面板拔出",
+    "turns": 10,
+    "archived": true,
+    "sha256": "4baf14b0925af6669eab794905d286f10de54487ced9c20a56e8122fe6db2a33"
+  },
+  {
+    "session": "18-5",
+    "task": "管缆巡检",
+    "turns": 12,
+    "archived": true,
+    "sha256": "44e14317a79da3fc3c53c12034f677a4db0dd2495587eb86a1c82d0aa30049b9"
+  },
+  {
+    "session": "19-1",
+    "task": "采油树控制面板拔出",
+    "turns": 13,
+    "archived": true,
+    "sha256": "5b14ec7e02df1ef25214509245a6d49eefb8702570cb25758ba37f54363670d8"
+  },
+  {
+    "session": "19-2",
+    "task": "管缆巡检",
+    "turns": 11,
+    "archived": true,
+    "sha256": "c8a00787d501ea0c4e8ca1fd15cd70785dbd28c7ca2a0c032f727b8727b61866"
+  },
+  {
+    "session": "19-3",
+    "task": "管缆埋设",
+    "turns": 8,
+    "archived": true,
+    "sha256": "73b168e86daba2a9ac5c4fd25fd3543a927591246210dc407b3cdfef839a7359"
+  },
+  {
+    "session": "19-4",
+    "task": "采油树控制面板插入",
+    "turns": 5,
+    "archived": true,
+    "sha256": "7aefd465982844fa4d40300370c3f3a4183535046f18070862d9f550ae8e6cd2"
+  },
+  {
+    "session": "19-5",
+    "task": "管缆巡检",
+    "turns": 15,
+    "archived": true,
+    "sha256": "875ed47dc2474d4b5b1e4ae5c226bf30c7c0b144f065ae7fcca32dff0510df83"
+  },
+  {
+    "session": "20-1",
+    "task": "采油树控制面板插入",
+    "turns": 6,
+    "archived": true,
+    "sha256": "413d7b464ae3ce05a60908ae93d194fde7d1ba0c135c9e157b783b0fdb10632e"
+  },
+  {
+    "session": "20-2",
+    "task": "管缆巡检",
+    "turns": 12,
+    "archived": true,
+    "sha256": "ad111ecd1f110a4493f62e7edf7f51bfd01104b1fa74ff5318b835727c59318d"
+  },
+  {
+    "session": "20-3",
+    "task": "采油树控制面板拔出",
+    "turns": 8,
+    "archived": true,
+    "sha256": "435c93d1c786305dc34326d17f166ad96f16290ec0ce43a4adb9ee3150fa85a8"
+  },
+  {
+    "session": "20-4",
+    "task": "管缆巡检",
+    "turns": 7,
+    "archived": true,
+    "sha256": "649de5f606f7611e16fcdd0614bf13fd171a4def88c5c8def16c1fb985a1f267"
+  },
+  {
+    "session": "20-5",
+    "task": "管缆埋设",
+    "turns": 5,
+    "archived": true,
+    "sha256": "662770eca8d7af9cd323abe4ae6942b5dd9c5c03057406d14cfc4e8f0f9c9ec1"
+  }
+]

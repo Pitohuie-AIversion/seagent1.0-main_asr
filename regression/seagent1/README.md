@@ -1,5 +1,7 @@
 # SEAgent 1.0 回归集 v1
 
+**对话验收按 Excel 20 项、14 组复杂工单、批量新手轨迹和最多 100 条保留旧例执行。** 见[仓库测试规则](../../AGENTS.md)和[测试分类与运行方法](测试目录.md)。
+
 第 0 批的十组已知问题、成功对照和独立运行命令见[第 0 批复现记录](batch0-ab4f9fb.md)。这组测试按正确业务行为断言，保留未修复问题的失败退出码。
 
 用这套数据复验任务收集、准入和确认发布。每条用例保留来源编号。测试集 05 提供业务场景，测试集 02 只取小标题，8 月 31 日 Excel 提供已修复事项的回归入口。合法设备、坐标、载荷和状态字段以实际运行的 1.0 配置为依据。已确认的 TS-22 验收要求直接写进用例预期。
@@ -81,14 +83,13 @@ python tests/run_trial_browser_regression.py
 
 设备介绍、额定参数、载荷和油田资料以项目目录为准。明确询问当前任务、适用性或实时状态时，再读取对应任务或单机的证据。询问型号不会选中设备，也不代表具备发布资格。归档待核查时只开放独立的静态查询，工单和对话快照维持冻结。
 
-在项目根目录执行以下离线回归。四份测试也已加入 `field_gate.txt`。
+在项目根目录执行以下离线回归。这三份测试均已加入 `field_gate.txt`。
 
 ```bash
-python -m pytest -q regression/seagent1/test_knowledge_isolation.py regression/seagent1/test_catalogue_matrix.py regression/seagent1/test_catalogue_followups.py regression/seagent1/test_knowledge_admission.py
+python -m pytest -q regression/seagent1/test_knowledge_isolation.py regression/seagent1/test_catalogue_followups.py regression/seagent1/test_knowledge_admission.py
 ```
 
 - `test_knowledge_isolation.py` 覆盖不同任务阶段、错误意图、口语追问、待确认项、混合指令、状态证据和归档锁定。
-- `test_catalogue_matrix.py` 对照设备及油田配置生成多种问法，同时检查修改、否定和条件句不会被识别为独立查询。
 - `test_catalogue_followups.py` 对照载荷和管缆目录检查名称、别名、歧义、载荷反查、设备与油田的跨轮切换。仅沿用上轮唯一对象的已知属性，不用候选列表授权选机。
 - `test_knowledge_admission.py` 使用临时目录和模拟会话，对照插问前后的准入明细、发布凭证和归档文件。
 - 浏览器验收的 `excel_browser.check_catalogue` 在巡检草稿中交替查询任务设备、其他型号、油田和工具。刷新后继续追问，逐轮核对已收集字段、版本和控制请求。
@@ -273,7 +274,7 @@ for group in development holdout serial parallel prior; do
 done
 ```
 
-- `time_cases.jsonl` 固定 300 条合成场景，开发集 240 条、留出集 60 条。期望时间通过独立的日期运算生成。留出集与开发集共享模板，不能据此推算线上准确率。
-- `time_replays.jsonl` 另存 20 次 X012 原文重放（串行、并发各 10 次）及 17 条历史样本。每例单独开浏览器上下文、按原场景设置业务时钟和模拟设备状态。
-- 逐轮校验实际开始和结束时间、冲突阻断与恢复。联动场景另查发布文件、历史记录与安全约束。30 条故障场景在测试服务收到真实模型响应后再覆盖时间字段。应用服务不提供该测试开关。
+- `time_cases.jsonl` 保留有不同业务预期的定点样本，沿用原始编号。期望时间通过独立的日期运算生成。留出集与开发集共享模板，不能据此推算线上准确率。
+- `time_replays.jsonl` 保留 X012 的串行、并发复现与历史联动样本。每例单独开浏览器上下文、按原场景设置业务时钟和模拟设备状态。
+- 逐轮校验实际开始和结束时间、冲突阻断与恢复。联动场景另查发布文件、历史记录与安全约束。故障场景在测试服务收到真实模型响应后再覆盖时间字段。应用服务不提供该测试开关。
 - 输出 `matrix.jsonl` 和关键截图。用 `--group prior --ids R021` 等参数作独立复测，保留原始失败记录。测试输出含原始输入和请求编号，勿用于真实用户数据。

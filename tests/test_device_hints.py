@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from regression.seagent1.device_hint_cases import DATA, check, generate, plan
+from regression.seagent1.device_hint_cases import DATA, check, plan
 from regression.seagent1.test_draft_write_evidence import depth, seed_draft
 from src.dialogue_manager import DialogueManager
 from src.knowledge_retriever import KnowledgeBase
@@ -22,11 +22,6 @@ def kb(tmp_path_factory):
 
 def manager(kb, **script):
     return DialogueManager(ScriptedLLM(**script), kb)
-
-
-def test_frozen_hints():
-    assert generate() == CASES and len(CASES) == 104
-    assert len({(r["start"], r["text"], r["confirm"]) for r in CASES}) == len(CASES)
 
 
 @pytest.mark.parametrize("row", CASES, ids=lambda r: r["id"])

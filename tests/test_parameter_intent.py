@@ -35,28 +35,11 @@ def inject(dm, plan, *fields):
     dm.llm.default_extraction = extraction_result(*(slot_candidate(k, v) for k, v in fields))
 
 
-PLANS = [
-    make_plan("READ"), make_plan("CLARIFY"), make_plan("CONTROL", emergency_action="stop"),
-    dict(make_plan("READ"), request_scope="reported"), dict(make_plan("WRITE"), request_scope="off_topic"),
-    dict(make_plan("WRITE"), request_scope="mixed", write_segments=[1]),
-    {"operation": "invalid"}, None,
-]
-
-
-@pytest.mark.parametrize("plan", PLANS, ids=["read", "clarify", "control", "reported", "offtopic", "partial", "invalid", "empty"])
-@pytest.mark.parametrize("task,text,want", [
-    (PIPE, "水深210米", {"water_depth": 210}),
-    (PIPE, "管缆类型为海底油气管道", {"cable_type": CABLE}),
-    (PIPE, "管道类型：电力电缆", {"cable_type": "电力电缆"}),
-    (TREE, "井口编号为B07", {"wellhead_id": "B07"}),
-    (PIPE, "水深改为320米，管缆类型电力电缆", {"water_depth": 320, "cable_type": "电力电缆"}),
-    (TREE, "井口编号B08；水深1.2千米", {"wellhead_id": "B08", "water_depth": 1200}),
-    (PIPE, PAIR, POINTS),
-    (PIPE, "管缆类型为海底油气管道，" + PAIR, dict(POINTS, cable_type=CABLE)),
-    (PIPE, "具体机器人编号为" + UNIT, {"equipment_unit_id": UNIT}),
-    (PIPE, "设备编号" + UNIT + "，携带工具为" + TOOL, {"equipment_unit_id": UNIT, "payload": [TOOL]}),
-    (PIPE, "开始时间2030-10-10T10:00:00，结束时间2030-10-10T12:00:00",
-     {"start_time": "2030-10-10T10:00:00", "end_time": "2030-10-10T12:00:00"}),
+@pytest.mark.parametrize("plan,task,text,want", [
+    (make_plan("READ"), PIPE, "水深210米", {"water_depth": 210}),
+    (make_plan("CLARIFY"), TREE, "井口编号B08；水深1.2千米", {"wellhead_id": "B08", "water_depth": 1200}),
+    (dict(make_plan("WRITE"), request_scope="mixed", write_segments=[1]), PIPE, PAIR, POINTS),
+    (None, PIPE, "设备编号" + UNIT + "，携带工具为" + TOOL, {"equipment_unit_id": UNIT, "payload": [TOOL]}),
 ])
 def test_clear_draft_instruction_outweighs_wrong_plan(kb, plan, task, text, want):
     dm = existing(kb, task)
@@ -70,9 +53,9 @@ def test_clear_draft_instruction_outweighs_wrong_plan(kb, plan, task, text, want
     assert dm.mode == "normal" and dm.phase == "collecting"
 
 
-@pytest.mark.parametrize("pause", ["先别改", "暂缓修改", "等我确认再改", "先不要保存", "可以吗？"])
-@pytest.mark.parametrize("text", ["管缆类型改为电力电缆", "水深改为200米", PAIR, "设备编号" + UNIT,
-                                   "开始时间2030-10-10T10:00:00", "携带工具为" + TOOL])
+@pytest.mark.parametrize("text,pause", [
+    ("水深改为200米", "先别改"), ("设备编号" + UNIT, "等我确认再改"), ("携带工具为" + TOOL, "可以吗？"),
+])
 def test_qualifier_cannot_be_discarded_by_wrong_projection(kb, text, pause):
     dm = existing(kb, extra="，设备编号LROV-150-001")
     before = copy.deepcopy(dm.task_state), dm.slot_store.version

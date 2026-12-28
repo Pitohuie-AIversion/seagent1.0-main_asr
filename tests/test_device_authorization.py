@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from regression.seagent1.device_authorization_cases import generate, SECOND, LIGHT
+from regression.seagent1.device_authorization_cases import load_cases, SECOND, LIGHT
 from src.knowledge_retriever import KnowledgeBase
 from tests.interaction_plan_support import extraction_result, slot_candidate
 from tests.test_trial_intent_decisions import manager
@@ -31,7 +31,7 @@ def proposal(fault):
     return extraction_result(*items)
 
 
-@pytest.mark.parametrize("case", generate(), ids=lambda row: row["id"])
+@pytest.mark.parametrize("case", load_cases(), ids=lambda row: row["id"])
 def test_device_authorization(kb, case):
     dm = manager(kb)
     for index, text in enumerate([*case["setup"], case["text"]]):

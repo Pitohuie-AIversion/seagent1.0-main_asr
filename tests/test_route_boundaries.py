@@ -97,7 +97,7 @@ def test_misleading_write_plan_leaves_draft_unchanged(kb, text):
     assert (dm.task_state, dm.slot_store.version) == before
 
 
-def test_existing_500_coordinates_against_frozen_expected_state():
+def test_retained_coordinates_against_frozen_expected_state():
     for line in DATA.read_text(encoding="utf-8").splitlines():
         case = json.loads(line)
         setup = case["setup"]

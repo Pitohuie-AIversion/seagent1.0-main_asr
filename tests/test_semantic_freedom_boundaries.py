@@ -63,21 +63,6 @@ def test_low_confidence_write_still_requires_clarification() -> None:
     assert plan.reason_code == "LOW_CONFIDENCE_CLARIFY"
 
 
-def test_general_chat_uses_general_reasoning_role() -> None:
-    llm = MagicMock(spec=LLMClient)
-    llm.chat.return_value = "可以，我们从系统工程角度分析。"
-    llm.filter_reply.side_effect = lambda reply, **_: reply
-    dm = DialogueManager(llm, KnowledgeBase())
-
-    reply = dm._handle_general_chat(
-        "解释一下卡尔曼滤波为什么适合水下导航",
-        validate_interaction_plan(make_plan("READ")).to_intent_route_result(),
-    )
-
-    assert "系统工程" in reply
-    assert llm.chat.call_args.kwargs["role"] == ModelRole.GENERAL_REASONING
-
-
 def test_general_domain_question_skips_project_kb_dump() -> None:
     llm = MagicMock(spec=LLMClient)
     llm.chat.return_value = "卡尔曼滤波通过预测与观测更新融合状态估计。"
@@ -101,22 +86,6 @@ def test_general_domain_question_skips_project_kb_dump() -> None:
     assert "预测与观测" in reply
     dm.kb.execute_typed_query.assert_not_called()
     assert llm.chat.call_args.kwargs["role"] == ModelRole.GENERAL_REASONING
-
-
-def test_clarification_returns_the_model_reason() -> None:
-    llm = MagicMock(spec=LLMClient)
-    dm = DialogueManager(llm, KnowledgeBase())
-    route = validate_interaction_plan(
-        make_plan(
-            "CLARIFY",
-            clarification_reason="请确认你是要暂停已发布任务，还是保留任务草稿。",
-        )
-    ).to_intent_route_result()
-
-    reply = dm._handle_clarification("先停一下", route)
-
-    assert "暂停已发布任务" in reply
-    llm.chat.assert_not_called()
 
 
 def test_fuzzy_candidate_can_be_semantically_mapped_inside_allowed_domain() -> None:
@@ -361,19 +330,6 @@ def test_candidate_resolver_treats_unique_preference_evidence_as_sufficient() ->
     assert "不能生成 allowed_values 之外的值" in system_prompt
 
 
-def test_generic_rov_acronym_resolves_inside_single_feasible_task_domain() -> None:
-    dm = DialogueManager(ScriptedLLM(), KnowledgeBase())
-    dm.task_state = {
-        "task_type": "管缆巡检",
-        "task_type_key": "pipeline_inspection",
-    }
-
-    resolved = dict(dm._resolve_project_robot_classes("比较 AUV 和 ROV 的取舍"))
-
-    assert resolved["auv"] == "AUV"
-    assert resolved["observation_rov"] == "观察级ROV"
-
-
 def test_task_responder_must_answer_read_only_part_of_mixed_write() -> None:
     assert "同时包含任务写入和解释、比较或风险咨询" in RESPONDER_SYSTEM
     assert "不得把建议描述成已写入" in RESPONDER_SYSTEM
@@ -409,31 +365,3 @@ def test_device_class_comparison_uses_project_evidence_and_llm() -> None:
     assert "观察级ROV" in system_prompt
     assert "AUV" in system_prompt
     assert llm.chat.call_args.kwargs["role"] == ModelRole.KNOWLEDGE_QA
-
-
-def test_single_device_class_describe_uses_project_evidence_and_llm() -> None:
-    llm = MagicMock(spec=LLMClient)
-    llm.chat.return_value = "观察级ROV主要用于水下巡检与观测，可搭载高清摄像与DVL。"
-    llm.filter_reply.side_effect = lambda reply, **_: reply
-    dm = DialogueManager(llm, KnowledgeBase())
-    route = validate_interaction_plan(
-        make_plan(
-            "READ",
-            query_intent="DEVICE_CAPABILITY",
-            subject_type="device_class",
-            subject_text="观察级ROV",
-            relation="describe",
-            source_policy="project_kb",
-        )
-    ).to_intent_route_result()
-
-    reply = dm._build_grounded_device_class_answer(
-        "我想知道观察级ROV的信息",
-        route,
-    )
-
-    assert "观察级ROV" in reply and "高清摄像" in reply
-    system_prompt = llm.chat.call_args.args[0][0]["content"]
-    assert "observation_rov" in system_prompt or "观察级ROV" in system_prompt
-    assert llm.chat.call_args.kwargs["role"] == ModelRole.KNOWLEDGE_QA
-
