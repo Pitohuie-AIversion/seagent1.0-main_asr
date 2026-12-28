@@ -1,7 +1,5 @@
 kind	case
-legacy	tests/test_admin_context_routes.py::test_task_object_precedes_tool_label[\u53ef\u4ee5\u521b\u5efa\u4ec0\u4e48\u6c34\u4e0b\u4efb\u52a1\uff1f]
 legacy	tests/test_admin_context_routes.py::test_task_object_precedes_tool_label[What underwater tasks can I create?]
-legacy	tests/test_admin_context_routes.py::test_coordinate_reply_and_eligible_burial_units
 legacy	tests/test_admin_context_routes.py::test_typed_lookup_rejects_contradictory_object
 legacy	tests/test_admin_context_routes.py::test_uncertain_without_current_prompt_does_not_guess_a_field
 legacy	tests/test_guided_intake.py::test_collection_baseline[\u521b\u5efa\u91c7\u6cb9\u6811\u63a7\u5236\u9762\u677f\u63d2\u5165\uff0c\u6c34\u6df1300\u7c73\uff0c\u673a\u53f7\u5f85\u5b9a-tree_valve_operation-1]
@@ -9,7 +7,6 @@ legacy	tests/test_guided_intake.py::test_collection_baseline[\u521b\u5efa\u7ba1\
 legacy	tests/test_guided_intake.py::test_prompt_and_time_help
 legacy	tests/test_guided_intake.py::test_help_and_legacy_draft
 legacy	tests/test_multiturn_consistency_benchmark.py::MultiTurnConsistencyBenchmarkTest::test_four_turn_write_accumulation_and_ssot_consistency
-legacy	tests/test_novice_workbench.py::test_admin_depth_tools_and_model_selection
 legacy	tests/test_query_write_mixed_benchmark.py::QueryWriteMixedBenchmarkTest::test_interleaved_query_write_invariance
 legacy	tests/test_repeat_guidance.py::test_repeated_registration_error_restore_and_success
 legacy	tests/test_repeat_guidance.py::test_time_help_reopens_even_when_old_end_is_filled
@@ -29,7 +26,6 @@ legacy	tests/test_semantic_worksheet_reads.py::test_source_choice_works_with_leg
 legacy	tests/test_semantic_worksheet_reads.py::test_confirmed_schedule_answer_cannot_be_diverted_to_missing_fields
 legacy	tests/test_semantic_worksheet_reads.py::test_optional_tools_and_saved_inventory_use_distinct_sources[tools-True]
 legacy	tests/test_semantic_worksheet_reads.py::test_optional_tools_and_saved_inventory_use_distinct_sources[other-False]
-legacy	tests/test_semantic_worksheet_reads.py::test_project_object_requires_user_to_choose_operation
 legacy	tests/test_semantic_worksheet_reads.py::test_tree_operation_in_choice_needs_direction
 legacy	tests/test_semantic_worksheet_reads.py::test_named_robot_payload_does_not_read_saved_worksheet
 legacy	tests/test_semantic_worksheet_reads.py::test_site_list_filtered_by_saved_depth_uses_current_worksheet
@@ -85,7 +81,6 @@ legacy-scenario	regression/seagent1/intake_variants_v1.yaml#VAR-URG-04
 legacy-scenario	regression/seagent1/intake_variants_v1.yaml#VAR-MODE-01
 legacy-scenario	regression/seagent1/intake_variants_v1.yaml#VAR-MODE-03
 legacy-scenario	regression/seagent1/intake_variants_v1.yaml#VAR-MODE-04
-legacy-scenario	regression/seagent1/dialogue_routing/administrator.json#管理员原始多轮问答
 legacy-scenario	tests/fixtures/draft_turns.jsonl#DT060
 legacy-scenario	tests/fixtures/draft_turns.jsonl#DT077
 legacy-scenario	regression/seagent1/q1_q4_v1.yaml#Q4-EN-01

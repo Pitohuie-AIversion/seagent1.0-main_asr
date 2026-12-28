@@ -1,4 +1,4 @@
-"""Pytest classification and inventory for the four maintained dialogue sources."""
+"""Pytest classification and inventory for the maintained dialogue sources."""
 from collections import Counter
 from fnmatch import fnmatchcase
 from functools import lru_cache
@@ -28,6 +28,22 @@ def register():
         for name in names.split():
             excel_modules.setdefault(f"tests/test_{name}.py", []).append(row)
     return data, modules, excel_modules
+
+
+@lru_cache(maxsize=1)
+def human_report_nodes():
+    reports = yaml.safe_load((REGISTER.parent / "human_reports/cases.yaml").read_text(encoding="utf-8"))
+    nodes = set()
+    if not reports:
+        raise pytest.UsageError("人工反馈清单为空")
+    for report_id, report in reports.items():
+        if not all(report.get(key) for key in ("source", "input", "observed", "expected", "nodes")):
+            raise pytest.UsageError(f"{report_id} 缺少现场来源、输入、实际表现、预期或回放节点")
+        for path in report.get("evidence", []):
+            if not (ROOT / path).is_file():
+                raise pytest.UsageError(f"{report_id} 缺少现场证据：{path}")
+        nodes.update(report["nodes"])
+    return nodes
 
 
 def purpose_for(path, function, case):
@@ -64,21 +80,20 @@ def validate_scenarios(data):
         elif p.suffix == ".jsonl":
             expected = {json.loads(line)["id"] for line in p.read_text(encoding="utf-8").splitlines()}
         else:
-            # The administrator's JSON is one continuous conversation.
-            if len(json.loads(p.read_text(encoding="utf-8"))) != 12:
-                raise pytest.UsageError(f"管理员基线轮数变化：{path}")
-            expected = {"管理员原始多轮问答"}
+            raise pytest.UsageError(f"未识别的旧场景文件：{path}")
         if len(ids) != len(set(ids)) or set(ids) != expected:
             raise pytest.UsageError(f"旧场景清单和数据不一致：{path} {sorted(expected ^ set(ids))}")
 
 
 def pytest_addoption(parser):
+    parser.addoption("--check-human-reports", action="store_true", help="Require all registered human report nodes in this collection")
     parser.addoption("--scope-report", metavar="PATH", help="Write the classification of collected test cases as TSV")
 
 
 def pytest_configure(config):
     for mark, description in {
         "system_function": "系统功能、协议和数据契约",
+        "human_report": "用户亲自试出并要求修复的问题，第一优先级",
         "dialogue": "对话行为，按实际来源复验",
         "excel": "Excel 20 项及有业务差异的衍生场景",
         "agent_trace": "来自批量试用的对话轨迹",
@@ -93,6 +108,11 @@ def pytest_collection_modifyitems(config, items):
     report = config.getoption("--scope-report")
     if report:
         validate_scenarios(data)
+    human_nodes = human_report_nodes()
+    if config.getoption("--check-human-reports"):
+        missing = human_nodes.difference(item.nodeid for item in items)
+        if missing:
+            raise pytest.UsageError(f"人工反馈缺少回归节点：{sorted(missing)}")
     counts = Counter()
     rows = []
     for item in items:
@@ -104,6 +124,7 @@ def pytest_collection_modifyitems(config, items):
         purpose = purpose_for(path, getattr(item, "originalname", None) or item.name, item.name)
         if purpose is None:
             raise pytest.UsageError(f"{path} 未分类，请在 {REGISTER.name} 登记测试目的和对话来源。")
+        reported = item.nodeid in human_nodes
         if purpose == "system":
             item.add_marker("system_function")
             if path in excel_modules or path.endswith(("test_excel_boundaries.py", "test_excel_20260831.py", "test_excel_branches.py")):
@@ -111,7 +132,11 @@ def pytest_collection_modifyitems(config, items):
         else:
             item.add_marker("dialogue")
             mark = "excel" if purpose.startswith("excel:") else {"trace": "agent_trace", "legacy": "dialogue_legacy"}[purpose]
-            item.add_marker(mark)
+            if not (reported and purpose == "legacy"):
+                item.add_marker(mark)
+        if reported:
+            item.add_marker("human_report")
+            purpose = "human"
         counts[purpose] += 1
         if report:
             rows.append((purpose, item.nodeid))

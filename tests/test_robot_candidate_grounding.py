@@ -24,7 +24,7 @@ def dm():
     return dm
 
 
-@pytest.mark.parametrize("question", [ORIGINAL, "这单能用哪几台？", "给我列出能选的机号"])
+@pytest.mark.parametrize("question", [pytest.param(ORIGINAL, id="reported"), "这单能用哪几台？", "给我列出能选的机号"])
 def test_displayed_unit_round_trip(dm, question):
     before = dm.task_state.copy(), dm.slot_store.version
     reply = dm.process(question)

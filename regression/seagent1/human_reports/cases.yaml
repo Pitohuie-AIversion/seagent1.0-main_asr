@@ -1,0 +1,55 @@
+# 一个编号对应一个人工发现的问题；多个问题可以共用一次回放。
+H01:
+  source: 18444 管理员工作台，12 月 24 日，req_e891269f63fe0421、req_78b2c699382e8641。
+  input: 在 300 米采油树插入工单问“有哪些匹配且可以选择的机器人编号？”，照抄“GWROV-250-001”。
+  observed: 菜单列出虚构机号，照抄后提示未登记。
+  expected: 只列本单可用的登记机号，原样选回后机号写入草稿。
+  nodes: [ 'tests/test_robot_candidate_grounding.py::test_displayed_unit_round_trip[reported]' ]
+H02:
+  source: 18666 交接所载的管理员现场问题，原始 12 轮中第 3–4 轮。
+  evidence: [regression/seagent1/dialogue_routing/administrator.json]
+  input: 聊过机器人后问“可以创建什么水下任务？”
+  observed: 列出了工具总表。
+  expected: 列出可创建的任务类型，保持草稿不变。
+  nodes: [ 'tests/test_admin_context_routes.py::test_task_object_precedes_tool_label[reported]' ]
+H03:
+  source: 同一管理员对话第 9–10 轮。
+  evidence: [regression/seagent1/dialogue_routing/administrator.json]
+  input: 收到起点追问后回答“还没确定”。
+  observed: 回复知识库没有信息。
+  expected: 接受起点稍后补录并继续引导。
+  nodes: [tests/test_admin_context_routes.py::test_coordinate_reply_and_eligible_burial_units]
+H04:
+  source: 同一管理员对话第 11–12 轮。
+  evidence: [regression/seagent1/dialogue_routing/administrator.json]
+  input: 300 米埋设工单中问“有哪些机器人可选？”
+  observed: 介绍 1600HP 的载荷。
+  expected: 列出本单可选的具体机号，等待用户选择。
+  nodes: [tests/test_admin_context_routes.py::test_coordinate_reply_and_eligible_burial_units]
+H05:
+  source: 同一管理员对话第 5 轮，用户在 18666 交接记录中明确了验收口径。
+  evidence: [regression/seagent1/dialogue_routing/administrator.json]
+  input: 我要创建采油管项目
+  observed: 未先确认作业类型就建立埋设草稿。
+  expected: 先询问巡检、埋设还是采油树操作，等用户选回后才建单。
+  nodes: [tests/test_semantic_worksheet_reads.py::test_project_object_requires_user_to_choose_operation]
+H06:
+  source: 18666 交接记录第 1 节的现场反馈；下列输入为复现用语。
+  input: 我想创建一个采油树项目
+  observed: 只选任务就出现机器人类别、系列和型号，用户看不到选择依据。
+  expected: 聊天与工单解释由任务能力唯一确定的值，留具体机号给用户选择。
+  nodes: [tests/test_field_basis.py::test_task_only_robot_hierarchy_explains_committed_choices_and_restores]
+H07:
+  source: 用户附图 1，18666 管理员工作台，req_0721882c72aa7db3、req_cc3f8604ef20621c、req_e7c434383e69e511。
+  evidence: [regression/seagent1/human_reports/tools.png, regression/seagent1/human_reports/admin-0d58426.json]
+  input: 600 米管缆埋设，查询可选工具后输入“携带激光标尺 机械扫描声呐”。
+  observed: 菜单包含机体固有装备；输入的两件工具被当成一个未登记名称。
+  expected: 菜单只含当前任务、水深及设备允许选配的工具，两件合法工具都能写入。
+  nodes: [tests/test_novice_workbench.py::test_admin_depth_tools_and_model_selection]
+H08:
+  source: 用户附图 2，同一工单，req_0554ae8cb11eb314、req_2aca7db8793d198f。
+  evidence: [regression/seagent1/human_reports/robot.png, regression/seagent1/human_reports/admin-0d58426.json]
+  input: 问“支持当前任务的作业机器人系列有哪些”，再说“那就选履带式海底重载作业机器人 1600HP”。
+  observed: 推荐了一台最大水深 500 米的机型，选回后却报单目相机错误。
+  expected: 按 600 米筛选系列；选回超深机型时解释水深限制，可用机型选回后确认设备并保留已选工具。
+  nodes: [tests/test_novice_workbench.py::test_admin_depth_tools_and_model_selection]

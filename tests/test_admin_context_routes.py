@@ -12,7 +12,7 @@ def wrong(subject, label):
     return make_plan("READ", query_intent="TOOL_QUERY", subject_type=subject, subject_text=label)
 
 
-@pytest.mark.parametrize("query", ["可以创建什么水下任务？", "What underwater tasks can I create?"])
+@pytest.mark.parametrize("query", [pytest.param("可以创建什么水下任务？", id="reported"), "What underwater tasks can I create?"])
 def test_task_object_precedes_tool_label(query):
     dm = manager(KnowledgeBase(), wrong("general_concept", "可创建的水下任务类型"))
     readonly(dm, "金牛座一号机的最大作业水深是多少？")

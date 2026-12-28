@@ -1,3 +1,4 @@
+# 人工实测来源按 human_reports/cases.yaml 中的精确节点优先登记，以下为基础分类。
 # 按断言的业务对象分类。文件内的具体规则优先，精确函数名优先于通配规则。
 modules:
   system:
@@ -390,8 +391,6 @@ legacy_scenarios:
   - VAR-MODE-01
   - VAR-MODE-03
   - VAR-MODE-04
-  regression/seagent1/dialogue_routing/administrator.json:
-  - 管理员原始多轮问答
   tests/fixtures/draft_turns.jsonl:
   - DT060
   - DT077

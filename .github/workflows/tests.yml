@@ -43,7 +43,7 @@ jobs:
       - name: Audit dialogue sources and the legacy case limit
         if: matrix.suite == 'gate'
         run: |
-          "$RUNNER_TEMP/seagent-test/bin/python" -m pytest --collect-only -q tests regression/seagent1 --scope-report "$RUNNER_TEMP/test-scope.tsv" > "$RUNNER_TEMP/collection.log" || { cat "$RUNNER_TEMP/collection.log"; exit 1; }
+          "$RUNNER_TEMP/seagent-test/bin/python" -m pytest --collect-only -q tests regression/seagent1 --check-human-reports --scope-report "$RUNNER_TEMP/test-scope.tsv" > "$RUNNER_TEMP/collection.log" || { cat "$RUNNER_TEMP/collection.log"; exit 1; }
           awk -F '\t' '$1 == "legacy" || $1 == "legacy-scenario"' "$RUNNER_TEMP/test-scope.tsv" | LC_ALL=C sort > "$RUNNER_TEMP/legacy-collected.tsv"
           tail -n +2 regression/seagent1/legacy_cases.tsv | LC_ALL=C sort > "$RUNNER_TEMP/legacy-reviewed.tsv"
           diff -u "$RUNNER_TEMP/legacy-reviewed.tsv" "$RUNNER_TEMP/legacy-collected.tsv"

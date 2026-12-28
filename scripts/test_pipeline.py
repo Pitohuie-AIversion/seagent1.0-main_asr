@@ -204,7 +204,7 @@ def report_to(output, report):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--suite", choices=("gate", "full", "quick", "browser", "real-model", "release"), default="gate")
+    parser.add_argument("--suite", choices=("gate", "human", "full", "quick", "browser", "real-model", "release"), default="gate")
     parser.add_argument("--output", type=Path, help="new, empty run directory outside the checkout")
     parser.add_argument("--timeout", type=int, help="per-stage timeout in seconds")
     args = parser.parse_args()
@@ -245,7 +245,7 @@ def main():
             print("\n".join(report["preflight"]["errors"]), file=sys.stderr)
             return 2
 
-        stages = ("compile", "maintained", "reload", "ros", "admission") if args.suite == "gate" else (args.suite,)
+        stages = ("human", "compile", "maintained", "reload", "ros", "admission") if args.suite == "gate" else (args.suite,)
         for name in stages:
             directory = scratch / name
             cwd = directory / "project"
@@ -260,10 +260,13 @@ def main():
                 command = ["regression/seagent1/run_suite.py", "--suite", "full", "--layer", "admission",
                            "--output", str(evidence / "admission.json")]
             else:
-                cases = {"quick": QUICK, "maintained": MAINTAINED, "reload": RELOAD, "ros": ROS, "full": ()}[name]
+                cases = {"human": ("tests", "regression/seagent1", "--check-human-reports", "-m", "human_report"),
+                         "quick": QUICK, "maintained": MAINTAINED, "reload": RELOAD, "ros": ROS, "full": ()}[name]
                 command = pytest_command(evidence, directory, cases)
             report["stages"][name] = run_stage(name, command, cwd, env, evidence, timeout)
             report_to(output, report)
+            if name == "human" and report["stages"][name]["exit_code"]:
+                break
     return int(any(stage["exit_code"] for stage in report["stages"].values()))
 
 

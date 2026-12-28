@@ -34,7 +34,7 @@ def stage_error(stage, folder):
 
 def run(suite, output, timeout, report_to):
     stages = {"real-model": ["missions", "accumulation"], "browser": ["browser", "chrome"],
-              "release": ["full", "gate", "missions", "accumulation", "browser", "chrome"]}[suite]
+              "release": ["gate", "full", "missions", "accumulation", "browser", "chrome"]}[suite]
     stages = ["fixtures", *stages]
     report = {"commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
               "suite": suite, "stages": {s: {"result": "未执行"} for s in stages}}
@@ -84,6 +84,6 @@ def run(suite, output, timeout, report_to):
         result = ("通过" if code == 0 else "环境异常" if code in (124, 127) else stage_error(name, folder))
         report["stages"][name] = {"exit_code": code, "result": result, "seconds": round(time.monotonic()-start, 2)}
         report_to(output, report)
-        if name == "fixtures" and code:
+        if name in {"fixtures", "gate"} and code:
             break
     return int(any(row.get("exit_code") != 0 for row in report["stages"].values()))

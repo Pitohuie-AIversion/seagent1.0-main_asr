@@ -1,5 +1,6 @@
 from datetime import datetime
 import json
+from pathlib import Path
 
 import pytest
 
@@ -18,26 +19,37 @@ def kb():
 
 
 def test_admin_depth_tools_and_model_selection(kb):
+    archive = Path(__file__).resolve().parents[1] / "regression/seagent1/human_reports/admin-0d58426.json"
+    turns = json.loads(archive.read_text(encoding="utf-8"))
+    model_choice = turns["req_2aca7db8793d198f"]["message"]
     dm = manager(kb)
     dm.process("创建管缆埋设任务")
     dm.process("水深600米")
     before = dm.slot_store.version
-    for question in ("可携带工具有哪些？", "当前任务和设备支持的选配工具有哪些？"):
-        dm.process(question)
+    for request_id in ("req_0721882c72aa7db3", "req_e7c434383e69e511"):
+        reply = dm.process(turns[request_id]["message"])
         tools = worksheet_options.visible_menu(dm)["items"]
         allowed = kb.get_rov("特种工作级深海机器人 600HP")["supported_payloads"]
-        assert set(tools) == set(allowed)
+        displayed = [row.partition(". ")[2] for row in reply.splitlines() if row.partition(". ")[0].isdigit()]
+        assert set(displayed) == set(tools) == set(allowed)
         assert "单目水下成像系统" not in tools
-    dm.process("支持当前任务的作业机器人系列有哪些")
+    reply = dm.process(turns["req_0554ae8cb11eb314"]["message"])
+    assert "特种工作级深海机器人" in reply and "履带式" not in reply
     assert worksheet_options.visible_menu(dm)["items"] == ["特种工作级深海机器人"]
-    reply = dm.process("那就选履带式海底重载作业机器人 1600HP")
+    reply = dm.process(model_choice)
     assert all(s in reply for s in ("600", "500", "特种工作级深海机器人"))
-    assert dm.slot_store.version == before
-    dm.process("携带激光标尺 机械扫描声呐")
+    assert "单目水下成像系统" not in reply and dm.slot_store.version == before
+    dm.process(turns["req_cc3f8604ef20621c"]["message"])
     assert dm.task_state["payload"] == ["激光标尺", "机械扫描声呐"]
     reply = dm.process("那就选特种工作级深海机器人 600HP")
     assert "特种工作级深海机器人" in reply and "携带工具未变化" not in reply
     assert dm.task_state["equipment_type"] == "特种工作级深海机器人 600HP"
+    assert dm.task_state["payload"] == ["激光标尺", "机械扫描声呐"]
+
+    dm.process("水深改为400米")
+    reply = dm.process(model_choice)
+    assert "1600HP" in reply and "单目水下成像系统" not in reply
+    assert dm.task_state["equipment_type"] == "履带式海底重载作业机器人 1600HP"
     assert dm.task_state["payload"] == ["激光标尺", "机械扫描声呐"]
 
 
