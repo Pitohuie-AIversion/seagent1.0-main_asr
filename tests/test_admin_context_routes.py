@@ -53,3 +53,71 @@ def test_uncertain_without_current_prompt_does_not_guess_a_field():
     dm = manager(KnowledgeBase(), make_plan("READ", query_intent="GENERAL_CHAT", subject_type="task"))
     assert "哪" in readonly(dm, "还没确定")
     assert not dm.deferred_guidance
+
+
+def test_operator_guided_burial_conversation():
+    from datetime import datetime
+    from src.simulated_time import evaluate_at
+
+    dm = manager(KnowledgeBase())
+    with evaluate_at(datetime(2026, 12, 28, 10)):
+        reply = readonly(dm, "能创建什么任务？")
+        menu = worksheet_options.visible_menu(dm)
+        assert menu["items"] == dm.kb.get_all_task_type_values()
+        assert all(name in reply for name in menu["items"]) and "序号" in reply
+        reply = dm.process("创建管缆埋设")
+        assert "草稿" in reply and "准备什么时候开始" in reply
+        assert "管缆埋设机器人" in reply and reply.count("管缆埋设") == 2
+        assert not dm.task_state.get("equipment_unit_id")
+        reply = dm.process("明天22点开始，预计持续5小时")
+        assert dm.task_state["start_time"] == "2026-12-29T22:00:00"
+        assert dm.task_state["end_time"] == "2026-12-30T03:00:00"
+        assert "5 小时" in reply and "次日" in reply and "水深" in reply
+        assert reply.count("22:00") == reply.count("03:00") == 1 and "T22" not in reply
+        reply = readonly(dm, "有哪些管缆类型？")
+        menu = worksheet_options.visible_menu(dm)
+        assert all(name in reply for name in menu["items"]) and "序号" in reply
+        dm.process("第二种")
+        assert dm.task_state["cable_type"] == menu["items"][1]
+
+
+def test_operator_labels_a_coordinate_in_the_next_turn():
+    dm = manager(KnowledgeBase())
+    dm.process("创建管缆埋设")
+    before = dm.slot_store.version
+    reply = dm.process("纬度：22.5432，经度：114.0578")
+    assert all(w in reply for w in ("22.5432", "114.0578", "起点", "终点"))
+    assert dm.slot_store.version == before
+    resumed = manager(dm.kb)
+    resumed.load_snapshot(dm.export_snapshot(), resume_draft=True)
+    dm = resumed
+    dm.process("终点")
+    assert dm.task_state["end_point"] == {"lat": 22.5432, "lon": 114.0578}
+    assert not dm.task_state.get("start_point")
+    assert dm.slot_store.version == before + 1
+
+
+@pytest.mark.parametrize("intervening", ["终点？", "有哪些管缆类型？", "水深300米"])
+def test_point_confirmation_is_bound_to_its_turn(intervening):
+    dm = manager(KnowledgeBase())
+    dm.process("创建管缆埋设")
+    dm.process("纬度：22.5432，经度：114.0578")
+    pending = dm.conversation_history[-1].copy()
+    dm.process(intervening)
+    if intervening == "水深300米":
+        assert dm.task_state["water_depth"] == 300
+        # An old history row resurfacing after a draft edit must be harmless.
+        dm.conversation_history.append(pending)
+    if intervening != "终点？":
+        dm.process("起点")
+    assert not dm.task_state.get("start_point") and not dm.task_state.get("end_point")
+
+
+def test_prompted_coordinate_uses_the_named_endpoint():
+    dm = manager(KnowledgeBase())
+    for message in ("创建管缆埋设任务", "2个小时后开始，持续3小时", "水深300米", "有哪些管缆类型？", "光纤通信缆"):
+        dm.process(message)
+    assert dm.conversation_history[-1]["option_prompt"]["field"] == "start_point"
+    dm.process("纬度：22.5432，经度：114.0578")
+    assert dm.task_state["start_point"] == {"lat": 22.5432, "lon": 114.0578}
+    assert not dm.task_state.get("end_point")

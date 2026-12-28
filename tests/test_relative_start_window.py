@@ -59,7 +59,8 @@ def test_reported_window_and_followup(drafts, plan, text):
         assert_window(dm, want)
         assert dm.task_state["water_depth"] == 500 and dm.slot_store.version == before + 1
         assert dm.last_turn_result["committed"] == dict(zip(KEYS, want), water_depth=500)
-        assert "请补充开始" not in reply and all(v in reply for v in want)
+        assert "请补充开始" not in reply
+        assert all(v in reply for v in ("2026年12月23日 21:13:57", "次日 02:13:57", "5 小时"))
     dm = restored(dm)
     dm.llm.default_extraction = dict(extraction_result(slot_candidate("start_time", want[0], raw_value="两小时后开始")),
                                     time_relation=dict(has_duration=True, duration_seconds=7200,

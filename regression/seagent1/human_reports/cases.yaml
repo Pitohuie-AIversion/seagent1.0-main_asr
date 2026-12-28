@@ -53,3 +53,38 @@ H08:
   observed: 推荐了一台最大水深 500 米的机型，选回后却报单目相机错误。
   expected: 按 600 米筛选系列；选回超深机型时解释水深限制，可用机型选回后确认设备并保留已选工具。
   nodes: [tests/test_novice_workbench.py::test_admin_depth_tools_and_model_selection]
+H09:
+  source: 用户对话体验反馈，图 1。
+  evidence: [regression/seagent1/human_reports/conversation/turn-1.png]
+  input: 能创建什么任务？
+  observed: 仅返回任务名称列表。
+  expected: 显示真实可选项并自然引导用户按名称或序号选回。
+  nodes: [tests/test_admin_context_routes.py::test_operator_guided_burial_conversation]
+H10:
+  source: 用户对话体验反馈，图 2。
+  evidence: [regression/seagent1/human_reports/conversation/turn-2.png]
+  input: 创建管缆埋设
+  observed: 建草稿后多次重复“管缆埋设”，解释像设备规则。
+  expected: 确认草稿并简洁解释类别依据，再询问排期。
+  nodes: [tests/test_admin_context_routes.py::test_operator_guided_burial_conversation]
+H11:
+  source: 用户对话体验反馈，图 3。
+  evidence: [regression/seagent1/human_reports/conversation/turn-3.png]
+  input: 明天22点开始，预计持续5小时
+  observed: 同一对起止时刻重复两次，使用 ISO 时间和 300 分钟。
+  expected: 按工单实际时刻只确认一次，保留五小时和跨午夜含义。
+  nodes: [tests/test_admin_context_routes.py::test_operator_guided_burial_conversation]
+H12:
+  source: 用户对话体验反馈，图 4。
+  evidence: [regression/seagent1/human_reports/conversation/turn-4.png]
+  input: 有哪些管缆类型？
+  observed: 只列目录名称，没有承接用户的选择。
+  expected: 列出本单合法类型并支持按名称或序号接着填写。
+  nodes: [tests/test_admin_context_routes.py::test_operator_guided_burial_conversation]
+H13:
+  source: 用户对话体验反馈，图 5。
+  evidence: [regression/seagent1/human_reports/conversation/turn-5.png]
+  input: 纬度：22.5432，经度：114.0578
+  observed: 只提示未修改和标注要求，没有说明已经理解的内容。
+  expected: 说明尚缺坐标用途，用户只需确认起点或终点即可使用刚才的坐标。
+  nodes: [tests/test_admin_context_routes.py::test_operator_labels_a_coordinate_in_the_next_turn]

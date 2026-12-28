@@ -1,4 +1,5 @@
 """Provenance for verified worksheet values, captured at the draft write boundary."""
+from .simulated_time import get_business_timezone
 from .task_time import task_instant
 
 END = "end_time"
@@ -24,6 +25,34 @@ def protects_end(records, state, timing):
     return prior.get("kind") == "explicit_end" and timing and any(
         c["canonical_key"] == END and c["resolution_method"] == "duration_arithmetic"
         and c["normalized_value"] != prior["value"] for c in timing.candidates)
+
+
+def duration_reply(record, previous):
+    """Describe the verified window once, using the work order's local clock."""
+    zone = get_business_timezone()
+    start = task_instant(record["inputs"]["start_time"], zone).astimezone(zone)
+    end = task_instant(record["value"], zone).astimezone(zone)
+    days = (end.date() - start.date()).days
+    end_day = {0: "", 1: "次日 "}.get(days, f"{end.year}年{end.month}月{end.day}日 ")
+    hours, rest = divmod(record["duration_seconds"], 3600)
+    minutes, seconds = divmod(rest, 60)
+    duration = "".join(f"{n} {unit}" for n, unit in ((hours, "小时"), (minutes, "分钟"), (seconds, "秒")) if n)
+
+    def clock(value):
+        return value.strftime("%H:%M:%S" if value.second else "%H:%M")
+
+    changed = []
+    for key, label in (("start_time", "开始"), ("end_time", "结束")):
+        if key in previous:
+            try:
+                old = task_instant(previous[key], zone).astimezone(zone)
+                when = f"{old.year}年{old.month}月{old.day}日 {clock(old)}"
+            except (TypeError, ValueError):
+                when = str(previous[key])
+            changed.append(f"{when}{label}")
+    lead = "原定" + "、".join(changed) + "。现在调整为" if changed else "时间记好了："
+    return (f"{lead}{start.year}年{start.month}月{start.day}日 {clock(start)} 开工，"
+            f"预计{end_day}{clock(end)} 收工，共 {duration}。")
 
 
 def committed(before, state, slots, timing, unit, area, unique_matches, template_label):
@@ -67,8 +96,10 @@ def committed(before, state, slots, timing, unit, area, unique_matches, template
             if key == "equipment_class":
                 names = {"inspection": "巡检", "tree_operation": "采油树操作", "cable_burial": "管缆埋设"}
                 reason = "、".join(names.get(cap, cap) for cap in capabilities)
-                requirement = f"「{task}」需要设备具备{reason}能力。" if reason else f"按「{task}」的设备目录筛选，"
-                zh = f"{requirement}当前匹配的机器人类别只有{value}。"
+                if reason and reason not in value:
+                    zh = f"这项作业需要{reason}能力，当前只有{value}符合。"
+                else:
+                    zh = f"按这项作业的要求，目前只有{value}这一类符合。"
                 en = f"{value} is the only robot class in the directory matching the capabilities required by {task}."
             elif key == "equipment_family":
                 zh = f"这个类别中，符合本次任务要求的系列只有{value}。"

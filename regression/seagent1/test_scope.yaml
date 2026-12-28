@@ -256,6 +256,10 @@ modules:
   excel:09,11:
   - regression/seagent1/batch0_baseline.py
 overrides:
+  tests/test_admin_context_routes.py:
+    system:
+    - test_point_confirmation_is_bound_to_its_turn
+    - test_prompted_coordinate_uses_the_named_endpoint
   regression/seagent1/test_task_urgency.py:
     legacy:
     - test_direct_expedite_overrides_read_and_takes_effect_in_that_turn

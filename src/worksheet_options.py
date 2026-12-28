@@ -117,7 +117,7 @@ def options(dm, kind):
     return LABELS[kind][bool(english)] + ("." if english else "。"), names
 
 
-def show(dm, kind, message, request_id, *, prefix="", task_choices=None):
+def show(dm, kind, message, request_id, *, prefix="", task_choices=None, introduction=None):
     if (kind != "oilfield_catalogue" and dm.mode == "normal" and dm.phase not in {"done", "rejected"}
             and dm.dialogue_mode != "task_collection"):
         dm._switch_dialogue_mode("task_collection", source="user_input", reason="查看本单候选")
@@ -132,7 +132,14 @@ def show(dm, kind, message, request_id, *, prefix="", task_choices=None):
         head = reply.split(": ", 1)[0] if dm._reply_in_english else reply.split("：", 1)[0]
         if kind == "oilfield_choices" and dm.task_state.get("water_depth") is None:
             head += " (depth not yet provided)" if dm._reply_in_english else "（尚未按作业水深筛选）"
-        reply = head.rstrip(".。") + "\n" + "\n".join(f"{i}. {name}" for i, name in enumerate(items, 1))
+        head = head.rstrip(".。")
+        if introduction:
+            head = introduction
+        elif not dm._reply_in_english and kind == "tasks" and not dm.task_state.get("task_type_key"):
+            head = "我可以帮你建下面这些工单。你想做哪一项？告诉我名称或序号就行。"
+        elif not dm._reply_in_english and kind == "cables":
+            head = "这次作业用的是哪种管缆？可以直接说名称，也可以选序号。"
+        reply = head + "\n" + "\n".join(f"{i}. {name}" for i, name in enumerate(items, 1))
     if prefix:
         reply = prefix + "\n\n" + reply
     if prefix and dm.conversation_history and dm.conversation_history[-1].get("role") == "assistant":
@@ -147,16 +154,12 @@ def show(dm, kind, message, request_id, *, prefix="", task_choices=None):
 
 
 def ask_task_choice(dm, message, request_id, items=None):
-    reply = show(dm, "tasks", message, request_id, task_choices=items)
+    prompt = ("采油树操作分为插入和拔出。你准备做哪一项？" if items
+              else "你打算做管缆巡检、管缆埋设，还是采油树控制面板操作？选定后我再建单。")
+    reply = show(dm, "tasks", message, request_id, task_choices=items, introduction=prompt)
     menu = last_row(dm).get("option_menu")
     if menu:
         menu["needs_task_choice"] = True
-    if items:
-        prompt = "采油树操作需要区分插入和拔出。你准备做哪一项？"
-    else:
-        prompt = "你打算做管缆巡检、管缆埋设，还是采油树控制面板操作？选定后我再建单。"
-    reply = prompt + "\n" + reply
-    last_row(dm)["content"] = reply
     return reply
 
 
@@ -171,7 +174,8 @@ def choose(dm, menu, message, request_id):
     names = menu["items"]
     selected_text = re.sub(r"^(?:那就|我就|我|就)?(?:选择|选用|选|用)\s*", "", text)
     choice = next((x for x in names if x.casefold() == selected_text.casefold()), None)
-    ordinal = device_authorization.ordinal_choice(text)
+    ordinal_text = re.sub(r"种(?=[吧。！!]*$)", "项", text) if menu["kind"] in {"tasks", "cables"} else text
+    ordinal = device_authorization.ordinal_choice(ordinal_text)
     number = ordinal.position if ordinal else None
     if number is None and text.isdecimal() and len(text) <= 4:
         number = int(text)
@@ -236,15 +240,24 @@ def handle(dm, message, request_id):
         return combined
     text = message.strip().rstrip("。？?!！").lower()
     last = last_row(dm)
+    clarification = last.get("route_point_choice")
+    if current(dm, clarification) and dm.phase not in {"done", "rejected"}:
+        endpoint = re.fullmatch(r"(?:这(?:个)?是|是|作为(?:路线的)?|设为|记为)?(起点|终点)[。！!]*", message.strip())
+        if endpoint:
+            from .coord_parser import parse_coord_value
+            point = parse_coord_value(clarification.get("point"))
+            if point:
+                command = f"{endpoint[1]}({point['lat']},{point['lon']})"
+                return dm._process_task_requests(command, request_id)
     menu = last.get("option_menu")
     prompt = last.get("option_prompt")
     if current(dm, prompt) and prompt.get("field") in {"start_point", "end_point"}:
-        from .coord_parser import parse_coord_value
-        if re.fullmatch(r"\d+(?:\.\d+)?\s*[NSEW]\s*[,，/]?\s*\d+(?:\.\d+)?\s*[NSEW]", text, re.I):
-            point = parse_coord_value(text)
-            if point:
-                label = "起点" if prompt["field"] == "start_point" else "终点"
-                return dm._process_task_requests(f"{label}({point['lat']},{point['lon']})", request_id)
+        from .coord_parser import inspect_route
+        # Use only an entire, valid point when the immediately preceding question named one end.
+        point = inspect_route(message.strip().rstrip("。！!"), {}).unassigned_point
+        if point:
+            label = "起点" if prompt["field"] == "start_point" else "终点"
+            return dm._process_task_requests(f"{label}({point['lat']},{point['lon']})", request_id)
     if (not dm.task_state.get("task_type_key") and dm.phase == "collecting" and not dm._job_choices
             and unspecified_project(message, dm.kb.get_all_task_type_values())):
         return ask_task_choice(dm, message, request_id)

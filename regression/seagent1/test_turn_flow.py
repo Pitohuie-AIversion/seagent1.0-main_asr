@@ -109,7 +109,12 @@ def test_batch4_replay(case, kb, monkeypatch, tmp_path):
             "inputs": {"start_time": start}, "duration_seconds": 7200, "zh": zh,
             "en": f"Starting at {start}, a duration of 120 minutes gives an end of {end}.",
         }}
-        reply = expected["receipt"]["reply"].replace("具体机号暂未选择。", "具体机号暂未选择。\n" + zh)
+        old_window = ("✅ 已记录：开始时间已从2026-12-23T17:00:00改为2026-12-23T14:05:00。\n"
+                      "✅ 已记录：结束时间已从2026-12-23T18:00:00改为2026-12-23T16:05:00。")
+        new_window = ("原定2026年12月23日 17:00开始、2026年12月23日 18:00结束。"
+                      "现在调整为2026年12月23日 14:05 开工，预计16:05 收工，共 2 小时。")
+        assert expected["receipt"]["reply"].count(old_window) == 1
+        reply = expected["receipt"]["reply"].replace(old_window, new_window)
         expected["receipt"]["reply"] = expected["history"][-1]["content"] = reply
     assert json.loads(json.dumps(result)) == expected
     assert not list(tmp_path.rglob("task_intent_*.json"))

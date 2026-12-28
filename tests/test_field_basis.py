@@ -10,7 +10,7 @@ def test_midnight_basis_and_conflicting_manual_end():
     reply = dm.process("开始时间改为2027-01-12T23:00，持续2小时")
     slots = {s["key"]: s for s in build_frontend_ui_state(dm)["slots"]}
     record = slots["end_time"]["basis"]
-    assert "120 分钟" in reply and record["value"].startswith("2027-01-13T01:00")
+    assert "2 小时" in reply and "次日 01:00" in reply and record["value"].startswith("2027-01-13T01:00")
     other = manager(dm.kb)
     other.load_snapshot(dm.export_snapshot(), resume_draft=True)
     assert {s["key"]: s for s in build_frontend_ui_state(other)["slots"]}["end_time"]["basis"] == record

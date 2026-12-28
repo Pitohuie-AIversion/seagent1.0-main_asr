@@ -66,7 +66,11 @@ def test_x09_x11_carry_and_inverse_shift_after_restore(kb, day, following):
             reply = dm.process(message)
             want = tuple(f"{following}T{x}:00" for x in (start, end))
             assert_window(dm, want)
-            assert all(x in reply for x in want), reply
+            if message.startswith("半小时后"):
+                date = datetime.fromisoformat(following)
+                assert f"{date.year}年{date.month}月{date.day}日 {start}" in reply and f"{end} 收工" in reply
+            else:
+                assert all(x in reply for x in want), reply
 
 
 @pytest.mark.parametrize("spec", TASKS)

@@ -470,6 +470,7 @@ class RouteEdit:
     issue: str = ""
     reference: bool = False
     deferred: tuple[str, ...] = ()
+    unassigned_point: dict[str, float] | None = None
 
     def reconcile(self, extraction, text):
         if not self.points:
@@ -524,7 +525,12 @@ def _ordered_route(text, current):
         return RouteEdit(issue=_INVALID_ROUTE)
     fields = list(ROUTE_KEYS) if header else [k for k in ROUTE_KEYS if not is_coord_value(current.get(k))]
     if len(fields) != len(values):
-        return RouteEdit(issue="未修改坐标。请明确标注起点或终点。")
+        if len(values) == 1:
+            point = values[0]
+            return RouteEdit(issue=(f"我读到了纬度 {point['lat']}、经度 {point['lon']}，"
+                                    "只是还不确定该填在哪一栏。这是路线的起点还是终点？"),
+                             unassigned_point=point)
+        return RouteEdit(issue="这两组坐标分别对应哪一端？请标明起点和终点，我再更新路线。")
     return RouteEdit(dict(zip(fields, values)), standalone=True)
 
 

@@ -3188,7 +3188,12 @@ class DialogueManager:
             self._pending_urgency = pending_urgency
             if not route_edit.issue and plan and plan.operation == "READ" and has_business_question(route_text):
                 return self._handle_non_task_route(route_text, route, request_id)
-            return self._record_urgency_reply(user_message, route_edit.issue or "本轮未修改起止坐标。")
+            reply = self._record_urgency_reply(user_message, route_edit.issue or "本轮未修改起止坐标。")
+            if route_edit.unassigned_point:
+                self.conversation_history[-1]["route_point_choice"] = dict(
+                    worksheet_options.binding(self), point=route_edit.unassigned_point,
+                )
+            return reply
         if form.question or form.hold:
             decision_trace.hold("form_reference")
             self._pending_urgency = pending_urgency
@@ -4664,6 +4669,7 @@ class DialogueManager:
         reply = self._receipt_reply(
             request_id, state_before_turn, accepted_updates, turn_unresolved, missing,
             prefix=reply, urgency_changed=self.mode != mode_before, basis_updates=basis_updates,
+            creating=bool(ordinary_draft_task and urgency_mode is None),
             asks_missing=asks_missing,
             explicit_tool_edit=bool(tools.edits),
             tool_receipt=(("已取消工具修改，候选清单未写入任务状态。" if resolution == "cancel" else "")
@@ -4856,7 +4862,7 @@ class DialogueManager:
             if self._reply_in_english:
                 reply = f"Created a draft for {EN_MISSION_VALUES.get(task_name, task_name)}."
             else:
-                reply = f"已创建「{task_name}」草稿。"
+                reply = f"{task_name}的草稿建好了。"
         elif scoped:
             reply = self._current_urgency_summary()
         else:
@@ -4879,7 +4885,7 @@ class DialogueManager:
     # --------------------------------------------------------------------------
     # 参数更新与规范化
     # --------------------------------------------------------------------------
-    def _receipt_reply(self, request_id, before, accepted, unresolved, missing, *, prefix="", urgency_changed=False, asks_missing=False, tool_receipt="", basis_updates=None, explicit_tool_edit=True):
+    def _receipt_reply(self, request_id, before, accepted, unresolved, missing, *, prefix="", urgency_changed=False, asks_missing=False, tool_receipt="", basis_updates=None, explicit_tool_edit=True, creating=False):
         english = self._reply_in_english
         labels = EN_FIELD_LABELS if english else FIELD_LABELS
         aliases = _field_aliases(missing, labels)
@@ -4897,16 +4903,18 @@ class DialogueManager:
         if pending_keys := evidence.pending(self.slot_store.unresolved):
             receipt["field_review"] = sorted(pending_keys)
         self.last_turn_result = receipt
-        creating = prefix.startswith(("已创建「", "Created a draft for "))
-        if creating and set(receipt["committed"]) == {"task_type"}:
-            prefix = "Draft created." if english else "已创建草稿。"
+        if creating and english and set(receipt["committed"]) == {"task_type"}:
+            prefix = "Draft created."
         lines = [prefix] if prefix else []
         explained_robot_fields = {key for key, item in (basis_updates or {}).items()
                                   if item["kind"] == "unique_robot_option"}
+        window = (basis_updates or {}).get("end_time", {})
+        spoken_times = {"start_time", "end_time"} if not english and window.get("kind") == "duration" else set()
         if basis_updates:
             receipt["field_basis"] = basis_updates
             lang = "en" if english else "zh"
-            lines.extend(dict.fromkeys(item[lang] for item in basis_updates.values()
+            lines.extend(dict.fromkeys(field_basis.duration_reply(item, receipt["previous"]) if spoken_times and item["kind"] == "duration"
+                                       else item[lang] for item in basis_updates.values()
                                        if item["kind"] not in {"explicit_end", "explicit_window"}))
         if "equipment_type" in explained_robot_fields and not self.task_state.get("equipment_unit_id"):
             lines.append("Please choose the individual unit." if english else "具体机号还需你选择。")
@@ -4915,6 +4923,8 @@ class DialogueManager:
         display = self._get_committed_update_display_values(receipt["committed"])
         previous_display = self._get_committed_update_display_values(receipt["previous"])
         for key in receipt["previous"]:
+            if key in spoken_times:
+                continue
             if tool_receipt and key == "payload":
                 continue
             old, value = previous_display[key], display[key]
@@ -4926,6 +4936,8 @@ class DialogueManager:
                 lines.append(f"{labels[key]} changed from {old} to {value}.")
         for key, rendered in self._get_committed_update_display_values(receipt["unchanged"]).items():
             # Revalidating the retained loadout is part of selecting a robot.
+            if key in spoken_times:
+                continue
             if key == "payload" and (tool_receipt or ("equipment_type" in accepted and not explicit_tool_edit)):
                 continue
             lines.append(f"{labels[key]} unchanged: {rendered}." if english
@@ -4939,8 +4951,8 @@ class DialogueManager:
             missing_fields=missing or ([] if self.task_state.get("task_type_key") else None),
             list_all_missing=self.mode == "emergency", urgency_changed=urgency_changed or bool(lines),
             display_updates=display,
-            described=explained_robot_fields | set(receipt["previous"]) | ({"payload"} if tool_receipt else set()) | (
-                {"task_type"} if creating and len(receipt["committed"]) > 1 else set()
+            described=spoken_times | explained_robot_fields | set(receipt["previous"]) | ({"payload"} if tool_receipt else set()) | (
+                {"task_type"} if creating and (not english or len(receipt["committed"]) > 1) else set()
             ),
             classified=True, asks_missing=asks_missing,
         )
