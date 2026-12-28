@@ -175,6 +175,16 @@ def explicit_draft_task(text: str, supported_task_types: Iterable[str]) -> str |
                      + re.escape(name) + r"(?:任务|作业)?", clause.strip())
         for clause in clauses for name in direct_names
     )
+    # A scheduling instruction can follow the named job in a separate clause (INT-24).
+    # Bind the instruction to that job, so an unrelated request cannot adopt a task mention.
+    if not direct:
+        for name in direct_names:
+            if re.fullmatch(
+                r"(?:今天|明天|后天)?(?:我|我们)?(?:就)?(?:要|需要|想)做\s*"
+                + re.escape(name) + r"(?:任务|作业)?[，,。；;]\s*(?:请|麻烦)?(?:帮我|给我)安排(?:一下)?[。！!\s]*",
+                actionable.strip(),
+            ):
+                return analyze_task_request(name, names).detected_task_types[0]
     if not direct and not any(_DRAFT_ACTION.fullmatch(clause.strip()) for clause in clauses):
         return None
     tasks = analyze_task_request(actionable, names).detected_task_types
