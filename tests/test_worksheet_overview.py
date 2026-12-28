@@ -36,7 +36,9 @@ def test_complete_worksheet_from_top_of_sidebar(tmp_path):
     const basis = document.querySelector('.field-basis');
     basis.querySelector('summary').click();
     const explained = basis.open && basis.innerText.includes('3 小时');
-    const wide = rail.width > innerWidth * 0.4;
+    const chat = document.querySelector('.chat-area').getBoundingClientRect();
+    const share = chat.width / (chat.width + rail.width);
+    const chatHasRoom = share >= 0.63 && share <= 0.70;
     const single = !byId('worksheetOverview') && !byId('openOverview');
     ui.slots[10] = {...slots[10],status:'conflict',candidate_value:'2号井口'};
     ui.constraint_state = {hard_violations:[{code:'C008',message:'禁入区'}]};
@@ -45,7 +47,7 @@ def test_complete_worksheet_from_top_of_sidebar(tmp_path):
     const warning = byId('constraintsCard');
     const visibleWarning = warning.getBoundingClientRect().height > 0 &&
       warning.getBoundingClientRect().top < byId('collectedCard').getBoundingClientRect().top;
-    parent.postMessage(JSON.stringify({fits, explained, wide, single, visibleWarning,
+    parent.postMessage(JSON.stringify({fits, explained, chatHasRoom, single, visibleWarning,
       conflict:conflict.includes('1号井口') && conflict.includes('2号井口')}), '*');
     """
     html = html.replace('</body>', f'<script>window.addEventListener("load", () => {{ {exercise} }});</script></body>')
