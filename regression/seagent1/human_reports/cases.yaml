@@ -88,3 +88,10 @@ H13:
   observed: 只提示未修改和标注要求，没有说明已经理解的内容。
   expected: 说明尚缺坐标用途，用户只需确认起点或终点即可使用刚才的坐标。
   nodes: [tests/test_admin_context_routes.py::test_operator_labels_a_coordinate_in_the_next_turn]
+H14:
+  source: 18666 上的人工试用反馈，版本 395800b。
+  evidence: [regression/seagent1/human_reports/conversation/c008-endpoint.png]
+  input: 在管缆埋设草稿补录终点北纬 22.5432 度、东经 114.0578 度。
+  observed: 确认坐标后先问作业机器人系列，随后又提示 C008 硬性违规。
+  expected: 保留坐标回执并说明禁入区限制及修改办法。待用户更正位置、校验通过后再询问机器人系列。
+  nodes: [tests/test_admin_context_routes.py::test_forbidden_endpoint_pauses_intake_until_corrected]

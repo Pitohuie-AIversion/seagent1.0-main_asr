@@ -121,3 +121,32 @@ def test_prompted_coordinate_uses_the_named_endpoint():
     dm.process("纬度：22.5432，经度：114.0578")
     assert dm.task_state["start_point"] == {"lat": 22.5432, "lon": 114.0578}
     assert not dm.task_state.get("end_point")
+
+
+def test_forbidden_endpoint_pauses_intake_until_corrected():
+    dm = manager(KnowledgeBase())
+    for message in ("创建管缆埋设", "2个小时后开始，持续3小时", "水深300米", "有哪些管缆类型？",
+                    "光纤通信缆", "起点(20.81,115.73)"):
+        dm.process(message)
+    assert dm.conversation_history[-1]["option_prompt"]["field"] == "end_point"
+    reply = dm.process("纬度：22.5432，经度：114.0578")
+    lines = [line.strip() for line in reply.splitlines() if line.strip()]
+    assert lines == [
+        "✅ 已记录：结束点经纬度：北纬 22.5432 度，东经 114.0578 度。",
+        "⛔ 硬性违规 [C008] 禁入区约束",
+        "您指定的任务位置位于禁入区内，无法在该区域执行水下作业。请修改油田位置或管缆位置至非禁入区域。",
+    ]
+    assert dm.phase == "blocked_hard" and "option_prompt" not in dm.conversation_history[-1]
+    assert dm.task_state["end_point"] == {"lat": 22.5432, "lon": 114.0578}
+
+    resumed = manager(dm.kb)
+    resumed.load_snapshot(dm.export_snapshot(), resume_draft=True)
+    reply = resumed.process("纬度：22.5433，经度：114.0578")
+    assert resumed.phase == "blocked_hard" and "C008" in reply and "机器人系列" not in reply
+    assert resumed.task_state["end_point"] == {"lat": 22.5433, "lon": 114.0578}
+    assert "option_prompt" not in resumed.conversation_history[-1]
+    reply = resumed.process("纬度：20.82，经度：115.74")
+    assert resumed.task_state["start_point"] == {"lat": 20.81, "lon": 115.73}
+    assert resumed.task_state["end_point"] == {"lat": 20.82, "lon": 115.74}
+    assert resumed.phase == "collecting" and "C008" not in reply
+    assert "机器人系列" in reply and resumed.conversation_history[-1]["option_prompt"]["field"] == "equipment_family"

@@ -251,12 +251,13 @@ def handle(dm, message, request_id):
                 return dm._process_task_requests(command, request_id)
     menu = last.get("option_menu")
     prompt = last.get("option_prompt")
-    if current(dm, prompt) and prompt.get("field") in {"start_point", "end_point"}:
+    point_prompt = last.get("route_correction") if dm.phase == "blocked_hard" else prompt
+    if current(dm, point_prompt) and point_prompt.get("field") in {"start_point", "end_point"}:
         from .coord_parser import inspect_route
-        # Use only an entire, valid point when the immediately preceding question named one end.
+        # Bind a bare coordinate only to the endpoint identified by the preceding turn.
         point = inspect_route(message.strip().rstrip("。！!"), {}).unassigned_point
         if point:
-            label = "起点" if prompt["field"] == "start_point" else "终点"
+            label = "起点" if point_prompt["field"] == "start_point" else "终点"
             return dm._process_task_requests(f"{label}({point['lat']},{point['lon']})", request_id)
     if (not dm.task_state.get("task_type_key") and dm.phase == "collecting" and not dm._job_choices
             and unspecified_project(message, dm.kb.get_all_task_type_values())):

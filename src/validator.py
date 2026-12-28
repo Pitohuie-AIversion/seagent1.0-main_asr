@@ -1370,7 +1370,7 @@ class TaskValidator:
                     if env_info.get("forbidden") is True:
                         return Violation(
                             c["id"], c["name"], c["violation_message"].strip(),
-                            c["severity"], rel_fields, check_type=check
+                            c["severity"], rel_fields, check_type=check, observed_value={field_name: coords}
                         )
 
         elif check == "dvl_high_risk":

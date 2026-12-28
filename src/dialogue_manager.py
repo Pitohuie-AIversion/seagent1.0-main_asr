@@ -2654,6 +2654,8 @@ class DialogueManager:
         return reply
 
     def _next_intake_question(self, missing):
+        if self.phase == "blocked_hard":
+            return self._ensure_constraint_details("", {"type": "hard", "violations": self._blocking_violations}).strip()
         window = times.review(self.slot_store.unresolved)
         deferred = getattr(self, "deferred_guidance", ())
         prompt = intake_guidance.next_question(missing, getattr(self, "_reply_in_english", False), deferred,
@@ -4692,7 +4694,13 @@ class DialogueManager:
             reply, route_text, route.interaction_plan, request_id, asks_missing=asks_missing,
             off_topic=draft_turn.off_topic or request_scope == "mixed_off_topic",
         )
-        return self._record_urgency_reply(user_message, reply)
+        self._record_urgency_reply(user_message, reply)
+        if self.phase == "blocked_hard" and len(route_edit.points) == 1:
+            field, point = next(iter(route_edit.points.items()))
+            if any(v.check_type == "forbidden_area" and v.observed_value == {field: point}
+                   for v in constraint_context["violations"]):
+                self.conversation_history[-1]["route_correction"] = dict(worksheet_options.binding(self), field=field)
+        return reply
 
     def _append_draft_advice(self, reply, route_text, plan, request_id, *, asks_missing, off_topic):
         """Answer follow-ups against committed state without claiming any further writes."""
@@ -4916,7 +4924,8 @@ class DialogueManager:
             lines.extend(dict.fromkeys(field_basis.duration_reply(item, receipt["previous"]) if spoken_times and item["kind"] == "duration"
                                        else item[lang] for item in basis_updates.values()
                                        if item["kind"] not in {"explicit_end", "explicit_window"}))
-        if "equipment_type" in explained_robot_fields and not self.task_state.get("equipment_unit_id"):
+        intake_paused = self.phase in {"blocked_hard", "rejected"}
+        if not intake_paused and "equipment_type" in explained_robot_fields and not self.task_state.get("equipment_unit_id"):
             lines.append("Please choose the individual unit." if english else "具体机号还需你选择。")
         if tool_receipt:
             lines.append(tool_receipt)
@@ -4946,9 +4955,13 @@ class DialogueManager:
             if tool_receipt and key == "payload":
                 continue
             lines.append(f"Cleared: {labels[key]}." if english else f"已清除：{labels[key]}。")
+        # Keep the complete checklist in the receipt. Only the conversational follow-up waits.
+        conversational_missing = missing or ([] if self.task_state.get("task_type_key") else None)
+        if intake_paused and not asks_missing:
+            conversational_missing = None
         summary = self._ground_write_reply(
             "", accepted_updates=receipt["committed"], unresolved_inputs=diagnostics,
-            missing_fields=missing or ([] if self.task_state.get("task_type_key") else None),
+            missing_fields=conversational_missing,
             list_all_missing=self.mode == "emergency", urgency_changed=urgency_changed or bool(lines),
             display_updates=display,
             described=spoken_times | explained_robot_fields | set(receipt["previous"]) | ({"payload"} if tool_receipt else set()) | (
