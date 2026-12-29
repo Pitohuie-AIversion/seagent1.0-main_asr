@@ -24,7 +24,8 @@ def test_complete_worksheet_from_top_of_sidebar(tmp_path):
       ['wellhead_id','井口','1号井口'], ['payload','携带工具',null]
     ].map(([key,label,value]) => ({key, label:{zh:label}, value, status:value === null ? 'missing' : 'valid'}));
     slots[6].basis = {zh:'开工后 3 小时'};
-    const ui = {task_type_key:'tree_panel_insertion',phase:'collecting',slots,actions:{}};
+    slots[11].guidance = {kind:'conversation', term:'携带工具', deferred:false};
+    const ui = {task_type_key:'tree_panel_insertion',phase:'collecting',slots,actions:{can_modify:true}};
     const data = {session_id:'test', ui_state:ui};
     updateSidebar(data, 'reply');
     const rail = byId('sidebar').getBoundingClientRect();
@@ -34,8 +35,17 @@ def test_complete_worksheet_from_top_of_sidebar(tmp_path):
       return rect.height > 0 && rect.top >= rail.top && rect.bottom <= rail.bottom;
     });
     const basis = document.querySelector('.field-basis');
-    basis.querySelector('summary').click();
-    const explained = basis.open && basis.innerText.includes('3 小时');
+    const row = basis.closest('.field-row');
+    const toggle = row.querySelector('button[aria-controls="' + basis.id + '"]');
+    const closed = toggle.getBoundingClientRect();
+    toggle.click();
+    const open = toggle.getBoundingClientRect();
+    const explained = !basis.hidden && basis.innerText.includes('3 小时') &&
+      toggle.getAttribute('aria-expanded') === 'true' && basis.getBoundingClientRect().top >= open.bottom;
+    const pinned = Math.abs(closed.right - row.getBoundingClientRect().right) < 2 &&
+      closed.left === open.left && closed.top === open.top;
+    toggle.click();
+    const collapsed = basis.hidden && toggle.getAttribute('aria-expanded') === 'false';
     const chat = document.querySelector('.chat-area').getBoundingClientRect();
     const share = chat.width / (chat.width + rail.width);
     const chatHasRoom = share >= 0.63 && share <= 0.70;
@@ -47,7 +57,11 @@ def test_complete_worksheet_from_top_of_sidebar(tmp_path):
     const warning = byId('constraintsCard');
     const visibleWarning = warning.getBoundingClientRect().height > 0 &&
       warning.getBoundingClientRect().top < byId('collectedCard').getBoundingClientRect().top;
-    parent.postMessage(JSON.stringify({fits, explained, chatHasRoom, single, visibleWarning,
+    const guidanceText = byId('missingFields').innerText;
+    const noRedundantWhyPrompt = !guidanceText.includes('为什么要填') &&
+      !guidanceText.includes('Why is this needed?') &&
+      byId('missingFields .intake-panel')?.querySelector('form') !== null;
+    parent.postMessage(JSON.stringify({fits, explained, pinned, collapsed, chatHasRoom, single, visibleWarning, noRedundantWhyPrompt,
       conflict:conflict.includes('1号井口') && conflict.includes('2号井口')}), '*');
     """
     html = html.replace('</body>', f'<script>window.addEventListener("load", () => {{ {exercise} }});</script></body>')

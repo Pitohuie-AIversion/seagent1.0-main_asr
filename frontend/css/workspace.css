@@ -1386,11 +1386,22 @@ button[data-icon], a[data-icon] { justify-content: center; }
 #collectedFields .field-row, #missingFields .field-row { padding-block: 4px; }
 #collectedFields .field-value ul { margin: 0; padding-inline-start: 16px; }
 #collectedFields summary { cursor: pointer; font-size: 12px; color: var(--text-secondary); }
+#collectedFields .field-basis { margin: 0; }
+#collectedFields .field-basis-toggle {
+  justify-self: end; min-height: 22px; padding: 0 2px; border: 0; background: transparent;
+  box-shadow: none; color: var(--text-secondary); font-size: 12px;
+}
+#collectedFields .field-basis-toggle:hover { text-decoration: underline; }
+.field-basis-toggle::before {
+  content: ''; display: inline-block; margin-inline-end: 5px; vertical-align: .08em;
+  border-block: 4px solid transparent; border-inline-start: 6px solid currentColor;
+}
+.field-basis-toggle[aria-expanded="true"]::before { transform: rotate(90deg); }
 @container worksheet (min-width: 390px) {
   #collectedFields .field-row:has(> .field-value) {
     grid-template-columns: minmax(7em, 29%) minmax(0, 1fr) auto;
   }
-  #collectedFields .field-row > .field-basis:not([open]) { grid-column: 3; grid-row: 1; }
+  #collectedFields .field-row > .field-basis-toggle { grid-column: 3; grid-row: 1; }
   #missingCard:has(#missingFields > .field-row:only-child) {
     display: grid; grid-template-columns: auto 1fr; align-items: baseline; column-gap: 12px;
   }

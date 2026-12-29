@@ -1098,12 +1098,23 @@ Please describe your operational requirements directly, or ask the question you 
         }
         row.appendChild(valueSpan);
         if (slot.basis) {
-          const details = document.createElement('details');
-          details.className = 'field-basis';
-          const heading = document.createElement('summary');
-          heading.textContent = currentLang === 'en' ? 'Why this value?' : '填写依据';
-          details.append(heading, document.createTextNode(slot.basis[currentLang]));
-          row.appendChild(details);
+          const note = document.createElement('p');
+          note.id = 'worksheet-basis-' + slot.key;
+          note.className = 'field-basis';
+          note.textContent = slot.basis[currentLang];
+          note.hidden = true;
+
+          const toggle = document.createElement('button');
+          toggle.type = 'button';
+          toggle.className = 'field-basis-toggle';
+          toggle.textContent = currentLang === 'en' ? 'Why this value?' : '填写依据';
+          toggle.setAttribute('aria-controls', note.id);
+          toggle.setAttribute('aria-expanded', 'false');
+          toggle.addEventListener('click', () => {
+            note.hidden = !note.hidden;
+            toggle.setAttribute('aria-expanded', String(!note.hidden));
+          });
+          row.append(toggle, note);
         }
 
         if (slot.validation_error) {
@@ -1428,8 +1439,7 @@ Please describe your operational requirements directly, or ask the question you 
         window.SEAgentIntakeFields.render(row, { ...slot, guidance: slot.repair }, currentLang,
           message => { if (row.isConnected && currentCard()) sendMessage(message, { selection: true }); },
           () => messageInput.focus());
-        row.querySelector('details').open = true;
-        row.querySelector('.intake-panel details').open = true;
+        row.querySelector('details.intake-field').open = true;
       }
       const cardHost = document.getElementById('robotCandidates');
       window.renderRobotCards(cardHost, candidates, currentLang,

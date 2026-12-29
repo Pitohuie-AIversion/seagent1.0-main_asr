@@ -17,9 +17,6 @@
     const panel = element('div');
     panel.className = 'intake-panel';
     box.append(panel);
-    const help = element('details');
-    help.append(element('summary', tr('为什么要填？', 'Why is this needed?')), element('p', g.help[lang]));
-    panel.append(help);
     const form = element('form');
     panel.append(form);
     function input(label, type, hint) {

@@ -59,8 +59,11 @@ def exercise(page, url, artifact):
     summary = start.locator(":scope > summary")
     summary.focus()
     summary.press("Enter")
-    start.locator(".intake-panel summary").click()
-    assert start.locator(".intake-panel p").is_visible()
+    if not start.locator(".intake-panel").is_visible():
+        summary.click()
+    assert start.locator(".intake-panel").is_visible()
+    assert "为什么要填" not in start.locator(".intake-panel").inner_text()
+    assert "Why is this needed?" not in start.locator(".intake-panel").inner_text()
     start.locator('input[type="datetime-local"]').fill("2027-01-12T09:00")
     start.locator('input[type="number"]').fill("2")
     start.scroll_into_view_if_needed()
@@ -74,13 +77,20 @@ def exercise(page, url, artifact):
     version = saved["ui_state"]["slot_version"]
 
     basis = page.locator(".field-basis").filter(has_text="120 分钟")
-    basis.locator("summary").click()
+    toggle = page.get_by_role("button", name="填写依据", exact=True).and_(
+        page.locator(f'[aria-controls="{basis.get_attribute("id")}"]'))
+    toggle.focus()
+    closed = toggle.bounding_box()
+    toggle.press("Enter")
+    assert toggle.bounding_box() == closed and toggle.get_attribute("aria-expanded") == "true"
     assert basis.is_visible() and "11:00" in basis.inner_text()
     assert page.locator("#messages .message.user").count() == 2
     if artifact:
         basis.scroll_into_view_if_needed()
         basis.screenshot(path=str(artifact.with_name("guided-intake-basis.png")))
 
+    toggle.press("Space")
+    assert basis.is_hidden() and toggle.get_attribute("aria-expanded") == "false"
     depth = field("water_depth")
     depth.locator(":scope > summary").click()
     held = chat(depth.get_by_text("稍后填写", exact=True).click)

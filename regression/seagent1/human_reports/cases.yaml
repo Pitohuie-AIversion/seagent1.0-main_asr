@@ -131,3 +131,17 @@ H19:
   deployed_feedback: 5015223 部署到 18666 后用户反馈“是紧凑不少了，但是挤占了太多对话框的空间，太丑了”。
   expected: 聊天为桌面主栏，约占两栏合计宽度的三分之二；典型 12 项工单可在 1440×900 原面板首屏核对，依据按需展开，硬性违规优先展示。
   nodes: [tests/test_worksheet_overview.py::test_complete_worksheet_from_top_of_sidebar]
+H20:
+  source: 用户在 18666 的 88f71a0 版查看已归档工单的机器人类别，提供展开前后两张截图。
+  evidence: [regression/seagent1/human_reports/conversation/basis-closed.png, regression/seagent1/human_reports/conversation/basis-open.png]
+  input: 这个“填写依据”，展开之前按钮在右边，展开后按钮在左边，能不能优化一下，统一展示在右边
+  observed: 展开后入口从字段右端跳到左下方，再次收起需要重新定位按钮。
+  expected: 展开和收起时按钮都留在字段右侧原位，依据正文在下方显示。
+  nodes: [tests/test_worksheet_overview.py::test_complete_worksheet_from_top_of_sidebar]
+
+H21:
+  source: 用户在 18666 的 88f71a0 版查看缺失字段时的人工反馈。
+  input: 把这个“为什么要填”去掉，好多余啊，展开之后是一句废话
+  observed: 缺失字段填写面板先显示“为什么要填”，展开后内容只是重复说明可以在对话中填写。
+  expected: 缺失字段面板直接提供填写控件和操作按钮，不显示重复的“为什么要填”说明。
+  nodes: [tests/test_worksheet_overview.py::test_complete_worksheet_from_top_of_sidebar]
