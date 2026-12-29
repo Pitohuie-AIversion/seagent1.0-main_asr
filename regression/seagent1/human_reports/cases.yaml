@@ -145,3 +145,11 @@ H21:
   observed: 缺失字段填写面板先显示“为什么要填”，展开后内容只是重复说明可以在对话中填写。
   expected: 缺失字段面板直接提供填写控件和操作按钮，不显示重复的“为什么要填”说明。
   nodes: [tests/test_worksheet_overview.py::test_complete_worksheet_from_top_of_sidebar]
+
+H22:
+  source: 用户在 18444 管理员对话界面的最新聊天中实测，提供任务切换答非所问和未写入截图。
+  evidence: [regression/seagent1/human_reports/conversation/task-switch-wrong-answer.png, regression/seagent1/human_reports/conversation/task-switch-no-change.png]
+  input: 等一下，我想换一个任务。有哪些任务可选？随后选择“管缆埋设”
+  observed: 任务切换意图被答成当前机器人可搭载工具，后续选择管缆埋设又提示没有任务字段通过验证，当前草稿没有切换。
+  expected: 在有未发布草稿时识别“换一个任务/创建别的任务”，列出支持的任务类型；用户选中任务后替换当前草稿并重新核对新任务参数。
+  nodes: [tests/test_admin_context_routes.py::test_explicit_task_switch_menu_replaces_the_current_draft]

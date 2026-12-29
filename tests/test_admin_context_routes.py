@@ -201,3 +201,17 @@ def test_reported_wellhead_options_follow_the_selected_oilfield():
     assert dm.task_state["equipment_unit_id"] == "WROV-250-001"
     assert dm.task_state["wellhead_id"] == "1号井口"
     assert dm.task_state["oilfield_name"] == "陵水17-2气田"
+
+def test_explicit_task_switch_menu_replaces_the_current_draft():
+    dm = manager(KnowledgeBase())
+    dm.process("创建海底管线巡检任务")
+
+    reply = dm.process("等一下，我想换一个任务。有哪些任务可选？")
+    assert "当前是" in reply
+    assert all(name in reply for name in dm.kb.get_all_task_type_values())
+    assert "机器人可搭载的工具" not in reply
+
+    reply = dm.process("管缆埋设")
+    assert dm.task_state["task_type_key"] == "pipeline_burial"
+    assert "管缆埋设" in reply
+    assert dm.task_state.get("equipment_type") != "观察级深海机器人 75HP"

@@ -230,6 +230,35 @@ def ask_task_choice(dm, message, request_id, items=None):
     return reply
 
 
+_SWITCH_INTRO = re.compile(
+    r"(?:等一下[，,。]\s*)?(?:我想|我要|请|帮我|我打算)?\s*"
+    r"(?:(?:换(?:一个|个)?|切换|更换)(?:当前|这项|这个)?任务(?:类型)?|"
+    r"(?:创建|新建)(?:别的|其他|另一项|另一个)任务)"
+)
+
+
+def task_switch_menu(dm, message, request_id):
+    """Bind an explicit request to switch the current draft to its own task menu."""
+    if not dm.task_state.get("task_type_key"):
+        return None
+    text = message.strip().rstrip("。！!？?")
+    if not _SWITCH_INTRO.fullmatch(text):
+        lead, separator, query = text.rpartition("。")
+        if not separator:
+            lead, separator, query = text.rpartition("，")
+        if not (_SWITCH_INTRO.fullmatch(lead.strip()) and catalogue_options.explicit_options(query) == "tasks"):
+            return None
+    if dm.phase in {"done", "rejected"} or getattr(dm, "archive_review_id", None):
+        return dm._record_urgency_reply(message, "当前工单不可更换任务类型。要安排另一项任务，请在新会话建单。")
+    if dm._job_choices:
+        return None
+    name = dm.task_state.get("task_type") or dm.task_state["task_type_key"]
+    reply = show(dm, "tasks", message, request_id,
+                 introduction=f"当前是「{name}」草稿。选定下面的任务后，我会更换类型并重新核对参数；现在仍保留当前草稿。")
+    last_row(dm)["option_menu"]["switch_task"] = True
+    return reply
+
+
 def unknown(dm, message, request_id):
     trace(dm, request_id, "unknown", 0, conflict="ambiguous_object")
     return dm._record_urgency_reply(message, "Which options do you mean: tasks, oilfields, robots or tools?"
@@ -279,6 +308,14 @@ def choose(dm, menu, message, request_id):
         msg = "Options changed or the number is out of range. Please select again." if dm._reply_in_english else "候选已变化或序号不在列表中，请重新选择。"
         # Generate a fresh menu as a separate read-only turn.
         return msg + "\n" + show(dm, kind, message, request_id)
+    if kind == "tasks" and menu.get("switch_task"):
+        if dm.phase in {"done", "rejected"} or getattr(dm, "archive_review_id", None):
+            return dm._record_urgency_reply(message, "当前工单不可更换任务类型，请在新会话建单。")
+        if choice == dm.task_state.get("task_type"):
+            return dm._record_urgency_reply(
+                message, f"当前已经是「{choice}」草稿。" + dm._next_intake_question(dm._missing_user_fields(dm.task_state["task_type_key"])),
+            )
+        return dm._process_internal("改成" + choice, request_id, switch_to=choice)
     command = {"tasks": "创建", "oilfield_choices": "油田改为", "robots": "指定机器人编号 ",
                "tools": "添加", "cables": "管缆类型改为", "families": "选择系列", "models": "选择型号"}[kind] + choice
     return dm._process_task_requests(command, request_id)

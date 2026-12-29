@@ -2672,6 +2672,9 @@ class DialogueManager:
         return worksheet_options.options(self, kind)[0]
 
     def _process_requests(self, message: str, request_id: str) -> str:
+        switch_menu = worksheet_options.task_switch_menu(self, message, request_id)
+        if switch_menu is not None:
+            return switch_menu
         request = read_routing.direct(self, message)
         if request:
             return read_routing.answer(self, message, request_id, request)
@@ -2793,7 +2796,7 @@ class DialogueManager:
             logger.warning("Device menu unavailable", exc_info=True)
             return "暂时无法获取设备候选，未修改设备。请稍后重试查询。"
 
-    def _process_internal(self, user_message: str, request_id: str = "req_default", *, chosen=None) -> str:
+    def _process_internal(self, user_message: str, request_id: str = "req_default", *, chosen=None, switch_to=None) -> str:
         has_draft = bool(self.task_state.get("task_type_key"))
         # A bare answer to the immediate task-type question can consume the
         # uncommitted evidence. A new request never inherits it.
@@ -2849,7 +2852,7 @@ class DialogueManager:
                     return self._handle_non_task_route(user_message, route, request_id)
             return self._reply_outside_draft(user_message, off_topic=draft_turn.off_topic)
         user_message = draft_turn.text
-        strict_scope = draft_turn.excluded or chosen is not None
+        strict_scope = draft_turn.excluded or chosen is not None or switch_to is not None
         pending_urgency, self._pending_urgency = self._pending_urgency, None
         urgency = analyze_urgency(user_message)
         mode_before = self.mode
@@ -3233,7 +3236,7 @@ class DialogueManager:
             active=bool(draft_key and draft_key == target_key),
             whole=not strict_scope and original_turn == route_text,
             form_task=form_task, route_edit=route_edit, device_order=device_order, tool_order=tool_order,
-            context_write=bool(chosen or urgency.change is not None or urgency.conflict or pending_answer),
+            context_write=bool(chosen or switch_to or urgency.change is not None or urgency.conflict or pending_answer),
             protected=execution_control_requested or urgency.read_only or old_phase in {"done", "rejected"},
         )
         if route_edit.deferred and not decision.fields:
@@ -3717,23 +3720,39 @@ class DialogueManager:
             current_state = {k: s.value for k, s in new_slots.items() if s.status == "valid" and s.value is not None}
             field_defs = self.builder.get_schema(task_type_key, working_mode)
             required_field_defs = self.builder.get_required(task_type_key, working_mode, current_state)
-            extraction_res = self.extractor.extract_updates(
-                user_message, current_state,
-                internal_notes=new_unresolved,
-                task_type_key=task_type_key,
-                task_type_map=self.kb.get_task_type_map(),
-                required=required_field_defs,
-                **({"pending_duration": previous_window["seconds"]} if previous_window and previous_window.get("seconds") else {}),
-                ROV2type=self.kb.ROV2type,
-                conversation_history=task_history(self.conversation_history),
-                allow_empty_for_side_effect=has_acknowledge_action,
-                allow_task_type_transition=not (form_task or decision.fields or decision.depth_limit),
-                restrict_to_message=strict_scope,
-                **({"depth_binding": decision.depth} if decision.depth else {}),
-                **({"depth_limit": decision.depth_limit} if decision.depth_limit else {}),
-                **({"excluded_depths": background_depths(original_turn, draft_turn.text)}
-                   if draft_turn.excluded else {}),
-            )
+            if switch_to:
+                # The user explicitly picked a catalogue item. There are no
+                # other parameters to extract from this choice.
+                extraction_res = {
+                    "slot_candidates": [
+                        {"canonical_key": key, "raw_key": key, "raw_value": switch_to,
+                         "normalized_value": value, "confidence": 1.0}
+                        for key, value in (
+                            ("task_type", switch_to),
+                            ("task_type_key", self.kb.get_task_type_map()[switch_to]),
+                        )
+                    ],
+                    "list_mutations": [],
+                    "unresolved": [],
+                }
+            else:
+                extraction_res = self.extractor.extract_updates(
+                    user_message, current_state,
+                    internal_notes=new_unresolved,
+                    task_type_key=task_type_key,
+                    task_type_map=self.kb.get_task_type_map(),
+                    required=required_field_defs,
+                    **({"pending_duration": previous_window["seconds"]} if previous_window and previous_window.get("seconds") else {}),
+                    ROV2type=self.kb.ROV2type,
+                    conversation_history=task_history(self.conversation_history),
+                    allow_empty_for_side_effect=has_acknowledge_action,
+                    allow_task_type_transition=not (form_task or decision.fields or decision.depth_limit),
+                    restrict_to_message=strict_scope,
+                    **({"depth_binding": decision.depth} if decision.depth else {}),
+                    **({"depth_limit": decision.depth_limit} if decision.depth_limit else {}),
+                    **({"excluded_depths": background_depths(original_turn, draft_turn.text)}
+                       if draft_turn.excluded else {}),
+                )
             decision.scope_candidates(extraction_res)
             if user_message != route_text:
                 route_edit = inspect_route(user_message, self.task_state) if route_edit.points else RouteEdit()
@@ -3844,17 +3863,20 @@ class DialogueManager:
                     working_mode,
                     transition_state,
                 )
-                target_extraction = self.extractor.extract_updates(
-                    user_message,
-                    transition_state,
-                    internal_notes=new_unresolved,
-                    task_type_key=pending_task_type_key,
-                    task_type_map=self.kb.get_task_type_map(),
-                    required=target_required,
-                    ROV2type=self.kb.ROV2type,
-                    conversation_history=task_history(self.conversation_history),
-                    allow_empty_for_side_effect=has_acknowledge_action,
-                )
+                if switch_to:
+                    target_extraction = extraction_res
+                else:
+                    target_extraction = self.extractor.extract_updates(
+                        user_message,
+                        transition_state,
+                        internal_notes=new_unresolved,
+                        task_type_key=pending_task_type_key,
+                        task_type_map=self.kb.get_task_type_map(),
+                        required=target_required,
+                        ROV2type=self.kb.ROV2type,
+                        conversation_history=task_history(self.conversation_history),
+                        allow_empty_for_side_effect=has_acknowledge_action,
+                    )
                 if task_patch_v2_active:
                     build_task_patch(target_extraction, allowed_keys=None)
                 (
@@ -4550,6 +4572,8 @@ class DialogueManager:
 
         changed_fields = changed_parameters(self.slot_store.slots, merged_updates)
         proposed_whitelist = {item for item in self._soft_whitelist if item[0] not in changed_fields}
+        if switch_to and "task_type" in changed_fields:
+            proposed_whitelist.clear()
         curr_task_type_key = valid_task_key(new_slots)
         skip_keys = None
         if apply_plan is not None:
