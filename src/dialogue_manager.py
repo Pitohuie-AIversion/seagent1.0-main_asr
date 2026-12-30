@@ -267,8 +267,8 @@ from .task_intent_builder import TaskIntentBuilder
 from .relative_time_parser import TemporalKind, parse_relative_datetime_detail
 from .publication_review import verify_publication_review, verify_warning_review
 from .publication_receipt import archive_headline
-from .telemetry_observations import equivalent_resample
-from .simulated_time import evaluate_at, get_current_datetime
+from .telemetry_observations import OBSERVATIONS, equivalent_resample, observation_age_limits, observation_problems
+from .simulated_time import evaluate_at, evaluate_turn_at, get_current_datetime, get_telemetry_clock, uses_system_clock
 from . import catalogue_options, field_basis, read_context, read_routing, repeat_guidance, worksheet_options
 from . import time_decision as times
 from .time_context import get_time_context, is_standalone_time_query
@@ -302,8 +302,18 @@ from .draft_turn import (
 )
 from .business_queries import (
     standalone_read_answer,
-    device_depth_answer, grounded_project_answer, is_read_depth_context, task_key_for_query, task_status_question,
+    device_depth_answer, grounded_project_answer, is_read_depth_context,
+    robot_recommendation_answer, task_key_for_query, task_status_question,
 )
+
+
+def _clean_markdown_markers(text: str) -> str:
+    """Remove redundant Markdown bold/heading markers from API plain-text replies."""
+    if not text:
+        return text
+    cleaned = re.sub(r"\*\*([^\n]+?)\*\*", r"\1", text)
+    cleaned = re.sub(r"^[ \t]*#{1,6}[ \t]+", "", cleaned, flags=re.MULTILINE)
+    return cleaned
 from . import payload_editor, device_authorization, device_consistency
 from .knowledge_query_service import read_turn, catalogue_answer, status_target, telemetry_issue
 from .query_context import Scope, task_history, last_query_context, scope_for, explicit_query
@@ -446,6 +456,7 @@ class DialogueManager:
         self._applied_chat_turns: dict[str, tuple[bytes, str | None]] = {}
         self.archive_review_id = None
         self._decision_revision = 0
+        self._field_anomaly_report: dict | None = None
         self.history_pending = False
 
         # 内存控制状态（Issue #10 运行期控制请求记录）
@@ -632,7 +643,7 @@ class DialogueManager:
                 elif times.ELAPSED_OFFSET.search(user_message) and not requests_execution_control(user_message):
                     # Keep the user's reference instant stable across planning,
                     # extraction and draft validation. Dispatch uses its own clock.
-                    with evaluate_at(get_current_datetime()):
+                    with evaluate_turn_at(get_current_datetime()):
                         reply = self._process_requests(user_message, request_id)
                 else:
                     reply = self._process_requests(user_message, request_id)
@@ -789,10 +800,30 @@ class DialogueManager:
                 return "当前没有任务草稿。创建草稿后，可在任务参数中查看起止时间和待填字段。"
             name = self.task_state.get("task_type") or key
             missing = [field.get("label") or field.get("key") for field in self._last_missing]
+            _skip_status_keys = {
+                "task_type", "task_type_key", "task_id", "intent_id",
+                "raw_oilfield_name", "oilfield_entity_id", "oilfield_match_status",
+                "oilfield_match_confidence", "oilfield_match_evidence",
+                "oilfield_match_candidates", "pending_oilfield_name",
+                "pending_oilfield_candidates", "emergency_mode", "rov_description", "internal_id",
+            }
+            schema_order = [
+                f.get("key") for f in self.builder.get_schema(key, self.mode)
+                if f.get("key") and f.get("type") not in ("auto", "fixed")
+            ]
+            ordered_keys = list(dict.fromkeys([
+                *schema_order,
+                *(k for k in ("equipment_class", "equipment_name", "oilfield_name", "oilfield_coordinates") if k in self.task_state),
+            ]))
+            raw_filled = {
+                k: self.task_state[k]
+                for k in ordered_keys
+                if k not in _skip_status_keys and self.task_state.get(k) not in (None, "", [], {})
+            }
+            display_filled = self._get_committed_update_display_values(raw_filled)
             filled = "、".join(
-                f"{FIELD_LABELS.get(field, field)} {self.task_state[field]}"
-                for field in ("water_depth", "start_time", "end_time", "cable_type")
-                if self.task_state.get(field) is not None
+                f"{FIELD_LABELS.get(k, k)} {display_filled.get(k, v)}"
+                for k, v in raw_filled.items()
             )
             return (
                 f"当前有一张{name}草稿。"
@@ -816,9 +847,21 @@ class DialogueManager:
             ]
             if outputs:
                 return f"该任务支持填写{'和'.join(outputs)}。请提供对应的经纬度。"
-        if plan.subject_type in {"device", "device_class", "device_family"}:
+        if plan.subject_type in {"device", "device_class", "device_family"} or (
+            re.search(r"机器人|设备|机型|型号|ROV|AUV", message, re.I)
+            and re.search(r"推荐|首选|建议|筛选|适用|适合|满足|\d+(?:\.\d+)?\s*(?:米|m\b)", message, re.I)
+            and not re.search(r"工具|载荷|负载|搭载|加装|自带|固有", message)
+        ):
             scope = scope_for(message, route.query_intent, plan.relation, plan.source_policy)
-            answer = device_depth_answer(self.kb, message, plan.relation, None if scope == Scope.CATALOG else key)
+            scoped_key = None if scope == Scope.CATALOG else key
+            answer = device_depth_answer(
+                self.kb,
+                message,
+                plan.relation if plan.relation in {"compare", "recommend", "capabilities", "limitations", "supports"} else "recommend",
+                scoped_key,
+            )
+            if not answer and not key:
+                answer = robot_recommendation_answer(self.kb, message, scoped_key or key)
             if answer:
                 return answer
         if self._is_environment_status_query(message, route):
@@ -1253,6 +1296,8 @@ class DialogueManager:
 
         robot_classes = self.kb.get_robot_classes()
         robot_families = self.kb.robot_fleet.get("robot_families", {})
+        model_variants = self.kb.robot_fleet.get("model_variants", {})
+        fleet_units = self.kb.robot_fleet.get("fleet_units", [])
 
         required = (
             self.builder.get_required(
@@ -1273,6 +1318,10 @@ class DialogueManager:
             if isinstance(item, dict) and item.get("canonical_value")
         }
 
+        include_models_and_units = any(
+            kw in user_message
+            for kw in ("型号", "单机", "机号", "编号", "在册", "水深", "系列", "哪些", "列出")
+        )
         results = []
         for class_id, class_name in mentioned:
             supported_tasks: list[str] = []
@@ -1291,15 +1340,52 @@ class DialogueManager:
                 for f in robot_families.values()
                 if isinstance(f, dict) and f.get("robot_class") == class_id
             ]
-
-            results.append({
+            item = {
                 "class_id": class_id,
                 "full_name": class_name,
                 "supported_tasks": supported_tasks,
                 "class_info": class_info,
                 "associated_families": assoc_families,
                 "candidate_evidence": evidence_by_name.get(class_name, {}),
-            })
+            }
+            if include_models_and_units:
+                assoc_family_ids = {
+                    f.get("family_id")
+                    for f in assoc_families
+                    if f.get("family_id")
+                }
+                models = []
+                registered_unit_ids: list[str] = []
+                for vid, v in model_variants.items():
+                    if not isinstance(v, dict):
+                        continue
+                    fid = v.get("family_id")
+                    fam_cfg = robot_families.get(fid, {})
+                    v_class = v.get("robot_class") or (fam_cfg.get("robot_class") if isinstance(fam_cfg, dict) else None)
+                    if v_class != class_id and fid not in assoc_family_ids:
+                        continue
+                    matched_units = [
+                        {
+                            "unit_id": u.get("unit_id"),
+                            "display_name": u.get("display_name"),
+                        }
+                        for u in fleet_units
+                        if isinstance(u, dict) and u.get("variant_id") == vid and u.get("unit_id")
+                    ]
+                    unit_ids = [u["unit_id"] for u in matched_units]
+                    registered_unit_ids.extend(unit_ids)
+                    models.append({
+                        "variant_id": vid,
+                        "full_name": v.get("full_name"),
+                        "family_id": fid,
+                        "max_depth_m": (v.get("hard_params") or {}).get("max_depth_m"),
+                        "unit_ids": unit_ids,
+                        "fleet_units": matched_units,
+                    })
+                item["models"] = models
+                item["registered_unit_ids"] = sorted(set(registered_unit_ids))
+
+            results.append(item)
 
         kb_evidence = {
             "found": True,
@@ -1323,10 +1409,10 @@ class DialogueManager:
             role=ModelRole.KNOWLEDGE_QA,
         )
         if reply and reply.strip() and reply.strip() != "不应调用自由回答模型":
-            return self._safe_llm_filter_reply(
+            return _clean_markdown_markers(self._safe_llm_filter_reply(
                 reply,
                 role=ModelRole.FILTER_REPLY,
-            )
+            ))
 
         lines = ["依据项目配置："]
         for item in results:
@@ -1479,6 +1565,11 @@ class DialogueManager:
         if not kb_evidence.get("found"):
             reason = kb_evidence.get("reason")
             if reason == "catalogue_subject_mismatch":
+                if (re.search(r"油田|气田|油气田", user_message)
+                        and not re.search(r"任务类型|可创建的任务|工具|载荷", user_message)):
+                    return self._handle_knowledge_query(
+                        user_message, replace(route, query_intent="ENVIRONMENT_QUERY"), request_id, scoped_read=scoped_read
+                    )
                 return ("Which options would you like to see: task types, oilfields, robots or tools?"
                         if self._reply_in_english else "你想查看可创建的任务、可选油田、机器人，还是可携带的工具？")
             is_system_query = (
@@ -1563,7 +1654,7 @@ class DialogueManager:
             if kb_evidence.get("found"):
                 return self._build_knowledge_fallback(kb_evidence)
             return "当前知识库未提供该信息。"
-        return self._safe_llm_filter_reply(reply, role=ModelRole.FILTER_REPLY)
+        return _clean_markdown_markers(self._safe_llm_filter_reply(reply, role=ModelRole.FILTER_REPLY))
 
 
     def _is_environment_status_query(self, user_message: str, route: IntentRouteResult) -> bool:
@@ -1671,7 +1762,7 @@ class DialogueManager:
                 return f"已读取设备【{equipment}】的观测，暂时无法生成状态说明。"
             return f"当前任务处于【{self.phase}】阶段，已收集 {len(self._last_built_json)} 个字段。"
         reply = self._align_status_reply_with_backend_facts(reply, state_dict)
-        return self._safe_llm_filter_reply(reply, role=ModelRole.FILTER_REPLY)
+        return _clean_markdown_markers(self._safe_llm_filter_reply(reply, role=ModelRole.FILTER_REPLY))
 
     def _build_environment_status_reply(self, equipment: str, state_dict: dict) -> str:
         fields = [
@@ -2179,6 +2270,12 @@ class DialogueManager:
 
         if getattr(self, "archive_review_id", None):
             raise ArchiveReviewRequired(self.archive_review_id)
+        if getattr(self, "_field_anomaly_report", None):
+            return self._record_urgency_reply(
+                user_message,
+                "当前存在待核实的现场异常反馈，系统已暂挂发布。"
+                "请先核实现场传感器数据；如已确认现场正常，可回复“已核实以实时遥测为准”解除暂挂后再确认发布。",
+            )
         if has_conflict(self):
             return self._record_urgency_reply(
                 user_message, "草稿仍有待确认的修改，请先核对携带工具或其他冲突字段，再确认发布。",
@@ -2677,9 +2774,15 @@ class DialogueManager:
             return switch_menu
         request = read_routing.direct(self, message)
         if request:
+            if self.task_state.get("task_type_key") and request.target == "tools":
+                decision_trace.hold("tools_read")
             return read_routing.answer(self, message, request_id, request)
         menu_reply = worksheet_options.handle(self, message, request_id)
         if menu_reply is not None:
+            if self.task_state.get("task_type_key"):
+                menu = worksheet_options.visible_menu(self)
+                if menu and menu.get("kind") == "tools":
+                    decision_trace.hold("tools_read")
             return menu_reply
         if self.phase in {"collecting", "blocked_soft", "blocked_hard", "confirming"} and (task := self.task_state.get("task_type_key")):
             text = message.strip().rstrip("。？！?!").lower()
@@ -2920,13 +3023,90 @@ class DialogueManager:
             self.conversation_history.append({"role": "assistant", "content": reply})
             return reply
 
-        if (self.phase in ("blocked_hard", "blocked_soft", "confirming") and self.task_state.get("task_type_key")
-                and user_message.strip().rstrip("。.!！").lower() in
-                {"重新检查", "重新校验", "重新核验", "重新检查约束", "recheck", "check again", "recheck constraints"}):
-            reply = self._recheck_draft()
-            self.conversation_history.extend([{"role": "user", "content": user_message},
-                                              {"role": "assistant", "content": reply}])
-            return reply
+        if self.phase not in ("done", "rejected") and self.task_state.get("task_type_key"):
+            clean_msg = user_message.strip().rstrip("。.!！").lower()
+            exact_recheck = clean_msg in {
+                "重新检查", "重新校验", "重新核验", "重新检查约束", "recheck", "check again", "recheck constraints"
+            }
+            clear_anomaly = bool(
+                self._field_anomaly_report
+                and re.search(r"以实时遥测为准|以传感器(?:数据|遥测)?为准|已核实现场正常|解除现场异常|取消异常暂挂", user_message)
+            )
+            anomaly_findings = []
+            if re.search(
+                r"(?:水流速度|流速|海流(?:速度)?).{0,8}(?:\d+(?:\.\d+)?|过大|过高|超限|超标|异常)",
+                user_message,
+            ) and not re.search(r"请问|是多少|查询|查看|如果|假设|假如", user_message):
+                anomaly_findings.append("水流速度异常/超限反馈")
+            if re.search(
+                r"推进器(?:异常|故障|损坏|失效|离线)|设备(?:异常|故障|离线)|机械臂(?:异常|故障)|通讯(?:中断|异常|断开)|海况(?:恶化|超限)|浊度.{0,6}(?:过高|过大|超限|异常)",
+                user_message,
+            ) and not re.search(r"请问|如果|假设|假如", user_message):
+                anomaly_findings.append("设备/现场异常反馈")
+            nl_recheck = bool(
+                not re.search(r"如果|假设|假如|是多少|有哪些|定义|意思|什么叫", user_message)
+                and (
+                    re.search(r"(?:重新检查|重新校验|重新核验|重新评估|再次核验|复核|核验|刷新).{0,16}(?:准入|约束|状态|环境|遥测|条件|数据)", user_message)
+                    or re.search(r"(?:准入|约束|状态|环境|遥测|条件).{0,10}(?:重新检查|重新校验|重新核验|重新评估|复核|刷新)", user_message)
+                    or re.search(r"(?:检查|核验|核查).{0,12}(?:最近|当前|最新)?.{0,12}(?:环境数据|数据时效|遥测|机器人状态)", user_message)
+                )
+            )
+            if clear_anomaly:
+                self._field_anomaly_report = None
+                self._decision_revision += 1
+                self.refresh_external_state_constraints()
+                if self.phase in ("blocked_hard", "blocked_soft") and self._blocking_violations:
+                    ctype = "hard" if self.phase == "blocked_hard" else "soft"
+                    reply = "已解除现场异常暂挂，并基于当前权威传感器遥测重新校验。当前存在以下待处理约束："
+                    ensured = self._ensure_constraint_details(
+                        reply, {"type": ctype, "violations": self._blocking_violations}
+                    )
+                    if ensured == reply:
+                        details = self.validator.format_violations(self._blocking_violations)
+                        reply = f"{reply}\n\n{details}" if details else reply
+                    else:
+                        reply = ensured
+                else:
+                    reply = "已解除现场异常暂挂，并基于当前权威传感器遥测重新校验。请核对最新参数后再决定是否发布。"
+                self.conversation_history.extend([{"role": "user", "content": user_message},
+                                                  {"role": "assistant", "content": reply}])
+                return reply
+            if anomaly_findings:
+                self.refresh_external_state_constraints()
+                val_res = getattr(self.slot_store, "validation_result", None)
+                snap = (getattr(val_res, "state_snapshot", None) or {}) if val_res else {}
+                snap_state = snap.get("state") or {}
+                self._field_anomaly_report = {
+                    "message": user_message,
+                    "findings": anomaly_findings,
+                    "state_version": snap.get("state_version"),
+                }
+                self._decision_revision += 1
+                speed = next(
+                    (
+                        snap_state.get(k)
+                        for k in ("current_velocity", "current_speed", "water_current_velocity")
+                        if snap_state.get(k) is not None
+                    ),
+                    "未知",
+                )
+                is_online = snap_state.get("is_online")
+                online_str = "在线" if is_online is True else ("离线" if is_online is False else "未知")
+                thruster = snap_state.get("thruster_status")
+                thruster_str = str(thruster) if thruster is not None else "未知"
+                reply = (
+                    f"已收到您的现场反馈（{'、'.join(anomaly_findings)}），并已基于权威传感器遥测重新执行准入核验。\n"
+                    f"当前传感器快照读数：流速={speed}，在线状态={online_str}，推进器状态={thruster_str}（对话文本不会直接篡改传感器遥测值）。\n"
+                    "提示：您的口头反馈与当前传感器遥测存在潜在冲突，系统已暂挂发布（can_publish=false）。请核实现场传感器数据；如已确认现场正常，可回复“已核实以实时遥测为准”解除暂挂。"
+                )
+                self.conversation_history.extend([{"role": "user", "content": user_message},
+                                                  {"role": "assistant", "content": reply}])
+                return reply
+            if (exact_recheck or nl_recheck) and self.phase in ("blocked_hard", "blocked_soft", "confirming", "collecting"):
+                reply = self._recheck_draft()
+                self.conversation_history.extend([{"role": "user", "content": user_message},
+                                                  {"role": "assistant", "content": reply}])
+                return reply
 
         if self.phase in ("blocked_hard", "blocked_soft") and self._combined_risk_publish(user_message):
             # A compound instruction must never become a cancel or accept two gates at once.
@@ -3111,10 +3291,51 @@ class DialogueManager:
             or times.ELAPSED_OFFSET.search(route_text)
             or re.search(r"水深|开始时间|结束时间|更换机器人|换机|指定机器人|改用|切换设备", route_text)
         )
+        if (tools.read in ("query", "keep") and not tools.edits and tools_only
+                and not execution_control_requested and (not has_draft or self.phase not in {"done", "rejected"})):
+            if (tools.read == "query" or original_turn.rstrip().endswith(("？", "?"))) and re.search(
+                r"固有|自带|已(?:经)?搭载|原装|选装|增配|可扩展|支持", original_turn
+            ) and not re.search(
+                r"同步时间|更新时间|数据来源|额定|最大作业", original_turn
+            ) and not self.kb._find_environment_entity_targets(original_turn)[1]:
+                named_robot = None
+                _alias, _targets = self.kb._find_query_entity_targets(original_turn)
+                if _alias:
+                    named_robot = self.kb._find_rov(_alias) or device_authorization.exact_variant(_alias, self.kb)
+                    if not named_robot:
+                        _u = self.kb.resolve_robot_unit(_alias)
+                        if _u and isinstance(_u.get("robot"), dict):
+                            named_robot = _u["robot"]
+                if not named_robot and len(_targets) == 1:
+                    _t = _targets[0]
+                    if _t.startswith("unit:"):
+                        _u = self.kb.resolve_robot_unit(_t.split(":", 1)[1])
+                        if _u and isinstance(_u.get("robot"), dict):
+                            named_robot = _u["robot"]
+                    elif _t.startswith("variant:"):
+                        _vid = _t.split(":", 1)[1]
+                        named_robot = next((r for r in self.kb.get_all_rovs() if r.get("variant_id") == _vid), None)
+                if named_robot is not None:
+                    if has_draft:
+                        decision_trace.hold("tools_read")
+                    else:
+                        decision_trace.direct_read()
+                    eq_type = self.task_state.get("equipment_type") if has_draft else None
+                    robot_tools = saved_tools if (eq_type and named_robot.get("full_name") == str(eq_type)) else []
+                    return self._record_urgency_reply(
+                        user_message, payload_editor.format_onboard_summary(named_robot, robot_tools)
+                    )
         if (has_draft and tools.read and not tools.edits and tools_only
                 and not execution_control_requested and self.phase not in {"done", "rejected"}):
             decision_trace.hold("tools_read")
             if tools.read == "query" or (tools.read == "keep" and original_turn.rstrip().endswith(("？", "?"))):
+                eq_type = self.task_state.get("equipment_type")
+                if eq_type and re.search(r"固有|自带|已(?:经)?搭载|原装|选装|增配|可扩展|支持", original_turn):
+                    robot = self.kb.get_rov(str(eq_type))
+                    if robot:
+                        return self._record_urgency_reply(
+                            user_message, payload_editor.format_onboard_summary(robot, saved_tools)
+                        )
                 request = read_routing.payload_question(self, original_turn)
                 if request:
                     read_context.preserve_pending_for_read(self)
@@ -3182,7 +3403,11 @@ class DialogueManager:
 
         decision_trace.routed(route)
         plan = route.interaction_plan
-        if answer := standalone_read_answer(self.kb, route_text):
+        if (answer := standalone_read_answer(self.kb, route_text)) or (
+            not draft_key
+            and not re.search(r"创建|新建|改用|改为|改成|指定|使用|选择", route_text)
+            and (answer := robot_recommendation_answer(self.kb, route_text, draft_key))
+        ):
             decision_trace.direct_read()
             self._pending_urgency = pending_urgency
             self._switch_dialogue_mode("knowledge_qa", source="catalogue", reason="standalone_read")
@@ -3248,8 +3473,46 @@ class DialogueManager:
                 and not (execution_control_requested or urgency.read_only or strict_scope or decision.hold)
                 and old_phase not in {"done", "rejected"} and (not draft_key or target_key == draft_key)):
             area = self.oilfield_linker.explicit_area(route_text, target)
+            if not area and not draft_key:
+                area = self.oilfield_linker.extract_creation_oilfield(route_text)
             if not area and draft_key:
                 area = self.oilfield_linker.site_point(route_text, self.task_state.get("oilfield_name"))
+            if not area and draft_key:
+                from .oilfield_linker import requests_default_coordinates
+                _folded_route = route_text.casefold()
+                _mentions_catalog_site = any(
+                    term and term.casefold() in _folded_route
+                    for entity in self.oilfield_linker.entities
+                    for term in (entity.get("name"), *(entity.get("aliases") or []))
+                )
+                if (
+                    requests_default_coordinates(route_text)
+                    and not _mentions_catalog_site
+                    and not re.search(r"改到|改为|改成|换到|换成|切换", route_text)
+                    and not re.search(r"[+-]?\d+(?:\.\d+)?\s*[,，]\s*[+-]?\d+(?:\.\d+)?|北纬|南纬|东经|西经", route_text)
+                    and not re.search(r"[？?]|如果|假设|假如|是多少|是什么|为什么|怎么", route_text)
+                ):
+                    _entity_id = self.task_state.get("oilfield_entity_id")
+                    if _entity_id:
+                        try:
+                            _ctx_res = self.oilfield_linker.evaluate_context(entity_id=str(_entity_id))
+                            _site_name = self.task_state.get("oilfield_name") or (
+                                self.oilfield_linker.entities_by_id.get(str(_entity_id)) or {}
+                            ).get("name")
+                            if _ctx_res and _ctx_res.default_coordinates and _site_name:
+                                area = {"oilfield_name": _site_name}
+                        except Exception:
+                            pass
+                    elif not (decision.fields or device.has_selection or tools.edits or route_edit.points):
+                        decision_trace.hold("coordinate_reference")
+                        self._pending_urgency = pending_urgency
+                        _site_name = self.task_state.get("oilfield_name")
+                        _msg = (
+                            f"当前区域「{_site_name}」为自定义区域，系统目录中没有预设默认坐标，请直接提供具体的经纬度坐标。"
+                            if _site_name else
+                            "当前尚未选定目录油田，无法获取默认坐标，请先指定油田名称或直接提供经纬度坐标。"
+                        )
+                        return self._record_urgency_reply(user_message, _msg)
             if area and draft_key:
                 decision = replace(decision, write=True, strict=True, fields=frozenset(area))
         if decision.hold:
@@ -3735,6 +3998,19 @@ class DialogueManager:
                     "list_mutations": [],
                     "unresolved": [],
                 }
+            elif (tools.standalone and tools.edits and tools_only
+                  and working_mode != "emergency"
+                  and "payload" in {f.get("key") for f in required_field_defs}
+                  and not any(t in user_message for t in self.kb.get_task_type_map())
+                  and not re.search(r"任务|切换|新建|创建|埋设|巡检|采油树", user_message)
+                  and not pending_tools and not resolution and not device.has_selection
+                  and urgency.change is None and not urgency.conflict and not depth_answers and not route_edit.points
+                  and not times.TIME_HINT.search(user_message)
+                  and not self.task_state.get("pending_oilfield_name")
+                  and not any(isinstance(item, dict) for item in (getattr(self.slot_store, "unresolved", None) or ()))
+                  and not task_patch_v2_active):
+                # Standalone payload edits are validated deterministically; model payload proposals are discarded by guard_model_edits.
+                extraction_res = {"slot_candidates": [], "list_mutations": [], "unresolved": []}
             else:
                 extraction_res = self.extractor.extract_updates(
                     user_message, current_state,
@@ -4020,9 +4296,17 @@ class DialogueManager:
             }
             # Pre-filter equipment_class candidates compatibility promotion
             raw_candidates = extraction_res.get("slot_candidates", [])
-            if area and not task_type_change_locked and effective_task_type_key == target_key:
-                raw_candidates = [c for c in raw_candidates if c.get("canonical_key") not in
-                                  {"oilfield_name", "raw_oilfield_name", "oilfield_coordinates"}]
+            from .oilfield_linker import requests_default_coordinates
+            _wants_default_coords = requests_default_coordinates(user_message) and not re.search(
+                r"[+-]?\d+(?:\.\d+)?\s*[,，]\s*[+-]?\d+(?:\.\d+)?|北纬|南纬|东经|西经", user_message
+            )
+            if _wants_default_coords:
+                raw_candidates = [c for c in raw_candidates if not (isinstance(c, dict) and c.get("canonical_key") == "oilfield_coordinates")]
+            if area and not task_type_change_locked and (target_key is None or effective_task_type_key == target_key):
+                drop_keys = {"oilfield_name", "raw_oilfield_name"}
+                if "oilfield_coordinates" in area or _wants_default_coords:
+                    drop_keys.add("oilfield_coordinates")
+                raw_candidates = [c for c in raw_candidates if c.get("canonical_key") not in drop_keys]
                 raw_candidates.extend(dict(canonical_key=k, raw_key=k, raw_value=v, normalized_value=v,
                                            confidence=1.0, resolution_method="rule_parser") for k, v in area.items())
             filtered_candidates = []
@@ -4044,7 +4328,9 @@ class DialogueManager:
                                 self.kb, effective_task_type_key, device.robot_class, domain,
                             ))
                         elif len(choices) > 1:
-                            turn_unresolved.append("请指定机器人系列或机号，可选系列有" + "、".join(choices) + "。")
+                            all_fams = [f["full_name"] for group in domain["classes"] for f in group["families"]]
+                            extra = f"（当前任务工作单也支持切换其他系列：{'、'.join(x for x in all_fams if x not in choices)}）" if len(all_fams) > len(choices) else ""
+                            turn_unresolved.append("请指定机器人系列或机号，当前类别可选系列有" + "、".join(choices) + extra + "。")
                 else:
                     filtered_candidates.append(candidate)
 
@@ -4153,7 +4439,14 @@ class DialogueManager:
                         raise payload_editor.InvalidEdit("该任务不支持选配工具")
                     if not task_type_change_locked and device.unit and effective_state.get("equipment_unit_id") != device.unit:
                         raise payload_editor.InvalidEdit("设备编号未确认，请先核对机号")
-                    tool_result = payload_editor.evaluate(tools.edits, prior_tools, payload_field, catalog)
+                    eval_field = dict(payload_field)
+                    eval_eq = effective_state.get("equipment_type") or self.task_state.get("equipment_type")
+                    eval_robot = self.kb.get_rov(str(eval_eq)) if eval_eq else None
+                    if eval_robot:
+                        eval_field.setdefault("onboard_payload_groups", eval_robot.get("onboard_payload_groups") or {})
+                        eval_field.setdefault("payload_groups", eval_robot.get("payload_groups") or {})
+                        eval_field.setdefault("onboard_payloads", eval_robot.get("onboard_payloads") or [])
+                    tool_result = payload_editor.evaluate(tools.edits, prior_tools, eval_field, catalog)
                 except payload_editor.InvalidEdit as exc:
                     decision_trace.hold("payload_invalid")
                     if projected_change and prior_tools and not tools.edits and payload_field:
@@ -4620,7 +4913,11 @@ class DialogueManager:
                 {} if transition_state_active else self.slot_store.slots, merged_updates, turn_unresolved,
             )
             if pending:
-                record_review(pending, new_unresolved, turn_unresolved)
+                if time_decision is not None or times.KEYS.intersection(merged_updates):
+                    record_review(pending, new_unresolved, turn_unresolved)
+                else:
+                    # Keep the pending review on the checklist to block publish without leaking into unrelated turns.
+                    new_unresolved.append(pending)
 
         revising = old_phase == "done"
         if curr_task_type_key:
@@ -4700,7 +4997,17 @@ class DialogueManager:
             asks_missing=asks_missing,
             explicit_tool_edit=bool(tools.edits),
             tool_receipt=(("已取消工具修改，候选清单未写入任务状态。" if resolution == "cancel" else "")
-                          + payload_editor.receipt(saved_tools, self.task_state.get("payload") or [])
+                          + payload_editor.receipt(
+                              saved_tools,
+                              self.task_state.get("payload") or [],
+                              replacements=(
+                                  payload_editor.compute_onboard_replacements(
+                                      self.task_state.get("payload") or [],
+                                      (self.kb.get_rov(str(self.task_state.get("equipment_type") or "")) or {}).get("onboard_payload_groups"),
+                                      (self.kb.get_rov(str(self.task_state.get("equipment_type") or "")) or {}).get("payload_groups"),
+                                  )[1]
+                              ),
+                          )
                           if tool_result is not None and tools.edits and not self._reply_in_english else ""),
         )
         if time_decision and self.last_turn_result:
@@ -4746,14 +5053,17 @@ class DialogueManager:
         of_id_slot = new_slots.get("oilfield_entity_id")
         point = new_slots.get("oilfield_coordinates")
         old_entity = self.slot_store.slots.get("oilfield_entity_id")
+        from .oilfield_linker import requests_default_coordinates
+        wants_default = bool(user_message and requests_default_coordinates(user_message))
         retained_point = (
-            old_entity and of_id_slot and old_entity.value == of_id_slot.value
+            not wants_default
+            and old_entity and of_id_slot and old_entity.value == of_id_slot.value
             and point and point.status == "valid" and point.value is not None
             and point.value == state_before_turn.get("oilfield_coordinates")
         )
         if of_id_slot and of_id_slot.status == "valid" and of_id_slot.value and not retained_point:
             has_explicit_coord = False
-            if user_message:
+            if user_message and not requests_default_coordinates(user_message):
                 kw = ["北纬", "南纬", "东经", "西经", "纬度", "经度", "坐标", "lat", "lon", "coord"]
                 if any(k in user_message.lower() for k in kw) or re.search(r"[（(]\s*[-+]?\d+(?:\.\d*)?\s*[,，、/]\s*[-+]?\d+(?:\.\d*)?\s*[）)]", user_message):
                     has_explicit_coord = True
@@ -5358,17 +5668,26 @@ class DialogueManager:
             new_slots["oilfield_entity_id"].status = "valid"
             linked["__clear_pending_oilfield"] = True
 
-            # 自动映射油田坐标（若用户未上报自定义坐标）
+            # 自动映射油田坐标（若用户未上报自定义坐标，或明确要求使用默认坐标/切换到新目录油田且未提供新坐标）
+            from .oilfield_linker import requests_default_coordinates
+            prev_entity_slot = self.slot_store.slots.get("oilfield_entity_id")
+            switching_entity = bool(
+                match.entity_id and prev_entity_slot and prev_entity_slot.value
+                and str(prev_entity_slot.value) != str(match.entity_id)
+            )
+            wants_default = requests_default_coordinates(user_message or "")
             existing_coord_slot = new_slots.get("oilfield_coordinates")
-            has_user_custom_coord = (
-                "oilfield_coordinates" in updates
-                or (
+            if "oilfield_coordinates" in updates and not (wants_default and not re.search(r"[+-]?\d+(?:\.\d+)?\s*[,，]\s*[+-]?\d+(?:\.\d+)?", user_message or "")):
+                has_user_custom_coord = True
+            elif wants_default or switching_entity:
+                has_user_custom_coord = False
+            else:
+                has_user_custom_coord = bool(
                     existing_coord_slot
                     and existing_coord_slot.status == "valid"
                     and existing_coord_slot.value is not None
                     and getattr(existing_coord_slot, "source", None) != "oilfield_default"
                 )
-            )
             if not has_user_custom_coord and match.entity_id:
                 try:
                     ctx_res = self.oilfield_linker.evaluate_context(entity_id=match.entity_id)
@@ -5382,7 +5701,10 @@ class DialogueManager:
                         new_slots["oilfield_coordinates"].source = "oilfield_default"
                 except Exception:
                     pass
-        elif match.raw and not matched_entity_by_coords and not match.candidates:
+        elif match.raw and not match.candidates and (
+            not matched_entity_by_coords
+            or ("oilfield_name" in updates and "oilfield_coordinates" in updates)
+        ):
             # 用户显式输入了自定义名称（如“自设A区”），且坐标不属于知识库任何油田：
             # 允许自定义名称作为 oilfield_name 生效（自定义名称占位），entity_id 为 None
             linked["oilfield_name"] = match.raw
@@ -7891,6 +8213,12 @@ class DialogueManager:
         pending_slot = self.slot_store.slots.get("pending_oilfield_name")
         if not pending_slot or not pending_slot.value or pending_slot.status != "valid":
             return None
+        direct_area = self.oilfield_linker.explicit_area(user_message)
+        if direct_area.get("oilfield_name"):
+            direct_match = self.oilfield_linker.link(direct_area["oilfield_name"], direct_area.get("oilfield_coordinates"))
+            if direct_match.status == "accepted" and direct_match.standard_name:
+                self._commit_internal_slot_values({}, clear_keys=("pending_oilfield_name", "pending_oilfield_candidates"))
+                return None
         if pending_action == "reject" or (
             pending_action is None and self._user_cancelled_oilfield(user_message)
         ):
@@ -8107,6 +8435,10 @@ class DialogueManager:
                     return True
                 if curr_snap.get("state") != state_snap.get("state"):
                     return True
+                snap_state = state_snap.get("state")
+                if isinstance(snap_state, dict) and (OBSERVATIONS in snap_state or uses_system_clock()):
+                    if observation_problems(snap_state, get_telemetry_clock(), observation_age_limits(self.kb.get_constraints())):
+                        return True
             except Exception:
                 return True
         else:
@@ -8440,20 +8772,18 @@ class DialogueManager:
         }:
             return True
         text = re.sub(r"[\s，,。.!！、；;：:]+", "", message).lower()
+        text = re.sub(r"^请", "", text)
+        text = re.sub(r"(?:当前|该|本)?任务$", "", text)
         return text in {
             "确认发布",
             "确认并发布",
-            "确认发布任务",
-            "发布任务",
             "发布",
             "立即发布",
             "现在发布",
             "确认提交",
             "确认并提交",
-            "提交任务",
             "提交",
             "确认开始",
-            "确认开始任务",
         }
 
     @staticmethod
@@ -8760,6 +9090,7 @@ class DialogueManager:
     def reset(self):
         with self._session_lock:
             self.archive_review_id = None
+            self._field_anomaly_report = None
             self.history_pending = False
             self.deferred_guidance.clear()
             self.field_basis.clear()
@@ -8889,6 +9220,7 @@ class DialogueManager:
                                 for j in self._job_choices]} if self._job_choices else {}),
             **({"pending_urgency": self._pending_urgency} if self._pending_urgency is not None else {}),
             **({"pending_fields": dict(self.pending_fields)} if self.pending_fields else {}),
+            **({"field_anomaly_report": copy.deepcopy(self._field_anomaly_report)} if self._field_anomaly_report else {}),
             "session_id": self.session_id,
             "conversation_history": copy.deepcopy(self.conversation_history),
             "phase": self.phase,
@@ -8947,13 +9279,15 @@ class DialogueManager:
                 if not isinstance(depth, str) or explicit_depth_metres("水深" + depth) != depth:
                     raise ValueError("Invalid pending water depth")
                 candidate.pending_fields = {"water_depth": depth}
+            raw_anomaly = snapshot.get("field_anomaly_report")
+            candidate._field_anomaly_report = copy.deepcopy(raw_anomaly) if isinstance(raw_anomaly, dict) else None
             self._commit_snapshot_runtime_state(candidate)
             self._run_session_state_shadow_check(checkpoint="load_snapshot")
 
     def _commit_snapshot_runtime_state(self, candidate: "DialogueManager") -> None:
         """Commit a fully validated candidate restore to the live manager."""
         runtime_fields = (
-            "field_attempts", "field_basis", "deferred_guidance", "pending_fields", "last_turn_result", "_pending_urgency", "_job_choices",
+            "field_attempts", "field_basis", "deferred_guidance", "pending_fields", "_field_anomaly_report", "last_turn_result", "_pending_urgency", "_job_choices",
             "session_id",
             "conversation_history",
             "slot_store",

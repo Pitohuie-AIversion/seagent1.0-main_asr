@@ -440,7 +440,8 @@ def GET_SHADOW_CASE_DEFINITIONS() -> list[dict]:
         assert state.get("task_type_key") == "pipeline_inspection"
         assert state.get("water_depth") == 300.0
         assert len(dm.llm.classify_calls) == 2
-        assert len(dm.llm.extract_calls) == 2
+        # bf09294/8896dfd: inspect_form resolves explicit catalog creation without Stage-1 extract.
+        assert len(dm.llm.extract_calls) == 1
 
     # A07
     def a07_action(dm, td):
@@ -1096,7 +1097,8 @@ class TestSessionStateRolloutShadowV2(unittest.TestCase):
         self.assertEqual(state.get("task_type_key"), "pipeline_inspection")
         self.assertEqual(state.get("water_depth"), 300.0)
         self.assertEqual(len(dm.llm.classify_calls), 1)
-        self.assertEqual(len(dm.llm.extract_calls), 2)
+        # bf09294/8896dfd: inspect_form resolves explicit catalog creation without Stage-1 extract.
+        self.assertEqual(len(dm.llm.extract_calls), 1)
 
     def test_inv03_strict_valid_slot_is_fact(self):
         """INV-03: Valid slot value is fact in Strict mode."""
@@ -1271,7 +1273,8 @@ class TestSessionStateRolloutShadowV2(unittest.TestCase):
                 self.assertEqual(state.get("task_type_key"), "pipeline_inspection")
                 self.assertEqual(state.get("water_depth"), 300.0)
                 self.assertEqual(len(dm.llm.classify_calls), 1)
-                self.assertEqual(len(dm.llm.extract_calls), 2)
+                # bf09294/8896dfd: inspect_form resolves explicit catalog creation without Stage-1 extract.
+        self.assertEqual(len(dm.llm.extract_calls), 1)
 
         # API route traceability
         client = app.test_client()

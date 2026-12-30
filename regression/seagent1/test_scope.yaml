@@ -210,6 +210,8 @@ modules:
   - tests/test_parameter_intent.py
   excel:worksheet:
   - regression/seagent1/test_excel_20260831.py
+  - tests/test_frontend_20_issues_ui.py
+  - tests/test_seagent_20_issues_fixes.py
   - regression/seagent1/test_excel_branches.py
   excel:09,12:
   - regression/seagent1/test_independent_instructions.py
@@ -223,6 +225,7 @@ modules:
   - regression/seagent1/test_operation_time_evidence.py
   - tests/test_relative_start_window.py
   - tests/test_time_decision.py
+  - tests/test_issue11_multi_boundary_delta.py
   legacy:
   - tests/test_admin_context_routes.py
   - tests/test_guided_intake.py
@@ -257,6 +260,11 @@ modules:
   excel:09,11:
   - regression/seagent1/batch0_baseline.py
 overrides:
+  tests/test_seagent_20_issues_fixes.py:
+    system:
+    - test_web_backend_draft_changed_409_includes_session_id
+    - test_i08_i10_telemetry_clock_race_and_aging_and_nl_recheck
+    - test_i16_filter_reply_skips_llm_when_no_sensitive_terms
   tests/test_admin_context_routes.py:
     system:
     - test_point_confirmation_is_bound_to_its_turn

@@ -93,7 +93,7 @@ def planned(dm, message, route):
 
 def payload_question(dm, message):
     ctx = read_context.current()
-    if not ctx or len(turn_segments(message)) != 1 or scope_draft_turn(message).excluded:
+    if not ctx or scope_draft_turn(message).excluded:
         return None
     alias, entities = dm.kb._find_query_entity_targets(message)
     if entities and scope_for(message, "TOOL_QUERY") == Scope.CATALOG:

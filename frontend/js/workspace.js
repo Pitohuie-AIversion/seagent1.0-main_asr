@@ -311,10 +311,10 @@
       empty.querySelector('.empty-task-note').hidden = unavailable;
     }
     const constraints = ui.constraint_state || {};
-    const warnings = Boolean(constraints.error) || ['hard_violations', 'soft_warnings', 'ignored_soft_warnings'].some(key => constraints[key]?.length);
+    const warnings = Boolean(constraints.error) || Boolean(constraints.field_anomaly_report) || ['hard_violations', 'soft_warnings', 'ignored_soft_warnings'].some(key => constraints[key]?.length);
     show('constraintsCard', active && warnings);
     const warningCard = byId('constraintsCard');
-    const urgent = constraints.error || constraints.hard_violations?.length || ['blocked_hard', 'blocked_soft'].includes(ui.phase);
+    const urgent = constraints.error || constraints.field_anomaly_report || constraints.hard_violations?.length || ['blocked_hard', 'blocked_soft'].includes(ui.phase);
     const following = byId(urgent ? 'confirmationCard' : 'robotCandidates');
     if (warningCard && following && warningCard.nextElementSibling !== following) following.before(warningCard);
     show('missingCard', active && (slots.some(slot => slot.status === 'missing') || (!data.ui_state && data.missing?.length > 0)));

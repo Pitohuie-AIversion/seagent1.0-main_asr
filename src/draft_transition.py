@@ -48,7 +48,7 @@ def plan_progress(slots, unresolved, schema, *, task_key, phase, revising, mode_
     needs_id = revising or (not missing and not (intent and intent.status == "valid" and intent.value))
     if revising:
         phase = "collecting" if missing else "confirming"
-    elif missing and (mode_changed or pending) and phase == "confirming":
+    elif missing and phase in ("confirming", "blocked_soft"):
         phase = "collecting"
     elif not missing and phase not in ("blocked_hard", "blocked_soft", "confirming", "done"):
         phase = "confirming"

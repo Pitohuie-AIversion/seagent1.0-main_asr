@@ -19,7 +19,7 @@ from src.prompts import (
     build_status_responder_messages,
 )
 from src.task_intent_builder import TaskIntentBuilder
-from src.simulated_time import get_current_datetime
+from src.simulated_time import evaluate_at, get_current_datetime
 from tests.interaction_plan_support import (
     ScriptedLLM,
     empty_extraction,
@@ -268,10 +268,11 @@ class DialogueManagerROVTest(unittest.TestCase):
         )
         dm = DialogueManager(llm, self.kb)
         version_before = dm.slot_store.version
-        dm.process(
-            "我想做管缆巡检，开始时间现在，结束时间五小时后，管缆类型海底油气管道",
-            request_id="compound_create_test",
-        )
+        with evaluate_at(start_time):
+            dm.process(
+                "我想做管缆巡检，开始时间现在，结束时间五小时后，管缆类型海底油气管道",
+                request_id="compound_create_test",
+            )
 
         state = dm.slot_store.get_task_state()
         self.assertGreater(dm.slot_store.version, version_before)

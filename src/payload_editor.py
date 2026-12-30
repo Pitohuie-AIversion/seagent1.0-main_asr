@@ -47,13 +47,81 @@ _ADD = re.compile(rf"(?:在(?:已有|当前|原有)?{_TOOL}(?:里|中)?|{_TOOL}(
 _PREFIX = re.compile(r"^(?:麻烦|请|帮我|给我|我想|我需要|先|现在|同时|另外|再|还要|然后|并且|并|请你|我想要|\s)*")
 _KEEP = re.compile(r"保持不变|还是留着|不要改|先别|不要|请勿|别把|暂时不要|不需要加|不用加|别清空|暂不|不携带|不加|不带|不删除|不清空|别加|"
                    r"如果|假如|假设|是否|能否|可以吗|吗$|还是|或者|[?？]|\b(?:if|without|don't|do not)\b", re.I)
-_GENERIC = re.compile(r"工具|清单|载荷|声[呐纳]|探头|标尺|摄像|机械臂|传感器|测量仪|多波束|侧扫|相机|"
+REPLACEABLE_SINGLE_GROUPS = ("Mechanical_arm", "End_effector", "Visual_sensor")
+
+
+def is_permanent_auxiliary(name: str) -> bool:
+    """PTZ/auxiliary cameras remain mounted even when the primary imaging sensor is swapped."""
+    return "云台" in name or ("摄像机" in name and "成像系统" not in name)
+
+
+def compute_onboard_replacements(
+    selected_payloads: list[str] | tuple[str, ...] | None,
+    onboard_groups: dict | None,
+    supported_groups: dict | None,
+) -> tuple[dict, list[dict]]:
+    """Compute effective onboard groups and explicit single-channel replacements."""
+    effective = {
+        k: (list(v) if isinstance(v, list) else v)
+        for k, v in (onboard_groups or {}).items()
+    }
+    replacements: list[dict] = []
+    if not selected_payloads or not isinstance(supported_groups, dict):
+        return effective, replacements
+    selected_list = [str(item) for item in selected_payloads if isinstance(item, str) and item.strip()]
+    for group in REPLACEABLE_SINGLE_GROUPS:
+        sup_items = supported_groups.get(group)
+        ob_items = effective.get(group)
+        if not isinstance(sup_items, list) or not isinstance(ob_items, list):
+            continue
+        sup_keys = {key(x): x for x in sup_items if isinstance(x, str)}
+        matched = [sup_keys[key(s)] for s in selected_list if key(s) in sup_keys]
+        if not matched:
+            continue
+        replacement = matched[-1]
+        primary = [x for x in ob_items if isinstance(x, str) and not is_permanent_auxiliary(x)]
+        permanent = [x for x in ob_items if isinstance(x, str) and is_permanent_auxiliary(x)]
+        if primary:
+            effective[group] = [replacement, *permanent]
+            replacements.append({"group": group, "replaced": primary, "replacement": replacement})
+    return effective, replacements
+
+
+def format_onboard_summary(robot: dict, selected_payloads: list[str] | None) -> str:
+    """Format an authoritative summary separating onboard payloads, replacements and optional addons."""
+    onboard_groups = robot.get("onboard_payload_groups") or {}
+    supported_groups = robot.get("payload_groups") or {}
+    effective_groups, replacements = compute_onboard_replacements(selected_payloads, onboard_groups, supported_groups)
+    eq_name = robot.get("full_name") or "当前设备"
+    active_onboard = []
+    for items in effective_groups.values():
+        if isinstance(items, list):
+            for x in items:
+                if x not in active_onboard:
+                    active_onboard.append(x)
+    if not active_onboard:
+        active_onboard = list(robot.get("onboard_payloads") or [])
+    supported = list(robot.get("supported_payloads") or [])
+    rep_notes = [
+        f"已用{r['replacement']}替换原装{'、'.join(r['replaced'])}"
+        for r in replacements
+    ]
+    parts = [f"【{eq_name}】"]
+    parts.append("当前固有/主搭载载荷：" + ("、".join(active_onboard) if active_onboard else "无") + "。")
+    if rep_notes:
+        parts.append("替换关系：" + "；".join(rep_notes) + "。")
+    parts.append("支持增配或替换的选装载荷：" + ("、".join(supported) if supported else "无") + "。")
+    parts.append("当前已选选装/替换载荷：" + describe(selected_payloads or []) + "。")
+    return "".join(parts)
+
+
+_GENERIC = re.compile(r"工具|清单|载荷|声[呐纳]|探头|标尺|摄像|成像|单目|双目|浑水|机械臂|夹爪|夹具|切割|刷|传感器|测量仪|多波束|侧扫|相机|"
                       r"\b(?:sonar|payload|camera)\b", re.I)
 _SPLIT = re.compile(r"\s*(?:、|以及|还有|和|与|及|\+|＋|\band\b)\s*", re.I)
 
 
 def _names(text):
-    return tuple(re.sub(r"^(?:一个|一台|一套|一支|个|一件|上一个)", "", t.strip()).strip()
+    return tuple(re.sub(r"^(?:一个|一台|一套|一支|个|一件|上一个|原装(?:的)?|自带(?:的)?|固有(?:的)?|默认(?:的)?)+", "", t.strip()).strip()
                  for t in _SPLIT.split(text))
 
 
@@ -170,7 +238,9 @@ def parse_request(text, catalog):
             if re.search(r"(?:稍后|以后|待定|再选|还没决定|先不选|过会)", part):
                 read = "hold"
                 continue
-            if re.search(r"携带了哪些|当前有哪些工具|查.*(?:清单|工具)|现在.+工具|工具清单是什么|带了什么工具", part):
+            if re.search(r"携带了哪些|当前有哪些工具|查.*(?:清单|工具)|现在.+工具|工具清单是什么|带了什么工具|"
+                         r"固有载荷|选装载荷|自带.*(?:载荷|工具)|已(?:经)?搭载.*(?:载荷|工具)|原装.*(?:载荷|工具)|"
+                         r"增配.*(?:载荷|工具)|哪些.*(?:载荷|工具)|(?:载荷|工具).*哪些", part):
                 read = "query"
                 continue
             if _KEEP.search(part):
@@ -227,15 +297,58 @@ def _resolver(field, catalog):
     return resolve
 
 
+def _replaceable_group_for_onboard(label: str, onboard_groups: dict, catalog: dict) -> tuple[str | None, str | None]:
+    """Return (group, canonical_name) if label matches a replaceable primary onboard item."""
+    token = key(label)
+    for group in REPLACEABLE_SINGLE_GROUPS:
+        ob_items = onboard_groups.get(group)
+        if not isinstance(ob_items, list):
+            continue
+        primary = [x for x in ob_items if isinstance(x, str) and not is_permanent_auxiliary(x)]
+        if not primary:
+            continue
+        try:
+            resolved = _resolver({"allowed_values": primary}, catalog)(label)
+            return group, resolved
+        except InvalidEdit:
+            for item in primary:
+                if key(item) == token:
+                    return group, item
+    return None, None
+
+
+def _single_group_for_supported(item_name: str, supported_groups: dict) -> str | None:
+    token = key(item_name)
+    for group in REPLACEABLE_SINGLE_GROUPS:
+        items = supported_groups.get(group)
+        if isinstance(items, list) and any(key(x) == token for x in items if isinstance(x, str)):
+            return group
+    return None
+
+
 def evaluate(edits, original, field, catalog):
-    """Resolve deletion targets against old names, additions against the new device."""
+    """Resolve deletion targets against old names or replaceable onboard channels, additions against new device."""
     resolve = _resolver(field, catalog)
     result = list(original)
     onboard = {key(item) for item in field.get("onboard_payloads", [])}
+    onboard_groups = field.get("onboard_payload_groups") or {}
+    supported_groups = field.get("payload_groups") or {}
     for edit in edits:
-        for label in (*edit.targets, *edit.items):
-            if key(label) in onboard and label not in original:
-                raise InvalidEdit(f"“{label}”是该设备的固有载荷，不能通过选配清单增减或替换")
+        onboard_replace_groups: set[str] = set()
+        if edit.action == "replace":
+            for label in edit.targets:
+                grp, _ = _replaceable_group_for_onboard(label, onboard_groups, catalog)
+                if grp and label not in original:
+                    onboard_replace_groups.add(grp)
+                elif key(label) in onboard and label not in original:
+                    raise InvalidEdit(f"“{label}”是该设备的固有载荷，不能通过选配清单增减或替换")
+            for label in edit.items:
+                if key(label) in onboard and label not in original:
+                    raise InvalidEdit(f"“{label}”是该设备的固有载荷，不能通过选配清单增减或替换")
+        else:
+            for label in (*edit.targets, *edit.items):
+                if key(label) in onboard and label not in original:
+                    raise InvalidEdit(f"“{label}”是该设备的固有载荷，不能通过选配清单增减或替换")
         if edit.action == "all":
             result = list(field.get("allowed_values") or [])
             if not result:
@@ -248,6 +361,13 @@ def evaluate(edits, original, field, catalog):
             selected = _resolver({"allowed_values": result}, catalog)
             targets = edit.targets if edit.action == "replace" else edit.items
             for label in targets:
+                if edit.action == "replace":
+                    grp, _ = _replaceable_group_for_onboard(label, onboard_groups, catalog)
+                    if grp and label not in result:
+                        # Remove any previously selected replacement in the same single-select channel.
+                        sup_keys = {key(x) for x in (supported_groups.get(grp) or []) if isinstance(x, str)}
+                        result = [r for r in result if key(r) not in sup_keys]
+                        continue
                 try:
                     target = selected(label)
                 except InvalidEdit as exc:
@@ -269,6 +389,12 @@ def evaluate(edits, original, field, catalog):
                     raise
                 resolved = [resolve(piece) for piece in pieces]
             for item in resolved:
+                item_grp = _single_group_for_supported(item, supported_groups)
+                if onboard_replace_groups and item_grp not in onboard_replace_groups:
+                    raise InvalidEdit(f"“{item}”与待替换的原装载荷不属于同一可替换通道")
+                if item_grp:
+                    sup_keys = {key(x) for x in (supported_groups.get(item_grp) or []) if isinstance(x, str)}
+                    result = [r for r in result if key(r) not in sup_keys]
                 if item not in result:
                     result.append(item)
     # Also validate unchanged items. Changing the parent must never silently
@@ -280,17 +406,22 @@ def describe(items):
     return "、".join(items) if items else "无"
 
 
-def receipt(old, new):
+def receipt(old, new, replacements=None):
     added = [item for item in new if item not in old]
     removed = [item for item in old if item not in new]
     kept = [item for item in new if item in old]
     changes = [label + "：" + describe(items) for label, items in
                (("新增", added), ("移除", removed), ("保留", kept)) if items]
+    rep_notes = [
+        f"已用{rep['replacement']}替换原装{'、'.join(rep['replaced'])}"
+        for rep in (replacements or [])
+    ]
+    prefix = ("；".join(rep_notes) + "。") if rep_notes else ""
     if not old and new:
-        return "当前携带工具：" + describe(new) + "。"
+        return prefix + "当前携带工具：" + describe(new) + "。"
     if not added and not removed:
         changes = ["工具清单未变化"]
-    return "；".join(changes) + "。当前携带工具：" + describe(new) + "。"
+    return prefix + "；".join(changes) + "。当前携带工具：" + describe(new) + "。"
 
 
 _PROMPT = re.compile(
@@ -303,10 +434,22 @@ SELECTOR_PROMPT = "请在下方卡片中重新选择携带工具，确认前清�
 
 
 def requests_selector(text):
-    return bool(re.fullmatch(
+    compact = re.sub(r"\s+", "", text or "")
+    if not compact or re.search(r"[?？]|不要|不用|别|暂不|取消|不需要|不修改|不改", compact):
+        return False
+    if re.fullmatch(
         r"(?:请|帮我|请帮我|需要|我要|我想|我需要)?(?:修改|更换|调整|重新选择|重选|编辑|增减)"
-        r"(?:一下)?(?:携带工具|载荷|工具|搭载工具)(?:清单)?[。！!]*", re.sub(r"\s+", "", text),
-    ))
+        r"(?:一下)?(?:携带工具|载荷|工具|搭载工具)(?:清单)?[。！!]*", compact,
+    ):
+        return True
+    parts = [p for p in re.split(r"[，,；;。！!]+", compact) if p]
+    if 1 <= len(parts) <= 3 and re.search(r"(?:携带工具|载荷|工具|搭载工具)", compact):
+        clause_ok = re.compile(
+            r"^(?:请|帮我|请帮我|需要|我要|我想|我需要|打开|弹一下|弹出|再)?(?:修改|更换|调整|重新选择|重选|重新选|编辑|增减|选一下|选|选择)"
+            r"(?:一下)?(?:携带工具|载荷|工具|搭载工具|卡片|选项|选择卡)?(?:清单|列表)?$"
+        )
+        return all(clause_ok.fullmatch(p) for p in parts)
+    return False
 
 
 def is_selection_prompt(previous):

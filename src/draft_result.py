@@ -141,8 +141,22 @@ _READ_STATE_CLAIM = re.compile(
 )
 
 
+_WORKFLOW_EXPLANATION = re.compile(
+    r"步骤|流程|业务范围|需经过|经过以下|分别要经过|完成.*后再|确认后(?:方可|即可)?发布|发布前.{0,12}(?:校验|检查)"
+)
+_EXPLICIT_COMMIT_CLAIM = re.compile(
+    r"(?:已(?:经)?|刚刚|刚才)(?:为您|帮您|给您|为你|帮你)(?:把|将)?[^，。！？；;\n未]{0,16}"
+    r"(?:保存|记录|记下|选定|修改|更新|设置|写入|提交|发布|下发|创建|新建)"
+    r"|(?:当前|本次)草稿.{0,10}(?:水深|型号|编号|时间|坐标)\s*(?:是|为|[:：]|设|[0-9])"
+)
+
+
 def read_state_fallback(reply, state, english):
     if not _READ_STATE_CLAIM.search(reply):
+        return None
+    if (not state.get("task_type")
+            and _WORKFLOW_EXPLANATION.search(reply)
+            and not _EXPLICIT_COMMIT_CLAIM.search(reply)):
         return None
     fields = (
         ("task_type", "任务类型", "Task"),

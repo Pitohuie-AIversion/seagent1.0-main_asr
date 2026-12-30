@@ -68,11 +68,7 @@ class MultiTurnConsistencyBenchmarkTest(unittest.TestCase):
                         raw_value="天鹰座一号机",
                     ),
                 ),
-                extraction_result(
-                    list_mutations=[
-                        _payload_addition("腐蚀检测探头", "厚度检测传感器")
-                    ],
-                ),
+                # Turn 3 ("携带腐蚀检测探头和厚度检测传感器") is resolved deterministically by payload_editor without LLM extract_calls (I16).
                 extraction_result(
                     slot_candidate(
                         "water_depth",
@@ -149,7 +145,8 @@ class MultiTurnConsistencyBenchmarkTest(unittest.TestCase):
         self.assertEqual(final_state, self.dm.slot_store.get_task_state())
         self.assertEqual(self.dm.task_state, final_state)
         self.assertEqual(len(self.llm.classify_calls), 4)
-        self.assertEqual(len(self.llm.extract_calls), 5)
+        # Turn 3 standalone payload edit is resolved deterministically by payload_editor without LLM extract_calls (2+1+0+1=4).
+        self.assertEqual(len(self.llm.extract_calls), 4)
         self.assertFalse(self.llm.plans)
         self.assertFalse(self.llm.extractions)
 

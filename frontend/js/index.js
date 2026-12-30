@@ -1093,7 +1093,7 @@ Please describe your operational requirements directly, or ask the question you 
         } else {
           // A verified legacy selector can store a registry ID while displaying its catalog name.
           const verifiedDevice = slot.status === 'valid' &&
-            (slot.key === 'equipment_family' || slot.key === 'equipment_type');
+            (slot.key === 'equipment_class' || slot.key === 'equipment_family' || slot.key === 'equipment_type' || slot.key === 'equipment_name');
           valueSpan.textContent = verifiedDevice ? formatUiStateValue(slot) : formatUiStateValue(slot, displayVal);
         }
         row.appendChild(valueSpan);
@@ -1247,6 +1247,20 @@ Please describe your operational requirements directly, or ask the question you 
           const heading = document.createElement('summary');
           heading.textContent = currentLang === 'zh' ? `固有载荷（${onboard.length} 项）` : `Default onboard payloads (${onboard.length})`;
           details.append(heading, document.createTextNode(onboard.join(currentLang === 'zh' ? '、' : ', ')));
+          if (Array.isArray(payloadSlot?.payload_replacements) && payloadSlot.payload_replacements.length > 0) {
+            const repNote = document.createElement('div');
+            repNote.className = 'payload-replacement-note';
+            repNote.style.cssText = 'font-size:0.82em; opacity:0.85; margin-top:4px;';
+            const sep = currentLang === 'zh' ? '、' : ', ';
+            const parts = payloadSlot.payload_replacements.map(r => {
+              const oldList = Array.isArray(r.replaced) ? r.replaced.join(sep) : '';
+              return currentLang === 'zh'
+                ? `已用 ${r.replacement || ''} 替换原装 ${oldList}`
+                : `Replaced ${oldList} with ${r.replacement || ''}`;
+            });
+            repNote.textContent = parts.join(currentLang === 'zh' ? '；' : '; ');
+            details.appendChild(repNote);
+          }
           row.append(details);
           collectedDiv.appendChild(row);
         }
@@ -1268,6 +1282,39 @@ Please describe your operational requirements directly, or ask the question you 
         let constraintHtml = '';
 
         const cs = uiState.constraint_state || {};
+        if (cs.field_anomaly_report) {
+          const anomalyBlock = document.createElement('div');
+          anomalyBlock.className = 'constraint-block anomaly';
+          anomalyBlock.style.cssText = 'background: rgba(255,140,0,0.12); border: 1px solid rgba(255,140,0,0.5); border-radius:6px; padding:8px; margin-bottom:6px;';
+          const anomalyTitle = document.createElement('div');
+          anomalyTitle.style.cssText = 'color:#ff9f1a; font-weight:600; margin-bottom:4px;';
+          anomalyTitle.textContent = currentLang === 'zh'
+            ? '⚠️ 现场异常反馈待核实（已暂挂发布）'
+            : '⚠️ Field Anomaly Reported (Publish Paused)';
+          anomalyBlock.appendChild(anomalyTitle);
+
+          const findings = Array.isArray(cs.field_anomaly_report.findings) ? cs.field_anomaly_report.findings : [];
+          if (findings.length > 0) {
+            const findingsEl = document.createElement('div');
+            findingsEl.style.cssText = 'font-size:0.85em; margin-bottom:2px;';
+            findingsEl.textContent = findings.join(currentLang === 'zh' ? '、' : ', ');
+            anomalyBlock.appendChild(findingsEl);
+          }
+          const reportSummary = cs.field_anomaly_report.summary || cs.field_anomaly_report.message;
+          if (reportSummary) {
+            const msgEl = document.createElement('div');
+            msgEl.style.cssText = 'font-size:0.82em; opacity:0.85; margin-bottom:2px;';
+            msgEl.textContent = (currentLang === 'zh' ? '反馈原文：' : 'Report: ') + String(reportSummary);
+            anomalyBlock.appendChild(msgEl);
+          }
+          const hintEl = document.createElement('div');
+          hintEl.style.cssText = 'font-size:0.8em; opacity:0.8;';
+          hintEl.textContent = currentLang === 'zh'
+            ? '如已确认现场正常，请回复“已核实以实时遥测为准”解除暂挂。'
+            : 'Verify live sensor telemetry before confirming publication.';
+          anomalyBlock.appendChild(hintEl);
+          constraintHtml += anomalyBlock.outerHTML;
+        }
         if (cs.hard_violations && cs.hard_violations.length > 0) {
           constraintHtml += `<div class="constraint-block hard" style="background: rgba(255,77,77,0.1); border: 1px solid rgba(255,77,77,0.4); border-radius:6px; padding:8px; margin-bottom:6px;"><div style="color:#ff4d4d; font-weight:600; margin-bottom:4px;">${currentLang === 'zh' ? '⛔ 硬约束' : '⛔ Hard constraint'}</div>`;
           for (const v of cs.hard_violations) {
@@ -1467,7 +1514,7 @@ Please describe your operational requirements directly, or ask the question you 
 
     function buildPayloadSections(slot) {
       const supportedGroups = slot.payload_groups || {};
-      const onboardGroups = slot.onboard_payload_groups || {};
+      const onboardGroups = slot.base_onboard_payload_groups || slot.onboard_payload_groups || {};
       const allowedSet = new Set(Array.isArray(slot.allowed_values) ? slot.allowed_values : []);
       const sectionDefs = [
         {
@@ -1651,6 +1698,7 @@ Please describe your operational requirements directly, or ask the question you 
           ? (currentLang === 'zh' ? `已选 ${selectedList.length} 项` : `${selectedList.length} selected`)
           : (currentLang === 'zh' ? '未选择' : 'No selection');
         confirmBtn.style.display = selectedList.length > 0 ? 'inline-flex' : 'none';
+        confirmBtn.disabled = selectedList.length === 0;
         confirmBtn.textContent = currentLang === 'zh' ? `确认配置 (${selectedList.length})` : `Confirm Payloads (${selectedList.length})`;
       };
 
@@ -1839,7 +1887,28 @@ Please describe your operational requirements directly, or ask the question you 
           sendMessage(fieldSelectionText, { selection: true });
         }
       });
-      panel.appendChild(confirmBtn);
+      const actionsRow = document.createElement('div');
+      actionsRow.className = 'payload-selector-actions';
+      actionsRow.style.cssText = 'display:flex; align-items:center; justify-content:flex-end; gap:8px; margin-top:8px;';
+      if (existingValues.size > 0) {
+        const clearBtn = document.createElement('button');
+        clearBtn.type = 'button';
+        clearBtn.className = 'payload-selector-clear';
+        clearBtn.textContent = currentLang === 'zh' ? '清空携带工具' : 'Clear Payloads';
+        clearBtn.title = currentLang === 'zh'
+          ? '清空后载荷字段将变为待填写，阶段回退至收集阶段并暂停发布'
+          : 'Clearing payloads marks payload missing, returns to collecting, and pauses publish';
+        clearBtn.style.cssText = 'display:inline-flex; align-items:center; justify-content:center; padding:5px 12px; border-radius:7px; border:1px solid #D97706; background:rgba(217,119,6,0.1); color:#D97706; font-size:0.8rem; font-weight:600; cursor:pointer; min-height:30px;';
+        clearBtn.addEventListener('click', () => {
+          if (!isSending) {
+            sendMessage('清空携带工具', { selection: true });
+          }
+        });
+        actionsRow.appendChild(clearBtn);
+        confirmBtn.style.marginLeft = '0';
+      }
+      actionsRow.appendChild(confirmBtn);
+      panel.appendChild(actionsRow);
       updateStyles();
       bar.appendChild(panel);
       return true;

@@ -13,12 +13,13 @@ START, END = "start_time", "end_time"
 KEYS = {START, END}
 REVIEW = "operation_window_review"
 ISO = r"\d{4}-\d\d-\d\d[T ]\d{1,2}:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)?"
-NUM = r"[零〇一二两三四五六七八九十百千万\d]+"
+NUM = r"[零〇一二两俩三仨四五六七八九十百千万\d]+"
 DATE = r"(?:今天|今日|今晚|明早|明晚|明天|后天|大后天|次日|第二天|同一天|同日|当天|当日|(?:下|本|这)?周[一二三四五六日天]|(?:\d{4}年)?\d{1,2}月\d{1,2}[日号])"
 CLOCK = rf"(?:凌晨|清晨|早上|上午|中午|下午|傍晚|晚上)?(?:{NUM}[点时](?:半|一刻|三刻|{NUM}分?)?|\d{{1,2}}:\d\d(?::\d\d)?)"
 DATE_NOTE = re.compile(r"(今天|明天|后天|大后天)\s*(?:[（(]|[，,]?\s*(?:也就是|即))?\s*"
                        r"(?:(\d{4})[年/-])?(\d{1,2})[月/-](\d{1,2})(?:日|号)?\s*[)）]?")
-POINT = re.compile(rf"(?<![\d.])(?:{ISO}|(?:(?:{DATE_NOTE.pattern}|{DATE})\s*)?{CLOCK})(?![\d:])|{ELAPSED_OFFSET.pattern}")
+NOW_WORD = r"(?P<now>现在|此时|此刻|立即|马上|立刻)"
+POINT = re.compile(rf"(?<![\d.])(?:{ISO}|(?:(?:{DATE_NOTE.pattern}|{DATE})\s*)?{CLOCK})(?![\d:])|{ELAPSED_OFFSET.pattern}|{NOW_WORD}")
 DURATION = re.compile(rf"(?:(?:{NUM}(?:\.\d+)?个?半?|半个?)(?:(?:小时|钟头)半?|分钟|秒钟|秒|天)(?:{NUM}分钟?)?)")
 START_LABEL = r"开始时间|起始时间|开工时间|开始时刻|开始作业|开工|起始于"
 END_LABEL = r"结束时间|截止时间|完工时间|结束时刻|结束作业|收工"
@@ -29,7 +30,7 @@ NEGATIVE = re.compile(
 AMBIGUOUS = re.compile(r"或者|还是选|二选一|待定|尚未确定|还没定|或(?=\s*(?:\d|明|今|后|上|下))")
 DELTA = re.compile(
     r"(?P<target>整体|全部|开始时间|结束时间|开始|结束|持续时间|持续时长|时长|作业时间|任务)?"
-    r"(?:再|比原来|往后|往前)?(?P<op>推迟|延后|提前|延长|缩短|增加|减少|多干|少干|加|减)"
+    r"(?:再|比原来)?(?P<op>往后延|往后推|往前调|往前挪|推迟|延后|提前|延长|缩短|增加|减少|多干|少干|加|减)"
     r"(?:了)?(?P<amount>" + DURATION.pattern + r")"
 )
 EXPLICIT_DURATION = re.compile(
@@ -43,12 +44,26 @@ TIME_HINT = re.compile(
 PROBLEM = "作业时间存在冲突或无法确定，请重新指定开始时间和结束时间。"
 _START_AFTER = re.compile(r"\s*(?:再|正式|准时)?(?:开始|开工|启动)")
 _START_BEFORE = re.compile(r"(?:开始|起始|开工)(?:时间|时刻)?\s*(?:改为|改成|调整为|设为|定在|为|是|[:：])?\s*$")
+_END_AFTER = re.compile(r"\s*(?:再|正式|准时)?(?:结束|收工|截止|完工)")
+_END_BEFORE = re.compile(r"(?:结束|截止|完工|收工)(?:时间|时刻)?\s*(?:改为|改成|调整为|设为|定在|为|是|[:：])?\s*$")
+_NOW_START_AFTER = re.compile(r"\s*(?:再|正式|准时)?(?:开始|开工|启动)(?!\s*(?:时间|时刻))")
+_NOW_END_AFTER = re.compile(r"\s*(?:再|正式|准时)?(?:结束|收工|截止|完工)(?!\s*(?:时间|时刻))")
 
 
 def _points(text):
-    """Only bind an offset to an explicit operation start, never to a reminder."""
+    """Only bind an offset or now-word to an explicit operation boundary, never to a reminder."""
     for point in POINT.finditer(text):
-        if not point["amount"] or _START_AFTER.match(text[point.end():]) or _START_BEFORE.search(text[:point.start()]):
+        before = text[:point.start()]
+        after = text[point.end():]
+        if point["amount"]:
+            if (_START_AFTER.match(after) or _START_BEFORE.search(before)
+                    or _END_AFTER.match(after) or _END_BEFORE.search(before)):
+                yield point
+        elif point["now"]:
+            if (_NOW_START_AFTER.match(after) or _START_BEFORE.search(before)
+                    or _NOW_END_AFTER.match(after) or _END_BEFORE.search(before)):
+                yield point
+        else:
             yield point
 
 
@@ -122,7 +137,7 @@ def _shift(text, delta, state):
     seconds = _seconds(delta["amount"])
     if not seconds:
         return _problem()
-    step = timedelta(seconds=seconds * (-1 if delta["op"] in ("提前", "缩短", "减少", "少干", "减") else 1))
+    step = timedelta(seconds=seconds * (-1 if delta["op"] in ("提前", "缩短", "减少", "少干", "减", "往前调", "往前挪") else 1))
     target = delta["target"] or ""
     move_window = target.startswith("开始") or (
         target in {"", "任务", "整体", "全部", "作业时间"}
@@ -151,6 +166,47 @@ def _shift(text, delta, state):
     return TimeDecision("shift_window" if move_window else "shift_end", tuple(changes), inherited=True)
 
 
+def _paired_boundary_deltas(deltas, state):
+    """Apply one explicit relative edit to each operation boundary atomically."""
+    if len(deltas) != 2:
+        return _problem()
+    edits = {}
+    for delta in deltas:
+        target = delta["target"] or ""
+        if target in {"开始时间", "开始"}:
+            key = START
+        elif target in {"结束时间", "结束"}:
+            key = END
+        else:
+            return _problem()
+        if key in edits:
+            return _problem()
+        seconds = _seconds(delta["amount"])
+        if not seconds:
+            return _problem()
+        sign = -1 if delta["op"] in ("提前", "缩短", "减少", "少干", "减", "往前调", "往前挪") else 1
+        edits[key] = (timedelta(seconds=seconds * sign), delta[0])
+    if set(edits) != KEYS:
+        return _problem()
+
+    start, end = _old(state, START), _old(state, END)
+    if not start or not end:
+        return _problem("缺少可调整的原作业时间，请指定开始时间和结束时间。")
+    new_start = start + edits[START][0]
+    new_end = end + edits[END][0]
+    if task_instant(new_start) >= task_instant(new_end):
+        return _problem("调整后结束时间必须晚于开始时间，请重新指定时间。", "time_order")
+
+    return TimeDecision(
+        "set_window",
+        (
+            _candidate(START, edits[START][1], new_start, "start_time_shifted"),
+            _candidate(END, edits[END][1], new_end, "duration_incremental_arithmetic"),
+        ),
+        inherited=True,
+    )
+
+
 def _boundaries(text, points):
     """Use labels and range separators. Never interpret an unlabeled list as a range."""
     bounds = {}
@@ -159,13 +215,11 @@ def _boundaries(text, points):
         after = text[point.end() : points[i + 1].start() if i + 1 < len(points) else len(text)]
         clause = re.split(r"[，,；;。]", before)[-1]
         labels = list(re.finditer(START_LABEL + "|" + END_LABEL, clause))
-        if point["amount"]:
-            key = START
-        elif labels:
+        if labels:
             key = START if re.fullmatch(START_LABEL, labels[-1][0]) else END
-        elif re.match(r"\s*(?:开始|开工|起)", after):
+        elif re.match(r"\s*(?:再|正式|准时)?(?:开始|开工|启动|起)", after):
             key = START
-        elif re.match(r"\s*(?:结束|收工|截止|完工)", after):
+        elif re.match(r"\s*(?:再|正式|准时)?(?:结束|收工|截止|完工)", after):
             key = END
         elif i and re.fullmatch(r"\s*(?:到|至|~|～|—|-)\s*", before):
             key = END
@@ -303,13 +357,49 @@ def decide(text, state, now, waiting=0):
             return TimeDecision("hold")
         if AMBIGUOUS.search(text) and (points or TIME_HINT.search(text)):
             return _problem()
-        delta = DELTA.search(text)
+        deltas = list(DELTA.finditer(text))
+        delta = deltas[0] if deltas else None
+        if len(deltas) > 1:
+            return _problem() if points else _paired_boundary_deltas(deltas, state)
         if delta and any(p["amount"] for p in points):
-            return _problem()
-        if delta and DELTA.search(text, delta.end()):
             return _problem()
         if delta and not points:
             return _shift(text, delta, state)
+        if delta and points:
+            # Handle explicit anchor + relative shift on the complementary boundary (e.g. 开始时间保持23:15，结束时间往后延25分钟).
+            bounds = _boundaries(text, points)
+            if bounds and len(bounds) == 1:
+                anchor_key, anchor_raw = next(iter(bounds.items()))
+                anchor_val = _point(anchor_raw, now)
+                if not re.search(r"今天|明天|后天|大后天|次日|第二天|月|日|号|\d{4}-", anchor_raw) and (prev_anchor := _old(state, anchor_key)):
+                    anchor_val = anchor_val.replace(year=prev_anchor.year, month=prev_anchor.month, day=prev_anchor.day)
+                target = delta["target"] or ""
+                seconds = _seconds(delta["amount"])
+                if seconds:
+                    sign = -1 if delta["op"] in ("提前", "缩短", "减少", "少干", "减", "往前调", "往前挪") else 1
+                    step = timedelta(seconds=seconds * sign)
+                    if anchor_key == START and target.startswith("结束"):
+                        base_end = _old(state, END)
+                        if base_end and task_instant(base_end + step) > task_instant(anchor_val):
+                            return TimeDecision(
+                                "set_window",
+                                (
+                                    _candidate(START, anchor_raw, anchor_val, "rule_parser" if re.fullmatch(ISO, anchor_raw) else "relative_date_parsed"),
+                                    _candidate(END, delta[0], base_end + step, "duration_incremental_arithmetic"),
+                                ),
+                                inherited=True,
+                            )
+                    elif anchor_key == END and target.startswith("开始"):
+                        base_start = _old(state, START)
+                        if base_start and task_instant(anchor_val) > task_instant(base_start + step):
+                            return TimeDecision(
+                                "set_window",
+                                (
+                                    _candidate(START, delta[0], base_start + step, "start_time_shifted"),
+                                    _candidate(END, anchor_raw, anchor_val, "rule_parser" if re.fullmatch(ISO, anchor_raw) else "relative_date_parsed"),
+                                ),
+                                inherited=True,
+                            )
         # Calendar phrases such as "同一天" and "第二天" contain duration
         # tokens. Only look for elapsed time outside matched endpoints.
         compact = _without_points(text, points)
@@ -369,7 +459,11 @@ def reconcile(decision, previous, slots, original, updates, issues):
     if not expected and not decision.issue:
         return previous
     if previous and previous.get("seconds", 0) == 0 and len(expected) == 1:
-        decision = _problem("原时间仍待核对，请同时提供开始时间和结束时间。")
+        if not (
+            (decision.operation == "shift_start" and _old(original, END) is not None)
+            or (decision.operation == "shift_end" and _old(original, START) is not None)
+        ):
+            decision = _problem("原时间仍待核对，请同时提供开始时间和结束时间。")
     for key, value in expected.items():
         slot = slots.get(key)
         try:
@@ -401,9 +495,9 @@ def standalone_edit(text):
     rest = re.sub(r"(?:预计\s*)?(?:" + DURATION.pattern + r")", "", remaining)
     return bool(
         re.fullmatch(
-            r"(?:[\s.,，。！!、；;：:]|请|帮我|把|将|设为|调整为|修改为|修改成|修改|改为|改成|改到|改|补充参数|"
+            r"(?:[\s.,，。！!、；;：:]|请|帮我|把|将|只|仅|设为|调整为|修改为|修改成|修改|改为|改成|改到|改|补充参数|"
             r"开始|起始|结束|作业|任务|整体|全部|时间|时段|时长|持续|保持|不变|不对|更正|为|从|到|至|过|正式|准时|启动|"
-            r"或者|或|待定|还没定|一小会儿|一会儿|稍后|提前|推迟|延后|延长|缩短|增加|减少|再|收工|开工)+",
+            r"或者|或|待定|还没定|一小会儿|一会儿|稍后|往后|往前|延|调|挪|推|提前|推迟|延后|延长|缩短|增加|减少|再|收工|开工)+",
             rest,
         )
     )

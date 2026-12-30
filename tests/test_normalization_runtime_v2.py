@@ -691,9 +691,10 @@ class TestRuntimeV2Integration(unittest.TestCase):
                 {
                     "field": "payload",
                     "operation": "add",
-                    "items": ["高压水射流喷冲埋设模块"],
+                    # Pre-existing config drift (6c7fc27 + 5817889): 高压水射流喷冲埋设模块 is onboard-only; use optional 机械切割开沟模块.
+                    "items": ["机械切割开沟模块"],
                     "target_items": [],
-                    "raw_text": "添加高压水射流喷冲埋设模块",
+                    "raw_text": "添加机械切割开沟模块",
                     "confidence": 1.0,
                     "source": "user_input",
                 }
@@ -719,7 +720,7 @@ class TestRuntimeV2Integration(unittest.TestCase):
                     "src.dialogue_manager.is_normalization_contract_v2_enabled",
                     return_value=normalization_flag,
                 ):
-                    dm.process("改成管缆埋设并添加高压水射流喷冲埋设模块")
+                    dm.process("改成管缆埋设并添加机械切割开沟模块")
 
                 self.assertEqual(
                     dm.slot_store.slots["task_type_key"].value,
@@ -728,7 +729,7 @@ class TestRuntimeV2Integration(unittest.TestCase):
                 self.assertEqual(dm.slot_store.slots["payload"].status, "valid")
                 self.assertEqual(
                     dm.slot_store.slots["payload"].value,
-                    ["高压水射流喷冲埋设模块"],
+                    ["机械切割开沟模块"],
                 )
 
     def test_task_switch_target_only_field_reextracted_in_legacy_and_v2(self):

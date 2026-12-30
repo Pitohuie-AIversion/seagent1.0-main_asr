@@ -128,7 +128,8 @@ def test_delta_intent_is_unambiguous_and_uses_declared_target():
     assert extract("作业时间缩短半小时", OLD)[0] == {"end_time": "2026-12-17T20:05:30"}
     assert extract("开始时间提前15分钟，结束时间不变", OLD)[0] == {"start_time": "2026-12-17T19:20:30"}
     values, data, _ = extract("开始时间提前30分钟，结束时间延后1小时", OLD)
-    assert not values and data["unresolved"]
+    assert values == {"start_time": "2026-12-17T19:05:30", "end_time": "2026-12-17T21:35:30"}
+    assert not data["unresolved"]
 
 
 def test_frozen_time_matrix():

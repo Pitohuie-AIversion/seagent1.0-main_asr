@@ -960,9 +960,12 @@ def _draft_conflict(data, mgr):
     return type(version) is not int or version != draft_version(mgr)
 
 
-def _draft_changed():
-    return jsonify(ok=False, code=409, error="DraftVersionChanged", retryable=False,
-                   msg="草稿已更新，操作未执行。请核对最新内容。"), 409
+def _draft_changed(session_id=None):
+    payload = dict(ok=False, code=409, error="DraftVersionChanged", retryable=False,
+                   msg="草稿已更新，操作未执行。请核对最新内容。")
+    if session_id is not None:
+        payload["session_id"] = session_id
+    return jsonify(payload), 409
 
 
 def _evict_draft(manager, sid):
@@ -1000,10 +1003,10 @@ def _process_chat(ticket=None):
         option_card = data.get("source") == "option_card"
         if option_card and not (data.get("session_id") and data.get("client_turn_id") and data.get("option_menu_id")
                                 and type(data.get("expected_slot_version")) is int):
-            return _draft_changed()
+            return _draft_changed(sid)
         if card and not (data.get("session_id") and data.get("client_turn_id") and data.get("unit_card_draft_id")
                          and type(data.get("expected_slot_version")) is int):
-            return _draft_changed()
+            return _draft_changed(sid)
         mgr = get_or_create_manager(sid)
         if mgr is None:
             return _discarded_session()
@@ -1060,12 +1063,12 @@ def _process_chat(ticket=None):
             if option_card:
                 menu = click_menu(mgr)
                 if not menu or menu["id"] != data["option_menu_id"] or msg not in menu["items"]:
-                    return _draft_changed()
+                    return _draft_changed(sid)
             if card and (data["unit_card_draft_id"] != mgr.task_state.get("internal_id") or
                          not can_select_unit_card(mgr)):
-                return _draft_changed()
+                return _draft_changed(sid)
             if _draft_conflict(data, mgr):
-                return _draft_changed()
+                return _draft_changed(sid)
             if getattr(mgr, "history_pending", False) is True and not _save_session_history(mgr, sid):
                 return _history_unavailable()
             new_draft = getattr(mgr, "starts_separate_urgency_draft", None)
@@ -1249,9 +1252,11 @@ def _process_chat(ticket=None):
         return draft_unavailable(error)
     except WarningsChanged:
         return jsonify(ok=False, code=409, error="WarningsChanged", request_id=request_id,
+                       session_id=sid if 'sid' in locals() else None,
                        msg="警告已变化或尚未核对，请查看当前风险后重新确认。"), 409
     except DraftChanged:
         return jsonify(ok=False, code=409, error="DraftChanged", request_id=request_id,
+                       session_id=sid if 'sid' in locals() else None,
                        msg="任务参数尚未核对或已有变化。请核对最新参数后再确认发布。"), 409
     except SlotVersionConflict as svc:
         logging.error(f"Slot version conflict in /api/chat: {svc}", exc_info=True)
@@ -1261,10 +1266,12 @@ def _process_chat(ticket=None):
             "error": "SlotVersionConflict",
             "msg": "草稿已更新，请刷新后核对最新参数。",
             "request_id": request_id if 'request_id' in locals() else "req_unknown",
+            "session_id": sid if 'sid' in locals() else None,
             "retryable": True
         }), 409
     except ArchiveReviewRequired as error:
         return jsonify(ok=False, code=409, error="ArchiveReviewRequired", request_id=request_id,
+                       session_id=sid if 'sid' in locals() else None,
                        intent_id=error.intent_id, archive_review_id=error.intent_id, dispatch_state="UNTRACKED",
                        msg=f"工单 {error.intent_id} 已生成文件，归档尚未确认。请联系管理员核查，勿重复发布。",
                        retryable=False), 409
@@ -1276,6 +1283,7 @@ def _process_chat(ticket=None):
             "error": "IntentIdConflict",
             "msg": "Intent ID 存在冲突，未覆盖已有任务文件。",
             "request_id": request_id if 'request_id' in locals() else "req_unknown",
+            "session_id": sid if 'sid' in locals() else None,
             "retryable": True
         }), 409
     except (TaskPersistenceError, IdReservationError, TaskRollbackError) as tpe:
@@ -1364,7 +1372,7 @@ def api_reset():
             if _sessions_manager.get(sid) is not mgr:
                 return _retry_reset(sid, operation, preserve)
         if _draft_conflict(data, mgr):
-            return _draft_changed()
+            return _draft_changed(sid)
         if getattr(mgr, "history_pending", False) is True and not _save_session_history(mgr, sid):
             return _history_unavailable()
         with _sessions_lock:
@@ -1446,7 +1454,7 @@ def resume_previous_session():
             if _sessions_manager.get(sid) is not current or current._previous_session_id != previous:
                 return _discarded_session()
         if _draft_conflict(data, current):
-            return _draft_changed()
+            return _draft_changed(sid)
         if current.history_pending and not _save_session_history(current, sid):
             return _history_unavailable()
     return _session_snapshot(previous)
@@ -1860,7 +1868,7 @@ def api_history_load():
                 if _sessions_manager.get(sid) is not mgr:
                     return _discarded_session()
             if _draft_conflict(data, mgr):
-                return _draft_changed()
+                return _draft_changed(sid)
             if mgr.archive_review_id:
                 return jsonify(code=409, error="ArchiveReviewRequired", archive_review_id=mgr.archive_review_id,
                                msg="当前工单归档待核查，请另开会话查看历史。"), 409

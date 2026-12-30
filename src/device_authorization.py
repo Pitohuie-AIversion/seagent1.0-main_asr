@@ -28,6 +28,7 @@ _RATING = re.compile(r"([0-9]+)\s*(HP|CC|马力|匹)", re.I)
 
 def _family_term(term, kb):
     """Match a whole family name or a catalog stem with a generic suffix."""
+    term = term.removesuffix("系列").strip()
     family = kb._resolve_family_key(term)
     if family:
         return family
@@ -69,6 +70,71 @@ def exact_variant(term, kb):
     return matches[0] if len(matches) == 1 else None
 
 
+_CN_UNIT_ORD = {"一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
+
+
+def _parse_unit_serial(raw: str) -> str | None:
+    if raw.isdigit():
+        return f"{int(raw):03d}"
+    if raw in _CN_UNIT_ORD:
+        return f"{_CN_UNIT_ORD[raw]:03d}"
+    return None
+
+
+def _resolve_rated_unit(term: str, kb):
+    """Resolve expressions like '观察级75HP一号机' or '轻型150HP2号机' to a unique fleet unit."""
+    m = re.fullmatch(r"(?P<prefix>.+?)(?P<ord>[一二两三四五六七八九十\d]+)号机", term.strip())
+    if not m:
+        return None
+    serial = _parse_unit_serial(m["ord"])
+    if not serial:
+        return None
+    prefix = m["prefix"].strip(" -_")
+    variant = exact_variant(prefix, kb)
+    family_id = variant["variant_id"] if variant else None
+    if variant:
+        matches = [
+            u for u in kb.robot_fleet.get("fleet_units", [])
+            if u.get("variant_id") == family_id and str(u.get("serial_no", "")).zfill(3) == serial
+        ]
+        return matches[0] if len(matches) == 1 else None
+    fam = _family_term(prefix, kb)
+    if fam:
+        fam_variants = {
+            v["variant_id"] for v in kb.get_all_rovs() if v.get("family_id") == fam
+        }
+        matches = [
+            u for u in kb.robot_fleet.get("fleet_units", [])
+            if u.get("variant_id") in fam_variants and str(u.get("serial_no", "")).zfill(3) == serial
+        ]
+        return matches[0] if len(matches) == 1 else None
+    specs = list(_RATING.finditer(prefix))
+    if len(specs) == 1:
+        spec = specs[0]
+        left = prefix[:spec.start()].strip(" -_")
+        right = prefix[spec.end():].strip(" -_")
+        if not right or right == "机器人":
+            class_id = kb.exact_class_alias(left.removesuffix("的").strip())
+            if class_id:
+                unit_suffix = "HP" if spec[2] in ("马力", "匹") else spec[2].upper()
+                rating = spec[1] + unit_suffix
+                cls_variants = {
+                    v["variant_id"]
+                    for v in kb.get_all_rovs()
+                    if v.get("robot_class") == class_id
+                    and (
+                        v.get("full_name", "").split()[-1].upper() == rating
+                        or (unit_suffix == "HP" and str(v.get("power_hp") or "") == spec[1])
+                    )
+                }
+                matches = [
+                    u for u in kb.robot_fleet.get("fleet_units", [])
+                    if u.get("variant_id") in cls_variants and str(u.get("serial_no", "")).zfill(3) == serial
+                ]
+                return matches[0] if len(matches) == 1 else None
+    return None
+
+
 def named_devices(clauses, kb):
     """Resolve complete catalog terms, never a substring of an ID, question or tool."""
     units, models, families, classes = set(), set(), set(), set()
@@ -76,24 +142,30 @@ def named_devices(clauses, kb):
         return units, models, families, classes
     for clause in clauses:
         text = clause.strip(" ，,。；;！!.\n")
-        term = _ASSIGN.sub("", re.split(r"并(?:携带|带上|带|搭载)", text, 1)[0]).strip()
-        if not term:
+        raw_head = _ASSIGN.sub("", re.split(r"并(?:携带|带上|带|搭载)", text, 1)[0]).strip()
+        if not raw_head:
             continue
-        unit = kb._resolve_robot_unit_exact(term)
-        if unit:
-            units.add(unit["unit_id"])
-            continue
-        variant = exact_variant(term, kb)
-        if variant:
-            models.add(variant["full_name"])
-            continue
-        class_id = kb.exact_class_alias(term)
-        if class_id:
-            classes.add(class_id)
-            continue
-        family = _family_term(term, kb)
-        if family:
-            families.add(family)
+        candidates_to_try = [raw_head]
+        action_head = re.split(r"(?:去|来)?(?:巡检|埋设|操作|执行|检查|作业)", raw_head, 1)[0].strip()
+        if action_head and action_head != raw_head:
+            candidates_to_try.append(action_head)
+        for term in candidates_to_try:
+            unit = kb._resolve_robot_unit_exact(term) or _resolve_rated_unit(term, kb)
+            if unit:
+                units.add(unit["unit_id"])
+                break
+            variant = exact_variant(term, kb)
+            if variant:
+                models.add(variant["full_name"])
+                break
+            class_id = kb.exact_class_alias(term)
+            if class_id:
+                classes.add(class_id)
+                break
+            family = _family_term(term, kb)
+            if family:
+                families.add(family)
+                break
     return units, models, families, classes
 
 

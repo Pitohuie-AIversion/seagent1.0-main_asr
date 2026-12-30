@@ -153,3 +153,196 @@ H22:
   observed: 任务切换意图被答成当前机器人可搭载工具，后续选择管缆埋设又提示没有任务字段通过验证，当前草稿没有切换。
   expected: 在有未发布草稿时识别“换一个任务/创建别的任务”，列出支持的任务类型；用户选中任务后替换当前草稿并重新核对新任务参数。
   nodes: [tests/test_admin_context_routes.py::test_explicit_task_switch_menu_replaces_the_current_draft]
+H23:
+  source: 本轮 20 项汇总 I01 与首测 T61（SEAgent_20项汇总与逐轮JSON / seagent_manual_test_logs）。
+  input: 管缆巡检中查询“观察级ROV”候选系列，同句输入“选观察级深海机器人系列，工作水深300米...”；首测 T61 输入不兼容机号“使用金牛座一号机巡检这条管道。”
+  observed: 回复系列数与工作单候选数不一致，带“系列”后缀丢弃 equipment_family，不兼容机号被静音丢弃且未提示能力不匹配。
+  expected: 对话与工作单候选系列口径一致，剥离“系列”后缀保留设备系列写入，并明确拒绝不兼容机号 CRAWLER-1600-001。
+  nodes:
+  - tests/test_seagent_20_issues_fixes.py::test_i01_family_suffix_and_clarified_prompt
+  - tests/test_seagent_20_issues_fixes.py::test_i01_e2e_clarification_series_selection_and_t61_mismatch
+
+H24:
+  source: 本轮 20 项汇总 I02（seagent_20_final）。
+  input: 清空当前任务的全部可选载荷。
+  observed: payload 变为缺失且不可发布，但 phase 仍停留在 confirming。
+  expected: 必填载荷清空后 phase 立即回退至 collecting，can_publish 与 can_confirm 置为 false。
+  nodes:
+  - tests/test_seagent_20_issues_fixes.py::test_i02_i04_i10_phase_rollback_and_collecting_confirmation
+
+H25:
+  source: 本轮 20 项汇总 I03 与首测 T06（seagent_20_final / seagent_manual_test_logs）。
+  input: 双油田及同步时间合问、首测 T06 查询已收录油田、发送“水深改为340米，其他信息不变。”、建单带陆丰油田、AUV 324CC 超深及查询 324CC 在册机号与目录最后同步时间。
+  observed: 油田查询误答工具清单或 4 选 1 澄清，“其他信息不变”改深被拒，建单漏写油田，C004 报错误写 ROV，324CC 机号召回缺失，updated_at 为实时生成时间。
+  expected: 油田与设备能力查询准确路由不吐工具总表，保留“其他信息不变”改深与建单油田抽取，C004 按设备类别提示，原样输出在册机号 AUV-324cc-001，同步时间取静态配置时间。
+  nodes:
+  - tests/test_seagent_20_issues_fixes.py::test_i03_depth_keep_info_creation_oilfield_c004_auv_and_config_updated_at
+  - tests/test_seagent_20_issues_fixes.py::test_i03_t06_oilfield_catalogue_mismatch_reroutes_in_dm
+  - tests/test_seagent_20_issues_fixes.py::test_i03_tool_query_with_depth_and_sync_time_routes_to_device_capability
+  - tests/test_seagent_20_issues_fixes.py::test_i03_r13_t01_knowledge_responder_prompt_requires_verbatim_unit_ids
+
+H26:
+  source: 本轮 20 项汇总 I04 与首测 T72（seagent_20_final / seagent_manual_test_logs）。
+  input: 必填项缺失或清空载荷后请求确认发布。
+  observed: 缺 9 项仅给笼统提示，清空载荷后再确认触发 HTTP 409 DraftChanged 且错误体缺少 session_id。
+  expected: 收集阶段明确阻断并逐项说明缺失必填字段，全部 409 响应统一携带 session_id。
+  nodes:
+  - tests/test_seagent_20_issues_fixes.py::test_i02_i04_i10_phase_rollback_and_collecting_confirmation
+  - tests/test_seagent_20_issues_fixes.py::test_web_backend_draft_changed_409_includes_session_id
+
+H27:
+  source: 本轮 20 项汇总 I05（seagent_20_final，用户确认方案）。
+  input: 查询流花油田参数、观察级 ROV 系列/型号/在册单机及状态摘要。
+  observed: 后端 KNOWLEDGE_QA 合成回复混杂 ** 等 Markdown 粗体标记，与确定性模板风格不一致，且偶发型号/单机幻觉。
+  expected: 保留前端 Markdown 渲染能力，后端 KNOWLEDGE_QA 与状态查询统一清理多余 **/# 标记，观察级 ROV 准确列出型号与在册单机（LROV-150-001/002、OBSROV-75-001）。
+  nodes:
+  - tests/test_seagent_20_issues_fixes.py::test_i05_markdown_cleaning_and_prompt_rule
+  - tests/test_seagent_20_issues_fixes.py::test_i05_status_query_strips_markdown_markers
+  - tests/test_seagent_20_issues_fixes.py::test_i05_r1_t02_device_class_evidence_includes_models_and_registered_unit_ids
+  - tests/test_frontend_20_issues_ui.py::test_i05_markdown_rendering_and_clean_knowledge_qa
+
+H28:
+  source: 本轮 20 项汇总 I06（seagent_20_final）。
+  input: 追问“除了查资料，你能帮我收集作业参数、检查准入并发布任务吗？请只介绍能力。”以及“创建任务和发布分别要经过哪些步骤？”
+  observed: 追问能力误落 TOOL_QUERY 输出 52 项工具清单，追问流程被覆写为“当前没有任务草稿。”
+  expected: 准确回答系统能力与业务范围，完整保留创建及发布流程说明，不被空草稿兜底覆盖。
+  nodes:
+  - tests/test_seagent_20_issues_fixes.py::test_i06_capability_scope_and_workflow_not_overwritten
+
+H29:
+  source: 本轮 20 项汇总 I07（seagent_20_final）。
+  input: 浏览器加载空白工作区，检查开场卡片与两条快捷示例渲染及点击。
+  observed: 原测试仅做静态 JS 与接口检查，未执行真实浏览器 DOM 与点击验证。
+  expected: 真实无头浏览器验证欢迎卡片、折叠详情与双示例点击（只读查询与建单）均正常工作。
+  nodes:
+  - tests/test_frontend_20_issues_ui.py::test_i07_welcome_cards_details_and_example_click
+
+H30:
+  source: 本轮 20 项汇总 I08（seagent_20_final）。
+  input: 距开始 3600s 边界、观测老化超过 30 分钟，以及自然语言请求“请检查本任务最近的环境数据时间和机器人状态”。
+  observed: 冻钟与后台观测写入竞态触发 C019 无效，超 30 分钟老化仍显示 usable=true，文字复核不刷新约束。
+  expected: 消除 C019 时钟竞态，超 1800s 观测正确标为 stale/不可用，自然语言复检真实触发 refresh_external_state_constraints() 且不误伤概念定义问句。
+  nodes:
+  - tests/test_seagent_20_issues_fixes.py::test_i08_i10_telemetry_clock_race_and_aging_and_nl_recheck
+  - tests/test_seagent_20_issues_fixes.py::test_i08_nl_recheck_phrase_and_definitional_guard
+
+H31:
+  source: 本轮 20 项汇总 I09（seagent_20_final）。
+  input: 确认机器人类别与单机后核对聊天回复与工作单 ui_state.slots。
+  observed: equipment_class 延迟出现且显示原始英文枚举 observation_rov/work_class_rov，equipment_name 未进入 slots。
+  expected: 工作单 slots 及时同步并中文化展示 equipment_class 与 equipment_name。
+  nodes:
+  - tests/test_seagent_20_issues_fixes.py::test_i09_equipment_class_visible_localized_and_equipment_name_present
+  - tests/test_frontend_20_issues_ui.py::test_i09_i13_i18_i20_sidebar_payload_card_and_anomaly_e2e
+
+H32:
+  source: 本轮 20 项汇总 I10（seagent_20_final）。
+  input: 移除唯一载荷后检查阶段与确认发布，检查状态版本、updated_at、409 响应及观测有效性。
+  observed: 移除载荷后阶段滞留 confirming，再确认触发无 session_id 的 409，缺少 updated_at，出现 C019 观测无效误报。
+  expected: 缺必填项回退 collecting，暴露 updated_at，全部 409 响应携带 session_id，消除 C019 竞态误报。
+  nodes:
+  - tests/test_seagent_20_issues_fixes.py::test_i02_i04_i10_phase_rollback_and_collecting_confirmation
+  - tests/test_seagent_20_issues_fixes.py::test_i08_i10_telemetry_clock_race_and_aging_and_nl_recheck
+  - tests/test_seagent_20_issues_fixes.py::test_web_backend_draft_changed_409_includes_session_id
+
+H33:
+  source: 本轮 20 项汇总 I11 与首测 T18–T20（seagent_20_final / seagent_manual_test_logs）。
+  input: 被拒双端改时后再发“只把开始时间提前25分钟，结束时间不变”或“只把结束时间延后...”，以及后续无关水深修改。
+  observed: 单端微调误解析为 shift_window 同时修改两端，0 秒异常 review 泄漏至无关轮次。
+  expected: 准确识别单端 shift_start/shift_end 不改另一端，恢复 seconds=0 review 后的结束时间调整，不泄漏窗口校验提示至无关改参轮次。
+  nodes:
+  - tests/test_seagent_20_issues_fixes.py::test_i11_and_t18_time_decisions_after_rejected_dual_edit
+  - tests/test_seagent_20_issues_fixes.py::test_i11_shift_end_recovers_after_seconds_zero_review
+
+H34:
+  source: 本轮 20 项汇总 I12（seagent_20_final）。
+  input: 询问管缆巡检首选机器人及“需要在650米水深做管缆巡检，可以用哪款机器人？请按最大工作水深筛选。”
+  observed: 推荐问句误返工具清单，缺乏任务能力与水深筛选依据。
+  expected: 按能力与水深过滤合法候选并输出中文化任务名（管缆巡检）及推荐依据。
+  nodes:
+  - tests/test_seagent_20_issues_fixes.py::test_i12_robot_recommendation_and_depth_filter
+  - tests/test_seagent_20_issues_fixes.py::test_i12_t02_depth_filter_and_localized_task_label
+
+H35:
+  source: 本轮 20 项汇总 I13（seagent_20_final，用户确认方案）。
+  input: 对话中上报现场海流速度超标、流速过大或推进器异常等风险并要求复核，核实后回复“已核实以实时遥测为准”。
+  observed: 现场异常报告被路由至载荷目录或草稿摘要，未警示与遥测冲突也未暂挂发布。
+  expected: 保持实测遥测为唯一权威值（不从对话覆写数值），支持自然语言复检；上报现场异常时提示冲突、展示前端横幅并暂挂发布（can_publish=False、can_confirm=False、publication_token=None），核实解除后按实时遥测放行或拦截。
+  nodes:
+  - tests/test_seagent_20_issues_fixes.py::test_i13_field_anomaly_pauses_publish_and_clears_explicitly
+  - tests/test_seagent_20_issues_fixes.py::test_i13_publish_block_non_numeric_velocity_and_blocked_clear_anomaly
+  - tests/test_frontend_20_issues_ui.py::test_i09_i13_i18_i20_sidebar_payload_card_and_anomaly_e2e
+
+H36:
+  source: 本轮 20 项汇总 I14 与首测 T41（seagent_20_final / seagent_manual_test_logs）。
+  input: 自定义区域切换至目录油田“陆丰14-8油田”并请求加载默认坐标，单句“使用默认坐标”，以及自定义点落入目录 bbox 内。
+  observed: 7/8 改名保留旧自定义坐标触发静默 C028 或整句拒改，建单漏油田，落入 bbox 的自定义点清空 oilfield_name。
+  expected: 切换目录油田默认坐标时同步清空旧坐标并采用目录参考点，保留自定义区域点位与拒用不存在的默认坐标，建单正常提取油田。
+  nodes:
+  - tests/test_seagent_20_issues_fixes.py::test_i14_and_t41_oilfield_default_coords_and_custom_preservation
+  - tests/test_seagent_20_issues_fixes.py::test_i14_standalone_default_coordinates_catalog_and_custom
+  - tests/test_seagent_20_issues_fixes.py::test_i14_r22_t03_switch_from_custom_area_and_clear_custom_coords
+
+H37:
+  source: 本轮 20 项汇总 I15（seagent_20_final）。
+  input: 在已有草稿下同时询问“起点、机号和水深”。
+  observed: TASK_STATUS 硬编码仅答水深，漏答起点与机号。
+  expected: 完整回答起点、机号和水深等全部被问字段。
+  nodes:
+  - tests/test_seagent_20_issues_fixes.py::test_i15_task_status_reports_start_point_unit_and_depth
+
+H38:
+  source: 本轮 20 项汇总 I16（seagent_20_final）。
+  input: 普通无敏感词的对话回复经 filter_reply 过滤。
+  observed: 即使未命中任何敏感模式仍串行发起高耗时 LLM 脱敏调用，推高尾延迟。
+  expected: 预检无敏感词时跳过冗余 LLM 过滤，降低端到端耗时且不遗漏敏感词脱敏。
+  nodes:
+  - tests/test_seagent_20_issues_fixes.py::test_i16_filter_reply_skips_llm_when_no_sensitive_terms
+
+H39:
+  source: 本轮 20 项汇总 I17（seagent_20_final）。
+  input: 使用“新建...管缆巡检...”等多字段建单句包含“海底油气管道”。
+  observed: _CABLE_REQUEST 漏掉“新建”动词，偶发漏提 cable_type。
+  expected: 识别“新建”等建单动词并稳定提取 cable_type。
+  nodes:
+  - tests/test_seagent_20_issues_fixes.py::test_i17_cable_request_accepts_xinjian
+
+H40:
+  source: 本轮 20 项汇总 I18（seagent_20_final，用户确认方案）。
+  input: 查询固有与选装载荷，跨机器人/无草稿询问，并将原装单目水下成像系统替换为双目水下成像系统。
+  observed: 询问固有/选装误答“当前携带工具：无”，原装替换被拒或仅将双目放入选装而单目仍留存。
+  expected: 准确区分并回答固有与选装载荷（无草稿/跨机器人不串草稿）；支持 Mechanical_arm/End_effector/Visual_sensor 单通道对话与卡片替换并同步 ui_state，保护云台摄像机等常驻辅助硬件不可替换。
+  nodes:
+  - tests/test_seagent_20_issues_fixes.py::test_i18_onboard_query_and_single_channel_replacement
+  - tests/test_seagent_20_issues_fixes.py::test_i18_no_draft_cross_robot_query_and_default_prefix_strip
+  - tests/test_frontend_20_issues_ui.py::test_i09_i13_i18_i20_sidebar_payload_card_and_anomaly_e2e
+
+H41:
+  source: 本轮 20 项汇总 I19（seagent_20_final）。
+  input: 口语时长“干俩钟头”与简称机号“观察级75HP一号机”“工作级250HP一号机”。
+  observed: 漏解析 end_time 与 equipment_unit_id。
+  expected: 正确解析口语时长（俩钟头=2小时）及额定功率+序号机号别名（OBSROV-75-001、WROV-250-001）。
+  nodes:
+  - tests/test_seagent_20_issues_fixes.py::test_i19_colloquial_duration_and_rated_unit
+  - tests/test_seagent_20_issues_fixes.py::test_i19_work_class_rated_unit_alias
+
+H42:
+  source: 本轮 20 项汇总 I20（seagent_20_final）。
+  input: 已有载荷时发送“修改载荷，我想重新选择。”
+  observed: 因 re.fullmatch 过窄返回 selection_requested=false，前端不弹出重选卡片。
+  expected: 支持多子句载荷修改/重选表述返回 selection_requested=true，并在前端展示重选与清空卡片。
+  nodes:
+  - tests/test_seagent_20_issues_fixes.py::test_i20_multi_clause_selector_request
+  - tests/test_frontend_20_issues_ui.py::test_i09_i13_i18_i20_sidebar_payload_card_and_anomaly_e2e
+H43:
+  source: 本轮用户要求修复的 Excel 问题 11；18888 修复版人工复测 I11-R1 T04–T05。
+  evidence:
+  - regression/seagent1/human_reports/evidence/H43-I11-R1-T04.json
+  - regression/seagent1/human_reports/evidence/H43-I11-R1-T05.json
+  setup: 开始时间 2026-12-31T23:40:00，结束时间 2027-01-01T01:10:00。
+  input: 把开始时间提前25分钟，结束时间推迟20分钟，其余不变。
+  observed: 回复“本轮没有任务字段通过验证，因此未写入任务状态”，两端时间都未更新，并要求重新指定起止时间。
+  expected: 同时计算开始时间为2026-12-31T23:15:00、结束时间为2027-01-01T01:30:00并原子写入；若窗口无效则两字段均不写入并澄清。
+  nodes:
+  - tests/test_issue11_multi_boundary_delta.py::test_two_relative_boundary_edits_are_applied_atomically
+  - tests/test_issue11_multi_boundary_delta.py::test_two_relative_boundary_edits_reject_an_invalid_window_atomically

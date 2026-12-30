@@ -197,7 +197,7 @@ def parse_duration_with_detail(text: Optional[str]) -> DurationParseResult:
         return result
 
     cleaned = _clean_duration_text(text)
-    cleaned = re.sub(r"^(?:任务|作业|持续|时长|时间|开始时间|结束时间|开始|结束|比原来|比原本|原来|原本|增加|缩短|延长|减少|提前|推迟|延后|多干|少干|正向|负向|修改|调整|追加|加|多|减|少)+", "", cleaned).strip()
+    cleaned = re.sub(r"^(?:任务|作业|持续|时长|时间|开始时间|结束时间|开始|结束|比原来|比原本|原来|原本|增加|缩短|延长|减少|提前|推迟|延后|多干|少干|干|工作|正向|负向|修改|调整|追加|加|多|减|少)+", "", cleaned).strip()
     result.normalized_text = cleaned
     if not cleaned:
         return result
@@ -234,7 +234,7 @@ def parse_duration_with_detail(text: Optional[str]) -> DurationParseResult:
         return None
 
     p_hour_half = re.compile(
-        r"([0-9]+(?:\.[0-9]+)?|[零一二两三四五六七八九十百千万亿点贰叁肆伍陆柒捌玖两佰仟万亿]+)\s*(?:个)?\s*半\s*(?:个)?\s*(?:小时|钟头|h|hr|hours?|hrs?)",
+        r"([0-9]+(?:\.[0-9]+)?|[零一二两俩三仨四五六七八九十百千万亿点贰叁肆伍陆柒捌玖两佰仟万亿]+)\s*(?:个)?\s*半\s*(?:个)?\s*(?:小时|钟头|h|hr|hours?|hrs?)",
         re.IGNORECASE,
     )
     val = _try_pattern(p_hour_half, 3600.0)
@@ -245,7 +245,7 @@ def parse_duration_with_detail(text: Optional[str]) -> DurationParseResult:
         return result
 
     p_hour_half2 = re.compile(
-        r"([0-9]+(?:\.[0-9]+)?|[零一二两三四五六七八九十百千万亿点贰叁肆伍陆柒捌玖两佰仟万亿]+)\s*(?:个)?\s*(?:小时|钟头)\s*半",
+        r"([0-9]+(?:\.[0-9]+)?|[零一二两俩三仨四五六七八九十百千万亿点贰叁肆伍陆柒捌玖两佰仟万亿]+)\s*(?:个)?\s*(?:小时|钟头)\s*半",
         re.IGNORECASE,
     )
     val = _try_pattern(p_hour_half2, 3600.0)
@@ -256,7 +256,7 @@ def parse_duration_with_detail(text: Optional[str]) -> DurationParseResult:
         return result
 
     p_day_half = re.compile(
-        r"([0-9]+(?:\.[0-9]+)?|[零一二两三四五六七八九十百千万亿点贰叁肆伍陆柒捌玖两佰仟万亿]+)\s*(?:个)?\s*半\s*(?:个)?\s*天",
+        r"([0-9]+(?:\.[0-9]+)?|[零一二两俩三仨四五六七八九十百千万亿点贰叁肆伍陆柒捌玖两佰仟万亿]+)\s*(?:个)?\s*半\s*(?:个)?\s*天",
         re.IGNORECASE,
     )
     val = _try_pattern(p_day_half, 86400.0)
@@ -267,7 +267,7 @@ def parse_duration_with_detail(text: Optional[str]) -> DurationParseResult:
         return result
 
     p_day_half2 = re.compile(
-        r"([0-9]+(?:\.[0-9]+)?|[零一二两三四五六七八九十百千万亿点贰叁肆伍陆柒捌玖两佰仟万亿]+)\s*天\s*半",
+        r"([0-9]+(?:\.[0-9]+)?|[零一二两俩三仨四五六七八九十百千万亿点贰叁肆伍陆柒捌玖两佰仟万亿]+)\s*天\s*半",
         re.IGNORECASE,
     )
     val = _try_pattern(p_day_half2, 86400.0)
@@ -286,7 +286,7 @@ def parse_duration_with_detail(text: Optional[str]) -> DurationParseResult:
 
     # 天
     day_match = re.search(
-        r"([0-9]+(?:\.[0-9]+)?|[零一二两三四五六七八九十百千万亿点贰叁肆伍陆柒捌玖两佰仟万亿]+)\s*(?:天|日|days?)",
+        r"([0-9]+(?:\.[0-9]+)?|[零一二两俩三仨四五六七八九十百千万亿点贰叁肆伍陆柒捌玖两佰仟万亿]+)\s*(?:天|日|days?)",
         cleaned, re.IGNORECASE,
     )
     if day_match:
@@ -297,7 +297,7 @@ def parse_duration_with_detail(text: Optional[str]) -> DurationParseResult:
 
     # 小时
     hour_match = re.search(
-        r"([0-9]+(?:\.[0-9]+)?|[零一二两三四五六七八九十百千万亿点贰叁肆伍陆柒捌玖两佰仟万亿]+)\s*(?:个)?\s*(?:小时|钟头|h|hr|hours?|hrs?)",
+        r"([0-9]+(?:\.[0-9]+)?|[零一二两俩三仨四五六七八九十百千万亿点贰叁肆伍陆柒捌玖两佰仟万亿]+)\s*(?:个)?\s*(?:小时|钟头|h|hr|hours?|hrs?)",
         cleaned, re.IGNORECASE,
     )
     if hour_match:
@@ -308,7 +308,7 @@ def parse_duration_with_detail(text: Optional[str]) -> DurationParseResult:
 
     # 分钟
     min_match = re.search(
-        r"([0-9]+(?:\.[0-9]+)?|[零一二两三四五六七八九十百千万亿点贰叁肆伍陆柒捌玖两佰仟万亿]+)\s*(?:个)?\s*(?:分钟|分|mins?|minutes?)",
+        r"([0-9]+(?:\.[0-9]+)?|[零一二两俩三仨四五六七八九十百千万亿点贰叁肆伍陆柒捌玖两佰仟万亿]+)\s*(?:个)?\s*(?:分钟|分|mins?|minutes?)",
         cleaned, re.IGNORECASE,
     )
     if min_match:
@@ -319,7 +319,7 @@ def parse_duration_with_detail(text: Optional[str]) -> DurationParseResult:
 
     # 秒
     sec_match = re.search(
-        r"([0-9]+(?:\.[0-9]+)?|[零一二两三四五六七八九十百千万亿点贰叁肆伍陆柒捌玖两佰仟万亿]+)\s*(?:个)?\s*(?:秒钟|秒|secs?|seconds?)",
+        r"([0-9]+(?:\.[0-9]+)?|[零一二两俩三仨四五六七八九十百千万亿点贰叁肆伍陆柒捌玖两佰仟万亿]+)\s*(?:个)?\s*(?:秒钟|秒|secs?|seconds?)",
         cleaned, re.IGNORECASE,
     )
     if sec_match:

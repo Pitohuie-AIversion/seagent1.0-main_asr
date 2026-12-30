@@ -10,12 +10,15 @@ ui_state_builder.py
 from __future__ import annotations
 
 from contextlib import nullcontext
+import copy
 import logging
 from typing import TYPE_CHECKING, Any
 from . import coord_parser, device_authorization, intake_guidance, payload_editor, worksheet_options
 from .turn_decisions import compatible_unit_cards
 from .knowledge_retriever import RobotSelectionDataError
 from .publication_review import draft_version, has_conflict, missing_required
+from .simulated_time import get_telemetry_clock, uses_system_clock
+from .telemetry_observations import OBSERVATIONS, observation_age_limits, observation_problems
 from .mission_language import EN_CONSTRAINT_MESSAGES
 from .query_context import task_history
 
@@ -178,6 +181,14 @@ def _build_slots(
     # Older drafts can store registry IDs instead of Chinese display names.
     # Only display a verified identity. Leave the historical values intact.
     labels = {}
+    cls_val = _valid_slot_value(slot_snapshot, "equipment_class")
+    if cls_val:
+        try:
+            cls_cfg = manager.kb.get_robot_classes().get(str(cls_val), {})
+            if isinstance(cls_cfg, dict) and cls_cfg.get("full_name"):
+                labels["equipment_class"] = cls_cfg["full_name"]
+        except Exception:
+            logger.debug("Robot class label unavailable for %r", cls_val)
     if any(_valid_slot_value(slot_snapshot, key) for key in ("equipment_family", "equipment_type")):
         try:
             selectors = {key: _valid_slot_value(slot_snapshot, key) for key in
@@ -185,19 +196,28 @@ def _build_slots(
             device = manager.kb.validate_robot_selection_from_task_state(
                 dict(selectors, task_type_key=task_type_key)
             ) or {}
-            labels = {"equipment_family": device.get("family_name"), "equipment_type": device.get("equipment_type")}
+            labels.update({"equipment_family": device.get("family_name"), "equipment_type": device.get("equipment_type")})
+            if not labels.get("equipment_class") and device.get("robot_class_name"):
+                labels["equipment_class"] = device.get("robot_class_name")
         except (AttributeError, RobotSelectionDataError):
             logger.debug("Device labels unavailable for current selection")
 
-    # Some templates collect family and model but omit the derived robot class.
-    if ("equipment_class" in getattr(manager, "field_basis", {})
-            and _valid_slot_value(slot_snapshot, "equipment_class")
-            and not any(field.get("key") == "equipment_class" for field in schema_fields)):
+    # Surface derived robot class & name whenever validly committed, even if absent from base schema.
+    if (cls_val and not any(field.get("key") == "equipment_class" for field in schema_fields)):
         schema_fields = list(schema_fields)
         index = next((i for i, field in enumerate(schema_fields)
                       if field.get("key") == "equipment_family"), len(schema_fields))
         schema_fields.insert(index, {"key": "equipment_class", "required": False,
                                      "label": {"zh": "机器人类别", "en": "Robot class"}})
+    if (_valid_slot_value(slot_snapshot, "equipment_name")
+            and not any(field.get("key") == "equipment_name" for field in schema_fields)):
+        schema_fields = list(schema_fields)
+        index = next((i for i, field in enumerate(schema_fields)
+                      if field.get("key") == "equipment_unit_id"), len(schema_fields))
+        schema_fields.insert(index + 1 if index < len(schema_fields) else index, {
+            "key": "equipment_name", "required": False,
+            "label": {"zh": "设备名称", "en": "Robot name"},
+        })
 
     for field_def in schema_fields:
         key = field_def.get("key", "")
@@ -250,6 +270,7 @@ def _build_slots(
             "confidence": slot_data.get("confidence"),
             "validation_error": slot_data.get("validation_error"),
             "candidate_value": slot_data.get("candidate_value"),
+            "updated_at": slot_data.get("updated_at"),
             "version": slot_data.get("version", 0),
         }
         if key == "payload":
@@ -268,7 +289,14 @@ def _build_slots(
                     slot_entry["payload_groups"] = payload_groups
                 onboard_payload_groups = robot.get("onboard_payload_groups") if robot else None
                 if isinstance(onboard_payload_groups, dict):
-                    slot_entry["onboard_payload_groups"] = onboard_payload_groups
+                    effective_onboard, replacements = payload_editor.compute_onboard_replacements(
+                        slot_val if isinstance(slot_val, list) else [],
+                        onboard_payload_groups,
+                        payload_groups if isinstance(payload_groups, dict) else {},
+                    )
+                    slot_entry["base_onboard_payload_groups"] = copy.deepcopy(onboard_payload_groups)
+                    slot_entry["onboard_payload_groups"] = effective_onboard
+                    slot_entry["payload_replacements"] = replacements
             except Exception as exc:
                 logger.debug("build_frontend_ui_state: payload_groups unavailable: %s", exc)
         basis = getattr(manager, "field_basis", {}).get(key)
@@ -688,9 +716,29 @@ def _build_frontend_ui_state_locked(manager: "DialogueManager") -> dict:
             actions = {**actions, "can_publish": False, "can_confirm": False}
         checks = constraint_state.get("checks", {})
         if checks.get("C019") == "passed" and constraint_state["state_snapshot"]:
-            constraint_state["telemetry_freshness"] = {"usable": True, "status": "at_validation"}
+            snap_state = (constraint_state["state_snapshot"] or {}).get("state")
+            live_problems = {}
+            if (checks.get("C032") != "soft" and isinstance(snap_state, dict)
+                    and (OBSERVATIONS in snap_state or uses_system_clock())):
+                try:
+                    live_problems = observation_problems(
+                        snap_state, get_telemetry_clock(), observation_age_limits(manager.kb.get_constraints())
+                    )
+                except Exception:
+                    live_problems = {}
+            if live_problems:
+                constraint_state["telemetry_freshness"] = {
+                    "usable": False, "status": "stale", "problems": live_problems,
+                }
+                actions = {**actions, "can_publish": False, "can_confirm": False}
+            else:
+                constraint_state["telemetry_freshness"] = {"usable": True, "status": "at_validation"}
         elif checks.get("C019") in {"hard", "soft", "missing"}:
             constraint_state["telemetry_freshness"] = {"usable": False, "status": "stale"}
+            actions = {**actions, "can_publish": False, "can_confirm": False}
+        anomaly_report = getattr(manager, "_field_anomaly_report", None)
+        if anomaly_report:
+            constraint_state["field_anomaly_report"] = dict(anomaly_report)
             actions = {**actions, "can_publish": False, "can_confirm": False}
         if checks.get("C032") == "soft":
             constraint_state["runtime_validation_deferred"] = True

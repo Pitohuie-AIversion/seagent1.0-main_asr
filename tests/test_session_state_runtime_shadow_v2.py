@@ -215,7 +215,8 @@ class TestSessionStateRuntimeShadowV2(unittest.TestCase):
                 len(dm_enabled.llm.chat_calls),
             )
 
-        self.assertEqual(count_disabled, (1, 2, 0))
+        # bf09294/8896dfd: inspect_form skips Stage-1 extract; invariant is count_enabled == count_disabled.
+        self.assertEqual(count_disabled, (1, 1, 0))
         self.assertEqual(count_enabled, count_disabled)
         for dm, version_before in (
             (dm_disabled, v_disabled_before),

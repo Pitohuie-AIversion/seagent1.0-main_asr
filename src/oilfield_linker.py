@@ -141,6 +141,26 @@ class OilfieldContextResult:
 _UNSET = object()
 
 
+_DEFAULT_COORD_ACTION = (
+    r"(?:(?:使用|采用|恢复(?:为|成)?|重置(?:为|成)?|重新加载|加载|读取|用|按|切回|回到)"
+    r"(?:(?:该|这个|新|对应|系统)?(?:从)?(?:油田|气田|海域)?目录(?:里的?|中的?)?|(?:该|这个|新|对应|系统))?"
+    r"(?:油田|气田|海域)?(?:的)?默认(?:参考)?(?:坐标|经纬度)"
+    r"|(?:清除|清空|取消|去掉|删掉).{0,16}(?:自定义|原有|上一个(?:地点|油田|区域)?的?)(?:自定义)?(?:坐标|经纬度))"
+)
+
+
+def requests_default_coordinates(text: str) -> bool:
+    """Return True when the user explicitly asks to use the oilfield's catalog default coordinates."""
+    if not text:
+        return False
+    if re.search(
+        rf"[?？]|(?:不要|不用|暂不|先不|别|请勿|无需|不需要)[^，,。；;]{{0,12}}?{_DEFAULT_COORD_ACTION}",
+        text,
+    ):
+        return False
+    return bool(re.search(_DEFAULT_COORD_ACTION, text))
+
+
 class OilfieldEntityLinker:
     def __init__(self, environment: dict, constraints: list[dict[str, Any]] | None = None):
         self.entities = environment.get("oil_fields", []) if isinstance(environment, dict) else []
@@ -163,6 +183,24 @@ class OilfieldEntityLinker:
         area = self.explicit_area(f"油田为{field}，坐标{match[1]}")
         return area if "oilfield_coordinates" in area else {}
 
+    def extract_creation_oilfield(self, text: str) -> dict:
+        """Deterministically detect an unambiguous catalog oilfield in a draft-creation sentence."""
+        if not text or re.search(r"[?？]|不要|暂不|不选|不用|取消|改为|改成|或者|还是", text):
+            return {}
+        if not re.search(r"(?:创建|新建|安排|发起|执行|开展|做|规划|准备)", text):
+            return {}
+        hits = {}
+        folded = text.casefold()
+        for entity in self.entities:
+            if not isinstance(entity, dict) or not entity.get("name"):
+                continue
+            for term in (entity["name"], *(entity.get("aliases") or [])):
+                if term and term.casefold() in folded:
+                    hits[entity["name"]] = entity
+        if len(hits) == 1:
+            return {"oilfield_name": next(iter(hits))}
+        return {}
+
     def explicit_area(self, text: str, task: str | None = None) -> dict:
         """Ground a complete area assignment. Custom names need an explicit coordinate pair."""
         from .coord_parser import parse_coord_value
@@ -170,11 +208,11 @@ class OilfieldEntityLinker:
         prefix = (rf"(?:请|帮我|请帮我)?(?:创建|新建|安排){re.escape(task)}(?:任务|作业)?[，,]\s*"
                   if task else "")
         match = re.fullmatch(
-            prefix + r"(?:请|把|将)?(?:油田|气田|海域|自定义区域|作业区域|区域)(?:名称)?"
-            r"(?:改为|改成|设为|设置为|是|为|[：:])\s*"
-            r"(?P<name>[\w -]{1,40}?)(?:\s*[，,]\s*(?:油田|海域|区域)?(?:坐标|经纬度)"
+            prefix + r"(?:请|把|将)?(?:作业地点|地点|作业区域|自定义区域|油田|气田|海域|区域)(?:名称)?"
+            r"(?:改到|改为|改成|切到|切换到|设为|设置为|是|为|[：:])\s*"
+            r"(?P<name>[\w -]{1,40}?)(?:\s*[，,]\s*(?:(?:使用|采用|恢复(?:为|成)?|重置(?:为|成)?|用|按)(?:该|这个|新|目录)?(?:油田|气田|海域)?(?:的)?默认(?:参考)?(?:坐标|经纬度)|(?:油田|海域|区域)?(?:坐标|经纬度)"
             r"(?:为|是|[：:])?\s*[（(]\s*(?P<lat>[+-]?\d+(?:\.\d+)?)\s*[,，]\s*"
-            r"(?P<lon>[+-]?\d+(?:\.\d+)?)\s*[)）])?[。！!]*", text.strip(),
+            r"(?P<lon>[+-]?\d+(?:\.\d+)?)\s*[)）]))?[。！!]*", text.strip(),
         )
         if not match:
             return {}

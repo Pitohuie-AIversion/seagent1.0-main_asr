@@ -27,7 +27,7 @@ from .knowledge_retriever import (
 )
 from .safety_checks import admission_gaps, missing_inputs, required_rules
 from .oilfield_linker import OilfieldEntityLinker
-from .simulated_time import get_current_datetime, uses_system_clock
+from .simulated_time import get_current_datetime, get_telemetry_clock, uses_system_clock
 from .state_info import TELEMETRY_MAX_FUTURE_SKEW_SECONDS
 from .task_time import BEIJING_TZ, task_instant
 from .telemetry_observations import (
@@ -1122,7 +1122,7 @@ class TaskValidator:
         dynamic = purpose in ("preview", "publish", "runtime_execution")
         runtime_window = purpose == "runtime_execution" or self._is_task_start_now(task_state)
         if isinstance(state, dict) and (OBSERVATIONS in state or uses_system_clock()) and dynamic and runtime_window:
-            readiness = observation_problems(state, get_current_datetime(), observation_age_limits(rules))
+            readiness = observation_problems(state, get_telemetry_clock(), observation_age_limits(rules))
             if readiness:
                 # Unusable values cannot cause operational warnings or clear a hard check.
                 stale_fields = set(readiness) | {alias for alias, field in FIELD_ALIASES.items() if field in readiness}
@@ -1252,9 +1252,15 @@ class TaskValidator:
                         rel_fields, check_type=check, observed_value=rov.get("max_depth_m")
                     )
                 if depth_val is not None and max_depth is not None and depth_val > max_depth:
+                    cls_key = str(rov.get("robot_class") or "").lower()
+                    dev_kind = "AUV" if cls_key == "auv" else ("海底拖拉机" if cls_key == "seabed_tractor" else "ROV")
                     msg = c["violation_message"].replace("{rov_max_depth}", str(max_depth))
+                    cname = c["name"]
+                    if dev_kind != "ROV":
+                        msg = msg.replace("ROV", dev_kind)
+                        cname = cname.replace("ROV", dev_kind)
                     return Violation(
-                        c["id"], c["name"], msg.strip(), c["severity"],
+                        c["id"], cname, msg.strip(), c["severity"],
                         rel_fields, check_type=check, observed_value=depth_val, threshold=max_depth
                     )
 

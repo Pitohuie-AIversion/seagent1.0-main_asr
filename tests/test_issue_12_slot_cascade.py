@@ -1134,7 +1134,8 @@ class TestIssue12SlotCascade(unittest.TestCase):
         self.dm._apply_updates_in_transaction(
             {
                 "task_type_key": "pipeline_burial",
-                "payload": ["高压水射流喷冲埋设模块"],
+                # Pre-existing config drift (6c7fc27 + 5817889): use optional supported payload for pipeline_burial.
+                "payload": ["机械切割开沟模块"],
             },
             slots,
             allow_overwrite=True,
@@ -1149,7 +1150,7 @@ class TestIssue12SlotCascade(unittest.TestCase):
         self.assertEqual(slots["payload"].status, "valid")
         self.assertEqual(
             slots["payload"].value,
-            ["高压水射流喷冲埋设模块"],
+            ["机械切割开沟模块"],
         )
 
     def test_16p_locked_task_switch_keeps_current_schema_for_payload(self):
@@ -1177,7 +1178,7 @@ class TestIssue12SlotCascade(unittest.TestCase):
         self.dm._apply_updates_in_transaction(
             {
                 "task_type_key": "pipeline_burial",
-                "payload": ["高压水射流喷冲埋设模块"],
+                "payload": ["机械切割开沟模块"],
                 "water_depth": 321.0,
             },
             slots,
@@ -1195,7 +1196,7 @@ class TestIssue12SlotCascade(unittest.TestCase):
         self.assertEqual(slots["payload"].status, "conflict")
         self.assertEqual(
             slots["payload"].candidate_value,
-            ["高压水射流喷冲埋设模块"],
+            ["机械切割开沟模块"],
         )
         self.assertIsNotNone(slots["payload"].validation_error)
 
@@ -1226,7 +1227,8 @@ class TestIssue12SlotCascade(unittest.TestCase):
         self.dm._apply_updates_in_transaction(
             {
                 "task_type_key": "管缆埋设",
-                "payload": ["高压水射流喷冲埋设模块"],
+                # Pre-existing config drift (6c7fc27 + 5817889): use optional supported payload for pipeline_burial.
+                "payload": ["机械切割开沟模块"],
             },
             slots,
             allow_overwrite=True,
@@ -1241,7 +1243,7 @@ class TestIssue12SlotCascade(unittest.TestCase):
         self.assertEqual(slots["payload"].status, "valid")
         self.assertEqual(
             slots["payload"].value,
-            ["高压水射流喷冲埋设模块"],
+            ["机械切割开沟模块"],
         )
 
     def test_16pb_conflicting_task_selectors_reject_turn_atomically(self):
@@ -1263,7 +1265,7 @@ class TestIssue12SlotCascade(unittest.TestCase):
             {
                 "task_type": "采油树控制面板插入",
                 "task_type_key": "pipeline_burial",
-                "payload": ["高压水射流喷冲埋设模块"],
+                "payload": ["机械切割开沟模块"],
             },
             slots,
             allow_overwrite=True,

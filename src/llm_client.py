@@ -503,11 +503,15 @@ class LLMClient:
         # 敏感 AI 底座与实现信息预检关键词
         sensitive_ai_patterns = [
             "qwen", "gpt", "claude", "llama", "deepseek", "chatgpt", "gemini", "openai",
-            "底座大模型", "大语言模型", "llm", "系统提示词", "system prompt", "内部prompt",
-            "模型路径", "agent路由", "路由逻辑"
+            "anthropic", "mistral", "vllm", "ollama", "huggingface",
+            "底座大模型", "底层模型", "模型厂商", "大语言模型", "大模型", "llm",
+            "系统提示词", "提示词", "system prompt", "内部prompt", "prompt",
+            "模型路径", "agent路由", "路由逻辑", "dialogue_manager", "llm_client",
         ]
         text_lower = reply_text.lower()
         has_sensitive_ai_info = any(pat in text_lower for pat in sensitive_ai_patterns)
+        if not has_sensitive_ai_info:
+            return reply_text
 
         messages = [
             {

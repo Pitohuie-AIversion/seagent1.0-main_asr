@@ -14,7 +14,7 @@ _OTHER_LENGTH = re.compile(
     r"(?:长度|距离|管缆长|管线长|管径|直径|宽度|高度|距海底|离海底|航程|里程|间距)"
     r"|\b(?:distance|length|width|height|diameter|spacing)\b", re.I,
 )
-_KEEP_REST = re.compile(r"(?:其他|其它|其余)(?:参数|条件|设置|字段)?(?:保持不变|保持原值|不变|照旧|按原来(?:的记|的|办)?)")
+_KEEP_REST = re.compile(r"(?:其他|其它|其余)(?:参数|条件|设置|字段|信息|内容|项)?(?:保持不变|保持原值|不变|照旧|按原来(?:的记|的|办)?)")
 
 
 def keeps_other_fields(clause):

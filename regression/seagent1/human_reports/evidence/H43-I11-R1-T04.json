@@ -1,0 +1,1460 @@
+{
+  "turn": "I11-R1-T04",
+  "conversation": "I11-R1",
+  "issue_id": 11,
+  "original_turn": null,
+  "sent_at": "2026-12-30T11:33:22.604+08:00",
+  "received_at": "2026-12-30T11:33:25.310+08:00",
+  "elapsed_ms": 2706,
+  "http_status": 200,
+  "operation": "POST /manage/workspace/api/chat",
+  "request": {
+    "message": "明晚十一点四十分开始，持续一个半小时。",
+    "language": "zh",
+    "source": "text",
+    "session_id": "[已隐藏]",
+    "client_turn_id": "0d25e0f48fc1affd9305d734e9880f5f",
+    "expected_slot_version": 2
+  },
+  "response": {
+    "can_return": false,
+    "code": 200,
+    "collected": {
+      "cable_type": "海底油气管道",
+      "end_point": {
+        "lat": 20.15,
+        "lon": 115.25
+      },
+      "end_time": "2027-01-01T01:10:00",
+      "equipment_class": "observation_rov",
+      "equipment_family": "观察级深海机器人",
+      "equipment_name": "观察级深海机器人75HP-001",
+      "equipment_type": "观察级深海机器人 75HP",
+      "equipment_unit_id": "OBSROV-75-001",
+      "internal_id": "01d7e563-f80d-4d64-9e8b-6ec941f7a2d6",
+      "start_point": {
+        "lat": 20.1,
+        "lon": 115.2
+      },
+      "start_time": "2026-12-31T23:40:00",
+      "task_type": "管缆巡检",
+      "task_type_key": "pipeline_inspection",
+      "water_depth": 300.0
+    },
+    "done": false,
+    "draft_updated": true,
+    "emergency": false,
+    "final_json": null,
+    "history_pending": false,
+    "missing": [
+      "payload"
+    ],
+    "newly_archived": false,
+    "planned_start_at": "2026-12-31T15:40:00+00:00",
+    "publication_token": null,
+    "rejected": false,
+    "reply": "时间记好了：2026年12月31日 23:40 开工，预计次日 01:10 收工，共 1 小时30 分钟。\n这次准备携带哪些工具？\n",
+    "request_id": "req_b90dcfe12757ba6f",
+    "ros2_control": null,
+    "ros2_dispatch": null,
+    "session_epoch": 49,
+    "session_id": "[已隐藏]",
+    "task_id": null,
+    "task_id_preview": "PI-20261230-002",
+    "task_type": "pipeline_inspection",
+    "turn_result": {
+      "committed": {
+        "end_time": "2027-01-01T01:10:00",
+        "start_time": "2026-12-31T23:40:00"
+      },
+      "diagnostics": [],
+      "field_basis": {
+        "end_time": {
+          "duration_seconds": 5400,
+          "en": "Starting at 2026-12-31T23:40:00, a duration of 90 minutes gives an end of 2027-01-01T01:10:00.",
+          "inputs": {
+            "start_time": "2026-12-31T23:40:00"
+          },
+          "kind": "duration",
+          "previous": null,
+          "value": "2027-01-01T01:10:00",
+          "zh": "从 2026-12-31T23:40:00 开始，按作业时长 90 分钟推算出结束时间 2027-01-01T01:10:00。"
+        }
+      },
+      "missing": [
+        "payload"
+      ],
+      "outcome": "committed",
+      "pending": {},
+      "phase": "collecting",
+      "previous": {},
+      "rejected": {},
+      "removed": [],
+      "reply": "时间记好了：2026年12月31日 23:40 开工，预计次日 01:10 收工，共 1 小时30 分钟。\n这次准备携带哪些工具？\n",
+      "request_id": "req_b90dcfe12757ba6f",
+      "session_id": "[已隐藏]",
+      "time_decision": {
+        "blocked": false,
+        "history": false,
+        "needs_review": false,
+        "operation": "set_window",
+        "sources": {
+          "end_time": "duration_arithmetic",
+          "start_time": "relative_date_parsed"
+        }
+      },
+      "unchanged": {},
+      "version_after": 3,
+      "version_before": 2
+    },
+    "ui_state": {
+      "actions": {
+        "can_cancel": true,
+        "can_confirm": false,
+        "can_ignore_soft_warning": false,
+        "can_modify": true,
+        "can_publish": false,
+        "can_send": true
+      },
+      "constraint_state": {
+        "checks": {
+          "C001": "passed",
+          "C004": "passed",
+          "C008": "passed",
+          "C009": "passed",
+          "C010": "passed",
+          "C011": "deferred",
+          "C012": "deferred",
+          "C013": "deferred",
+          "C014": "deferred",
+          "C015": "deferred",
+          "C016": "deferred",
+          "C017": "deferred",
+          "C018": "deferred",
+          "C019": "deferred",
+          "C020": "deferred",
+          "C021": "deferred",
+          "C022": "deferred",
+          "C023": "deferred",
+          "C024": "deferred",
+          "C025": "deferred",
+          "C026": "deferred",
+          "C027": "deferred",
+          "C030": "passed",
+          "C031": "passed",
+          "C032": "soft",
+          "C033": "passed"
+        },
+        "error": null,
+        "hard_violations": [],
+        "ignored_soft_warnings": [],
+        "legacy_acknowledgements": [],
+        "overall_status": "missing",
+        "purpose": "interactive",
+        "runtime_validation_deferred": true,
+        "soft_warnings": [
+          {
+            "check_type": "future_task_runtime_notice",
+            "code": "C032",
+            "constraint_id": "C032",
+            "constraint_name": "未来任务环境与遥测延后校验提示",
+            "field": "start_time",
+            "message": "任务计划开始时间为 2026-12-31 23:40:00，已识别为未来排期任务。 当前海流、浑浊度及机器人实时遥测已跳过即时强校验， 系统将在任务执行窗口期前（运行时）再行自动核验与设备状态绑定。",
+            "message_en": "Future task. Live environment and telemetry checks are deferred to the execution window.",
+            "observed_value": "2026-12-31T23:40:00+08:00",
+            "related_fields": [
+              "start_time"
+            ],
+            "severity": "soft",
+            "threshold": null
+          }
+        ],
+        "source": "validation_result",
+        "state_snapshot": {
+          "state": {
+            "_observations": {
+              "acoustic_comms_status": {
+                "observed_at": "2026-12-30T03:32:33.950000+00:00",
+                "quality": "good",
+                "received_at": "2026-12-30T11:32:34.552608+08:00",
+                "source": "internal_beta_simulator"
+              },
+              "arm_status": {
+                "observed_at": "2026-12-30T03:32:33.950000+00:00",
+                "quality": "good",
+                "received_at": "2026-12-30T11:32:34.552608+08:00",
+                "source": "internal_beta_simulator"
+              },
+              "confidence": {
+                "observed_at": "2026-12-30T03:32:33.950000+00:00",
+                "quality": "good",
+                "received_at": "2026-12-30T11:32:34.499693+08:00",
+                "source": "internal_beta_simulator"
+              },
+              "depth_keeping_status": {
+                "observed_at": "2026-12-30T03:32:33.950000+00:00",
+                "quality": "good",
+                "received_at": "2026-12-30T11:32:34.552608+08:00",
+                "source": "internal_beta_simulator"
+              },
+              "end_effector_status": {
+                "observed_at": "2026-12-30T03:32:33.950000+00:00",
+                "quality": "good",
+                "received_at": "2026-12-30T11:32:34.552608+08:00",
+                "source": "internal_beta_simulator"
+              },
+              "mothership_support": {
+                "observed_at": "2026-12-30T03:32:33.950000+00:00",
+                "quality": "good",
+                "received_at": "2026-12-30T11:32:34.499693+08:00",
+                "source": "internal_beta_simulator"
+              },
+              "obstacle_density": {
+                "observed_at": "2026-12-30T03:32:33.950000+00:00",
+                "quality": "good",
+                "received_at": "2026-12-30T11:32:34.499693+08:00",
+                "source": "internal_beta_simulator"
+              },
+              "overall_status": {
+                "observed_at": "2026-12-30T03:32:33.950000+00:00",
+                "quality": "good",
+                "received_at": "2026-12-30T11:32:34.552608+08:00",
+                "source": "internal_beta_simulator"
+              },
+              "sonar_status": {
+                "observed_at": "2026-12-30T03:32:33.950000+00:00",
+                "quality": "good",
+                "received_at": "2026-12-30T11:32:34.552608+08:00",
+                "source": "internal_beta_simulator"
+              },
+              "survival_status": {
+                "observed_at": "2026-12-30T03:32:33.950000+00:00",
+                "quality": "good",
+                "received_at": "2026-12-30T11:32:34.552608+08:00",
+                "source": "internal_beta_simulator"
+              },
+              "tether_connection_status": {
+                "observed_at": "2026-12-30T03:32:33.950000+00:00",
+                "quality": "good",
+                "received_at": "2026-12-30T11:32:34.552608+08:00",
+                "source": "internal_beta_simulator"
+              },
+              "thruster_status": {
+                "observed_at": "2026-12-30T03:32:33.950000+00:00",
+                "quality": "good",
+                "received_at": "2026-12-30T11:32:34.552608+08:00",
+                "source": "internal_beta_simulator"
+              },
+              "vision_status": {
+                "observed_at": "2026-12-30T03:32:33.950000+00:00",
+                "quality": "good",
+                "received_at": "2026-12-30T11:32:34.552608+08:00",
+                "source": "internal_beta_simulator"
+              },
+              "water_current_velocity": {
+                "observed_at": "2026-12-30T03:32:33.950000+00:00",
+                "quality": "good",
+                "received_at": "2026-12-30T11:32:34.499693+08:00",
+                "source": "internal_beta_simulator"
+              },
+              "water_turbidity": {
+                "observed_at": "2026-12-30T03:32:33.950000+00:00",
+                "quality": "good",
+                "received_at": "2026-12-30T11:32:34.499693+08:00",
+                "source": "internal_beta_simulator"
+              }
+            },
+            "acoustic_comms_status": "normal",
+            "arm_status": "normal",
+            "confidence": 0.95,
+            "current_velocity": 0.2,
+            "depth_keeping_status": "normal",
+            "end_effector_status": "normal",
+            "mothership_support": "strong",
+            "obstacle_density": "low",
+            "overall_status": "available",
+            "sonar_status": "normal",
+            "status": "available",
+            "survival_status": "normal",
+            "tether_connection_status": "normal",
+            "thruster_status": "normal",
+            "turbidity": 3,
+            "update_timestamp": "2026-12-30T11:32:34.552608+08:00",
+            "updated_at": "2026-12-30T11:32:34.552608+08:00",
+            "version": 320,
+            "vision_status": "normal",
+            "water_current_velocity": 0.2,
+            "water_turbidity": 3
+          },
+          "state_version": 320,
+          "status_ref": "OBSROV-75-001",
+          "store_version": 3068,
+          "unit_id": "OBSROV-75-001",
+          "updated_at": "2026-12-30T11:32:34.552608+08:00"
+        },
+        "status": "missing",
+        "task_version": 3,
+        "validated_at": "2026-12-30T11:33:25+08:00",
+        "validation_fingerprint": "9f25a3f33c0ce3cb",
+        "validation_version": 3,
+        "violations": [
+          {
+            "check_type": "future_task_runtime_notice",
+            "code": "C032",
+            "constraint_id": "C032",
+            "constraint_name": "未来任务环境与遥测延后校验提示",
+            "field": "start_time",
+            "message": "任务计划开始时间为 2026-12-31 23:40:00，已识别为未来排期任务。 当前海流、浑浊度及机器人实时遥测已跳过即时强校验， 系统将在任务执行窗口期前（运行时）再行自动核验与设备状态绑定。",
+            "message_en": "Future task. Live environment and telemetry checks are deferred to the execution window.",
+            "observed_value": "2026-12-31T23:40:00+08:00",
+            "related_fields": [
+              "start_time"
+            ],
+            "severity": "soft",
+            "threshold": null
+          }
+        ]
+      },
+      "dialogue_mode": "task_collection",
+      "mode": "normal",
+      "phase": "collecting",
+      "prompt_fields": [
+        "payload"
+      ],
+      "read_only": false,
+      "slot_version": 3,
+      "slots": [
+        {
+          "allowed_values": [
+            "管缆巡检"
+          ],
+          "candidate_value": null,
+          "confidence": null,
+          "display_value": "管缆巡检",
+          "key": "task_type",
+          "label": {
+            "en": "任务类型",
+            "zh": "任务类型"
+          },
+          "raw_value": null,
+          "required": true,
+          "schema_type": "tasktype",
+          "source": "user_input",
+          "status": "valid",
+          "updated_at": "2026-12-30T11:33:18.580378+08:00",
+          "validation_error": null,
+          "value": "管缆巡检",
+          "value_type": "string",
+          "version": 1
+        },
+        {
+          "allowed_values": [],
+          "candidate_value": null,
+          "confidence": 1.0,
+          "display_value": "2026-12-31T23:40:00",
+          "key": "start_time",
+          "label": {
+            "en": "任务开始时间",
+            "zh": "任务开始时间"
+          },
+          "raw_value": "明晚十一点四十分",
+          "required": true,
+          "schema_type": "datetime",
+          "source": "user_input",
+          "status": "valid",
+          "updated_at": "2026-12-30T11:33:25.221736+08:00",
+          "validation_error": null,
+          "value": "2026-12-31T23:40:00",
+          "value_type": "datetime",
+          "version": 2
+        },
+        {
+          "allowed_values": [],
+          "basis": {
+            "duration_seconds": 5400,
+            "en": "Starting at 2026-12-31T23:40:00, a duration of 90 minutes gives an end of 2027-01-01T01:10:00.",
+            "inputs": {
+              "start_time": "2026-12-31T23:40:00"
+            },
+            "kind": "duration",
+            "previous": null,
+            "value": "2027-01-01T01:10:00",
+            "zh": "从 2026-12-31T23:40:00 开始，按作业时长 90 分钟推算出结束时间 2027-01-01T01:10:00。"
+          },
+          "candidate_value": null,
+          "confidence": 1.0,
+          "display_value": "2027-01-01T01:10:00",
+          "key": "end_time",
+          "label": {
+            "en": "任务结束时间",
+            "zh": "任务结束时间"
+          },
+          "raw_value": "一个半小时",
+          "required": true,
+          "schema_type": "datetime",
+          "source": "user_input",
+          "status": "valid",
+          "updated_at": "2026-12-30T11:33:25.221736+08:00",
+          "validation_error": null,
+          "value": "2027-01-01T01:10:00",
+          "value_type": "datetime",
+          "version": 2
+        },
+        {
+          "allowed_values": [
+            "海底油气管道",
+            "电力电缆",
+            "光纤通信缆"
+          ],
+          "candidate_value": null,
+          "confidence": 1.0,
+          "display_value": "海底油气管道",
+          "key": "cable_type",
+          "label": {
+            "en": "管缆类型",
+            "zh": "管缆类型"
+          },
+          "raw_value": "海底油气管道",
+          "required": true,
+          "schema_type": "string",
+          "source": "user_input",
+          "status": "valid",
+          "updated_at": "2026-12-30T11:33:18.580378+08:00",
+          "validation_error": null,
+          "value": "海底油气管道",
+          "value_type": "string",
+          "version": 1
+        },
+        {
+          "allowed_values": [],
+          "candidate_value": null,
+          "confidence": 1.0,
+          "display_value": "北纬 20.1 度，东经 115.2 度",
+          "key": "start_point",
+          "label": {
+            "en": "起始点经纬度",
+            "zh": "起始点经纬度"
+          },
+          "raw_value": "选观察级深海机器人系列，工作水深300米，起点东经115.2度北纬20.1度，终点东经115.25度北纬20.15度。",
+          "required": true,
+          "schema_type": "coord",
+          "source": "user_input",
+          "status": "valid",
+          "updated_at": "2026-12-30T11:33:22.411300+08:00",
+          "validation_error": null,
+          "value": {
+            "lat": 20.1,
+            "lon": 115.2
+          },
+          "value_type": "coord",
+          "version": 2
+        },
+        {
+          "allowed_values": [],
+          "candidate_value": null,
+          "confidence": 1.0,
+          "display_value": "北纬 20.15 度，东经 115.25 度",
+          "key": "end_point",
+          "label": {
+            "en": "结束点经纬度",
+            "zh": "结束点经纬度"
+          },
+          "raw_value": "选观察级深海机器人系列，工作水深300米，起点东经115.2度北纬20.1度，终点东经115.25度北纬20.15度。",
+          "required": true,
+          "schema_type": "coord",
+          "source": "user_input",
+          "status": "valid",
+          "updated_at": "2026-12-30T11:33:22.411300+08:00",
+          "validation_error": null,
+          "value": {
+            "lat": 20.15,
+            "lon": 115.25
+          },
+          "value_type": "coord",
+          "version": 2
+        },
+        {
+          "allowed_values": [],
+          "candidate_value": null,
+          "confidence": 1.0,
+          "display_value": "300 米",
+          "key": "water_depth",
+          "label": {
+            "en": "水深（米）",
+            "zh": "水深（米）"
+          },
+          "raw_value": "300米",
+          "required": true,
+          "schema_type": "number",
+          "source": "rule_parser",
+          "status": "valid",
+          "updated_at": "2026-12-30T11:33:22.411300+08:00",
+          "validation_error": null,
+          "value": 300.0,
+          "value_type": "number",
+          "version": 2
+        },
+        {
+          "allowed_values": [],
+          "candidate_value": null,
+          "confidence": null,
+          "display_value": "观察级ROV",
+          "key": "equipment_class",
+          "label": {
+            "en": "Robot class",
+            "zh": "机器人类别"
+          },
+          "raw_value": "observation_rov",
+          "required": false,
+          "schema_type": "string",
+          "source": "user_input",
+          "status": "valid",
+          "updated_at": "2026-12-30T11:33:22.411300+08:00",
+          "validation_error": null,
+          "value": "observation_rov",
+          "value_type": "string",
+          "version": 1
+        },
+        {
+          "allowed_values": [
+            "轻型工作级深海机器人",
+            "观察级深海机器人",
+            "水下无人自主航行器"
+          ],
+          "candidate_value": null,
+          "confidence": 1.0,
+          "display_value": "观察级深海机器人",
+          "key": "equipment_family",
+          "label": {
+            "en": "作业机器人系列",
+            "zh": "作业机器人系列"
+          },
+          "raw_value": "观察级深海机器人",
+          "required": true,
+          "schema_type": "string",
+          "source": "user_input",
+          "status": "valid",
+          "updated_at": "2026-12-30T11:33:22.411300+08:00",
+          "validation_error": null,
+          "value": "观察级深海机器人",
+          "value_type": "string",
+          "version": 1
+        },
+        {
+          "allowed_values": [
+            "观察级深海机器人 75HP"
+          ],
+          "basis": {
+            "en": "观察级深海机器人 75HP is the only matching model listed for this family.",
+            "inputs": {
+              "equipment_class": "observation_rov",
+              "equipment_family": "观察级深海机器人",
+              "task_type": "管缆巡检",
+              "task_type_key": "pipeline_inspection"
+            },
+            "kind": "unique_robot_option",
+            "previous": null,
+            "required_capabilities": [
+              "inspection"
+            ],
+            "value": "观察级深海机器人 75HP",
+            "zh": "这个系列在当前目录中只有一种匹配的型号：观察级深海机器人 75HP。"
+          },
+          "candidate_value": null,
+          "confidence": 1.0,
+          "display_value": "观察级深海机器人 75HP",
+          "key": "equipment_type",
+          "label": {
+            "en": "作业设备型号",
+            "zh": "作业设备型号"
+          },
+          "raw_value": "观察级深海机器人 75HP",
+          "required": true,
+          "schema_type": "string",
+          "source": "auto",
+          "status": "valid",
+          "updated_at": "2026-12-30T11:33:22.411300+08:00",
+          "validation_error": null,
+          "value": "观察级深海机器人 75HP",
+          "value_type": "string",
+          "version": 1
+        },
+        {
+          "allowed_values": [
+            "OBSROV-75-001"
+          ],
+          "candidate_value": null,
+          "confidence": 1.0,
+          "display_value": "OBSROV-75-001",
+          "key": "equipment_unit_id",
+          "label": {
+            "en": "具体机器人编号",
+            "zh": "具体机器人编号"
+          },
+          "raw_value": "OBSROV-75-001",
+          "required": true,
+          "schema_type": "string",
+          "source": "auto",
+          "status": "valid",
+          "updated_at": "2026-12-30T11:33:22.411300+08:00",
+          "validation_error": null,
+          "value": "OBSROV-75-001",
+          "value_type": "string",
+          "version": 1
+        },
+        {
+          "allowed_values": [],
+          "candidate_value": null,
+          "confidence": null,
+          "display_value": "观察级深海机器人75HP-001",
+          "key": "equipment_name",
+          "label": {
+            "en": "Robot name",
+            "zh": "设备名称"
+          },
+          "raw_value": null,
+          "required": false,
+          "schema_type": "string",
+          "source": "auto",
+          "status": "valid",
+          "updated_at": "2026-12-30T11:33:22.411300+08:00",
+          "validation_error": null,
+          "value": "观察级深海机器人75HP-001",
+          "value_type": "string",
+          "version": 1
+        },
+        {
+          "allowed_values": [
+            "浑水水下成像系统",
+            "侧扫声呐系统",
+            "多波束声呐系统",
+            "双目水下成像系统",
+            "激光标尺",
+            "机械扫描声呐",
+            "电磁检测传感器",
+            "腐蚀检测探头",
+            "厚度检测传感器",
+            "水质传感器",
+            "TSS管缆跟踪系统",
+            "独立采样器"
+          ],
+          "base_onboard_payload_groups": {
+            "Acoustic_sensor": [
+              "前视声呐系统"
+            ],
+            "End_effector": [],
+            "Mechanical_arm": [],
+            "Navigation_sensor": [
+              "INS惯性导航系统",
+              "DVL测速系统",
+              "深度计",
+              "高度计",
+              "USBL定位系统"
+            ],
+            "Operation_tool": [],
+            "Other_sensor": [],
+            "Propulsion_module": [],
+            "Visual_sensor": [
+              "单目水下成像系统",
+              "云台摄像机"
+            ]
+          },
+          "candidate_value": null,
+          "confidence": null,
+          "display_value": null,
+          "guidance": {
+            "deferred": false,
+            "example": {
+              "en": "",
+              "zh": ""
+            },
+            "help": {
+              "en": "Provide this detail in chat, or ask what it means.",
+              "zh": "可以在对话中说明携带工具，也可以先询问它的含义。"
+            },
+            "kind": "conversation",
+            "term": "携带工具"
+          },
+          "key": "payload",
+          "label": {
+            "en": "携带工具",
+            "zh": "携带工具"
+          },
+          "onboard_payload_groups": {
+            "Acoustic_sensor": [
+              "前视声呐系统"
+            ],
+            "End_effector": [],
+            "Mechanical_arm": [],
+            "Navigation_sensor": [
+              "INS惯性导航系统",
+              "DVL测速系统",
+              "深度计",
+              "高度计",
+              "USBL定位系统"
+            ],
+            "Operation_tool": [],
+            "Other_sensor": [],
+            "Propulsion_module": [],
+            "Visual_sensor": [
+              "单目水下成像系统",
+              "云台摄像机"
+            ]
+          },
+          "payload_groups": {
+            "Acoustic_sensor": [
+              "机械扫描声呐",
+              "侧扫声呐系统",
+              "多波束声呐系统"
+            ],
+            "End_effector": [],
+            "Mechanical_arm": [],
+            "Navigation_sensor": [],
+            "Operation_tool": [
+              "独立采样器"
+            ],
+            "Other_sensor": [
+              "电磁检测传感器",
+              "腐蚀检测探头",
+              "厚度检测传感器",
+              "水质传感器",
+              "TSS管缆跟踪系统",
+              "激光标尺"
+            ],
+            "Propulsion_module": [],
+            "Visual_sensor": [
+              "双目水下成像系统",
+              "浑水水下成像系统"
+            ]
+          },
+          "payload_replacements": [],
+          "raw_value": null,
+          "required": true,
+          "schema_type": "list",
+          "selection_requested": false,
+          "source": "user_input",
+          "status": "missing",
+          "updated_at": "2026-12-30T11:33:18.580378+08:00",
+          "validation_error": null,
+          "value": null,
+          "value_type": "list",
+          "version": 1
+        }
+      ],
+      "state_status": "ok",
+      "task_id": null,
+      "task_id_preview": "PI-20261230-002",
+      "task_type_key": "pipeline_inspection",
+      "workflow_phase": "collecting"
+    }
+  },
+  "epoch_before": 49,
+  "epoch_after": 49,
+  "session_matches": true,
+  "history_count": 8,
+  "history_tail": [
+    {
+      "content": "明晚十一点四十分开始，持续一个半小时。",
+      "role": "user"
+    },
+    {
+      "content": "时间记好了：2026年12月31日 23:40 开工，预计次日 01:10 收工，共 1 小时30 分钟。\n这次准备携带哪些工具？\n",
+      "option_prompt": {
+        "draft": "01d7e563-f80d-4d64-9e8b-6ec941f7a2d6",
+        "field": "payload",
+        "fields": [
+          "payload"
+        ],
+        "session": "[已隐藏]",
+        "version": 3
+      },
+      "role": "assistant"
+    }
+  ],
+  "readback": {
+    "archive_review_id": null,
+    "can_return": false,
+    "code": 200,
+    "collected": {
+      "cable_type": "海底油气管道",
+      "end_point": {
+        "lat": 20.15,
+        "lon": 115.25
+      },
+      "end_time": "2027-01-01T01:10:00",
+      "equipment_class": "observation_rov",
+      "equipment_family": "观察级深海机器人",
+      "equipment_name": "观察级深海机器人75HP-001",
+      "equipment_type": "观察级深海机器人 75HP",
+      "equipment_unit_id": "OBSROV-75-001",
+      "internal_id": "01d7e563-f80d-4d64-9e8b-6ec941f7a2d6",
+      "start_point": {
+        "lat": 20.1,
+        "lon": 115.2
+      },
+      "start_time": "2026-12-31T23:40:00",
+      "task_type": "管缆巡检",
+      "task_type_key": "pipeline_inspection",
+      "water_depth": 300.0
+    },
+    "constraint_refresh": null,
+    "done": false,
+    "emergency": false,
+    "exists": true,
+    "final_json": null,
+    "history_pending": false,
+    "missing": [
+      "payload"
+    ],
+    "ok": true,
+    "planned_start_at": "2026-12-31T15:40:00+00:00",
+    "publication_token": null,
+    "rejected": false,
+    "ros2_dispatch": null,
+    "session_id": "[已隐藏]",
+    "task_id": null,
+    "task_id_preview": "PI-20261230-002",
+    "task_type": "pipeline_inspection",
+    "ui_state": {
+      "actions": {
+        "can_cancel": true,
+        "can_confirm": false,
+        "can_ignore_soft_warning": false,
+        "can_modify": true,
+        "can_publish": false,
+        "can_send": true
+      },
+      "constraint_state": {
+        "checks": {
+          "C001": "passed",
+          "C004": "passed",
+          "C008": "passed",
+          "C009": "passed",
+          "C010": "passed",
+          "C011": "deferred",
+          "C012": "deferred",
+          "C013": "deferred",
+          "C014": "deferred",
+          "C015": "deferred",
+          "C016": "deferred",
+          "C017": "deferred",
+          "C018": "deferred",
+          "C019": "deferred",
+          "C020": "deferred",
+          "C021": "deferred",
+          "C022": "deferred",
+          "C023": "deferred",
+          "C024": "deferred",
+          "C025": "deferred",
+          "C026": "deferred",
+          "C027": "deferred",
+          "C030": "passed",
+          "C031": "passed",
+          "C032": "soft",
+          "C033": "passed"
+        },
+        "error": null,
+        "hard_violations": [],
+        "ignored_soft_warnings": [],
+        "legacy_acknowledgements": [],
+        "overall_status": "missing",
+        "purpose": "interactive",
+        "runtime_validation_deferred": true,
+        "soft_warnings": [
+          {
+            "check_type": "future_task_runtime_notice",
+            "code": "C032",
+            "constraint_id": "C032",
+            "constraint_name": "未来任务环境与遥测延后校验提示",
+            "field": "start_time",
+            "message": "任务计划开始时间为 2026-12-31 23:40:00，已识别为未来排期任务。 当前海流、浑浊度及机器人实时遥测已跳过即时强校验， 系统将在任务执行窗口期前（运行时）再行自动核验与设备状态绑定。",
+            "message_en": "Future task. Live environment and telemetry checks are deferred to the execution window.",
+            "observed_value": "2026-12-31T23:40:00+08:00",
+            "related_fields": [
+              "start_time"
+            ],
+            "severity": "soft",
+            "threshold": null
+          }
+        ],
+        "source": "validation_result",
+        "state_snapshot": {
+          "state": {
+            "_observations": {
+              "acoustic_comms_status": {
+                "observed_at": "2026-12-30T03:32:33.950000+00:00",
+                "quality": "good",
+                "received_at": "2026-12-30T11:32:34.552608+08:00",
+                "source": "internal_beta_simulator"
+              },
+              "arm_status": {
+                "observed_at": "2026-12-30T03:32:33.950000+00:00",
+                "quality": "good",
+                "received_at": "2026-12-30T11:32:34.552608+08:00",
+                "source": "internal_beta_simulator"
+              },
+              "confidence": {
+                "observed_at": "2026-12-30T03:32:33.950000+00:00",
+                "quality": "good",
+                "received_at": "2026-12-30T11:32:34.499693+08:00",
+                "source": "internal_beta_simulator"
+              },
+              "depth_keeping_status": {
+                "observed_at": "2026-12-30T03:32:33.950000+00:00",
+                "quality": "good",
+                "received_at": "2026-12-30T11:32:34.552608+08:00",
+                "source": "internal_beta_simulator"
+              },
+              "end_effector_status": {
+                "observed_at": "2026-12-30T03:32:33.950000+00:00",
+                "quality": "good",
+                "received_at": "2026-12-30T11:32:34.552608+08:00",
+                "source": "internal_beta_simulator"
+              },
+              "mothership_support": {
+                "observed_at": "2026-12-30T03:32:33.950000+00:00",
+                "quality": "good",
+                "received_at": "2026-12-30T11:32:34.499693+08:00",
+                "source": "internal_beta_simulator"
+              },
+              "obstacle_density": {
+                "observed_at": "2026-12-30T03:32:33.950000+00:00",
+                "quality": "good",
+                "received_at": "2026-12-30T11:32:34.499693+08:00",
+                "source": "internal_beta_simulator"
+              },
+              "overall_status": {
+                "observed_at": "2026-12-30T03:32:33.950000+00:00",
+                "quality": "good",
+                "received_at": "2026-12-30T11:32:34.552608+08:00",
+                "source": "internal_beta_simulator"
+              },
+              "sonar_status": {
+                "observed_at": "2026-12-30T03:32:33.950000+00:00",
+                "quality": "good",
+                "received_at": "2026-12-30T11:32:34.552608+08:00",
+                "source": "internal_beta_simulator"
+              },
+              "survival_status": {
+                "observed_at": "2026-12-30T03:32:33.950000+00:00",
+                "quality": "good",
+                "received_at": "2026-12-30T11:32:34.552608+08:00",
+                "source": "internal_beta_simulator"
+              },
+              "tether_connection_status": {
+                "observed_at": "2026-12-30T03:32:33.950000+00:00",
+                "quality": "good",
+                "received_at": "2026-12-30T11:32:34.552608+08:00",
+                "source": "internal_beta_simulator"
+              },
+              "thruster_status": {
+                "observed_at": "2026-12-30T03:32:33.950000+00:00",
+                "quality": "good",
+                "received_at": "2026-12-30T11:32:34.552608+08:00",
+                "source": "internal_beta_simulator"
+              },
+              "vision_status": {
+                "observed_at": "2026-12-30T03:32:33.950000+00:00",
+                "quality": "good",
+                "received_at": "2026-12-30T11:32:34.552608+08:00",
+                "source": "internal_beta_simulator"
+              },
+              "water_current_velocity": {
+                "observed_at": "2026-12-30T03:32:33.950000+00:00",
+                "quality": "good",
+                "received_at": "2026-12-30T11:32:34.499693+08:00",
+                "source": "internal_beta_simulator"
+              },
+              "water_turbidity": {
+                "observed_at": "2026-12-30T03:32:33.950000+00:00",
+                "quality": "good",
+                "received_at": "2026-12-30T11:32:34.499693+08:00",
+                "source": "internal_beta_simulator"
+              }
+            },
+            "acoustic_comms_status": "normal",
+            "arm_status": "normal",
+            "confidence": 0.95,
+            "current_velocity": 0.2,
+            "depth_keeping_status": "normal",
+            "end_effector_status": "normal",
+            "mothership_support": "strong",
+            "obstacle_density": "low",
+            "overall_status": "available",
+            "sonar_status": "normal",
+            "status": "available",
+            "survival_status": "normal",
+            "tether_connection_status": "normal",
+            "thruster_status": "normal",
+            "turbidity": 3,
+            "update_timestamp": "2026-12-30T11:32:34.552608+08:00",
+            "updated_at": "2026-12-30T11:32:34.552608+08:00",
+            "version": 320,
+            "vision_status": "normal",
+            "water_current_velocity": 0.2,
+            "water_turbidity": 3
+          },
+          "state_version": 320,
+          "status_ref": "OBSROV-75-001",
+          "store_version": 3068,
+          "unit_id": "OBSROV-75-001",
+          "updated_at": "2026-12-30T11:32:34.552608+08:00"
+        },
+        "status": "missing",
+        "task_version": 3,
+        "validated_at": "2026-12-30T11:33:25+08:00",
+        "validation_fingerprint": "9f25a3f33c0ce3cb",
+        "validation_version": 3,
+        "violations": [
+          {
+            "check_type": "future_task_runtime_notice",
+            "code": "C032",
+            "constraint_id": "C032",
+            "constraint_name": "未来任务环境与遥测延后校验提示",
+            "field": "start_time",
+            "message": "任务计划开始时间为 2026-12-31 23:40:00，已识别为未来排期任务。 当前海流、浑浊度及机器人实时遥测已跳过即时强校验， 系统将在任务执行窗口期前（运行时）再行自动核验与设备状态绑定。",
+            "message_en": "Future task. Live environment and telemetry checks are deferred to the execution window.",
+            "observed_value": "2026-12-31T23:40:00+08:00",
+            "related_fields": [
+              "start_time"
+            ],
+            "severity": "soft",
+            "threshold": null
+          }
+        ]
+      },
+      "dialogue_mode": "task_collection",
+      "mode": "normal",
+      "phase": "collecting",
+      "prompt_fields": [
+        "payload"
+      ],
+      "read_only": false,
+      "slot_version": 3,
+      "slots": [
+        {
+          "allowed_values": [
+            "管缆巡检"
+          ],
+          "candidate_value": null,
+          "confidence": null,
+          "display_value": "管缆巡检",
+          "key": "task_type",
+          "label": {
+            "en": "任务类型",
+            "zh": "任务类型"
+          },
+          "raw_value": null,
+          "required": true,
+          "schema_type": "tasktype",
+          "source": "user_input",
+          "status": "valid",
+          "updated_at": "2026-12-30T11:33:18.580378+08:00",
+          "validation_error": null,
+          "value": "管缆巡检",
+          "value_type": "string",
+          "version": 1
+        },
+        {
+          "allowed_values": [],
+          "candidate_value": null,
+          "confidence": 1.0,
+          "display_value": "2026-12-31T23:40:00",
+          "key": "start_time",
+          "label": {
+            "en": "任务开始时间",
+            "zh": "任务开始时间"
+          },
+          "raw_value": "明晚十一点四十分",
+          "required": true,
+          "schema_type": "datetime",
+          "source": "user_input",
+          "status": "valid",
+          "updated_at": "2026-12-30T11:33:25.221736+08:00",
+          "validation_error": null,
+          "value": "2026-12-31T23:40:00",
+          "value_type": "datetime",
+          "version": 2
+        },
+        {
+          "allowed_values": [],
+          "basis": {
+            "duration_seconds": 5400,
+            "en": "Starting at 2026-12-31T23:40:00, a duration of 90 minutes gives an end of 2027-01-01T01:10:00.",
+            "inputs": {
+              "start_time": "2026-12-31T23:40:00"
+            },
+            "kind": "duration",
+            "previous": null,
+            "value": "2027-01-01T01:10:00",
+            "zh": "从 2026-12-31T23:40:00 开始，按作业时长 90 分钟推算出结束时间 2027-01-01T01:10:00。"
+          },
+          "candidate_value": null,
+          "confidence": 1.0,
+          "display_value": "2027-01-01T01:10:00",
+          "key": "end_time",
+          "label": {
+            "en": "任务结束时间",
+            "zh": "任务结束时间"
+          },
+          "raw_value": "一个半小时",
+          "required": true,
+          "schema_type": "datetime",
+          "source": "user_input",
+          "status": "valid",
+          "updated_at": "2026-12-30T11:33:25.221736+08:00",
+          "validation_error": null,
+          "value": "2027-01-01T01:10:00",
+          "value_type": "datetime",
+          "version": 2
+        },
+        {
+          "allowed_values": [
+            "海底油气管道",
+            "电力电缆",
+            "光纤通信缆"
+          ],
+          "candidate_value": null,
+          "confidence": 1.0,
+          "display_value": "海底油气管道",
+          "key": "cable_type",
+          "label": {
+            "en": "管缆类型",
+            "zh": "管缆类型"
+          },
+          "raw_value": "海底油气管道",
+          "required": true,
+          "schema_type": "string",
+          "source": "user_input",
+          "status": "valid",
+          "updated_at": "2026-12-30T11:33:18.580378+08:00",
+          "validation_error": null,
+          "value": "海底油气管道",
+          "value_type": "string",
+          "version": 1
+        },
+        {
+          "allowed_values": [],
+          "candidate_value": null,
+          "confidence": 1.0,
+          "display_value": "北纬 20.1 度，东经 115.2 度",
+          "key": "start_point",
+          "label": {
+            "en": "起始点经纬度",
+            "zh": "起始点经纬度"
+          },
+          "raw_value": "选观察级深海机器人系列，工作水深300米，起点东经115.2度北纬20.1度，终点东经115.25度北纬20.15度。",
+          "required": true,
+          "schema_type": "coord",
+          "source": "user_input",
+          "status": "valid",
+          "updated_at": "2026-12-30T11:33:22.411300+08:00",
+          "validation_error": null,
+          "value": {
+            "lat": 20.1,
+            "lon": 115.2
+          },
+          "value_type": "coord",
+          "version": 2
+        },
+        {
+          "allowed_values": [],
+          "candidate_value": null,
+          "confidence": 1.0,
+          "display_value": "北纬 20.15 度，东经 115.25 度",
+          "key": "end_point",
+          "label": {
+            "en": "结束点经纬度",
+            "zh": "结束点经纬度"
+          },
+          "raw_value": "选观察级深海机器人系列，工作水深300米，起点东经115.2度北纬20.1度，终点东经115.25度北纬20.15度。",
+          "required": true,
+          "schema_type": "coord",
+          "source": "user_input",
+          "status": "valid",
+          "updated_at": "2026-12-30T11:33:22.411300+08:00",
+          "validation_error": null,
+          "value": {
+            "lat": 20.15,
+            "lon": 115.25
+          },
+          "value_type": "coord",
+          "version": 2
+        },
+        {
+          "allowed_values": [],
+          "candidate_value": null,
+          "confidence": 1.0,
+          "display_value": "300 米",
+          "key": "water_depth",
+          "label": {
+            "en": "水深（米）",
+            "zh": "水深（米）"
+          },
+          "raw_value": "300米",
+          "required": true,
+          "schema_type": "number",
+          "source": "rule_parser",
+          "status": "valid",
+          "updated_at": "2026-12-30T11:33:22.411300+08:00",
+          "validation_error": null,
+          "value": 300.0,
+          "value_type": "number",
+          "version": 2
+        },
+        {
+          "allowed_values": [],
+          "candidate_value": null,
+          "confidence": null,
+          "display_value": "观察级ROV",
+          "key": "equipment_class",
+          "label": {
+            "en": "Robot class",
+            "zh": "机器人类别"
+          },
+          "raw_value": "observation_rov",
+          "required": false,
+          "schema_type": "string",
+          "source": "user_input",
+          "status": "valid",
+          "updated_at": "2026-12-30T11:33:22.411300+08:00",
+          "validation_error": null,
+          "value": "observation_rov",
+          "value_type": "string",
+          "version": 1
+        },
+        {
+          "allowed_values": [
+            "轻型工作级深海机器人",
+            "观察级深海机器人",
+            "水下无人自主航行器"
+          ],
+          "candidate_value": null,
+          "confidence": 1.0,
+          "display_value": "观察级深海机器人",
+          "key": "equipment_family",
+          "label": {
+            "en": "作业机器人系列",
+            "zh": "作业机器人系列"
+          },
+          "raw_value": "观察级深海机器人",
+          "required": true,
+          "schema_type": "string",
+          "source": "user_input",
+          "status": "valid",
+          "updated_at": "2026-12-30T11:33:22.411300+08:00",
+          "validation_error": null,
+          "value": "观察级深海机器人",
+          "value_type": "string",
+          "version": 1
+        },
+        {
+          "allowed_values": [
+            "观察级深海机器人 75HP"
+          ],
+          "basis": {
+            "en": "观察级深海机器人 75HP is the only matching model listed for this family.",
+            "inputs": {
+              "equipment_class": "observation_rov",
+              "equipment_family": "观察级深海机器人",
+              "task_type": "管缆巡检",
+              "task_type_key": "pipeline_inspection"
+            },
+            "kind": "unique_robot_option",
+            "previous": null,
+            "required_capabilities": [
+              "inspection"
+            ],
+            "value": "观察级深海机器人 75HP",
+            "zh": "这个系列在当前目录中只有一种匹配的型号：观察级深海机器人 75HP。"
+          },
+          "candidate_value": null,
+          "confidence": 1.0,
+          "display_value": "观察级深海机器人 75HP",
+          "key": "equipment_type",
+          "label": {
+            "en": "作业设备型号",
+            "zh": "作业设备型号"
+          },
+          "raw_value": "观察级深海机器人 75HP",
+          "required": true,
+          "schema_type": "string",
+          "source": "auto",
+          "status": "valid",
+          "updated_at": "2026-12-30T11:33:22.411300+08:00",
+          "validation_error": null,
+          "value": "观察级深海机器人 75HP",
+          "value_type": "string",
+          "version": 1
+        },
+        {
+          "allowed_values": [
+            "OBSROV-75-001"
+          ],
+          "candidate_value": null,
+          "confidence": 1.0,
+          "display_value": "OBSROV-75-001",
+          "key": "equipment_unit_id",
+          "label": {
+            "en": "具体机器人编号",
+            "zh": "具体机器人编号"
+          },
+          "raw_value": "OBSROV-75-001",
+          "required": true,
+          "schema_type": "string",
+          "source": "auto",
+          "status": "valid",
+          "updated_at": "2026-12-30T11:33:22.411300+08:00",
+          "validation_error": null,
+          "value": "OBSROV-75-001",
+          "value_type": "string",
+          "version": 1
+        },
+        {
+          "allowed_values": [],
+          "candidate_value": null,
+          "confidence": null,
+          "display_value": "观察级深海机器人75HP-001",
+          "key": "equipment_name",
+          "label": {
+            "en": "Robot name",
+            "zh": "设备名称"
+          },
+          "raw_value": null,
+          "required": false,
+          "schema_type": "string",
+          "source": "auto",
+          "status": "valid",
+          "updated_at": "2026-12-30T11:33:22.411300+08:00",
+          "validation_error": null,
+          "value": "观察级深海机器人75HP-001",
+          "value_type": "string",
+          "version": 1
+        },
+        {
+          "allowed_values": [
+            "浑水水下成像系统",
+            "侧扫声呐系统",
+            "多波束声呐系统",
+            "双目水下成像系统",
+            "激光标尺",
+            "机械扫描声呐",
+            "电磁检测传感器",
+            "腐蚀检测探头",
+            "厚度检测传感器",
+            "水质传感器",
+            "TSS管缆跟踪系统",
+            "独立采样器"
+          ],
+          "base_onboard_payload_groups": {
+            "Acoustic_sensor": [
+              "前视声呐系统"
+            ],
+            "End_effector": [],
+            "Mechanical_arm": [],
+            "Navigation_sensor": [
+              "INS惯性导航系统",
+              "DVL测速系统",
+              "深度计",
+              "高度计",
+              "USBL定位系统"
+            ],
+            "Operation_tool": [],
+            "Other_sensor": [],
+            "Propulsion_module": [],
+            "Visual_sensor": [
+              "单目水下成像系统",
+              "云台摄像机"
+            ]
+          },
+          "candidate_value": null,
+          "confidence": null,
+          "display_value": null,
+          "guidance": {
+            "deferred": false,
+            "example": {
+              "en": "",
+              "zh": ""
+            },
+            "help": {
+              "en": "Provide this detail in chat, or ask what it means.",
+              "zh": "可以在对话中说明携带工具，也可以先询问它的含义。"
+            },
+            "kind": "conversation",
+            "term": "携带工具"
+          },
+          "key": "payload",
+          "label": {
+            "en": "携带工具",
+            "zh": "携带工具"
+          },
+          "onboard_payload_groups": {
+            "Acoustic_sensor": [
+              "前视声呐系统"
+            ],
+            "End_effector": [],
+            "Mechanical_arm": [],
+            "Navigation_sensor": [
+              "INS惯性导航系统",
+              "DVL测速系统",
+              "深度计",
+              "高度计",
+              "USBL定位系统"
+            ],
+            "Operation_tool": [],
+            "Other_sensor": [],
+            "Propulsion_module": [],
+            "Visual_sensor": [
+              "单目水下成像系统",
+              "云台摄像机"
+            ]
+          },
+          "payload_groups": {
+            "Acoustic_sensor": [
+              "机械扫描声呐",
+              "侧扫声呐系统",
+              "多波束声呐系统"
+            ],
+            "End_effector": [],
+            "Mechanical_arm": [],
+            "Navigation_sensor": [],
+            "Operation_tool": [
+              "独立采样器"
+            ],
+            "Other_sensor": [
+              "电磁检测传感器",
+              "腐蚀检测探头",
+              "厚度检测传感器",
+              "水质传感器",
+              "TSS管缆跟踪系统",
+              "激光标尺"
+            ],
+            "Propulsion_module": [],
+            "Visual_sensor": [
+              "双目水下成像系统",
+              "浑水水下成像系统"
+            ]
+          },
+          "payload_replacements": [],
+          "raw_value": null,
+          "required": true,
+          "schema_type": "list",
+          "selection_requested": false,
+          "source": "user_input",
+          "status": "missing",
+          "updated_at": "2026-12-30T11:33:18.580378+08:00",
+          "validation_error": null,
+          "value": null,
+          "value_type": "list",
+          "version": 1
+        }
+      ],
+      "state_status": "ok",
+      "task_id": null,
+      "task_id_preview": "PI-20261230-002",
+      "task_type_key": "pipeline_inspection",
+      "workflow_phase": "collecting"
+    }
+  },
+  "readback_at": "2026-12-30T11:33:25.365+08:00"
+}

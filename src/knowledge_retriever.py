@@ -238,6 +238,15 @@ class KnowledgeBase:
         self.constraints = configuration["constraints.yaml"]["constraints"]
         self.environment = configuration["oilfield.yaml"]
 
+        mtimes = [
+            (CONFIG_DIR / fn).stat().st_mtime
+            for fn in ("task_schemas.yaml", "robot_fleet.yaml", "assets.yaml", "constraints.yaml", "oilfield.yaml")
+            if (CONFIG_DIR / fn).exists()
+        ]
+        self.config_updated_at = (
+            datetime.fromtimestamp(max(mtimes), tz=timezone.utc).isoformat()
+            if mtimes else None
+        )
         self.env_info = EnvironmentInfo(self.environment)
         self.state_info = RobotStateInfo(device_max_age_seconds=observation_age_limits(self.constraints)["device"])
         self._robot_variants_cache: list[dict] | None = None
@@ -2520,6 +2529,39 @@ class KnowledgeBase:
         if query_type == "ENVIRONMENT_QUERY":
             return query_type, user_message
 
+        _non_tool_device_attr = re.compile(
+            r"水深|额定|同步时间|更新时间|数据来源|版本|在册|机号|型号"
+        )
+        if (query_type == "TOOL_QUERY"
+                and _non_tool_device_attr.search(user_message)
+                and not explicit_options(user_message)
+                and not conflicting_tool_subject(user_message, context)
+                and self._find_query_entity_targets(user_message)[1]
+                and not self._find_environment_entity_targets(user_message)[1]):
+            return "DEVICE_CAPABILITY", user_message
+
+        _tool_hint = re.compile(
+            r"工具|载荷|负载|搭载|加装|增配|自带|固有|选装|机械臂|声[呐纳]|摄像|相机|成像|视觉|双目|单目|传感器|探头|标尺|采样器|切割|刷|"
+            r"\b(?:tools?|payloads?|sensors?|cameras?|sonars?)\b",
+            re.I,
+        )
+        if (query_type == "TOOL_QUERY"
+                and not _tool_hint.search(user_message)
+                and not self._match_payload_catalog(self.assets.get("payload_catalog", {}), user_message)
+                and not explicit_options(user_message)
+                and not conflicting_tool_subject(user_message, context)):
+            if re.search(r"能力|功能|业务范围|步骤|流程|你能|你可以|帮我收集|检查准入|发布任务", user_message):
+                return "KNOWLEDGE_QA", user_message
+            # Redirect only when the message has an explicit non-tool domain signal; preserve vague follow-ups.
+            resolved_type, resolved_msg = self._resolve_typed_read_query(
+                "KNOWLEDGE_QA",
+                user_message,
+                {**context, "subject_type": None if context.get("subject_type") == "tool" else context.get("subject_type")},
+            )
+            if resolved_type != "KNOWLEDGE_QA":
+                return resolved_type, resolved_msg
+            return query_type, user_message
+
         if query_type != "KNOWLEDGE_QA":
             return query_type, user_message
 
@@ -2535,7 +2577,11 @@ class KnowledgeBase:
             if isinstance(subject_text, str) and subject_text.strip():
                 device_candidates.append(subject_text.strip())
             device_candidates.append(user_message)
-        elif subject_type in neutral_subject_types:
+        elif subject_type in neutral_subject_types or (
+            subject_type == "tool"
+            and _non_tool_device_attr.search(user_message)
+            and not self._find_environment_entity_targets(user_message)[1]
+        ):
             device_candidates.append(user_message)
 
         for selector in device_candidates:
@@ -2622,7 +2668,7 @@ class KnowledgeBase:
             "found": False,
             "source": "knowledge_base",
             "version": "kb_1.1_hierarchical",
-            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "updated_at": self.config_updated_at,
         }
 
         if query_type == "TOOL_QUERY":
@@ -2808,14 +2854,41 @@ class KnowledgeBase:
         response: dict,
     ) -> dict:
         """执行作业海域、油气田、禁入区与DVL风险区的结构化知识检索。"""
-        matched_alias, targets = self._find_environment_entity_targets(user_message)
+        matched_alias, primary_targets = self._find_environment_entity_targets(user_message)
         oil_fields = self.environment.get("oil_fields", [])
         forbidden_areas = self.environment.get("forbidden_areas", [])
         dvl_areas = self.environment.get("dvl_bottom_lock_failure_areas", [])
 
+        # Collect all non-overlapping matched environment entities for multi-site queries.
+        message_norm = _norm(user_message)
+        all_targets = list(primary_targets)
+        if message_norm:
+            candidates = [
+                (alias, tgs)
+                for alias, tgs in self.get_environment_alias_index().items()
+                if _norm(alias) and _norm(alias) in message_norm
+            ]
+            candidates.sort(key=lambda item: len(_norm(item[0])), reverse=True)
+            chosen_spans: list[tuple[int, int]] = []
+            for alias, tgs in candidates:
+                anorm = _norm(alias)
+                start = message_norm.find(anorm)
+                while start != -1:
+                    end = start + len(anorm)
+                    if all(end <= s or start >= e for s, e in chosen_spans):
+                        chosen_spans.append((start, end))
+                        for t in tgs:
+                            if t not in all_targets:
+                                all_targets.append(t)
+                    start = message_norm.find(anorm, start + 1)
+
         results = []
-        if targets:
-            for target in targets:
+        wants_oilfield_list = bool(
+            re.search(r"哪些|列表|全部|所有|已收录|目录", user_message)
+            and re.search(r"油田|气田|油气田", user_message)
+        )
+        if all_targets:
+            for target in all_targets:
                 if target.startswith("oil_field:"):
                     field_id = target.split(":", 1)[1]
                     for of in oil_fields:
@@ -2840,6 +2913,8 @@ class KnowledgeBase:
                                 "category": "dvl_area_details",
                                 "dvl_area": da,
                             })
+        if wants_oilfield_list and results:
+            results.insert(0, {"category": "oil_fields_summary", "oil_fields": oil_fields})
 
         if not results:
             # 泛查询或未命中单一实体，返回所有海域知识条目的结构化摘要
@@ -2862,7 +2937,7 @@ class KnowledgeBase:
         response["found"] = True
         if matched_alias:
             response["matched_alias"] = matched_alias
-            response["matched_targets"] = targets
+            response["matched_targets"] = all_targets
         return response
 
 

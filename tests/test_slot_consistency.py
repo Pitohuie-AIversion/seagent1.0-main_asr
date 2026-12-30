@@ -438,15 +438,16 @@ class SlotConsistencyTest(unittest.TestCase):
         self.dm.slot_store.slots["task_type"] = Slot("task_type", value="管缆巡检", status="valid")
         self.dm.task_state = self.dm.slot_store.get_task_state()
 
+        # Pre-existing config drift (6c7fc27 + 5817889): 单目/前视声呐系统 are onboard-only; use optional supported payloads.
         self.llm.extract_json.return_value = {
             "slot_candidates": [
-                {"raw_key": "负载工具", "canonical_key": "payload", "raw_value": "单目水下成像系统,前视声呐系统", "normalized_value": ["单目水下成像系统", "前视声呐系统"], "confidence": 1.0}
+                {"raw_key": "负载工具", "canonical_key": "payload", "raw_value": "侧扫声呐系统,多波束声呐系统", "normalized_value": ["侧扫声呐系统", "多波束声呐系统"], "confidence": 1.0}
             ],
             "list_mutations": [],
             "unresolved": []
         }
-        self.dm.process("负载为单目水下成像系统和前视声呐系统")
-        self.assertEqual(self.dm.slot_store.slots["payload"].value, ["单目水下成像系统", "前视声呐系统"])
+        self.dm.process("负载为侧扫声呐系统和多波束声呐系统")
+        self.assertEqual(self.dm.slot_store.slots["payload"].value, ["侧扫声呐系统", "多波束声呐系统"])
         assert_ssot_consistency(self, self.dm)
 
     # 4. 重复输入按明确规则处理

@@ -631,6 +631,9 @@ def _classify_ambiguities(ira: TemporalIR, hour: Optional[int]) -> None:
         hour is not None
         and ira.meridiem_explicit is None
         and (1 <= hour <= 11)
+        and not ira.is_now
+        and ira.hour_offset is None
+        and ira.minute_offset is None
     ):
         ira.add_ambiguity(
             AmbiguityCode.MERIDIEM_UNSPECIFIED,

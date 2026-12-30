@@ -84,6 +84,7 @@ class SimulatedTime:
 _simulated_time = SimulatedTime()
 _wall_clock = ContextVar("seagent_wall_clock", default=False)
 _evaluation_time = ContextVar("seagent_evaluation_time", default=None)
+_turn_reference_clock = ContextVar("seagent_turn_reference_clock", default=False)
 
 
 def use_system_clock():
@@ -117,6 +118,18 @@ def evaluate_at(now: datetime):
         _evaluation_time.reset(token)
 
 
+@contextmanager
+def evaluate_turn_at(now: datetime):
+    """Freeze business turn reference time without freezing live telemetry chronology checks."""
+    t_eval = _evaluation_time.set(now)
+    t_ref = _turn_reference_clock.set(True)
+    try:
+        yield
+    finally:
+        _turn_reference_clock.reset(t_ref)
+        _evaluation_time.reset(t_eval)
+
+
 def get_simulated_time() -> SimulatedTime: return _simulated_time
 def get_current_datetime() -> datetime:
     if (now := _evaluation_time.get()) is not None:
@@ -124,6 +137,15 @@ def get_current_datetime() -> datetime:
     if _wall_clock.get():
         return datetime.now(get_business_timezone())
     return _simulated_time.get_current_time()
+
+
+def get_telemetry_clock() -> datetime:
+    """Use the live clock during turn-pinned evaluation so background writes never appear in the future."""
+    if _turn_reference_clock.get():
+        if _wall_clock.get():
+            return datetime.now(get_business_timezone())
+        return _simulated_time.get_current_time()
+    return get_current_datetime()
 
 
 def get_current_timestamp() -> float: return get_current_datetime().timestamp()

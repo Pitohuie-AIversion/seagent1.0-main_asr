@@ -41,7 +41,7 @@ def missing_required(manager):
 
 
 def publication_token(manager, session_id):
-    if has_conflict(manager):
+    if has_conflict(manager) or getattr(manager, "_field_anomaly_report", None):
         return None
     if isinstance(getattr(manager, "archive_review_id", None), str):
         return None
