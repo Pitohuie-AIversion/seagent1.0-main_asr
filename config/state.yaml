@@ -38,7 +38,7 @@ robots:
     updated_at: '2026-08-21T18:03:20.554033+08:00'
   WROV-250-001:
     water_current_velocity: 0.3
-    water_turbidity: 3
+    water_turbidity: 3.0
     obstacle_density: low
     mothership_support: strong
     confidence: 0.95
@@ -83,7 +83,7 @@ robots:
     thruster_status: normal
     depth_keeping_status: normal
     sonar_status: normal
-    vision_status: bnormal
+    vision_status: normal
     arm_status: normal
     end_effector_status: normal
     acoustic_comms_status: normal
@@ -92,7 +92,7 @@ robots:
     updated_at: '2026-08-31T16:48:24.697275+08:00'
   OBSROV-75-001:
     water_current_velocity: 0.2
-    water_turbidity: 3
+    water_turbidity: 3.0
     obstacle_density: low
     mothership_support: strong
     confidence: 0.95
@@ -109,7 +109,7 @@ robots:
     version: 202
     updated_at: '2026-06-30T17:38:09.734952+08:00'
   AUV-324cc-001:
-    water_current_velocity: 1
+    water_current_velocity: 1.0
     water_turbidity: 8.0
     obstacle_density: high
     mothership_support: strong

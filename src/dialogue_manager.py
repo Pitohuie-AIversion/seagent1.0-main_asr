@@ -972,10 +972,192 @@ class DialogueManager:
 
         return reply
 
+    @staticmethod
+    def _extract_4part_payload_evidence(kb_evidence: dict) -> tuple[dict, dict | None]:
+        selected = kb_evidence.get("selected_equipment_info")
+        selected_dict = selected if isinstance(selected, dict) else {}
+        rec4d = selected_dict.get("payload_recommendation_evidence")
+        if not isinstance(rec4d, dict) or not rec4d.get("found"):
+            top_rec4d = kb_evidence.get("payload_recommendation_evidence")
+            if isinstance(top_rec4d, dict) and top_rec4d.get("found"):
+                rec4d = top_rec4d
+            else:
+                rec4d = None
+        return selected_dict, rec4d
+
+    @classmethod
+    def _should_render_4part_payload_qa(cls, kb_evidence: dict) -> bool:
+        query_type = kb_evidence.get("query_type")
+        query_mode = kb_evidence.get("query_mode")
+        if query_type not in ("TOOL_QUERY", "DEVICE_CAPABILITY") and query_mode not in ("tool_list", "device_check"):
+            return False
+        _, rec4d = cls._extract_4part_payload_evidence(kb_evidence)
+        if not rec4d:
+            return False
+        query_text = str(kb_evidence.get("query_text") or kb_evidence.get("_user_message") or "")
+        if not query_text:
+            return False
+        rec_keywords = ("推荐", "配置", "载荷", "选配", "配载", "适合", "方案", "如何配", "怎么配", "带什么", "配什么")
+        inventory_keywords = ("自带", "固有", "原装", "选装有哪些")
+        has_rec_intent = any(kw in query_text for kw in rec_keywords)
+        is_inventory = any(kw in query_text for kw in inventory_keywords)
+        is_def_only = bool(re.search(r"是什么|是啥|干什么用|有什么用|用途|定义|简介", query_text)) and not has_rec_intent
+        return has_rec_intent and not is_inventory and not is_def_only
+
+    @staticmethod
+    def _clip_clause(text: str, limit: int) -> str:
+        s = re.sub(r"\s+", " ", str(text or "")).strip()
+        if len(s) <= limit:
+            return s
+        for sep in ("。", "；", "，"):
+            idx = s.rfind(sep, 0, limit)
+            if idx >= max(16, limit // 2):
+                return s[:idx]
+        return s[: max(1, limit - 1)] + "…"
+
+    @classmethod
+    def _render_4part_payload_qa(
+        cls,
+        selected: dict,
+        rec4d: dict,
+        *,
+        kb_evidence: dict | None = None,
+    ) -> str:
+        equip_name = rec4d.get("equipment_type") or selected.get("equipment_type") or "目标设备"
+        mod_level = rec4d.get("modification_level") or "甲板增量加装"
+        wb = rec4d.get("weight_budget") or {}
+        cap_prof = rec4d.get("capability_profile") or selected.get("capability_profile") or {}
+        hydro = rec4d.get("hydrology_context") or {}
+
+        results = (kb_evidence or {}).get("results") or []
+        unmet_depth = any(isinstance(r, dict) and r.get("matches_depth_condition") is False for r in results)
+        depth_exceeded = bool(rec4d.get("depth_exceeded") or unmet_depth)
+        if depth_exceeded:
+            mod_level = "平台能力越界不适配"
+
+        # 第一段：定性结论与配载等级
+        depth_note = ""
+        if depth_exceeded:
+            target_d = hydro.get("water_depth_m") or ((kb_evidence or {}).get("depth_condition") or {}).get("depth_m")
+            max_d = next((r.get("max_depth_m") for r in results if isinstance(r, dict) and r.get("max_depth_m") is not None), None)
+            if target_d is not None and max_d is not None:
+                depth_note = f"目标水深 {target_d:g} m 超出平台最大作业水深 {max_d:g} m，需升级深水平台。"
+            elif target_d is not None:
+                depth_note = f"目标水深 {target_d:g} m 超出平台额定耐压深度，需升级深水平台。"
+        part1 = (
+            f"1. 定性结论与配载等级：{equip_name}配载等级为「{mod_level}」。"
+            f"{depth_note}能力适配不等于可直接发布/执行，正式发布前仍需核验参数、软硬约束与实时状态。"
+        )
+
+        # 第二段：本体在线基线与分级配载方案
+        baseline = [x.get("name") for x in rec4d.get("baseline_online") or [] if x.get("name")]
+        baseline_str = "、".join(baseline) if baseline else "无"
+
+        def _fmt_rec_item(item: dict) -> str:
+            name = item.get("name", "")
+            dw = item.get("delta_weight_kg")
+            w_txt = f"+{dw:g}kg" if isinstance(dw, (int, float)) else ""
+            if item.get("mount_mode") == "slot_replacement" and item.get("replaces"):
+                action = f"工位换装(拆【{item['replaces']}】换【{name}】{(' ' + w_txt) if w_txt else ''})"
+            else:
+                action = f"{name}{('(' + w_txt + ')') if w_txt else '(增量加装)'}"
+            deps = item.get("co_mount_dependencies") or []
+            if deps:
+                dep_txt = "、".join(
+                    f"{d['name']}({'已在线' if d.get('status') == 'baseline_online' else '需协同'})"
+                    for d in deps
+                )
+                action += f"[依赖:{dep_txt}]"
+            return action
+
+        core_items = (rec4d.get("core_task_recommendations") or [])[:5]
+        cond_items = (rec4d.get("condition_enhancements") or [])[:3]
+        core_str = "；".join(_fmt_rec_item(x) for x in core_items) if core_items else "无额外核心加装项"
+        cond_str = "；".join(_fmt_rec_item(x) for x in cond_items) if cond_items else "当前工况下无额外增强项"
+
+        max_w = wb.get("max_payload_weight_kg")
+        if max_w is not None:
+            budget_str = (
+                f"预计新增 {wb.get('estimated_added_kg', 0):g} kg ≤ 上限 {max_w:g} kg"
+                f"（余量 {wb.get('remaining_kg', 0):g} kg）"
+            )
+        else:
+            budget_str = f"预计新增 {wb.get('estimated_added_kg', 0):g} kg"
+
+        part2 = (
+            f"2. 本体基线与分级配载方案：\n"
+            f"- 在线基线(免装)：{baseline_str}。\n"
+            f"- 核心推荐：{core_str}。\n"
+            f"- 工况增强：{cond_str}。\n"
+            f"- 余重核算：{budget_str}。"
+        )
+
+        # 第三段：平台能力与海工机理依据
+        strengths = cls._clip_clause(cap_prof.get("engineering_strengths") or "", 90)
+        rationales = [
+            f"{x.get('name')}：{cls._clip_clause(x.get('rationale'), 48)}"
+            for x in (core_items + cond_items)[:2]
+            if x.get("rationale")
+        ]
+        mech_parts = []
+        if strengths:
+            mech_parts.append(strengths)
+        if rationales:
+            mech_parts.append("；".join(rationales))
+        if hydro.get("turbidity") is not None and float(hydro["turbidity"]) >= 4.0:
+            mech_parts.append(f"浊度 {hydro['turbidity']:g} 下采用浑水抑散射与声呐实现声光互补。")
+        part3 = "3. 平台能力与海工机理依据：" + (" ".join(mech_parts) if mech_parts else "依据平台构型、水深与作业任务机理完成匹配。")
+
+        # 第四段：作业边界、排除项与规则/状态预警
+        boundary_parts = []
+        exclusions = rec4d.get("capability_exclusions") or []
+        if exclusions:
+            excl_str = "；".join(
+                f"{e.get('name')}({cls._clip_clause(e.get('reason'), 28)})"
+                for e in exclusions[:3]
+            )
+            boundary_parts.append(f"受限排除：{excl_str}")
+        if cap_prof.get("operational_limits"):
+            boundary_parts.append("平台限值：" + cls._clip_clause(cap_prof["operational_limits"], 75))
+        rules = rec4d.get("triggered_constraints") or []
+        if rules:
+            rule_str = "；".join(f"[{r.get('id')}-{r.get('severity')}] {cls._clip_clause(r.get('detail'), 40)}" for r in rules[:3])
+            boundary_parts.append("约束预警：" + rule_str)
+        health = rec4d.get("unit_health_summary")
+        if isinstance(health, dict) and health.get("unit_id"):
+            abn = health.get("abnormal_subsystems") or {}
+            abn_str = "、".join(f"{k}={v}" for k, v in abn.items()) if abn else "子系统正常"
+            boundary_parts.append(
+                f"单机状态({health['unit_id']}, v={health.get('version')}, {health.get('updated_at')})：{abn_str}"
+            )
+        part4 = "4. 作业边界与风险预警：" + ("；".join(boundary_parts) if boundary_parts else "未触发额外规则或单机子系统告警。")
+
+        text = "\n".join((part1, part2, part3, part4))
+        for banned in ("首选推荐", "最佳推荐", "优选方案", "备选方案"):
+            text = text.replace(banned, "工况匹配方案")
+        cleaned = _clean_markdown_markers(text)
+        if len(cleaned) > 800:
+            # 二次紧凑化：优先缩短第3段机理描述和第4段冗余文本，确保严格 <= 800 字符且保留全部四段
+            part3_short = "3. 平台能力与海工机理依据：" + (cls._clip_clause(strengths or "依据平台动力与工况匹配。", 65))
+            part4_short = cls._clip_clause(part4, 210)
+            cleaned = _clean_markdown_markers("\n".join((part1, part2, part3_short, part4_short)))
+            if len(cleaned) > 800:
+                cleaned = cleaned[:799] + "…"
+        return cleaned
+
     def _build_knowledge_fallback(self, kb_evidence: dict) -> str:
         query_type = kb_evidence.get("query_type")
         query_mode = kb_evidence.get("query_mode")
+        if (
+            (query_type in ("TOOL_QUERY", "DEVICE_CAPABILITY") or query_mode in ("tool_list", "device_check"))
+            and self._should_render_4part_payload_qa(kb_evidence)
+        ):
+            selected, rec4d = self._extract_4part_payload_evidence(kb_evidence)
+            if rec4d:
+                return self._render_4part_payload_qa(selected, rec4d, kb_evidence=kb_evidence)
+
         if query_type == "TOOL_QUERY" or query_mode == "tool_list":
+
             matched_payloads = []
             tools = []
             for item in kb_evidence.get("results", []):
@@ -1627,6 +1809,8 @@ class DialogueManager:
 
         if kb_evidence.get("query_type") == "TOOL_QUERY":
             # Tool evidence describes payloads. Render only its structured facts.
+            if isinstance(kb_evidence, dict) and not kb_evidence.get("query_text"):
+                kb_evidence["query_text"] = user_message
             return self._build_knowledge_fallback(kb_evidence)
 
         catalogue = scope_for(user_message, effective_query_type, context.get("relation"),
@@ -1652,6 +1836,8 @@ class DialogueManager:
                     target_d = kb_evidence.get("depth_condition", {}).get("depth_m")
                     return f"已识别设备【{dev_name}】，其最大作业水深为 {max_d}米，无法满足您询问的 {target_d}米 作业要求。"
             if kb_evidence.get("found"):
+                if isinstance(kb_evidence, dict) and not kb_evidence.get("query_text"):
+                    kb_evidence["query_text"] = user_message
                 return self._build_knowledge_fallback(kb_evidence)
             return "当前知识库未提供该信息。"
         return _clean_markdown_markers(self._safe_llm_filter_reply(reply, role=ModelRole.FILTER_REPLY))

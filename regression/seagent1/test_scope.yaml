@@ -83,6 +83,7 @@ modules:
   - tests/test_issue_14_snapshot_restore_revalidation.py
   - tests/test_issue_14_validator_snapshot.py
   - tests/test_issue_31_ui_state_contract.py
+  - tests/test_kb_v2_and_payload_optimization.py
   - tests/test_knowledge_grounded_enhancements.py
   - tests/test_leadership_trial_readiness.py
   - tests/test_llm_semantic_authority.py
@@ -140,6 +141,7 @@ modules:
   - tests/test_shared_services.py
   - tests/test_single_trial.py
   - tests/test_slot_collection_telemetry_deferral.py
+  - tests/test_state_status_enum_and_curl.py
   - tests/test_slot_consistency.py
   - tests/test_slot_store_snapshot_contract.py
   - tests/test_src_p0_p1_repairs.py

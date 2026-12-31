@@ -4,6 +4,7 @@ knowledge_retriever.py — 知识库加载与按需检索
 知识总量在10000字以内，精准注入比全量注入更高效。
 """
 
+import copy
 import yaml
 import math
 import networkx as nx
@@ -1720,6 +1721,12 @@ class KnowledgeBase:
             "hard_params": hard_params,
             "fleet_units": units,
             "unit_ids": [u.get("unit_id") for u in units if u.get("unit_id")],
+            "v2_variant_id": variant.get("v2_variant_id"),
+            "capabilities_profile": copy.deepcopy(variant.get("capabilities_profile") or {}),
+            "capability_profile": copy.deepcopy(variant.get("capability_profile") or {}),
+            "hard_params_v2": copy.deepcopy(variant.get("hard_params_v2") or {}),
+            "payload_spec_v2": copy.deepcopy(variant.get("payload_spec_v2") or {}),
+            "operating_modes": copy.deepcopy(variant.get("operating_modes") or {}),
         }
         robot.update(hard_params)
         onboard = hard_params.get("onboard_payloads")
@@ -1890,14 +1897,53 @@ class KnowledgeBase:
             sections.append(self._rovs_for_task(task_type, task_state.get("equipment_class")))
 
         # 4. 管缆类型（管缆巡检任务）
+        selected_state_dict = locals().get("state_dict") if selected_robot else None
+        ctx_depth = task_state.get("water_depth")
+        ctx_depth_f = float(ctx_depth) if isinstance(ctx_depth, (int, float)) and not isinstance(ctx_depth, bool) else None
+        ctx_env = self.get_environment_for_coords(coords) if coords else None
+        ctx_seabed = str(ctx_env.get("seabed_type")).lower() if isinstance(ctx_env, dict) and ctx_env.get("seabed_type") else None
+        ctx_turb = (
+            float(selected_state_dict["water_turbidity"])
+            if isinstance(selected_state_dict, dict) and isinstance(selected_state_dict.get("water_turbidity"), (int, float))
+            else None
+        )
+        ctx_cur = (
+            float(selected_state_dict["water_current_velocity"])
+            if isinstance(selected_state_dict, dict) and isinstance(selected_state_dict.get("water_current_velocity"), (int, float))
+            else None
+        )
         if task_type == "pipeline_inspection":
             sections.append(self._cable_types_overview())
-            sections.append(self._payload_suggestions("pipeline_inspection"))
+            sections.append(self._payload_suggestions(
+                "pipeline_inspection",
+                robot=selected_robot,
+                state=selected_state_dict,
+                water_depth=ctx_depth_f,
+                turbidity=ctx_turb,
+                current_velocity=ctx_cur,
+                seabed_type=ctx_seabed,
+            ))
         elif task_type == "pipeline_burial":
             sections.append(self._cable_types_overview())
-            sections.append(self._payload_suggestions("pipeline_burial"))
+            sections.append(self._payload_suggestions(
+                "pipeline_burial",
+                robot=selected_robot,
+                state=selected_state_dict,
+                water_depth=ctx_depth_f,
+                turbidity=ctx_turb,
+                current_velocity=ctx_cur,
+                seabed_type=ctx_seabed,
+            ))
         elif task_type == "tree_valve_operation":
-            sections.append(self._payload_suggestions("tree_valve_operation"))
+            sections.append(self._payload_suggestions(
+                "tree_valve_operation",
+                robot=selected_robot,
+                state=selected_state_dict,
+                water_depth=ctx_depth_f,
+                turbidity=ctx_turb,
+                current_velocity=ctx_cur,
+                seabed_type=ctx_seabed,
+            ))
 
         # 6. 支持船信息
         sections.append(self._vessels_overview())
@@ -2204,12 +2250,884 @@ class KnowledgeBase:
             lines.append(f"- {t['label']}（别名：{aliases}）")
         return "\n".join(lines)
 
-    def _payload_suggestions(self, task_type: str) -> str:
+    # ──────────────────────────────────────────────────────────────────────────
+    # v2.2 构型树检索、载荷名称桥接与四维能力驱动配载推荐引擎
+    # ──────────────────────────────────────────────────────────────────────────
+
+    def get_v2_conformation_tree(self) -> dict:
+        """返回 v2.2 构型解耦树（robot_classes / family_conformation_map / legacy_redirects / variants / units）。"""
+        tree = self.robot_fleet.get("conformation_tree_v2") or {}
+        fmap = tree.get("family_conformation_map") or {}
+        variants_v2: dict[str, dict] = {}
+        for robot in self.get_all_rovs():
+            v2_vid = robot.get("v2_variant_id") or robot.get("variant_id")
+            fam_info = fmap.get(robot.get("family_id"), {})
+            variants_v2[v2_vid] = {
+                "v2_variant_id": v2_vid,
+                "v1_variant_id": robot.get("variant_id"),
+                "family_id": robot.get("family_id"),
+                "v2_family_id": fam_info.get("v2_family_id"),
+                "class_id": fam_info.get("class_id") or robot.get("robot_class"),
+                "full_name": robot.get("full_name"),
+                "aliases": list(robot.get("aliases") or []),
+                "capabilities_profile": robot.get("capabilities_profile") or fam_info.get("capabilities_profile") or {},
+                "capability_profile": robot.get("capability_profile") or {},
+                "hard_params_v2": robot.get("hard_params_v2") or {},
+                "payload_spec_v2": robot.get("payload_spec_v2") or {},
+                "operating_modes": robot.get("operating_modes") or {},
+            }
+        units_v2: dict[str, dict] = {}
+        for unit in self.robot_fleet.get("fleet_units", []) or []:
+            if not isinstance(unit, dict):
+                continue
+            v2_uid = unit.get("v2_unit_id") or unit.get("unit_id")
+            units_v2[v2_uid] = {
+                "v2_unit_id": v2_uid,
+                "v1_unit_id": unit.get("unit_id"),
+                "variant_id": unit.get("variant_id"),
+                "display_name": unit.get("display_name"),
+                "mounted_addons": list(unit.get("mounted_addons") or []),
+                "active_slot_overrides": dict(unit.get("active_slot_overrides") or {}),
+                "derated_overrides": dict(unit.get("derated_overrides") or {}),
+            }
+        return {
+            "schema_version": tree.get("schema_version", "2.2"),
+            "robot_classes": copy.deepcopy(tree.get("robot_classes") or {}),
+            "family_conformation_map": copy.deepcopy(fmap),
+            "legacy_redirects": copy.deepcopy(tree.get("legacy_redirects") or {}),
+            "variants": variants_v2,
+            "units": units_v2,
+        }
+
+    def rank_variants_by_capability_v2(
+        self,
+        allowed_classes: list[str] | None = None,
+        required_capabilities: list[str] | None = None,
+        *,
+        depth_m: float | None = None,
+    ) -> list[dict]:
+        """按 v2.2 primary（主业首选）> compatible（兼容兜底）与轻量经济优先排序返回机型。"""
+        tree = self.get_v2_conformation_tree()
+        redirects = tree.get("legacy_redirects") or {}
+        expansions = redirects.get("class_query_expansions") or {}
+        fmap = tree.get("family_conformation_map") or {}
+
+        exp_classes: set[str] = set()
+        exp_caps: set[str] = set(required_capabilities or [])
+        for cls_name in allowed_classes or []:
+            if cls_name in expansions:
+                exp = expansions[cls_name]
+                exp_classes.update(exp.get("allowed_robot_classes") or [])
+                exp_caps.update(exp.get("required_capabilities") or [])
+            else:
+                exp_classes.add(cls_name)
+
+        ranked: list[dict] = []
+        for robot in self.get_all_rovs():
+            fam_info = fmap.get(robot.get("family_id"), {})
+            v2_cls = fam_info.get("class_id") or robot.get("robot_class")
+            if exp_classes and v2_cls not in exp_classes and robot.get("robot_class") not in exp_classes:
+                continue
+            caps_prof = robot.get("capabilities_profile") or fam_info.get("capabilities_profile") or {}
+            primary = set(caps_prof.get("primary") or [])
+            compatible = set(caps_prof.get("compatible") or [])
+            if not primary and not compatible:
+                primary = set(robot.get("capabilities") or [])
+            all_caps = primary | compatible
+            if exp_caps and not exp_caps.issubset(all_caps):
+                continue
+            hp2 = robot.get("hard_params_v2") or {}
+            max_d = (hp2.get("operating_env") or {}).get("max_depth_m")
+            if max_d is None:
+                max_d = robot.get("max_depth_m")
+            if depth_m is not None and max_d is not None and float(max_d) < float(depth_m):
+                continue
+            tier_rank = 1 if (not exp_caps or exp_caps.issubset(primary)) else 2
+            phys = hp2.get("physical_spec") or {}
+            weight_kg = phys.get("weight_in_air_kg")
+            if weight_kg is None:
+                weight_kg = robot.get("weight_in_air_kg")
+            ranked.append({
+                "variant_id": robot.get("variant_id"),
+                "v2_variant_id": robot.get("v2_variant_id"),
+                "class_id": v2_cls,
+                "full_name": robot.get("full_name"),
+                "tier_rank": tier_rank,
+                "match_tier": "primary" if tier_rank == 1 else "compatible",
+                "max_depth_m": max_d,
+                "weight_in_air_kg": float(weight_kg) if isinstance(weight_kg, (int, float)) else 999999.0,
+                "capabilities_profile": caps_prof,
+                "robot": robot,
+            })
+        ranked.sort(key=lambda r: (r["tier_rank"], r["weight_in_air_kg"]))
+        return ranked
+
+    def resolve_conformation_v2(self, selector: str) -> dict | None:
+        """解析 v2.2 或旧版 class/family/variant/unit 标识、全称或别名，返回构型树节点。"""
+        needle = _payload_match_key(selector)
+        if not needle:
+            return None
+        tree = self.get_v2_conformation_tree()
+        redirects = tree.get("legacy_redirects") or {}
+        key_aliases = redirects.get("key_aliases") or {}
+        fmap = tree.get("family_conformation_map") or {}
+
+        for exp_k, exp_cfg in (redirects.get("class_query_expansions") or {}).items():
+            if needle == _payload_match_key(exp_k):
+                return {
+                    "tier": "class_expansion",
+                    "v2_id": exp_k,
+                    "v1_id": exp_k,
+                    "class_id": None,
+                    "expansion": copy.deepcopy(exp_cfg),
+                    "variants": self.rank_variants_by_capability_v2(
+                        exp_cfg.get("allowed_robot_classes"),
+                        exp_cfg.get("required_capabilities"),
+                    ),
+                }
+
+        unit_alias_map = {_payload_match_key(k): v for k, v in (key_aliases.get("units") or {}).items()}
+        for unit in self.robot_fleet.get("fleet_units", []) or []:
+            if not isinstance(unit, dict):
+                continue
+            targets = [unit.get("unit_id"), unit.get("v2_unit_id"), unit.get("display_name"), *(unit.get("aliases") or [])]
+            if any(_payload_match_key(t) == needle for t in targets if t) or (
+                unit_alias_map.get(needle) and _payload_match_key(unit.get("v2_unit_id")) == _payload_match_key(unit_alias_map[needle])
+            ):
+                robot = next((r for r in self.get_all_rovs() if r.get("variant_id") == unit.get("variant_id")), None)
+                fam_info = fmap.get((robot or {}).get("family_id"), {})
+                return {
+                    "tier": "unit",
+                    "v2_id": unit.get("v2_unit_id") or unit.get("unit_id"),
+                    "v1_id": unit.get("unit_id"),
+                    "class_id": fam_info.get("class_id") or (robot or {}).get("robot_class"),
+                    "variant_id": unit.get("variant_id"),
+                    "v2_variant_id": (robot or {}).get("v2_variant_id"),
+                    "capabilities_profile": (robot or {}).get("capabilities_profile") or {},
+                    "capability_profile": (robot or {}).get("capability_profile") or {},
+                    "hard_params_v2": (robot or {}).get("hard_params_v2") or {},
+                    "payload_spec_v2": (robot or {}).get("payload_spec_v2") or {},
+                    "operating_modes": (robot or {}).get("operating_modes") or {},
+                    "unit": copy.deepcopy(unit),
+                    "variants": [robot] if robot else [],
+                }
+
+        var_alias_map = {_payload_match_key(k): v for k, v in (key_aliases.get("variants") or {}).items()}
+        for robot in self.get_all_rovs():
+            targets = [robot.get("variant_id"), robot.get("v2_variant_id"), robot.get("full_name"), *(robot.get("aliases") or [])]
+            if any(_payload_match_key(t) == needle for t in targets if t) or (
+                var_alias_map.get(needle) and _payload_match_key(robot.get("v2_variant_id")) == _payload_match_key(var_alias_map[needle])
+            ):
+                fam_info = fmap.get(robot.get("family_id"), {})
+                return {
+                    "tier": "variant",
+                    "v2_id": robot.get("v2_variant_id") or robot.get("variant_id"),
+                    "v1_id": robot.get("variant_id"),
+                    "class_id": fam_info.get("class_id") or robot.get("robot_class"),
+                    "capabilities_profile": robot.get("capabilities_profile") or {},
+                    "capability_profile": robot.get("capability_profile") or {},
+                    "hard_params_v2": robot.get("hard_params_v2") or {},
+                    "payload_spec_v2": robot.get("payload_spec_v2") or {},
+                    "operating_modes": robot.get("operating_modes") or {},
+                    "variants": [robot],
+                }
+
+        fam_alias_map = {_payload_match_key(k): v for k, v in (key_aliases.get("families") or {}).items()}
+        for v1_fid, fam_cfg in (self.robot_fleet.get("robot_families") or {}).items():
+            fam_info = fmap.get(v1_fid, {})
+            v2_fid = fam_info.get("v2_family_id") or v1_fid
+            targets = [v1_fid, v2_fid, fam_cfg.get("full_name"), *(fam_cfg.get("aliases") or [])]
+            if any(_payload_match_key(t) == needle for t in targets if t) or (
+                fam_alias_map.get(needle) and _payload_match_key(v2_fid) == _payload_match_key(fam_alias_map[needle])
+            ):
+                v2_cls = fam_info.get("class_id") or fam_cfg.get("robot_class")
+                fam_variants = [r for r in self.get_all_rovs() if r.get("family_id") == v1_fid]
+                return {
+                    "tier": "family",
+                    "v2_id": v2_fid,
+                    "v1_id": v1_fid,
+                    "class_id": v2_cls,
+                    "capabilities_profile": fam_info.get("capabilities_profile") or {},
+                    "variants": self.rank_variants_by_capability_v2([v2_cls], []),
+                    "family_variants": fam_variants,
+                }
+
+        for cls_id, cls_cfg in (tree.get("robot_classes") or {}).items():
+            targets = [cls_id, cls_cfg.get("full_name"), *(cls_cfg.get("aliases") or [])]
+            if any(_payload_match_key(t) == needle for t in targets if t):
+                return {
+                    "tier": "class",
+                    "v2_id": cls_id,
+                    "v1_id": cls_id,
+                    "class_id": cls_id,
+                    "capabilities_profile": {},
+                    "variants": self.rank_variants_by_capability_v2([cls_id], []),
+                }
+        return None
+
+    def _payload_bridge_maps(self) -> tuple[dict[str, dict], dict[str, str]]:
+        """构建 assets.yaml payload_catalog 索引及 legacy_redirects.payload_name_aliases 双向桥接映射。"""
+        catalog = self.assets.get("payload_catalog") or {}
+        by_key: dict[str, dict] = {}
+        for item in catalog.values():
+            if not isinstance(item, dict) or not item.get("name"):
+                continue
+            by_key[_payload_match_key(item["name"])] = item
+            for alias in item.get("aliases") or []:
+                ak = _payload_match_key(alias)
+                if ak and ak not in by_key:
+                    by_key[ak] = item
+
+        p_aliases = (
+            (self.robot_fleet.get("conformation_tree_v2") or {})
+            .get("legacy_redirects", {})
+            .get("payload_name_aliases", {})
+        ) or {}
+        canon_alias: dict[str, str] = {}
+        for v1_name, v2_name in p_aliases.items():
+            k1 = _payload_match_key(v1_name)
+            k2 = _payload_match_key(v2_name)
+            canon_alias[k1] = k2
+            canon_alias[k2] = k1
+            if k1 in by_key and k2 not in by_key:
+                by_key[k2] = by_key[k1]
+            elif k2 in by_key and k1 not in by_key:
+                by_key[k1] = by_key[k2]
+        return by_key, canon_alias
+
+    def _resolve_payload_meta(self, name: str) -> dict:
+        by_key, _ = self._payload_bridge_maps()
+        key = _payload_match_key(name)
+        entry = by_key.get(key)
+        if entry:
+            return entry
+        if key == _payload_match_key("五功能重型抓持机械臂"):
+            return {
+                "name": "五功能重型抓持机械臂",
+                "weight_in_air_kg": 45.0,
+                "weight_in_water_kg": 31.0,
+                "engineering_profile": {
+                    "category": "mechanical_arm",
+                    "mount_mode": "inherent_baseline",
+                    "prerequisites": {
+                        "power_interface": "hydraulic_high_flow",
+                        "min_platform_hp": 250,
+                        "allowed_locomotion": ["hover_rov", "hybrid_rov"],
+                        "requires_arm": False,
+                        "min_arm_dof": 0,
+                        "required_healthy_subsystems": ["arm_status"],
+                    },
+                    "env_triggers": {},
+                    "rationale": "左舷标配五功能重型抓持机械臂，专门用于抱死防撞杆抵消主臂施扭反力矩。",
+                    "tradeoff_note": "",
+                },
+            }
+        return {"name": name, "weight_in_air_kg": None, "weight_in_water_kg": None, "engineering_profile": {}}
+
+    def _payload_equiv_keys(self, name: str) -> set[str]:
+        _, canon_alias = self._payload_bridge_maps()
+        k = _payload_match_key(name)
+        keys = {k}
+        if k in canon_alias:
+            keys.add(canon_alias[k])
+        entry = self._resolve_payload_meta(name)
+        if entry.get("name"):
+            ek = _payload_match_key(entry["name"])
+            keys.add(ek)
+            if ek in canon_alias:
+                keys.add(canon_alias[ek])
+        return {x for x in keys if x}
+
+    @staticmethod
+    def _infer_task_type_from_query(query_text: str, task_type_key: str | None = None) -> str | None:
+        if task_type_key:
+            return task_type_key
+        q = query_text or ""
+        if re.search(r"采油树|阀门|控制面板|飞线|热插拔|扭矩", q):
+            return "tree_valve_operation"
+        if re.search(r"埋设|开沟|埋缆|压埋|喷冲", q):
+            return "pipeline_burial"
+        if re.search(r"巡检|海管|管缆|阴极保护|腐蚀|测厚|泄漏|route|inspection", q, re.I):
+            return "pipeline_inspection"
+        return None
+
+    def recommend_payloads_4d(
+        self,
+        robot: dict | str,
+        *,
+        task_type_key: str | None = None,
+        water_depth: float | None = None,
+        turbidity: float | None = None,
+        current_velocity: float | None = None,
+        seabed_type: str | None = None,
+        unit_state: dict | None = None,
+        query_text: str = "",
+    ) -> dict:
+        """
+        四维能力驱动载荷推荐引擎：
+          1. 平台动力 / 构型 / 耐压水深门禁
+          2. 三态工位（inherent + slot default/override + mounted_addons -> baseline_online）、余重预算与耦合依赖
+          3. 水文（浊度/流速）与底质工况耦合评分
+          4. 单机实时子系统健康度联动（state.yaml）
+        """
+        resolved_unit: dict | None = None
+        if isinstance(robot, str):
+            unit_hit = self.resolve_robot_unit(robot, task_type_key)
+            if unit_hit:
+                robot_dict = dict(unit_hit["robot"])
+                resolved_unit = {k: v for k, v in unit_hit.items() if k != "robot"}
+                robot_dict["selected_unit"] = resolved_unit
+            else:
+                robot_dict = self._find_rov(robot) or {}
+        elif isinstance(robot, dict):
+            robot_dict = dict(robot)
+            resolved_unit = robot_dict.get("selected_unit")
+        else:
+            robot_dict = {}
+
+        if not robot_dict:
+            return {
+                "found": False,
+                "baseline_online": [],
+                "core_task_recommendations": [],
+                "condition_enhancements": [],
+                "capability_exclusions": [],
+                "weight_budget": {},
+                "modification_level": "平台能力越界不适配",
+                "unit_health_summary": None,
+            }
+
+        q = query_text or ""
+        inferred_task = self._infer_task_type_from_query(q, task_type_key)
+
+        if unit_state is None and resolved_unit and resolved_unit.get("unit_id"):
+            unit_state = self.get_robot_state_dict(resolved_unit["unit_id"])
+        unit_state = unit_state if isinstance(unit_state, dict) else {}
+
+        if water_depth is None:
+            dc = self._parse_depth_condition(q)
+            if dc.get("parse_status") == "valid":
+                water_depth = float(dc["depth_m"])
+        if q:
+            _, env_targets = self._find_environment_entity_targets(q)
+            for t in env_targets:
+                if t.startswith("oil_field:"):
+                    fid = t.split(":", 1)[1]
+                    of = next((x for x in self.environment.get("oil_fields", []) if x.get("id") == fid), None)
+                    if of:
+                        if water_depth is None and of.get("water_depth") is not None:
+                            water_depth = float(of["water_depth"])
+                        if seabed_type is None and of.get("seabed_type"):
+                            seabed_type = str(of["seabed_type"]).lower()
+                    break
+
+        if turbidity is None:
+            m_turb = re.search(r"(?:水体)?(?:浑?浊度)[^\d]{0,6}(\d+(?:\.\d+)?)", q)
+            if m_turb:
+                turbidity = float(m_turb.group(1))
+            elif re.search(r"高浊度|高浑浊|浑水|能见度极?低|泥浆", q):
+                turbidity = 5.0
+            elif unit_state.get("water_turbidity") is not None:
+                turbidity = float(unit_state["water_turbidity"])
+
+        if current_velocity is None:
+            m_cur = re.search(r"(?:海流|水流|流速)[^\d]{0,6}(\d+(?:\.\d+)?)\s*(?:m/s|米每秒|米/秒)?", q, re.I)
+            if m_cur:
+                current_velocity = float(m_cur.group(1))
+            elif unit_state.get("water_current_velocity") is not None:
+                current_velocity = float(unit_state["water_current_velocity"])
+
+        if seabed_type is None:
+            if re.search(r"软泥|淤泥|流泥|沙质|砂质", q):
+                seabed_type = "soft"
+            elif re.search(r"硬质|硬黏土|岩石|基岩|砾石", q):
+                seabed_type = "hard"
+
+        # ── 维度 1：平台动力 / 构型 / 水深门禁 ──
+        cap_prof = robot_dict.get("capability_profile") or {}
+        hp2 = robot_dict.get("hard_params_v2") or {}
+        ps2 = robot_dict.get("payload_spec_v2") or {}
+        locomotion_mode = cap_prof.get("locomotion_mode") or ""
+        hydraulic_circuit = cap_prof.get("hydraulic_circuit") or "none"
+        power_hp = robot_dict.get("power_hp") or (hp2.get("physical_spec") or {}).get("power_hp") or 0
+        max_depth_m = robot_dict.get("max_depth_m") or (hp2.get("operating_env") or {}).get("max_depth_m")
+        depth_exceeded = bool(water_depth is not None and max_depth_m is not None and float(water_depth) > float(max_depth_m))
+
+        inherent_arms = list(((ps2.get("inherent") or {}).get("mechanical_arm")) or [])
+        slot_arms = [
+            ((resolved_unit or {}).get("active_slot_overrides") or {}).get(sid, scfg.get("default"))
+            for sid, scfg in (ps2.get("replaceable_slots") or {}).items()
+            if scfg.get("category") == "mechanical_arm"
+        ]
+        addon_arms = list(((ps2.get("addons") or {}).get("mechanical_arm")) or [])
+        all_platform_arms = [a for a in (inherent_arms + slot_arms + addon_arms) if a]
+        has_arm_capable = bool(all_platform_arms)
+        max_arm_dof = 0
+        for arm_name in all_platform_arms:
+            if any(k in arm_name for k in ("多功能液压机械臂", "电液机械臂")) and "轻型" not in arm_name:
+                max_arm_dof = max(max_arm_dof, 7)
+            else:
+                max_arm_dof = max(max_arm_dof, 5)
+
+        # ── 维度 2：三态工位与基线合成 ──
+        baseline_online: list[dict] = []
+        baseline_keys: set[str] = set()
+        unit_overrides = (resolved_unit or {}).get("active_slot_overrides") or {}
+        mounted_addons = list((resolved_unit or {}).get("mounted_addons") or [])
+
+        for cat, items in (ps2.get("inherent") or {}).items():
+            for item in items or []:
+                baseline_online.append({"name": item, "category": cat, "source": "inherent"})
+                baseline_keys.update(self._payload_equiv_keys(item))
+
+        slot_active_map: dict[str, str] = {}
+        for slot_id, scfg in (ps2.get("replaceable_slots") or {}).items():
+            active_item = unit_overrides.get(slot_id, scfg.get("default"))
+            if active_item:
+                slot_active_map[slot_id] = active_item
+                src = "unit_slot_override" if slot_id in unit_overrides else "slot_default"
+                baseline_online.append({
+                    "name": active_item,
+                    "category": scfg.get("category"),
+                    "source": src,
+                    "slot_id": slot_id,
+                })
+                baseline_keys.update(self._payload_equiv_keys(active_item))
+
+        for item in mounted_addons:
+            meta = self._resolve_payload_meta(item)
+            cat = (meta.get("engineering_profile") or {}).get("category") or "addon"
+            baseline_online.append({"name": item, "category": cat, "source": "mounted_addon"})
+            baseline_keys.update(self._payload_equiv_keys(item))
+
+        if not ps2:
+            for item in robot_dict.get("onboard_payloads", []):
+                baseline_online.append({"name": item, "category": "onboard", "source": "inherent"})
+                baseline_keys.update(self._payload_equiv_keys(item))
+
+        # ── 维度 4：单机实时子系统健康度解析 ──
+        subsystem_keys = (
+            "survival_status",
+            "thruster_status",
+            "depth_keeping_status",
+            "sonar_status",
+            "vision_status",
+            "arm_status",
+            "end_effector_status",
+            "acoustic_comms_status",
+            "tether_connection_status",
+        )
+        abnormal_subsystems: dict[str, str] = {}
+        for sk in subsystem_keys:
+            val = unit_state.get(sk)
+            if val is not None and str(val).strip().lower() != "normal":
+                abnormal_subsystems[sk] = str(val)
+        overall_st = unit_state.get("overall_status")
+        unit_health_summary = None
+        if resolved_unit or unit_state:
+            unit_health_summary = {
+                "unit_id": (resolved_unit or {}).get("unit_id"),
+                "overall_status": overall_st,
+                "version": unit_state.get("version"),
+                "updated_at": unit_state.get("updated_at") or unit_state.get("update_timestamp"),
+                "abnormal_subsystems": abnormal_subsystems,
+                "water_current_velocity": unit_state.get("water_current_velocity"),
+                "water_turbidity": unit_state.get("water_turbidity"),
+            }
+
+        # ── 构建优先级候选集（需求显式命中 -> 工况触发 -> 任务核心阶段） ──
+        explicit_hits = [p["name"] for p in self._match_payload_catalog(self.assets.get("payload_catalog", {}), q) if p.get("name")]
+        scenario_core: list[str] = []
+        scenario_cond: list[str] = []
+
+        if re.search(r"阴极保护|电位|阳极|腐蚀|cp", q, re.I):
+            scenario_core.append("腐蚀检测探头")
+        if re.search(r"测厚|壁厚|厚度|ut", q, re.I):
+            scenario_core.append("厚度检测传感器")
+        if re.search(r"掩埋|埋管|埋深|跟踪|tss", q, re.I):
+            scenario_core.append("TSS管缆跟踪系统")
+        if re.search(r"泄漏|漏油|漏气|嗅探", q):
+            scenario_core.append("泄漏检测传感器")
+        if re.search(r"清刷|除垢|海生物|清洗", q):
+            scenario_core.append("旋转清洗刷")
+        if re.search(r"裂纹|电磁", q):
+            scenario_core.append("电磁检测传感器")
+        if re.search(r"阀门|拧转|扭矩", q):
+            scenario_core.append("阀门扭矩工具")
+        if re.search(r"液压飞线", q):
+            scenario_core.append("液压飞线插拔工具")
+        if re.search(r"电气飞线", q):
+            scenario_core.append("电气飞线插拔工具")
+        if re.search(r"热插拔", q):
+            scenario_core.append("ROV液压热插拔接头")
+        if re.search(r"激光|标尺|尺寸", q):
+            scenario_core.append("激光标尺")
+        if re.search(r"软泥|喷冲|淤泥", q):
+            scenario_core.append("高压水射流喷冲埋设模块")
+        if re.search(r"硬质|硬岩|硬黏土|切割|链锯", q):
+            scenario_core.extend(["机械切割开沟模块", "海床地质探测设备"])
+
+        if turbidity is not None and float(turbidity) >= 4.0:
+            scenario_cond.extend(["浑水水下成像系统", "成像声呐", "多波束声呐系统"])
+        if current_velocity is not None and float(current_velocity) > 0.8 and locomotion_mode == "hybrid_rov":
+            scenario_cond.append("履带模块")
+
+        task_opts = (self.assets.get("payload_options") or {}).get(inferred_task or "", {})
+        crm = task_opts.get("capability_recommendation_matrix") or {}
+        cond_routing = crm.get("condition_routing") or {}
+        stage_items: list[str] = []
+        for stg in crm.get("workflow_stages") or []:
+            stage_items.extend(stg.get("payloads") or [])
+
+        default_inspection_core: list[str] = []
+        if inferred_task == "pipeline_inspection":
+            if locomotion_mode == "auv":
+                scenario_core.extend(cond_routing.get("auv_long_range_survey") or ["侧扫声呐系统", "合成孔径声呐", "多波束声呐系统", "CTD"])
+            elif not scenario_core:
+                default_inspection_core.extend(["激光标尺", "腐蚀检测探头", "多波束声呐系统", "侧扫声呐系统"])
+            for probe in ("TSS管缆跟踪系统", "多波束声呐系统", "侧扫声呐系统"):
+                if probe not in scenario_core and probe not in scenario_cond and probe not in default_inspection_core:
+                    stage_items.append(probe)
+        elif inferred_task == "pipeline_burial":
+            if seabed_type == "hard":
+                scenario_core.extend(cond_routing.get("stiff_clay_or_hard_seabed") or ["机械切割开沟模块", "海床地质探测设备"])
+            else:
+                scenario_core.extend(cond_routing.get("soft_mud_or_sandy_seabed") or ["高压水射流喷冲埋设模块"])
+            scenario_core.append("TSS管缆跟踪系统")
+        elif inferred_task == "tree_valve_operation":
+            if not scenario_core:
+                scenario_core.extend(["阀门扭矩工具", "ROV液压热插拔接头", "液压飞线插拔工具", "六维力 / 力矩传感器", "旋转清洗刷", "双目水下成像系统"])
+
+        ordered_candidates: list[tuple[str, str]] = []
+        seen_cand: set[str] = set()
+
+        def _push_cand(cname: str, hint: str) -> None:
+            ck = _payload_match_key(cname)
+            if not ck or ck in seen_cand:
+                return
+            seen_cand.add(ck)
+            ordered_candidates.append((cname, hint))
+
+        for item in explicit_hits:
+            _push_cand(item, "core")
+        for item in scenario_core:
+            _push_cand(item, "core")
+        for item in scenario_cond:
+            _push_cand(item, "condition")
+        for item in default_inspection_core:
+            _push_cand(item, "core")
+        has_primary_core = bool(explicit_hits or scenario_core or default_inspection_core)
+        for item in stage_items:
+            _push_cand(item, "audit" if has_primary_core else "core")
+
+        addon_keys: set[str] = set()
+        for arr in (ps2.get("addons") or {}).values():
+            for x in arr or []:
+                addon_keys.update(self._payload_equiv_keys(x))
+        slot_by_alt_key: dict[str, tuple[str, dict]] = {}
+        for sid, scfg in (ps2.get("replaceable_slots") or {}).items():
+            for alt in [scfg.get("default"), *(scfg.get("alternatives") or [])]:
+                if alt:
+                    for ak in self._payload_equiv_keys(alt):
+                        slot_by_alt_key[ak] = (sid, scfg)
+        supported_keys: set[str] = set()
+        for sp in robot_dict.get("supported_payloads", []):
+            supported_keys.update(self._payload_equiv_keys(sp))
+
+        max_w = ps2.get("max_payload_weight_kg")
+        if max_w is None:
+            max_w = robot_dict.get("max_payload_weight_kg")
+        max_weight_kg = float(max_w) if isinstance(max_w, (int, float)) else None
+
+        co_mount_map = ps2.get("co_mount_dependencies") or {}
+        core_recs: list[dict] = []
+        cond_recs: list[dict] = []
+        exclusions: list[dict] = []
+        excluded_keys: set[str] = set()
+        used_slots: dict[str, str] = {}
+        estimated_added_kg = 0.0
+        has_explicit_or_scenario = bool(explicit_hits or scenario_core)
+
+        for cname, hint in ordered_candidates:
+            eq_keys = self._payload_equiv_keys(cname)
+            if eq_keys & baseline_keys:
+                continue
+
+            meta = self._resolve_payload_meta(cname)
+            canonical_name = meta.get("name") or cname
+            ep = meta.get("engineering_profile") or {}
+            prereq = ep.get("prerequisites") or {}
+            cat = ep.get("category") or "other_sensor"
+
+            # A. 维度 4：单机实时子系统健康校验
+            req_health = list(prereq.get("required_healthy_subsystems") or [])
+            bad_subs = [s for s in req_health if s in abnormal_subsystems]
+            if bad_subs:
+                exclusions.append({
+                    "name": canonical_name,
+                    "reason_code": "subsystem_unhealthy",
+                    "reason": f"绑定单机子系统异常（{', '.join(f'{s}={abnormal_subsystems[s]}' for s in bad_subs)}），暂不支持依赖该通道的载荷推荐。",
+                })
+                excluded_keys.update(eq_keys)
+                continue
+
+            # B. 维度 1：平台动力 / 构型 / 机械臂 / 挂载白名单校验
+            min_hp = prereq.get("min_platform_hp") or 0
+            allowed_loco = list(prereq.get("allowed_locomotion") or [])
+            p_iface = prereq.get("power_interface") or "electric_low_power"
+            req_arm = bool(prereq.get("requires_arm"))
+            min_dof = int(prereq.get("min_arm_dof") or 0)
+
+            in_platform_pool = bool(eq_keys & (addon_keys | set(slot_by_alt_key.keys()) | supported_keys))
+            reason_parts: list[str] = []
+            if allowed_loco and locomotion_mode and locomotion_mode not in allowed_loco:
+                reason_parts.append(f"构型 {locomotion_mode} 不在允许运动构型 {allowed_loco} 内")
+            if min_hp and power_hp and float(power_hp) < float(min_hp):
+                reason_parts.append(f"平台功率 {power_hp}HP 低于载荷最低要求 {min_hp}HP")
+            if p_iface == "hydraulic_high_flow" and hydraulic_circuit in ("none", ""):
+                reason_parts.append("平台缺少主液压高流量动力回路")
+            if req_arm and not has_arm_capable:
+                reason_parts.append("平台不具备作业机械臂接口")
+            elif req_arm and min_dof and max_arm_dof < min_dof:
+                reason_parts.append(f"机械臂自由度（{max_arm_dof}DOF）低于载荷要求（{min_dof}DOF）")
+            if not in_platform_pool and not reason_parts:
+                reason_parts.append(f"未列入 {robot_dict.get('full_name')} 的有效加装或工位换装清单")
+
+            if reason_parts:
+                exclusions.append({
+                    "name": canonical_name,
+                    "reason_code": "platform_capability_incompatible",
+                    "reason": "；".join(reason_parts),
+                })
+                excluded_keys.update(eq_keys)
+                continue
+
+            # C. 维度 2：工位替换 vs 增量加装与重量核算
+            w_air = meta.get("weight_in_air_kg")
+            item_weight = float(w_air) if isinstance(w_air, (int, float)) else 0.0
+
+            slot_match = next((slot_by_alt_key[k] for k in eq_keys if k in slot_by_alt_key), None)
+            if slot_match:
+                slot_id, scfg = slot_match
+                # 未由显式需求或水文/底质工况触发的泛化候选，不主动触发工位拆旧换新
+                is_triggered_swap = (
+                    hint == "condition"
+                    or any(_payload_match_key(x) in eq_keys for x in (explicit_hits + scenario_core))
+                )
+                if not is_triggered_swap:
+                    continue
+                if slot_id in used_slots:
+                    if hint != "audit":
+                        exclusions.append({
+                            "name": canonical_name,
+                            "reason_code": "slot_mutual_exclusion",
+                            "reason": f"与同工位 {slot_id} 已选定的【{used_slots[slot_id]}】互斥，单潜次不可同时换装。",
+                        })
+                        excluded_keys.update(eq_keys)
+                    continue
+                replaces_name = slot_active_map.get(slot_id) or scfg.get("default")
+                old_w = self._resolve_payload_meta(replaces_name).get("weight_in_air_kg") if replaces_name else 0.0
+                old_w_f = float(old_w) if isinstance(old_w, (int, float)) else 0.0
+                delta_w = round(max(0.0, item_weight - old_w_f), 2)
+                mount_mode = "slot_replacement"
+            else:
+                slot_id = None
+                replaces_name = None
+                delta_w = round(item_weight, 2)
+                mount_mode = "addon"
+
+            if max_weight_kg is not None and delta_w > max_weight_kg:
+                exclusions.append({
+                    "name": canonical_name,
+                    "reason_code": "weight_budget_exceeded",
+                    "reason": f"单件增量重量 {delta_w:g} kg 超出平台额定外载上限 {max_weight_kg:g} kg（物理余重不足）。",
+                })
+                excluded_keys.update(eq_keys)
+                continue
+
+            if max_weight_kg is not None and (estimated_added_kg + delta_w) > max_weight_kg:
+                if hint != "audit":
+                    exclusions.append({
+                        "name": canonical_name,
+                        "reason_code": "weight_budget_cumulative_exceeded",
+                        "reason": f"与已选推荐载荷叠加后新增重量将达 {estimated_added_kg + delta_w:g} kg，超出平台额定外载上限 {max_weight_kg:g} kg。",
+                    })
+                    excluded_keys.update(eq_keys)
+                continue
+
+            if hint == "audit":
+                continue
+            if hint == "core" and not has_explicit_or_scenario and len(core_recs) >= 4:
+                continue
+
+            raw_deps = list(co_mount_map.get(canonical_name) or co_mount_map.get(cname) or [])
+            dep_entries: list[dict] = []
+            dep_blocked = False
+            for dep in raw_deps:
+                dep_keys = self._payload_equiv_keys(dep)
+                if dep_keys & baseline_keys:
+                    dep_entries.append({"name": dep, "status": "baseline_online"})
+                elif dep_keys & excluded_keys:
+                    dep_blocked = True
+                    dep_entries.append({"name": dep, "status": "excluded"})
+                else:
+                    dep_entries.append({"name": dep, "status": "required_addon"})
+            if dep_blocked:
+                exclusions.append({
+                    "name": canonical_name,
+                    "reason_code": "dependency_excluded",
+                    "reason": f"前置耦合依赖载荷（{', '.join(d['name'] for d in dep_entries if d['status'] == 'excluded')}）不可用。",
+                })
+                excluded_keys.update(eq_keys)
+                continue
+
+            if mount_mode == "slot_replacement" and slot_id:
+                used_slots[slot_id] = canonical_name
+            estimated_added_kg = round(estimated_added_kg + delta_w, 2)
+            rec_obj = {
+                "name": canonical_name,
+                "category": cat,
+                "mount_mode": mount_mode,
+                "slot_id": slot_id,
+                "replaces": replaces_name,
+                "weight_in_air_kg": item_weight,
+                "delta_weight_kg": delta_w,
+                "co_mount_dependencies": dep_entries,
+                "rationale": ep.get("rationale") or meta.get("description") or "",
+                "tradeoff_note": ep.get("tradeoff_note") or "",
+            }
+            if hint == "condition":
+                triggers = []
+                if turbidity is not None and float(turbidity) >= 4.0 and (
+                    (ep.get("env_triggers") or {}).get("recommend_turbidity_gte") is not None
+                    or canonical_name == "浑水水下成像系统"
+                ):
+                    triggers.append(f"水体浊度 {turbidity:g} ≥ 4.0，常规光学后向散射严重")
+                if current_velocity is not None and float(current_velocity) > 0.8 and canonical_name == "履带模块":
+                    triggers.append(f"海流流速 {current_velocity:g} m/s > 0.8 m/s，切换坐底履带模式提升抗流稳定性")
+                rec_obj["trigger_reason"] = "；".join(triggers) or "工况增强触发"
+                cond_recs.append(rec_obj)
+            else:
+                core_recs.append(rec_obj)
+
+        triggered_constraints: list[dict] = []
+
+        def _rule_meta(rid: str) -> dict:
+            r = next((c for c in self.constraints if c.get("id") == rid), {})
+            return {"id": rid, "severity": r.get("severity", "soft"), "name": r.get("name", rid)}
+
+        if depth_exceeded:
+            triggered_constraints.append({
+                **_rule_meta("C004"),
+                "detail": f"目标水深 {water_depth:g} m 超出 {robot_dict.get('full_name')} 最大作业水深 {max_depth_m:g} m。",
+            })
+        if seabed_type == "soft" and robot_dict.get("variant_id") in ("crawler_heavy_seabed_robot_1600hp",):
+            triggered_constraints.append({
+                **_rule_meta("C009"),
+                "detail": "软泥海床将触发重型坐底履带开沟机 C009 硬阻断，需核查海床承载力。",
+            })
+        if turbidity is not None:
+            if float(turbidity) > 10.0:
+                triggered_constraints.append({**_rule_meta("C014"), "detail": f"水体浊度 {turbidity:g} > 10，光学视距严重受限。"})
+            elif float(turbidity) > 5.0:
+                triggered_constraints.append({**_rule_meta("C013"), "detail": f"水体浊度 {turbidity:g} > 5，触发浑浊度中等软警告。"})
+        if current_velocity is not None:
+            cv = float(current_velocity)
+            if cv > 1.2:
+                triggered_constraints.append({**_rule_meta("C017"), "detail": f"海流流速 {cv:g} m/s > 1.2 m/s，超出作业禁止阈值。"})
+            elif cv > 0.8:
+                triggered_constraints.append({**_rule_meta("C016"), "detail": f"海流流速 {cv:g} m/s > 0.8 m/s，悬停姿态控制与阻力负荷升高。"})
+        if abnormal_subsystems:
+            if "vision_status" in abnormal_subsystems:
+                triggered_constraints.append({**_rule_meta("C025"), "detail": f"vision_status={abnormal_subsystems['vision_status']}"})
+            if "arm_status" in abnormal_subsystems or "end_effector_status" in abnormal_subsystems:
+                triggered_constraints.append({**_rule_meta("C026"), "detail": "机械臂或末端执行器状态异常"})
+            if "sonar_status" in abnormal_subsystems:
+                triggered_constraints.append({**_rule_meta("C024"), "detail": f"sonar_status={abnormal_subsystems['sonar_status']}"})
+            if "tether_connection_status" in abnormal_subsystems or "acoustic_comms_status" in abnormal_subsystems:
+                triggered_constraints.append({**_rule_meta("C027"), "detail": "水声或脐带缆通信状态异常"})
+
+        has_slot_swap = any(x["mount_mode"] == "slot_replacement" for x in core_recs + cond_recs)
+        if depth_exceeded:
+            mod_level = "平台能力越界不适配"
+        elif has_slot_swap:
+            mod_level = "工位互斥换装"
+        elif core_recs or cond_recs:
+            mod_level = "甲板增量加装"
+        else:
+            mod_level = "零改装直派"
+
+        remaining_kg = round(max_weight_kg - estimated_added_kg, 2) if max_weight_kg is not None else None
+        weight_budget = {
+            "max_payload_weight_kg": max_weight_kg,
+            "estimated_added_kg": round(estimated_added_kg, 2),
+            "remaining_kg": remaining_kg,
+            "within_limit": True if max_weight_kg is None else (estimated_added_kg <= max_weight_kg),
+        }
+
+        return {
+            "found": True,
+            "variant_id": robot_dict.get("variant_id"),
+            "equipment_type": robot_dict.get("full_name"),
+            "task_type_key": inferred_task,
+            "baseline_online": baseline_online,
+            "core_task_recommendations": core_recs,
+            "condition_enhancements": cond_recs,
+            "capability_exclusions": exclusions,
+            "weight_budget": weight_budget,
+            "modification_level": mod_level,
+            "unit_health_summary": unit_health_summary,
+            "capability_profile": cap_prof,
+            "hydrology_context": {
+                "water_depth_m": water_depth,
+                "turbidity": turbidity,
+                "current_velocity_mps": current_velocity,
+                "seabed_type": seabed_type,
+            },
+            "triggered_constraints": triggered_constraints,
+            "depth_exceeded": depth_exceeded,
+        }
+
+    def _payload_suggestions(
+        self,
+        task_type: str,
+        robot: dict | None = None,
+        state: dict | None = None,
+        *,
+        water_depth: float | None = None,
+        turbidity: float | None = None,
+        current_velocity: float | None = None,
+        seabed_type: str | None = None,
+    ) -> str:
         pt = self.assets["payload_options"].get(task_type, {})
         common = "、".join(pt.get("common", []))
         desc = pt.get("description", "")
         label = self.task_schemas.get("task_templates", {}).get(task_type, {}).get("display_name", task_type)
-        return f"【{label}常用携带工具建议】\n{common}\n备注: {desc}"
+        base = f"【{label}常用携带工具建议】\n{common}\n备注: {desc}"
+        if not robot:
+            return base
+        rec4d = self.recommend_payloads_4d(
+            robot,
+            task_type_key=task_type,
+            water_depth=water_depth,
+            turbidity=turbidity,
+            current_velocity=current_velocity,
+            seabed_type=seabed_type,
+            unit_state=state,
+        )
+        lines = [base, f"【{robot.get('full_name')} 四维能力过滤配载摘要（{rec4d['modification_level']}）】"]
+        online = "、".join(x["name"] for x in rec4d["baseline_online"]) or "无"
+        core = "、".join(x["name"] for x in rec4d["core_task_recommendations"]) or "无"
+        cond = "、".join(x["name"] for x in rec4d["condition_enhancements"]) or "无"
+        excl = "、".join(f"{x['name']}({x['reason']})" for x in rec4d["capability_exclusions"][:4]) or "无"
+        wb = rec4d["weight_budget"]
+        lines.append(f"- 本体在线基线(免加装): {online}")
+        lines.append(f"- 任务核心推荐: {core}")
+        lines.append(f"- 工况增强选配: {cond}")
+        lines.append(f"- 能力/余重排除: {excl}")
+        if wb.get("max_payload_weight_kg") is not None:
+            lines.append(f"- 余重核算: 预计新增 {wb['estimated_added_kg']} kg / 上限 {wb['max_payload_weight_kg']} kg")
+        return "\n".join(lines)
 
     def _vessels_overview(self) -> str:
         lines = ["【可用支持船只列表】"]
@@ -2541,7 +3459,7 @@ class KnowledgeBase:
             return "DEVICE_CAPABILITY", user_message
 
         _tool_hint = re.compile(
-            r"工具|载荷|负载|搭载|加装|增配|自带|固有|选装|机械臂|声[呐纳]|摄像|相机|成像|视觉|双目|单目|传感器|探头|标尺|采样器|切割|刷|"
+            r"工具|载荷|负载|配载|搭载|加装|增配|自带|固有|选装|选配|机械臂|声[呐纳]|摄像|相机|成像|视觉|双目|单目|传感器|探头|标尺|采样器|切割|刷|"
             r"\b(?:tools?|payloads?|sensors?|cameras?|sonars?)\b",
             re.I,
         )
@@ -2677,20 +3595,42 @@ class KnowledgeBase:
                 return response
             task_type_key = context.get("task_type_key")
             user_reqs = context.get("user_requirements") if isinstance(context.get("user_requirements"), dict) else {}
+            selected_unit_id = (
+                context.get("equipment_unit_id")
+                or user_reqs.get("equipment_unit_id")
+            )
             selected_equipment_type = (
                 context.get("equipment_type")
                 or user_reqs.get("equipment_type")
                 or user_reqs.get("equipment_family")
                 or user_reqs.get("equipment_class")
             )
+            query_unit_match = None
+            if not selected_equipment_type and not selected_unit_id:
+                _, q_targets = self._find_query_entity_targets(user_message)
+                if len(q_targets) == 1:
+                    _, q_robots = self._robots_for_entity_target(q_targets[0], None)
+                    if len(q_robots) == 1:
+                        selected_equipment_type = q_robots[0].get("variant_id")
+                        if q_robots[0].get("selected_unit"):
+                            query_unit_match = q_robots[0]["selected_unit"]
+                            selected_unit_id = query_unit_match.get("unit_id")
+
             robots = (
                 self.get_task_allowed_robot_variants(task_type_key)
                 if task_type_key
                 else self.get_all_rovs()
             )
+            if selected_equipment_type and not any(
+                selected_equipment_type in (r.get("full_name"), r.get("variant_id"), r.get("family_id"), r.get("robot_class_name"))
+                for r in robots
+            ):
+                robots = self.get_all_rovs()
+
             tool_set: set[str] = set()
             equipment_mappings: list[dict] = []
             selected_equipment_mapping = None
+            selected_robot_obj = None
 
             for robot in robots:
                 onboard = list(robot.get("onboard_payloads", []))
@@ -2716,6 +3656,7 @@ class KnowledgeBase:
                         robot.get("robot_class_name"),
                     ):
                         selected_equipment_mapping = mapping_item
+                        selected_robot_obj = dict(robot)
 
             task_payloads = self.assets.get("payload_options", {})
             payload_catalog = self.assets.get("payload_catalog", {})
@@ -2746,24 +3687,46 @@ class KnowledgeBase:
                     "matched_payloads": matched_payloads,
                 },
             ]
-            if selected_equipment_mapping:
+            response["query_text"] = user_message
+            if selected_equipment_mapping and selected_robot_obj is not None:
+                if selected_unit_id and not selected_robot_obj.get("selected_unit"):
+                    if query_unit_match:
+                        selected_robot_obj["selected_unit"] = query_unit_match
+                    else:
+                        u_match = self.resolve_robot_unit(str(selected_unit_id))
+                        if u_match:
+                            selected_robot_obj["selected_unit"] = {k: v for k, v in u_match.items() if k != "robot"}
                 supported_set = set(selected_equipment_mapping.get("supported_payloads", []))
                 onboard_set = set(selected_equipment_mapping.get("onboard_payloads", []))
+                effective_task = self._infer_task_type_from_query(user_message, task_type_key)
+                rec_suggestions = (
+                    task_payloads.get(effective_task, {}) if effective_task else current_suggestions
+                )
+                rec_4d = self.recommend_payloads_4d(
+                    selected_robot_obj,
+                    task_type_key=effective_task,
+                    water_depth=user_reqs.get("water_depth") if isinstance(user_reqs.get("water_depth"), (int, float)) else None,
+                    query_text=user_message,
+                )
                 response["selected_equipment_info"] = {
                     "equipment_type": selected_equipment_mapping["equipment_type"],
                     "onboard_payloads": selected_equipment_mapping["onboard_payloads"],
                     "supported_payloads": selected_equipment_mapping["supported_payloads"],
                     "all_payloads": selected_equipment_mapping["all_payloads"],
                     "recommended_extension_payloads": [
-                        p for p in current_suggestions.get("common", [])
-                        if p in supported_set
+                        p for p in rec_suggestions.get("common", [])
+                        if p in supported_set and p not in onboard_set
                     ],
+                    "capability_profile": rec_4d.get("capability_profile") or {},
+                    "payload_spec_v2": selected_robot_obj.get("payload_spec_v2") or {},
+                    "payload_recommendation_evidence": rec_4d,
                     "guidance": (
                         "用户当前任务已选定该设备。在给出‘配置建议’或‘推荐携带工具’时，必须且只能推荐该选中设备允许的扩展加装载荷（supported_payloads）。"
                         "严禁把出厂自带的固定设施（onboard_payloads，如高清水下摄像机、LED水下照明灯、前视声呐、USBL、DVL、INS等）作为‘推荐加装工具’推荐给用户！"
                         "严禁展开发散列举其他未选择机器人的载荷与分类选型条件。"
                     ),
                 }
+                response["payload_recommendation_evidence"] = rec_4d
             response["found"] = bool(tool_set or task_payloads or payload_catalog)
             if task_type_key:
                 response["used_task_type_key"] = task_type_key
@@ -2810,6 +3773,7 @@ class KnowledgeBase:
                             "severity": c.get("severity"),
                             "message": c.get("violation_message", "").strip(),
                             "applies_to": c.get("applies_to", []),
+                            "engineering_basis": c.get("engineering_basis", ""),
                         }
                         for c in self.get_constraints(context.get("task_type_key"))
                     ],
@@ -2831,6 +3795,7 @@ class KnowledgeBase:
                     "category": "robot_classes_summary",
                     "classes": self.get_robot_classes(),
                     "families": self.robot_fleet.get("robot_families", {}),
+                    "conformation_tree_v2": self.robot_fleet.get("conformation_tree_v2", {}),
                 },
                 {
                     "category": "cable_types",
@@ -3074,6 +4039,13 @@ class KnowledgeBase:
             if query_mode == "device_check" or matches_depth is not False:
                 results.append(item)
 
+        if len(results) == 1 and re.search(r"推荐|配置|载荷|选配|方案|如何配|怎么配|带什么|配什么|浊度|流速|能力|适配", user_message):
+            response["payload_recommendation_evidence"] = self.recommend_payloads_4d(
+                results[0],
+                task_type_key=task_type_key,
+                query_text=user_message,
+            )
+        response["query_text"] = user_message
         response["results"] = results
         response["found"] = bool(results)
         if not results:

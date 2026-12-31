@@ -43,6 +43,32 @@ _SYSTEM_OWNED_FIELDS = {
 ROBOT_STATE_MAX_AGE_SECONDS = DEFAULT_MAX_AGE_SECONDS
 TELEMETRY_MAX_FUTURE_SKEW_SECONDS = 5 * 60
 
+OFFLINE_STATUSES = frozenset({"offline", "disconnected"})
+BUSY_STATUSES = frozenset({
+    "busy", "working", "operating", "executing",
+    "unavailable", "maintenance", "fault",
+})
+AVAILABLE_STATUSES = frozenset({"available", "idle", "ready"})
+OVERALL_STATUS_VALUES = AVAILABLE_STATUSES | BUSY_STATUSES | OFFLINE_STATUSES
+SUBSYSTEM_HEALTH_STATUSES = frozenset({"normal", "abnormal"})
+TETHER_CONNECTION_STATUSES = frozenset({"normal", "abnormal", "weak"})
+SUBSYSTEM_STATUS_FIELDS = (
+    "survival_status",
+    "thruster_status",
+    "depth_keeping_status",
+    "sonar_status",
+    "vision_status",
+    "arm_status",
+    "end_effector_status",
+    "acoustic_comms_status",
+)
+_ENUM_STATUS_FIELDS = (
+    "overall_status",
+    "status",
+    "tether_connection_status",
+    *SUBSYSTEM_STATUS_FIELDS,
+)
+
 
 
 def _normalize_selector(value: object) -> str:
@@ -116,18 +142,19 @@ class RobotStateInfo:
                     current_version,
                 )
 
+            normalized_params = self._normalize_status_params(params)
             now = get_current_datetime()
             if observation is None:
                 if OBSERVATIONS in current_state:
                     raise ValueError("sample metadata is required for a robot using observations")
-                next_state = self._merge_legacy_params(current_state, params, trusted_ros)
+                next_state = self._merge_legacy_params(current_state, normalized_params, trusted_ros)
             else:
                 previously_trusted = current_state.get("_telemetry_source") == "registered_ros_ingress"
                 if previously_trusted and not trusted_ros:
                     raise ValueError("a trusted robot requires authenticated observations")
                 # On migration, measurements have to be observed again under the new contract.
                 base = current_state if OBSERVATIONS in current_state and previously_trusted == trusted_ros else {}
-                next_state = merge_observation(base, params, observation, now)
+                next_state = merge_observation(base, normalized_params, observation, now)
                 if next_state is None:
                     result = self._update_result(status_ref, current_state, snapshot["store_version"])
                     return {**result, "observation_applied": False}
@@ -153,13 +180,29 @@ class RobotStateInfo:
                 "store_version": store_version, "updated_at": state["updated_at"]}
 
     @staticmethod
+    def _normalize_status_params(params: dict) -> dict:
+        normalized = dict(params)
+        for key in _ENUM_STATUS_FIELDS:
+            if key in normalized and isinstance(normalized[key], str):
+                normalized[key] = normalized[key].strip().lower()
+        return normalized
+
+    @staticmethod
     def _merge_legacy_params(current_state, params, trusted_ros):
         state = {} if trusted_ros else copy.deepcopy(current_state)
         state.pop("_telemetry_source", None)
-        alias_pairs = {"current_velocity": "water_current_velocity", "water_current_velocity": "current_velocity",
-                       "turbidity": "water_turbidity", "water_turbidity": "turbidity"}
+        alias_pairs = {
+            "current_velocity": "water_current_velocity",
+            "water_current_velocity": "current_velocity",
+            "turbidity": "water_turbidity",
+            "water_turbidity": "turbidity",
+            "status": "overall_status",
+            "overall_status": "status",
+        }
         for key, value in params.items():
             if key not in _SYSTEM_OWNED_FIELDS:
+                if key in _ENUM_STATUS_FIELDS and isinstance(value, str):
+                    value = value.strip().lower()
                 state[key] = value
                 if key in alias_pairs:
                     state[alias_pairs[key]] = value
@@ -369,9 +412,6 @@ class RobotStateInfo:
                 }
 
         # 3 & 4. 严格检查所有存在的状态指标 (Fail Closed: 任何负面/矛盾信号均阻断)
-        OFFLINE_STATUSES = {"offline", "disconnected"}
-        BUSY_STATUSES = {"busy", "working", "operating", "executing", "unavailable", "maintenance", "fault"}
-        AVAILABLE_STATUSES = {"available", "idle", "ready"}
 
         # 校验 is_online 显式布尔字段
         if "is_online" in state:
@@ -578,14 +618,44 @@ class RobotStateInfo:
             raise StateSelectorError("robot_name must be a non-empty string")
         if not isinstance(params, dict) or not params:
             raise ValueError("params must be a non-empty object")
-        if expected_version is None:
-            return
         if (
-            isinstance(expected_version, bool)
-            or not isinstance(expected_version, int)
-            or expected_version < 0
+            expected_version is not None
+            and (
+                isinstance(expected_version, bool)
+                or not isinstance(expected_version, int)
+                or expected_version < 0
+            )
         ):
             raise ValueError("expected_version must be a non-negative integer")
+
+        for key in ("overall_status", "status"):
+            if key in params:
+                val = params[key]
+                if not isinstance(val, str) or val.strip().lower() not in OVERALL_STATUS_VALUES:
+                    raise ValueError(
+                        f"{key} must be one of {sorted(OVERALL_STATUS_VALUES)}"
+                    )
+        if (
+            "overall_status" in params
+            and "status" in params
+            and params["overall_status"].strip().lower() != params["status"].strip().lower()
+        ):
+            raise ValueError("overall_status and status must match when both are provided")
+
+        if "tether_connection_status" in params:
+            val = params["tether_connection_status"]
+            if not isinstance(val, str) or val.strip().lower() not in TETHER_CONNECTION_STATUSES:
+                raise ValueError(
+                    f"tether_connection_status must be one of {sorted(TETHER_CONNECTION_STATUSES)}"
+                )
+
+        for key in SUBSYSTEM_STATUS_FIELDS:
+            if key in params:
+                val = params[key]
+                if not isinstance(val, str) or val.strip().lower() not in SUBSYSTEM_HEALTH_STATUSES:
+                    raise ValueError(
+                        f"{key} must be one of {sorted(SUBSYSTEM_HEALTH_STATUSES)}"
+                    )
 
     @property
     def lock_file(self) -> Path:

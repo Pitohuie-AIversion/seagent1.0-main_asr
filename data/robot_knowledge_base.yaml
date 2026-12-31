@@ -1,0 +1,1196 @@
+# ==============================================================================
+# 机器人设备知识库 v2.2（实机海工核查校准版：四层同构 + 强类型参数 + 三态挂载与耦合依赖）
+#
+# 一、四层同构节点契约（Map<canonical_id, Node>）：
+#   1. robot_classes   ：平台构型大类（无父指针）
+#   2. robot_families  ：机器人族（通过 class_id 指向 robot_classes）
+#   3. model_variants  ：功率/口径规格层（通过 family_id 指向 robot_families）
+#   4. fleet_units     ：在库实体设备层（通过 variant_id 指向 model_variants）
+#   * 四层统一采用字典映射结构，统一包含 full_name（标准中文名）与 aliases（口语别名列表，空置 []）。
+#
+# 二、强类型硬参数三态语义（彻底消除数值字段混入 "不适用" 字符串）：
+#   1. 公共必选父块（所有机器人都具备，叶子数值字段严格为 number | null，列表字段严格为 list[str]）：
+#      - operating_env ：{ max_depth_m, max_operating_sea_state_level, supported_seabed }
+#      - physical_spec ：{ dimensions_text, envelope_lwh_m: {length_m, width_m, height_m}, weight_in_air_kg, power_hp }
+#      - mobility_spec ：{ self_propelled, primary_propulsion, optional_undercarriage,
+#                          min_turning_radius_m, max_travel_speed_kn, max_operating_speed_kn }
+#   2. 构型可选扩展父块（物理上不具备该子系统时整个父块置为 null；具备但数值未知时父块展开且叶子置为 null）：
+#      - trenching_spec ：{ max_burial_depth_m } | null
+#      - hull_spec      ：{ diameter_mm } | null
+#      - lifting_spec   ：{ structural_lifting_capacity_kg } | null
+#      - endurance_spec ：{ power_supply: "umbilical" | "battery_hybrid",
+#                           autonomous_limit: { max_range_km, max_endurance_h } | null }
+#
+# 三、实机校准后的载荷三态挂载与耦合规范（payload_spec）：
+#   * 全局遵循“按物理产出主功能唯一归口”的 7 大标准类别（全小写 snake_case）：
+#     - mechanical_arm    ：多自由度机械臂本体（WROV 标准为左 5F 重型抓持臂 + 右 7F 主从灵巧臂双臂共存）
+#     - end_effector      ：机械臂腕部永久固装夹爪，以及收纳于腹部工具篮、由夹爪抓握 ISO 13628-8 标准
+#                           T/D/鱼尾柄操作的近距作业工具（扭矩工具、旋转清洗刷、电缆剪、机械臂采样器等）
+#     - operation_tool    ：直接安装于底盘、开沟架或前框架上的机载独立执行机构（射流/链锯开沟模块、压缆器、
+#                           前挂 FLOT 飞线调姿对接架、独立采水转盘/采样器、海缆保护吊装工具）
+#     - visual_sensor     ：光学摄像系统、双目三维与浑水激光线扫成像，以及绑在主相机上的平行绿光激光标尺
+#     - acoustic_sensor   ：前视、机械扫描、侧扫、合成孔径、多波束测深以及有源低频/参量阵浅地层剖面仪（SBP）
+#     - navigation_sensor ：INS 惯导、DVL 测速、深度计、声学高度计，以及机载端 USBL/LBL 声学应答器
+#                           （注：母船升降杆上的 USBL 收发基阵属船载设备，机载端统一正名为声学应答器）
+#     - other_sensor      ：电磁管缆跟踪（TSS）、铰链几何埋深感应、静力触探（CPT）、CP 阴极保护腐蚀探头、
+#                           超声测厚（UT）、ACFM 电磁裂纹探头、六维力传感器、CTD/水文探头及断电应急找回信标
+#
+#   1. inherent（固有常驻）：
+#      - 内嵌于舱体或永久螺栓固装（含机械臂腕部常驻夹爪、WROV 左舷 5F 抓持臂），常规任务绝不拆卸，100% 在线。
+#   2. addons（增量加装 & 腹部工具篮并存配载）：
+#      - 含机架空闲支架外挂传感器、前框架加装架（如 FLOT），以及并存放入腹部工具篮（Tool Skid / Basket）
+#        由固有夹爪水下按需抓取 T 型柄的各类干预工具（允许单潜次同时配载清洗刷 + 无损探头等多把工具）。
+#   3. replaceable_slots（物理工位/模块化舱段互斥替换）：
+#      - 仅用于物理上共用同一安装座或 AUV 湿舱段孔径、必须“拆下默认件才能换上备选件”的严格 N 选 1 工位
+#        （如主开沟工位水射流刀换链锯、主机械臂底座换电液臂、324mm AUV 左右舷舱段侧扫声呐换合成孔径声呐）。
+#   4. co_mount_dependencies（实机硬性耦合依赖字典，无依赖写 {}）：
+#      - 声明某载荷正常工作必须同时在线的前置载荷（例如 TSS 管缆跟踪必须耦合声学高度计扣减离底高度才能算真实埋深；
+#        前挂 FLOT 液压/电气飞线插拔工具必须嵌套阀门扭矩工具驱动 MQC 中心锁紧螺杆）。
+#
+# 四、第 4 层单机配载状态与校验规则（fleet_units）：
+#   - mounted_addons       ：须为父规格 addons 并集的子集；且满足 co_mount_dependencies 依赖闭合。
+#   - active_slot_overrides：键须在父规格 replaceable_slots 中；值须在 alternatives 中（或 removable=true 时允许 null）。
+# ==============================================================================
+
+schema_version: "2.2"
+
+legacy_redirects:
+  class_query_expansions:
+    cable_burial_robot:
+      allowed_robot_classes:
+        - "seabed_trencher"
+        - "work_class_rov"
+      required_capabilities:
+        - "cable_burial"
+  key_aliases:
+    families:
+      crawler_heavy_seabed_robot: "crawler_seabed_trencher"
+      special_work_class_robot: "special_work_class_rov"
+      observation_rov: "compact_observation_rov"
+      autonomous_underwater_vehicle: "medium_survey_auv"
+    variants:
+      crawler_heavy_seabed_robot_1600hp: "crawler_seabed_trencher_1600hp"
+      special_work_class_robot_600hp: "special_work_class_rov_600hp"
+      observation_rov_75hp: "compact_observation_rov_75hp"
+      autonomous_underwater_vehicle_324cc: "medium_survey_auv_324mm"
+    units:
+      AUV-324cc-001: "AUV-324-001"
+  payload_name_aliases:
+    USBL定位系统: "USBL机载声学应答器"
+    声学应答器: "LBL长基线声学应答器"
+
+robot_classes:
+  seabed_trencher:
+    full_name: "海底管缆挖沟机器人"
+    aliases:
+      - "海底管缆挖沟机器人"
+      - "管缆埋设机器人"
+      - "海底挖沟机"
+      - "埋缆机器人"
+      - "海底埋设机器人"
+      - "埋缆设备"
+      - "海底开沟机器人"
+
+  work_class_rov:
+    full_name: "工作级ROV"
+    aliases:
+      - "工作级ROV"
+      - "工作级机器人"
+      - "作业级ROV"
+      - "深海工作级ROV"
+      - "重载工作级ROV"
+      - "工作级"
+
+  observation_rov:
+    full_name: "观察级ROV"
+    aliases:
+      - "观察级ROV"
+      - "观察级机器人"
+      - "观察型ROV"
+      - "巡检ROV"
+      - "观察级"
+      - "观测级机器人"
+      - "观测级ROV"
+
+  auv:
+    full_name: "水下无人自主航行器"
+    aliases:
+      - "AUV"
+      - "水下无人自主航行器"
+      - "自主水下航行器"
+      - "自主型航行器"
+      - "无人潜航器"
+      - "自主机器人"
+
+robot_families:
+  crawler_seabed_trencher:
+    class_id: "seabed_trencher"
+    full_name: "履带式海底重载作业机器人"
+    capabilities:
+      primary:
+        - "cable_burial"
+      compatible: []
+    aliases:
+      - "履带式"
+      - "履带式机器人"
+      - "履带式重载机器人"
+      - "履带式海底机器人"
+      - "履带拖拉机"
+      - "海底履带拖拉机"
+      - "金牛座"
+      - "履带埋缆机器人"
+      - "履带式管缆埋设机器人"
+      - "履带挖沟机"
+    brief: |
+      履带式海底重载作业机器人为智能型海底管缆埋设装备，主要适用于大埋深工况及恶劣海况，完成海底管线开沟、掩埋施工。设备配备两条大接地面积履带，依托履带机构在海床行进；主机搭载大功率喷射系统，可切换链锯作业模块，最大开沟深度可达5米，确保光电缆、复合缆按设计深度埋设，为海洋能源管线提供可靠的物理防护。
+      该机器人（简称“金牛座”）额定功率1200kW，是亚洲现阶段功率最大、完全国产自主可控的深海重载作业装备。行走机构采用宽履带低接地比压结构，在深海松软沉积物地层中仍可维持充足牵引力，规避沉陷、打滑问题，满足5级海况下的常态化稳定作业。开沟系统支持高压射流和链锯模块装配，可结合前期地层评估结果匹配破土工艺，适配砂土、黏土、软岩等复杂地层，成型沟槽连续、尺寸均匀。整机动力与信号传输采用全双工光纤方案，将大功率输电与低延迟高清影像回传整合至单根脐带缆，保障长距离大功率作业的供电与通信可靠性。
+      该设备已投入国内近海大容量海上风电送出等标杆工程，胜任复杂海床条件下大埋深、长距离连续埋设作业。后续将深耕深远海应用场景，集成海底原位地质建模与智能决策引擎，实现海底异常体自主避让、开沟速度及能耗动态调控，并持续迭代为无支持母船远程智控装备，成为深远海能源输送基础设施建设的核心自主式海底作业机器人。
+
+  # towed_seabed_trencher:
+  #   class_id: "seabed_trencher"
+  #   full_name: "拖曳式海底重载作业机器人"
+  #   capabilities:
+  #     primary:
+  #       - "cable_burial"
+  #     compatible: []
+  #   aliases:
+  #     - "拖曳式"
+  #     - "拖曳式机器人"
+  #     - "拖曳式重载机器人"
+  #     - "拖曳式海底机器人"
+  #     - "拖曳拖拉机"
+  #     - "海底拖曳拖拉机"
+  #     - "御夫座"
+  #     - "拖曳埋缆机器人"
+  #     - "拖曳式管缆埋设机器人"
+  #     - "拖曳挖沟犁"
+  #   brief: |
+  #     拖曳式海底重载作业机器人，是适配海底管缆工程的专用深海装备，主打开沟、埋设、防护一体化施工。设备由作业母船拖曳航行，可完成海底电缆、光缆、脐带缆一站式敷设掩埋作业。依托射流系统在海床精准开槽，并同步沉缆回填，一体化连续作业模式，规避二次施工扰动造成的管缆破损，是海上风电、跨海通信海底管线建设的核心施工装备。
+  #     该机器人长13米、宽5.4米、高3.2米，整机自重25吨，依托重力压载稳坐海床，适配3-650米深浅全水域作业。设备搭载可变构型高压射流开沟矩阵，可根据海床地质动态调节喷射动能，最大埋设深度可达6米，低扰动开槽有效减少泥沙回淤；搭配多维抗扭框架与双重防腐防护结构，适配泥质、沙质等复杂海床。配套脐带缆智能管控系统，自适应调节张力，削弱海浪颠簸带来的作业影响。
+  #     目前设备已投入国内风电场工程，作业性能稳定可靠。后续我们将赋能设备海底智能感知、自主纠偏功能，依托地声识别、多波束实时成像技术，打造数字化施工体系，搭建全流程数字孪生系统，逐步迭代升级，最终实现无人值守式自主埋设作业。
+
+  special_work_class_rov:
+    class_id: "work_class_rov"
+    full_name: "特种工作级深海机器人"
+    capabilities:
+      primary:
+        - "cable_burial"
+      compatible:
+        - "inspection"
+    aliases:
+      - "特种型"
+      - "特种工作级机器人"
+      - "特种工作级ROV"
+      - "特种悬浮式机器人"
+      - "特种履带式机器人"
+      - "凤凰座"
+      - "悬浮履带双模块ROV"
+      - "悬浮式管缆埋设机器人"
+      - "管缆埋设ROV"
+      - "埋缆ROV"
+    brief: |
+      悬浮式深海作业机器人是面向3000米水深打造的特种悬浮式ROV，集悬浮行进、坐底爬行双重作业模式于一体。开展喷冲埋设作业时，设备可保持悬浮状态沿管缆路径精准跟进，完成管缆后埋设施工；面对复杂地形或精确定位需求时，可坐底切换履带行走模式。该装备摆脱了水面船舶航迹约束，可独立完成路径跟踪与局部修复，是深海光缆、深水脐带缆运维作业的专用设备。
+      该机器人底部行走系统采用模块化设计，可在甲板端提前换装滑橇或履带组件，适配不同施工工况。ROV搭配滑橇时，水中重量仅0.5吨，惯性小、机动性能优异；换装履带模组后，水中重量增至2吨，接地附着能力大幅提升，可在坚硬、凹凸不平的海床稳定开沟。其喷射刀支持倾角调节，最大下探深度3米，系统依托埋深数据形成闭环控制，保障沟槽平整均匀。
+      目前该装备已应用于深水油气管道后埋设、国际海缆抢修等高端工程，可在不损伤在役管缆的前提下完成精细化施工。未来设备将升级带电管缆非接触电磁探测导航功能，并联动自动接头盒等工具，打造集搜缆、定深、埋设、检测于一体的全流程自主作业平台，全面升级深海管缆全生命周期运维保障体系。
+
+  general_work_class_rov:
+    class_id: "work_class_rov"
+    full_name: "通用工作级深海机器人"
+    capabilities:
+      primary:
+        - "tree_operation"
+        - "heavy_intervention"
+      compatible:
+        - "light_intervention"
+        - "inspection"
+    aliases:
+      - "通用型"
+      - "通用工作级机器人"
+      - "通用工作级ROV"
+      - "通用悬浮式ROV"
+      - "通用深海机器人"
+      - "通用型ROV"
+      - "通用悬浮式机器人"
+      - "通用水下作业机器人"
+      - "奇点"
+    brief: |
+      通用工作级深海机器人，属于可覆盖3000米全海深作业的工作级ROV，性能可拓展至6000米水深。设备采用中性浮力设计，能够全域悬浮、六向自由机动，相比坐底式设备作业范围更广、灵活性更强。通过换装多功能作业工具模块，可开展构件安装、阀门操控、样品采集、管线检修等重载精密作业，是深海资源勘探、水下设施运维的移动式核心工作站。
+      机器人搭载全新一代智能控制系统，结合神经网络大模型与多维感知阵列，融合声呐、激光雷达、光学成像及导航数据，实现水下目标半自主识别与路径规划。整机拥有250kg额定载荷与4000kg底盘提升力，搭配大功率电液驱动及环形推进结构，抗扰能力强，可在复杂水流下稳定悬停定位。模块化舱体支持工具快速换装，单次下潜可完成多项作业任务，有效降低作业成本、提升作业效率。
+      目前该机型已广泛应用于深海油气运维、水下生产调试、海洋矿产勘查等领域，熟练完成水下构件对接插拔等高难度作业。未来将迭代升级为常驻式水下智能系统，依托海底充电基站实现长周期无人巡检；依托自主学习认知模型自主研判设施状态并开展运维作业，减少高危人工潜水作业，助推深海工程向无人化、智能化运维方向升级。
+
+  light_work_class_rov:
+    class_id: "work_class_rov"
+    full_name: "轻型工作级深海机器人"
+    capabilities:
+      primary:
+        - "light_intervention"
+        - "inspection"
+      compatible: []
+    aliases:
+      - "轻型"
+      - "轻型工作级机器人"
+      - "轻型工作级ROV"
+      - "轻型作业级ROV"
+      - "轻型悬浮式ROV"
+      - "轻型深海机器人"
+      - "轻型ROV"
+      - "轻型悬浮式机器人"
+      - "天鹰座"
+      - "Tianying"
+      - "轻型巡检ROV"
+      - "轻型巡检机器人"
+      - "LROV"
+    brief: |
+      轻型工作级深海机器人是深海智人专为600米水深场景研发的紧凑型作业级ROV。设备聚焦高频次、快响应的水下勘察与轻量化干预任务，主打高机动、轻量化作业优势，适用于坝体闸门检测、船体专项探伤、海洋牧场巡检及浅水科考采样等精细化场景，充当水下工程的“侦察兵”与“体检师”。
+      该机器人（简称“天鹰座”）自重仅200千克，设计载荷≥16千克，底盘承载提升力可达100千克。依托高度集成的电驱推进模组与轻量化传动结构，设备在小巧体型下，实现超自重半数的提拉力，同级别产品作业性能优势突出。整机高集成化设计，收纳于长1.2米，宽0.85米，高0.6米的流线型机身之中。推进系统融合仿生鳍翼与矢量推力技术，可在狭小复杂的水下结构内完成全姿态悬停与平移作业，有效降低水流扰动。设备标配集成光电舱，融合低照度彩色摄像、激光测距及多波束成像声呐功能，即便在浑浊低能见度水域，也能精准重构水下目标三维点云模型。
+      目前，该机器人已批量投用于海上风电设施检测、水下环境勘测等民用高端场景，支持即投即用，大幅提升浅水作业效率。未来产品将深耕智能化升级，依托水声通信搭建多机编队组网体系，完成大型水下结构立体化同步巡检；同时搭载边缘侧智能诊断模型，自动生成缺陷热力图。以分布式智能感知节点的定位，推动水下作业从人工远程操控，进阶为无人自主值守模式。
+
+  compact_observation_rov:
+    class_id: "observation_rov"
+    full_name: "观察级深海机器人"
+    capabilities:
+      primary:
+        - "inspection"
+      compatible: []
+    aliases:
+      - "观察级深海机器人"
+      - "深海观察级ROV"
+      - "深海观察级机器人"
+      - "深海观察型ROV"
+      - "深海观察型机器人"
+      - "轻量化观察ROV"
+      - "目视巡检ROV"
+      - "观察ROV"
+      - "OBSROV"
+    brief: |
+      观察级深海机器人是一类具备水下观察与监测能力的轻量化巡检型ROV，依托灵活机动能力和高清成像系统，可用于海洋环境观察、水下生态研究、海底设施目视检查、潜水员辅助观察和浅海科学探索等场景。该类设备适用于精细化巡检，也可在大范围水下作业前承担环境提前勘探、路径初步识别、目标区域观察和异常点确认等任务，为后续施工、巡检或干预作业提供影像和环境感知信息。观察级深海机器人额定作业水深为600msw，载荷能力≥16kg，框架提升能力100kg，可搭载5自由度机械臂，并具备高推力推进系统以适应较强水流环境；但其定位仍为观察、监测和轻量辅助作业平台，不应承担大功率开沟、重型搬运、复杂机械干预或采油树面板操作等任务。
+
+  medium_survey_auv:
+    class_id: "auv"
+    full_name: "中型调查巡检自主水下航行器"
+    capabilities:
+      primary:
+        - "inspection"
+        - "hydrographic_survey"
+      compatible: []
+    aliases:
+      - "中型AUV"
+      - "自主型"
+      - "水下无人自主机器人"
+      - "自主潜航器"
+      - "调查型AUV"
+      - "水下巡检航行器"
+      - "自主型AUV"
+      - "12.75英寸AUV"
+      - "光纤遥控AUV"
+    brief: |
+      AUV是面向海洋调查、水下测绘、目标探测与工程巡检任务的自主水下航行器平台。平台采用国际12.75英寸级中型AUV的总体构型理念，结合模块化耐压舱段、低阻力流线型艇体与任务载荷可重构设计，具备在中深水环境下执行长航程、自主化、低干预作业任务的能力。
+      该平台适用于近海深水区、大陆架海域、港口航道、湖库深水区及复杂海底地形环境。系统可根据不同任务剖面配置导航、通信、测绘、探测与环境感知载荷，实现定深航行、定高测绘、航迹跟踪、区域覆盖搜索、目标识别与水下数据采集等功能。搭载VBS可变浮力系统，可自适应完成潜浮、悬停、低速观测与长距离巡航姿态调节；支持十字舵、水平舵双构型切换，兼顾复杂水域机动性能与高精度测线稳定航行。
+      具备光纤直连遥控模式，在常规自主作业基础上实现人在回路实时操控，可回传姿态、能源、声呐、视频及系统状态数据，支持推进、舵面、姿态及任务载荷远程调控与紧急接管。可按需求灵活切换作业形态，完美适配复杂结构高精度巡检，大幅提升平台作业容错性与场景适配能力。
+
+model_variants:
+  crawler_seabed_trencher_1600hp:
+    family_id: "crawler_seabed_trencher"
+    full_name: "履带式海底重载作业机器人 1600HP"
+    capabilities_override: null
+    aliases:
+      - "履带式海底重载作业机器人1600HP"
+      - "履带式重载机器人1600HP"
+      - "履带式1600HP"
+      - "1600HP履带式机器人"
+      - "金牛座1600HP"
+      - "1600马力履带式"
+      - "1600马力金牛座"
+      - "履带式1600马力"
+      - "金牛座1600马力"
+      - "1600匹金牛座"
+      - "金牛座1600匹"
+      - "金牛座1200kW"
+      - "1200kW履带式机器人"
+      - "1600HP"
+    hard_params:
+      operating_env:
+        max_depth_m: 500
+        max_operating_sea_state_level: 5
+        supported_seabed:
+          - "hard"
+          - "soft"
+      physical_spec:
+        dimensions_text: "18m×6.9m×4.8m"
+        envelope_lwh_m:
+          length_m: 18.0
+          width_m: 6.9
+          height_m: 4.8
+        weight_in_air_kg: 32000
+        power_hp: 1600
+      mobility_spec:
+        self_propelled: true
+        primary_propulsion:
+          - "宽履带低接地比压行走机构"
+        optional_undercarriage: []
+        min_turning_radius_m: null
+        max_travel_speed_kn: 0.81
+        max_operating_speed_kn: 0.40
+      trenching_spec:
+        max_burial_depth_m: 5.0
+      hull_spec: null
+      lifting_spec: null
+      endurance_spec:
+        power_supply: "umbilical"
+        autonomous_limit: null
+    payload_spec:
+      max_payload_weight_kg: null
+      inherent:
+        mechanical_arm: []
+        end_effector: []
+        visual_sensor:
+          - "单目水下成像系统"
+          - "云台摄像机"
+        acoustic_sensor:
+          - "前视声呐系统"
+        navigation_sensor:
+          - "INS惯性导航系统"
+          - "DVL测速系统"
+          - "USBL机载声学应答器"
+          - "深度计"
+          - "高度计"
+        other_sensor:
+          - "埋深感应装置"  # 压缆臂/喷射刀铰链倾角与位移几何埋深传感器
+        operation_tool:
+          - "压缆器"        # 随开沟总成联动的海缆压入防上浮机构
+      addons:
+        mechanical_arm: []
+        end_effector: []
+        visual_sensor:
+          - "管缆外观检测设备"
+          - "激光标尺"      # 绑于主相机上的双平行绿激光视觉比例尺
+        acoustic_sensor:
+          - "机械扫描声呐"
+          - "侧扫声呐系统"
+          - "多波束声呐系统"
+        navigation_sensor:
+          - "LBL长基线声学应答器"
+        other_sensor:
+          - "TSS管缆跟踪系统"  # 前伸非金属支架电磁探测，需耦合高度计解算海床下覆盖埋深
+          - "海床地质探测设备"
+          - "腐蚀检测探头"
+        operation_tool:
+          - "海缆保护施工工具"
+      replaceable_slots:
+        primary_trencher_bay:
+          category: "operation_tool"
+          default: "高压水射流喷冲埋设模块"
+          alternatives:
+            - "机械切割开沟模块"
+          removable: false
+          multi_carry_with_addon: null
+      co_mount_dependencies:
+        TSS管缆跟踪系统:
+          - "高度计"
+    operating_modes: {}
+
+  # towed_seabed_trencher_1500hp:
+  #   family_id: "towed_seabed_trencher"
+  #   full_name: "拖曳式海底重载作业机器人 1500HP"
+  #   capabilities_override: null
+  #   aliases:
+  #     - "拖曳式海底重载作业机器人1500HP"
+  #     - "拖曳式重载机器人1500HP"
+  #     - "拖曳式1500HP"
+  #     - "1500HP拖曳式机器人"
+  #     - "御夫座1500HP"
+  #     - "1500马力拖曳式"
+  #     - "1500马力御夫座"
+  #     - "拖曳式1500马力"
+  #     - "御夫座1500马力"
+  #     - "1500匹御夫座"
+  #     - "御夫座1500匹"
+  #   hard_params:
+  #     operating_env:
+  #       max_depth_m: 650
+  #       max_operating_sea_state_level: null
+  #       supported_seabed:
+  #         - "hard"
+  #         - "soft"
+  #     physical_spec:
+  #       dimensions_text: "13m×5.4m×3.2m"
+  #       envelope_lwh_m:
+  #         length_m: 13.0
+  #         width_m: 5.4
+  #         height_m: 3.2
+  #       weight_in_air_kg: 25000
+  #       power_hp: 1500
+  #     mobility_spec:
+  #       self_propelled: false
+  #       primary_propulsion:
+  #         - "母船拖曳滑橇底盘"
+  #       optional_undercarriage: []
+  #       min_turning_radius_m: null
+  #       max_travel_speed_kn: null
+  #       max_operating_speed_kn: null
+  #     trenching_spec:
+  #       max_burial_depth_m: 6.0
+  #     hull_spec: null
+  #     lifting_spec: null
+  #     endurance_spec:
+  #       power_supply: "umbilical"
+  #       autonomous_limit: null
+  #   payload_spec:
+  #     max_payload_weight_kg: null
+  #     inherent:
+  #       mechanical_arm: []
+  #       end_effector: []
+  #       visual_sensor:
+  #         - "高清水下摄像机"
+  #         - "云台摄像机"
+  #       acoustic_sensor:
+  #         - "前视声呐系统"
+  #         - "成像声呐"
+  #       navigation_sensor:
+  #         - "INS惯性导航系统"
+  #         - "DVL测速系统"
+  #         - "USBL机载声学应答器"
+  #         - "深度计"
+  #         - "高度计"
+  #       other_sensor:
+  #         - "埋深感应装置"
+  #       operation_tool:
+  #         - "压缆器"
+  #     addons:
+  #       mechanical_arm: []
+  #       end_effector: []
+  #       visual_sensor:
+  #         - "管缆外观检测设备"
+  #         - "激光标尺"
+  #       acoustic_sensor:
+  #         - "多波束声呐系统"
+  #         - "机械扫描声呐"
+  #       navigation_sensor:
+  #         - "LBL长基线声学应答器"
+  #       other_sensor:
+  #         - "TSS管缆跟踪系统"
+  #         - "海床地质探测设备"
+  #         - "腐蚀检测探头"
+  #         - "CTD"
+  #         - "水下定位信标"
+  #       operation_tool:
+  #         - "海缆保护施工工具"
+  #     replaceable_slots:
+  #       primary_trencher_bay:
+  #         category: "operation_tool"
+  #         default: "高压水射流喷冲埋设模块"
+  #         alternatives:
+  #           - "机械切割开沟模块"
+  #         removable: false
+  #         multi_carry_with_addon: null
+  #     co_mount_dependencies:
+  #       TSS管缆跟踪系统:
+  #         - "高度计"
+  #   operating_modes: {}
+
+  special_work_class_rov_600hp:
+    family_id: "special_work_class_rov"
+    full_name: "特种工作级深海机器人 600HP"
+    capabilities_override: null
+    aliases:
+      - "特种工作级深海机器人600HP"
+      - "特种工作级ROV 600HP"
+      - "特种型600HP"
+      - "600HP特种工作级机器人"
+      - "凤凰座600HP"
+      - "600马力特种工作级"
+      - "600马力凤凰座"
+      - "特种工作级600马力"
+      - "凤凰座600马力"
+      - "600匹凤凰座"
+      - "凤凰座600匹"
+    hard_params:
+      operating_env:
+        max_depth_m: 3000
+        max_operating_sea_state_level: null
+        supported_seabed:
+          - "hard"
+          - "soft"
+      physical_spec:
+        dimensions_text: "6.8m×3.8m×3m"
+        envelope_lwh_m:
+          length_m: 6.8
+          width_m: 3.8
+          height_m: 3.0
+        weight_in_air_kg: 13500
+        power_hp: 600
+      mobility_spec:
+        self_propelled: true
+        primary_propulsion:
+          - "矢量悬浮推进系统"
+        optional_undercarriage:
+          - "滑橇模块"
+          - "履带模块"
+        min_turning_radius_m: null
+        max_travel_speed_kn: null
+        max_operating_speed_kn: null
+      trenching_spec:
+        max_burial_depth_m: 3.0
+      hull_spec: null
+      lifting_spec:
+        structural_lifting_capacity_kg: null
+      endurance_spec:
+        power_supply: "umbilical"
+        autonomous_limit: null
+    payload_spec:
+      max_payload_weight_kg: null
+      inherent:
+        mechanical_arm: []
+        end_effector: []
+        visual_sensor:
+          - "单目水下成像系统"
+          - "云台摄像机"
+        acoustic_sensor:
+          - "前视声呐系统"
+        navigation_sensor:
+          - "INS惯性导航系统"
+          - "DVL测速系统"
+          - "USBL机载声学应答器"
+          - "深度计"
+          - "高度计"
+        other_sensor:
+          - "埋深感应装置"
+        operation_tool:
+          - "压缆器"
+      addons:
+        mechanical_arm: []
+        end_effector: []
+        visual_sensor:
+          - "管缆外观检测设备"
+          - "激光标尺"
+        acoustic_sensor:
+          - "机械扫描声呐"
+          - "侧扫声呐系统"
+          - "多波束声呐系统"
+        navigation_sensor:
+          - "LBL长基线声学应答器"
+        other_sensor:
+          - "TSS管缆跟踪系统"
+          - "海床地质探测设备"
+          - "腐蚀检测探头"
+          - "水下定位信标"  # 自带电池单向应急找回信标/闪光器，不输出实时导航坐标
+        operation_tool: []
+      replaceable_slots:
+        primary_trencher_bay:
+          category: "operation_tool"
+          default: "高压水射流喷冲埋设模块"
+          alternatives:
+            - "机械切割开沟模块"  # 需配合履带坐底模式提供破岩反力
+          removable: true
+          multi_carry_with_addon: null
+      co_mount_dependencies:
+        TSS管缆跟踪系统:
+          - "高度计"
+    operating_modes:
+      skid_hover_mode:
+        mounted_undercarriage: "滑橇模块"
+        weight_in_water_kg: 500
+      crawler_bottom_mode:
+        mounted_undercarriage: "履带模块"
+        weight_in_water_kg: 2000
+
+  general_work_class_rov_250hp:
+    family_id: "general_work_class_rov"
+    full_name: "通用工作级深海机器人 250HP"
+    capabilities_override: null
+    aliases:
+      - "通用工作级深海机器人250HP"
+      - "通用工作级ROV 250HP"
+      - "通用型250HP"
+      - "250HP通用工作级机器人"
+      - "奇点250HP"
+      - "250马力通用工作级"
+      - "250马力奇点"
+      - "通用工作级250马力"
+      - "奇点250马力"
+      - "WROV 250HP"
+      - "WROV250HP"
+      - "WROV-250HP"
+      - "250匹奇点"
+      - "奇点250匹"
+    hard_params:
+      operating_env:
+        max_depth_m: 3000
+        max_operating_sea_state_level: null
+        supported_seabed:
+          - "hard"
+          - "soft"
+      physical_spec:
+        dimensions_text: "3.5m×2m×2m"
+        envelope_lwh_m:
+          length_m: 3.5
+          width_m: 2.0
+          height_m: 2.0
+        weight_in_air_kg: 5500
+        power_hp: 250
+      mobility_spec:
+        self_propelled: true
+        primary_propulsion:
+          - "大功率电液环形推进系统"
+        optional_undercarriage: []
+        min_turning_radius_m: null
+        max_travel_speed_kn: null
+        max_operating_speed_kn: null
+      trenching_spec: null
+      hull_spec: null
+      lifting_spec:
+        structural_lifting_capacity_kg: 4000
+      endurance_spec:
+        power_supply: "umbilical"
+        autonomous_limit: null
+    payload_spec:
+      max_payload_weight_kg: 250  # 已按 brief 额定载荷 250kg 对齐；原草稿曾填 650，请按实机规格书终核
+      inherent:
+        mechanical_arm:
+          - "五功能重型抓持机械臂"    # 左舷常驻 5F 抓持臂（RigMaster 级），用于夹持结构物锚定机身
+        end_effector:
+          - "机械臂末端夹爪 / 夹具"  # 腕部永久固装夹爪，水下直接抓握工具篮内的 ISO 13628-8 T/D/鱼尾柄工具
+        visual_sensor:
+          - "云台摄像机"
+        acoustic_sensor:
+          - "前视声呐系统"
+        navigation_sensor:
+          - "INS惯性导航系统"
+          - "DVL测速系统"
+          - "深度计"
+          - "高度计"
+          - "USBL机载声学应答器"
+        other_sensor: []
+        operation_tool: []
+      addons:
+        mechanical_arm: []
+        end_effector:
+          # 以下带标准 T/D/鱼尾柄的工具并存收纳于腹部工具篮（Tool Skid / Basket），由固有夹爪水下按需抓取
+          - "旋转清洗刷"
+          - "机械臂相关采样工具"
+          - "液压剪切 / 水下锯切工具"
+          - "液压电缆剪切器"
+          - "阀门扭矩工具"          # API 17D / ISO 13628-8 Class 1-4 旋转扭矩工具
+          - "机械臂工具快换装置"
+        visual_sensor:
+          - "机械臂腕部摄像机"
+          - "激光标尺"
+        acoustic_sensor:
+          - "机械扫描声呐"
+          - "侧扫声呐系统"
+          - "多波束声呐系统"
+        navigation_sensor: []
+        other_sensor:
+          - "电磁检测传感器"        # ACFM 焊缝表面裂纹阵列探头（常与旋转清洗刷同潜次配载）
+          - "腐蚀检测探头"          # Ag/AgCl 阴极保护接触式 T 柄探针或近距电极
+          - "厚度检测传感器"        # 多回波超声波测厚探头（UT）
+          - "水质传感器"
+          - "TSS管缆跟踪系统"
+          - "六维力 / 力矩传感器"    # 腕部法兰六维力传感器
+        operation_tool:
+          - "液压飞线插拔工具"      # 前框架下挂 FLOT 飞线调姿对接架（需嵌套阀门扭矩工具锁紧 MQC 连接板）
+          - "电气飞线插拔工具"      # 前框架下挂湿插拔电气飞线 FLOT 对接总成
+          - "独立采样器"            # 机载采水瓶转盘或抽屉式多管采样器
+      replaceable_slots:
+        primary_vision_bay:
+          category: "visual_sensor"
+          default: "单目水下成像系统"
+          alternatives:
+            - "双目水下成像系统"
+            - "浑水水下成像系统"
+          removable: false
+          multi_carry_with_addon: null
+        starboard_dexterous_arm_mount:
+          category: "mechanical_arm"
+          default: "多功能液压机械臂"  # 右舷标配 7F 伺服液压主从灵巧臂（与左舷 5F 抓持臂组成标准双臂）
+          alternatives:
+            - "电液机械臂"
+          removable: false
+          multi_carry_with_addon: null
+      co_mount_dependencies:
+        TSS管缆跟踪系统:
+          - "高度计"
+        液压飞线插拔工具:
+          - "阀门扭矩工具"
+        电气飞线插拔工具:
+          - "阀门扭矩工具"
+    operating_modes: {}
+
+  light_work_class_rov_150hp:
+    family_id: "light_work_class_rov"
+    full_name: "轻型工作级深海机器人 150HP"
+    capabilities_override: null
+    aliases:
+      - "轻型工作级深海机器人150HP"
+      - "轻型工作级ROV 150HP"
+      - "轻型ROV 150HP"
+      - "轻型150HP"
+      - "150HP轻型工作级机器人"
+      - "天鹰座150HP"
+      - "150马力轻型工作级"
+      - "150马力天鹰座"
+      - "轻型工作级150马力"
+      - "天鹰座150马力"
+      - "LROV 150HP"
+      - "LROV150HP"
+      - "LROV-150HP"
+      - "150匹天鹰座"
+      - "天鹰座150匹"
+    hard_params:
+      operating_env:
+        max_depth_m: 600
+        max_operating_sea_state_level: null
+        supported_seabed:
+          - "hard"
+          - "soft"
+      physical_spec:
+        dimensions_text: "1.2m×0.85m×0.6m"
+        envelope_lwh_m:
+          length_m: 1.2
+          width_m: 0.85
+          height_m: 0.6
+        weight_in_air_kg: 200
+        power_hp: 150
+      mobility_spec:
+        self_propelled: true
+        primary_propulsion:
+          - "仿生鳍翼电驱矢量推进系统"
+        optional_undercarriage: []
+        min_turning_radius_m: null
+        max_travel_speed_kn: null
+        max_operating_speed_kn: null
+      trenching_spec: null
+      hull_spec: null
+      lifting_spec:
+        structural_lifting_capacity_kg: 100
+      endurance_spec:
+        power_supply: "umbilical"
+        autonomous_limit: null
+    payload_spec:
+      max_payload_weight_kg: 16
+      inherent:
+        mechanical_arm: []
+        end_effector:
+          - "机械臂末端夹爪 / 夹具"  # 单主臂腕部固装夹爪，支持抓取轻量 T 柄刷头、采样器与探针
+        visual_sensor:
+          - "云台摄像机"
+        acoustic_sensor:
+          - "前视声呐系统"
+        navigation_sensor:
+          - "INS惯性导航系统"
+          - "DVL测速系统"
+          - "深度计"
+          - "高度计"
+          - "USBL机载声学应答器"
+        other_sensor: []
+        operation_tool: []
+      addons:
+        mechanical_arm: []
+        end_effector:
+          - "旋转清洗刷"
+          - "机械臂相关采样工具"
+          - "机械臂工具快换装置"
+        visual_sensor:
+          - "机械臂腕部摄像机"
+          - "激光标尺"
+        acoustic_sensor:
+          - "机械扫描声呐"
+          - "侧扫声呐系统"
+          - "多波束声呐系统"
+        navigation_sensor: []
+        other_sensor:
+          - "电磁检测传感器"
+          - "腐蚀检测探头"
+          - "厚度检测传感器"
+          - "水质传感器"
+          - "TSS管缆跟踪系统"
+          - "六维力 / 力矩传感器"
+        operation_tool:
+          - "独立采样器"
+      replaceable_slots:
+        primary_vision_bay:
+          category: "visual_sensor"
+          default: "单目水下成像系统"
+          alternatives:
+            - "双目水下成像系统"
+            - "浑水水下成像系统"
+          removable: false
+          multi_carry_with_addon: null
+        single_arm_mount:
+          category: "mechanical_arm"
+          default: "轻型多功能液压机械臂"  # 紧凑型 LROV 采用前部单臂工位
+          alternatives:
+            - "轻型电液机械臂"
+            - "五自由度机械臂"
+          removable: true
+          multi_carry_with_addon: null
+      co_mount_dependencies:
+        TSS管缆跟踪系统:
+          - "高度计"
+    operating_modes: {}
+
+  compact_observation_rov_75hp:
+    family_id: "compact_observation_rov"
+    full_name: "观察级深海机器人 75HP"
+    capabilities_override: null
+    aliases:
+      - "观察级深海机器人75HP"
+      - "观察级ROV 75HP"
+      - "观察型ROV 75HP"
+      - "观察级75HP"
+      - "75HP观察级机器人"
+      - "巡检ROV 75HP"
+      - "75马力观察级"
+      - "观察级75马力"
+      - "OBSROV 75HP"
+      - "OBSROV75HP"
+      - "OBSROV-75HP"
+    hard_params:
+      operating_env:
+        max_depth_m: 600
+        max_operating_sea_state_level: null
+        supported_seabed:
+          - "hard"
+          - "soft"
+      physical_spec:
+        dimensions_text: "1.2m×0.85m×0.6m"  # 当前尺寸/载荷/提升力与 150HP 天鹰座一致，请按 75HP 实机图纸复核
+        envelope_lwh_m:
+          length_m: 1.2
+          width_m: 0.85
+          height_m: 0.6
+        weight_in_air_kg: 160
+        power_hp: 75
+      mobility_spec:
+        self_propelled: true
+        primary_propulsion:
+          - "高推力矢量推进系统"
+        optional_undercarriage: []
+        min_turning_radius_m: null
+        max_travel_speed_kn: null
+        max_operating_speed_kn: null
+      trenching_spec: null
+      hull_spec: null
+      lifting_spec:
+        structural_lifting_capacity_kg: 100
+      endurance_spec:
+        power_supply: "umbilical"
+        autonomous_limit: null
+    payload_spec:
+      max_payload_weight_kg: 16
+      inherent:
+        mechanical_arm: []
+        end_effector: []
+        visual_sensor:
+          - "云台摄像机"
+        acoustic_sensor:
+          - "前视声呐系统"
+        navigation_sensor:
+          - "INS惯性导航系统"
+          - "DVL测速系统"
+          - "深度计"
+          - "高度计"
+          - "USBL机载声学应答器"
+        other_sensor: []
+        operation_tool: []
+      addons:
+        mechanical_arm:
+          - "五自由度机械臂"  # 出厂无臂，在观察级上作为前部单臂增量选装（自带一体夹爪）
+        end_effector: []
+        visual_sensor:
+          - "激光标尺"
+        acoustic_sensor:
+          - "机械扫描声呐"
+          - "侧扫声呐系统"
+          - "多波束声呐系统"
+        navigation_sensor: []
+        other_sensor:
+          - "电磁检测传感器"
+          - "腐蚀检测探头"
+          - "厚度检测传感器"
+          - "水质传感器"
+        operation_tool:
+          - "独立采样器"
+      replaceable_slots:
+        primary_vision_bay:
+          category: "visual_sensor"
+          default: "单目水下成像系统"
+          alternatives:
+            - "双目水下成像系统"
+            - "浑水水下成像系统"
+          removable: false
+          multi_carry_with_addon: null
+      co_mount_dependencies: {}
+    operating_modes: {}
+
+  medium_survey_auv_324mm:
+    family_id: "medium_survey_auv"
+    full_name: "水下无人自主航行器 324mm"
+    capabilities_override: null
+    aliases:
+      - "水下无人自主航行器 324mm"
+      - "自主水下航行器 324mm"
+      - "324口径AUV"
+      - "324mm AUV"
+      - "324毫米AUV"
+      - "324毫米口径AUV"
+      - "水下无人自主航行器 324CC"
+      - "自主水下航行器 324CC"
+      - "自主型324CC"
+      - "324CC自主型"
+      - "324CC"
+      - "水下无人自主机器人324CC"
+      - "324CC AUV"
+      - "324CC自主型AUV"
+      - "324CC-AUV"
+    hard_params:
+      operating_env:
+        max_depth_m: 1000
+        max_operating_sea_state_level: null
+        supported_seabed:
+          - "hard"
+          - "soft"
+      physical_spec:
+        dimensions_text: "324mm直径×3600mm长度"
+        envelope_lwh_m:
+          length_m: 3.6
+          width_m: 0.324
+          height_m: 0.324
+        weight_in_air_kg: 180
+        power_hp: null
+      mobility_spec:
+        self_propelled: true
+        primary_propulsion:
+          - "尾部推进器 + VBS可变浮力系统 + 十字/水平双构型舵"
+        optional_undercarriage: []
+        min_turning_radius_m: 15.0
+        max_travel_speed_kn: 6.0
+        max_operating_speed_kn: 3.0
+      trenching_spec: null
+      hull_spec:
+        diameter_mm: 324.0
+      lifting_spec: null
+      endurance_spec:
+        power_supply: "battery_hybrid"
+        autonomous_limit:
+          max_range_km: null  # 适用但原稿未明确标定最大公里航程，可按巡航工况实测值回填
+          max_endurance_h: 80.0
+    payload_spec:
+      max_payload_weight_kg: 15
+      inherent:
+        mechanical_arm: []
+        end_effector: []
+        visual_sensor: []
+        acoustic_sensor:
+          - "前视声呐系统"
+        navigation_sensor:
+          - "INS惯性导航系统"
+          - "DVL测速系统"
+          - "深度计"
+          - "高度计"
+        other_sensor: []
+        operation_tool: []
+      addons:
+        mechanical_arm: []
+        end_effector: []
+        visual_sensor:
+          - "单目水下成像系统"
+          - "双目水下成像系统"
+          - "激光标尺"
+        acoustic_sensor:
+          - "多波束声呐系统"
+          - "浅地层剖面仪"    # CHIRP/参量阵低频有源声呐，已按物理原理归入 acoustic_sensor
+        navigation_sensor:
+          - "USBL辅助定位模块"  # 机载 USBL/LBL 声学测距与水声通信辅助导航一体机（如 AvTrak 级）
+        other_sensor:
+          - "CTD"
+          - "水质传感器"
+          - "溶解氧传感器"
+          - "浊度传感器"
+        operation_tool: []
+      replaceable_slots:
+        flank_sonar_hull_section:
+          category: "acoustic_sensor"
+          default: "侧扫声呐系统"  # 324mm AUV 标准侧舷声学舱段，与合成孔径声呐共用左右舷长条声学孔径
+          alternatives:
+            - "合成孔径声呐"
+          removable: true
+          multi_carry_with_addon: null
+      co_mount_dependencies: {}
+    operating_modes:
+      autonomous_cruise_mode:
+        control_link: "autonomous"
+      fiber_tethered_rov_mode:
+        control_link: "fiber_optic_realtime"
+
+fleet_units:
+  CRAWLER-1600-001:
+    variant_id: "crawler_seabed_trencher_1600hp"
+    serial_no: "001"
+    full_name: "履带式海底重载作业机器人1600HP-001"
+    status_ref: "CRAWLER-1600-001"
+    mounted_addons: []          # 示例：["TSS管缆跟踪系统"]（须属于父规格 addons 且满足 co_mount_dependencies）
+    active_slot_overrides: {}   # 示例：{primary_trencher_bay: "机械切割开沟模块"}（留空 {} 表使用各工位 default）
+    derated_overrides: {}
+    aliases:
+      - "CRAWLER-001"
+      - "CRAWLER-1号机"
+      - "履带式001"
+      - "履带式1号机"
+      - "履带式一号机"
+      - "履带式海底重载作业机器人001"
+      - "履带式海底重载作业机器人1号机"
+      - "履带式海底重载作业机器人一号机"
+      - "金牛座001"
+      - "金牛座1号机"
+      - "金牛座一号机"
+
+  # TOWED-1500-001:
+  #   variant_id: "towed_seabed_trencher_1500hp"
+  #   serial_no: "001"
+  #   full_name: "拖曳式海底重载作业机器人1500HP-001"
+  #   status_ref: "TOWED-1500-001"
+  #   mounted_addons: []
+  #   active_slot_overrides: {}
+  #   derated_overrides: {}
+  #   aliases:
+  #     - "TOWED-001"
+  #     - "TOWED-1号机"
+  #     - "拖曳式001"
+  #     - "拖曳式1号机"
+  #     - "拖曳式一号机"
+  #     - "拖曳式海底重载作业机器人001"
+  #     - "拖曳式海底重载作业机器人1号机"
+  #     - "拖曳式海底重载作业机器人一号机"
+  #     - "御夫座001"
+  #     - "御夫座1号机"
+  #     - "御夫座一号机"
+
+  SPECIAL-600-001:
+    variant_id: "special_work_class_rov_600hp"
+    serial_no: "001"
+    full_name: "特种工作级深海机器人600HP-001"
+    status_ref: "SPECIAL-600-001"
+    mounted_addons: []
+    active_slot_overrides: {}
+    derated_overrides: {}
+    aliases:
+      - "SPECIAL-001"
+      - "SPECIAL-1号机"
+      - "特种型001"
+      - "特种型1号机"
+      - "特种型一号机"
+      - "特种工作级001"
+      - "特种工作级1号机"
+      - "特种工作级一号机"
+      - "凤凰座001"
+      - "凤凰座1号机"
+      - "凤凰座一号机"
+
+  WROV-250-001:
+    variant_id: "general_work_class_rov_250hp"
+    serial_no: "001"
+    full_name: "通用工作级深海机器人250HP-001"
+    status_ref: "WROV-250-001"
+    mounted_addons: []
+    active_slot_overrides: {}
+    derated_overrides: {}
+    aliases:
+      - "WROV-001"
+      - "WROV-1号机"
+      - "通用型001"
+      - "通用型1号机"
+      - "通用型一号机"
+      - "通用工作级001"
+      - "通用工作级1号机"
+      - "通用工作级一号机"
+      - "通用工作级深海机器人001"
+      - "通用工作级深海机器人1号机"
+      - "通用工作级深海机器人一号机"
+      - "奇点001"
+      - "奇点1号机"
+      - "奇点一号机"
+
+  LROV-150-001:
+    variant_id: "light_work_class_rov_150hp"
+    serial_no: "001"
+    full_name: "轻型工作级深海机器人150HP-001"
+    status_ref: "LROV-150-001"
+    mounted_addons: []
+    active_slot_overrides: {}
+    derated_overrides: {}
+    aliases:
+      - "LROV-001"
+      - "LROV-1号机"
+      - "轻型001"
+      - "轻型1号机"
+      - "轻型一号机"
+      - "轻型工作级001"
+      - "轻型工作级1号机"
+      - "轻型工作级一号机"
+      - "天鹰座001"
+      - "天鹰座1号机"
+      - "天鹰座一号机"
+
+  LROV-150-002:
+    variant_id: "light_work_class_rov_150hp"
+    serial_no: "002"
+    full_name: "轻型工作级深海机器人150HP-002"
+    status_ref: "LROV-150-002"
+    mounted_addons: []
+    active_slot_overrides: {}
+    derated_overrides: {}
+    aliases:
+      - "LROV-002"
+      - "LROV-2号机"
+      - "轻型002"
+      - "轻型2号机"
+      - "轻型二号机"
+      - "轻型工作级002"
+      - "轻型工作级2号机"
+      - "轻型工作级二号机"
+      - "天鹰座002"
+      - "天鹰座2号机"
+      - "天鹰座二号机"
+
+  OBSROV-75-001:
+    variant_id: "compact_observation_rov_75hp"
+    serial_no: "001"
+    full_name: "观察级深海机器人75HP-001"
+    status_ref: "OBSROV-75-001"
+    mounted_addons: []
+    active_slot_overrides: {}
+    derated_overrides: {}
+    aliases:
+      - "OBSROV-001"
+      - "OBSROV-1号机"
+      - "观察级001"
+      - "观察级1号机"
+      - "观察级一号机"
+      - "观察型001"
+      - "观察型1号机"
+      - "观察型一号机"
+      - "观察级深海机器人001"
+      - "观察级深海机器人1号机"
+      - "观察级深海机器人一号机"
+
+  AUV-324-001:
+    variant_id: "medium_survey_auv_324mm"
+    serial_no: "001"
+    full_name: "水下无人自主航行器324mm-001"
+    status_ref: "AUV-324cc-001"  # 保留旧外部状态系统查询键以实现零改动兼容
+    mounted_addons: []
+    active_slot_overrides: {}
+    derated_overrides: {}
+    aliases:
+      - "AUV-324cc-001"
+      - "AUV-001"
+      - "AUV001"
+      - "AUV-1号机"
+      - "AUV一号机"
+      - "AUV1号机"
+      - "自主型001"
+      - "自主型1号机"
+      - "自主型一号机"
+      - "水下无人自主航行器001"
+      - "水下无人自主航行器1号机"
+      - "水下无人自主航行器一号机"

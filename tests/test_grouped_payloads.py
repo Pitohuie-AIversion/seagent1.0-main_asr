@@ -37,7 +37,12 @@ class GroupedPayloadsTest(unittest.TestCase):
         self.assertIn("多功能液压机械臂", robot["onboard_payloads"])
         self.assertIn("机械臂末端夹爪 / 夹具", robot["onboard_payloads"])
         self.assertEqual(["多功能液压机械臂"], robot["onboard_payload_groups"]["Mechanical_arm"])
-        self.assertEqual(["履带模块"], robot["onboard_payload_groups"]["Propulsion_module"])
+        self.assertEqual([], robot["onboard_payload_groups"]["Propulsion_module"])
+
+        crawler = self.kb.get_rov("履带式海底重载作业机器人 1600HP")
+        special = self.kb.get_rov("特种工作级深海机器人 600HP")
+        self.assertEqual(["履带模块"], crawler["onboard_payload_groups"]["Propulsion_module"])
+        self.assertEqual(["履带模块"], special["onboard_payload_groups"]["Propulsion_module"])
 
     def test_payload_options_follow_flattened_group_order_for_selected_robot(self):
         builder = OutputBuilder(self.kb)

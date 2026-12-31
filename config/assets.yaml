@@ -1,1074 +1,2625 @@
 # ==============================================================================
-# 支持船只知识库 — 可扩展
+# SEAgent 水下资产、任务配载矩阵与 70 项载荷工程能力知识库
+# 说明：去重合并 dvl_speed_system，保持 70 项唯一规范载荷与 test_assets_contract.py 契约。
 # ==============================================================================
 
 vessels:
-  - id: 海洋石油681
-    aliases:
-      - '681'
-      - HYSY681
-      - 海油681
-      - 681号船
-      - 海洋石油681号船
-    full_name: 海洋石油681
-    type: DSV
-    description: 深水综合作业船，配备动力定位系统DP3，支持饱和潜水和ROV作业，适用深水管缆巡检及干预任务。
-    available: true
-  - id: DSV-Oceanic
-    aliases:
-      - Oceanic
-      - oceanic
-      - 大洋
-      - 大洋号
-      - Oceanic号
-    full_name: DSV-Oceanic
-    type: DSV
-    description: 外籍深水支持船，动力定位DP2，主要承担深水ROV干预作业支持，携带重型工作级ROV。
-    available: true
-  - id: 海洋石油286
-    aliases:
-      - '286'
-      - HYSY286
-      - 海油286
-      - 286号船
-      - 海洋石油286号船
-    full_name: 海洋石油286
-    type: SURVEY
-    description: 综合物探船，适合管缆调查、海底测量等观察作业支持任务。
-    available: true
-
-  - id: "海洋石油708"
-    aliases: ["708", "HYSY708", "海油708", "708号船", "海洋石油708号船"]
-    full_name: "海洋石油708"
-    type: "DSV"
-    description: "深水铺管起重船，配备ROV支持系统，适合深水安装及干预作业。"
-    available: false   # 当前不可用
-
-
-# ==============================================================================
-# 管缆类型配置 — 可扩展
-# ==============================================================================
-
+- id: 海洋石油681
+  aliases:
+  - '681'
+  - HYSY681
+  - 海油681
+  - 681号船
+  - 海洋石油681号船
+  full_name: 海洋石油681
+  type: DSV
+  description: 深水综合作业船，配备动力定位系统DP3，支持饱和潜水和ROV作业，适用深水管缆巡检及干预任务。
+  available: true
+  engineering_profile:
+    dp_class: DP3
+    vessel_category: deepwater_dsv_rov_support
+    max_working_depth_m: 3000
+    lars_swl_tonnes: 35.0
+    max_operating_sea_state: 5
+    supported_robot_classes:
+    - work_class_rov
+    - observation_rov
+    - auv
+    - cable_burial_robot
+    rationale: DP3三级冗余动力定位深水综合支持船，具备高海况定点抗风流保持能力与大吨位A架/月池收放系统，适配3000m深水重型WROV干预及复合埋设支持。
+- id: DSV-Oceanic
+  aliases:
+  - Oceanic
+  - oceanic
+  - 大洋
+  - 大洋号
+  - Oceanic号
+  full_name: DSV-Oceanic
+  type: DSV
+  description: 外籍深水支持船，动力定位DP2，主要承担深水ROV干预作业支持，携带重型工作级ROV。
+  available: true
+  engineering_profile:
+    dp_class: DP2
+    vessel_category: deepwater_rov_intervention_dsv
+    max_working_depth_m: 3000
+    lars_swl_tonnes: 20.0
+    max_operating_sea_state: 5
+    supported_robot_classes:
+    - work_class_rov
+    - observation_rov
+    rationale: DP2深水ROV干预支持船，配置工作级ROV专用脐带缆绞车与液压动力甲板单元，主打深水采油树阀门扭矩操作与飞线湿插拔支持。
+- id: 海洋石油286
+  aliases:
+  - '286'
+  - HYSY286
+  - 海油286
+  - 286号船
+  - 海洋石油286号船
+  full_name: 海洋石油286
+  type: SURVEY
+  description: 综合物探船，适合管缆调查、海底测量等观察作业支持任务。
+  available: true
+  engineering_profile:
+    dp_class: DP2
+    vessel_category: geophysical_survey_vessel
+    max_working_depth_m: 1500
+    lars_swl_tonnes: 12.0
+    max_operating_sea_state: 4
+    supported_robot_classes:
+    - observation_rov
+    - auv
+    rationale: 低水下辐射噪声综合物探调查船，标配高精度船载USBL升降杆与多波束声速剖面测量系统，适合AUV与轻型/观察级ROV管缆路由测绘巡检。
+- id: 海洋石油708
+  aliases:
+  - '708'
+  - HYSY708
+  - 海油708
+  - 708号船
+  - 海洋石油708号船
+  full_name: 海洋石油708
+  type: DSV
+  description: 深水铺管起重船，配备ROV支持系统，适合深水安装及干预作业。
+  available: false
+  engineering_profile:
+    dp_class: DP3
+    vessel_category: deepwater_pipelay_crane_vessel
+    max_working_depth_m: 3000
+    lars_swl_tonnes: 50.0
+    max_operating_sea_state: 5
+    supported_robot_classes:
+    - cable_burial_robot
+    - work_class_rov
+    rationale: 深水铺管起重工程船，具备重载履带/拖曳式海底开沟埋设机吊放能力；当前处于船期占用/维护不可用状态（触发C007硬阻断）。
 cable_types:
-  - id: submarine_pipeline
-    label: 海底油气管道
-    purpose: 输送油气
-    aliases:
-      - 油气管道
-      - 管道
-      - 输油管
-      - 海底输油管道
-      - 输油管道
-      - 油管
-      - 气管
-      - submarine pipeline
-      - subsea oil and gas pipeline
-  - id: power_cable
-    label: 电力电缆
-    purpose: 传输电力
-    aliases:
-      - 电缆
-      - 电力缆
-      - power cable
-      - 电力线
-  - id: fiber_optic
-    label: 光纤通信缆
-    purpose: 以光信号传输通信数据
-    aliases:
-      - 光纤
-      - 光缆
-      - 通信缆
-      - 通信光缆
-      - 海底通信电缆
-      - 光纤通信电缆
-      - fiber
-      - optical cable
+- id: submarine_pipeline
+  label: 海底油气管道
+  purpose: 输送油气
+  aliases:
+  - 油气管道
+  - 管道
+  - 输油管
+  - 海底输油管道
+  - 输油管道
+  - 油管
+  - 气管
+  - submarine pipeline
+  - subsea oil and gas pipeline
+  engineering_profile:
+    typical_ndt_focus:
+    - 阴极保护电位(CP)
+    - 超声波壁厚减薄(UT)
+    - 防腐涂层剥落
+    - 悬空跨度(Free Span)
+    - 碳氢化合物微渗漏
+    tracking_mechanism: 钢质管体铁磁响应强，掩埋段首选TSS脉冲电磁跟踪系统或浅地层剖面仪。
+- id: power_cable
+  label: 电力电缆
+  purpose: 传输电力
+  aliases:
+  - 电缆
+  - 电力缆
+  - power cable
+  - 电力线
+  engineering_profile:
+    typical_ndt_focus:
+    - 铠装钢丝裸露磨损
+    - 埋深达标率(DOB)
+    - 交越段保护套管完整性
+    - 局部冲刷悬空
+    tracking_mechanism: 带电运行或注入低频特征电流时交流电磁信号极强，适配TSS有源/无源双模高精度跟踪。
+- id: fiber_optic
+  label: 光纤通信缆
+  purpose: 以光信号传输通信数据
+  aliases:
+  - 光纤
+  - 光缆
+  - 通信缆
+  - 通信光缆
+  - 海底通信电缆
+  - 光纤通信电缆
+  - fiber
+  - optical cable
+  engineering_profile:
+    typical_ndt_focus:
+    - 小直径海缆埋深连续性
+    - 渔网锚害拖挂痕迹
+    - 接头盒沉降姿态
+    tracking_mechanism: 仅含细钢丝铠装/铜管供电导体时电磁信号较弱，需降低TSS贴底飞行高度（1~2m）并结合高频多波束微地形沟痕识别。
 payload_options:
-
-  # ============================================================================
-  # 管缆巡检
-  #
-  # 任务链路：
-  # 管缆发现与识别 → 管缆表面观察 → 缺陷检测 → 尺寸或缺陷确认
-  # ============================================================================
   pipeline_inspection:
     common:
-      - 单目水下成像系统
-      - 浑水水下成像系统
-      - 云台摄像机
-      - 履带模块
-      - 前视声呐系统
-      - 侧扫声呐系统
-      - 多波束声呐系统
-      - INS惯性导航系统
-      - DVL测速系统
-      - USBL定位系统
-      - 深度计
-      - 高度计
-      - 双目水下成像系统
-      - 激光标尺
-      - 机械扫描声呐
-      - 电磁检测传感器
-      - 腐蚀检测探头
-      - 厚度检测传感器
-      - 水质传感器
-      - TSS管缆跟踪系统
-      - 独立采样器
-      - USBL辅助定位模块
-      - 合成孔径声呐
-      - 浅地层剖面仪
-      - CTD
-      - 溶解氧传感器
-      - 浊度传感器
-    description: "管缆巡检任务专用载荷，主要用于管缆目标发现与识别、管缆表面状态观察、腐蚀和壁厚等缺陷检测，以及异常尺寸测量。"
-
-  # ============================================================================
-  # 管缆埋设
-  #
-  # 任务链路：
-  # 管缆识别与跟踪 → 海床开沟或喷冲 → 管缆压入 → 埋深闭环控制
-  # ============================================================================
+    - 单目水下成像系统
+    - 浑水水下成像系统
+    - 云台摄像机
+    - 履带模块
+    - 前视声呐系统
+    - 侧扫声呐系统
+    - 多波束声呐系统
+    - INS惯性导航系统
+    - DVL测速系统
+    - USBL定位系统
+    - 深度计
+    - 高度计
+    - 双目水下成像系统
+    - 激光标尺
+    - 机械扫描声呐
+    - 电磁检测传感器
+    - 腐蚀检测探头
+    - 厚度检测传感器
+    - 水质传感器
+    - TSS管缆跟踪系统
+    - 独立采样器
+    - USBL辅助定位模块
+    - 合成孔径声呐
+    - 浅地层剖面仪
+    - CTD
+    - 溶解氧传感器
+    - 浊度传感器
+    description: 管缆巡检任务专用载荷，主要用于管缆目标发现与识别、管缆表面状态观察、腐蚀和壁厚等缺陷检测，以及异常尺寸测量。
+    capability_recommendation_matrix:
+      workflow_stages:
+      - stage: 1_路由捕获与定高跟踪
+        payloads:
+        - INS惯性导航系统
+        - DVL测速系统
+        - USBL定位系统
+        - 高度计
+        - 前视声呐系统
+        - TSS管缆跟踪系统
+      - stage: 2_廊道地貌与悬空普查
+        payloads:
+        - 侧扫声呐系统
+        - 多波束声呐系统
+        - 合成孔径声呐
+        - 浅地层剖面仪
+        - CTD
+      - stage: 3_表观缺陷与浑水成像
+        payloads:
+        - 单目水下成像系统
+        - 双目水下成像系统
+        - 浑水水下成像系统
+        - 成像声呐
+        - 激光标尺
+      - stage: 4_接触无损探伤与泄漏嗅探
+        payloads:
+        - 腐蚀检测探头
+        - 厚度检测传感器
+        - 旋转清洗刷
+        - 泄漏检测传感器
+      condition_routing:
+        high_turbidity_gte_4:
+        - 浑水水下成像系统
+        - 成像声呐
+        - 多波束声呐系统
+        buried_pipeline_or_cable:
+        - TSS管缆跟踪系统
+        - 浅地层剖面仪
+        metallic_ndt_assessment:
+        - 腐蚀检测探头
+        - 厚度检测传感器
+        - 激光标尺
+        auv_long_range_survey:
+        - 侧扫声呐系统
+        - 合成孔径声呐
+        - 多波束声呐系统
+        - CTD
+        - USBL辅助定位模块
   pipeline_burial:
     common:
-      - 高压水射流喷冲埋设模块
-      - 压缆器
-      - 埋深感应装置
-      - 单目水下成像系统
-      - 云台摄像机
-      - 履带模块
-      - 前视声呐系统
-      - INS惯性导航系统
-      - DVL测速系统
-      - USBL定位系统
-      - 深度计
-      - 高度计
-      - 机械切割开沟模块
-      - TSS管缆跟踪系统
-      - 激光标尺
-      - 机械扫描声呐
-      - 水下定位信标
-      - 声学应答器
-      - 海床地质探测设备
-      - 管缆外观检测设备
-      - 腐蚀检测探头
-      - 海缆保护施工工具
-    description: "管缆埋设任务专用载荷，主要用于管缆识别与路径跟踪、海床喷冲或机械开沟、管缆压埋以及埋深闭环控制。机械切割开沟模块和海床地质探测设备根据海床底质选择。"
-
-  # ============================================================================
-  # 采油树控制面板阀门操作
-  #
-  # 任务链路：
-  # 面板与阀门识别 → 阀门空间位置判断 → 机械臂接近
-  # → 末端执行机构对接 → 插拔或操作 → 操作结果检查
-  # ============================================================================
+    - 高压水射流喷冲埋设模块
+    - 压缆器
+    - 埋深感应装置
+    - 单目水下成像系统
+    - 云台摄像机
+    - 履带模块
+    - 前视声呐系统
+    - INS惯性导航系统
+    - DVL测速系统
+    - USBL定位系统
+    - 深度计
+    - 高度计
+    - 机械切割开沟模块
+    - TSS管缆跟踪系统
+    - 激光标尺
+    - 机械扫描声呐
+    - 水下定位信标
+    - 声学应答器
+    - 海床地质探测设备
+    - 管缆外观检测设备
+    - 腐蚀检测探头
+    - 海缆保护施工工具
+    description: 管缆埋设任务专用载荷，主要用于管缆识别与路径跟踪、海床喷冲或机械开沟、管缆压埋以及埋深闭环控制。机械切割开沟模块和海床地质探测设备根据海床底质选择。
+    capability_recommendation_matrix:
+      workflow_stages:
+      - stage: 1_前期底质勘察与路由引导
+        payloads:
+        - 海床地质探测设备
+        - TSS管缆跟踪系统
+        - 前视声呐系统
+        - 多波束声呐系统
+      - stage: 2_破土成槽（按底质二选一互斥）
+        payloads:
+        - 高压水射流喷冲埋设模块
+        - 机械切割开沟模块
+      - stage: 3_沉缆入槽与埋深闭环控制
+        payloads:
+        - 压缆器
+        - 埋深感应装置
+        - 埋深控制装置
+      - stage: 4_交越防护与后调查验收
+        payloads:
+        - 海缆保护施工工具
+        - 管缆外观检测设备
+        - 机械扫描声呐
+      condition_routing:
+        soft_mud_or_sandy_seabed:
+        - 高压水射流喷冲埋设模块
+        - 压缆器
+        - 埋深感应装置
+        stiff_clay_or_hard_seabed:
+        - 机械切割开沟模块
+        - 海床地质探测设备
+        - 埋深感应装置
+        unburiable_rock_crossing:
+        - 海缆保护施工工具
+        - 多波束声呐系统
   tree_valve_operation:
     common:
-      - 多功能液压机械臂
-      - 轻型多功能液压机械臂
-      - 电液机械臂
-      - 轻型电液机械臂
-      - 五自由度机械臂
-      - 机械臂末端夹爪 / 夹具
-      - 机械臂工具快换装置
-      - 阀门扭矩工具
-      - 液压飞线插拔工具
-      - 电气飞线插拔工具
-      - 六维力 / 力矩传感器
-      - 机械臂腕部摄像机
-      - 旋转清洗刷
-      - 机械臂相关采样工具
-      - 液压剪切 / 水下锯切工具
-      - 液压电缆剪切器
-      - 单目水下成像系统
-      - 激光标尺
-      - 前视声呐系统
-      - ROV液压热插拔接头
+    - 多功能液压机械臂
+    - 轻型多功能液压机械臂
+    - 电液机械臂
+    - 轻型电液机械臂
+    - 五自由度机械臂
+    - 机械臂末端夹爪 / 夹具
+    - 机械臂工具快换装置
+    - 阀门扭矩工具
+    - 液压飞线插拔工具
+    - 电气飞线插拔工具
+    - 六维力 / 力矩传感器
+    - 机械臂腕部摄像机
+    - 旋转清洗刷
+    - 机械臂相关采样工具
+    - 液压剪切 / 水下锯切工具
+    - 液压电缆剪切器
+    - 单目水下成像系统
+    - 激光标尺
+    - 前视声呐系统
+    - ROV液压热插拔接头
     description: 采油树操作面板插拔任务载荷，限定为通用工作级深海机器人中声明的机械臂、视觉、声学、导航定位和状态感知硬件。
+    capability_recommendation_matrix:
+      workflow_stages:
+      - stage: 1_井口声学导引与防撞悬停
+        payloads:
+        - 前视声呐系统
+        - INS惯性导航系统
+        - DVL测速系统
+        - USBL定位系统
+      - stage: 2_面板三维位姿对准与清刷预处理
+        payloads:
+        - 单目水下成像系统
+        - 双目水下成像系统
+        - 激光标尺
+        - 旋转清洗刷
+      - stage: 3_副臂抱死反力锚定与主臂柔顺对接
+        payloads:
+        - 五自由度机械臂
+        - 多功能液压机械臂
+        - 电液机械臂
+        - 六维力 / 力矩传感器
+      - stage: 4_阀门施扭或飞线/热插拔执行
+        payloads:
+        - 阀门扭矩工具
+        - ROV液压热插拔接头
+        - 液压飞线插拔工具
+        - 电气飞线插拔工具
+      condition_routing:
+        rotary_valve_actuation:
+        - 多功能液压机械臂
+        - 五自由度机械臂
+        - 阀门扭矩工具
+        - 旋转清洗刷
+        hydraulic_hot_stab_or_hfl:
+        - 多功能液压机械臂
+        - ROV液压热插拔接头
+        - 液压飞线插拔工具
+        - 六维力 / 力矩传感器
+        electrical_flying_lead_efl:
+        - 电液机械臂
+        - 电气飞线插拔工具
+        - 双目水下成像系统
+        - 六维力 / 力矩传感器
+        emergency_line_clearance:
+        - 液压剪切 / 水下锯切工具
+        - 液压电缆剪切器
 payload_catalog:
   multi_function_hydraulic_arm:
     name: 多功能液压机械臂
     aliases:
-      - 多功能机械臂
-      - 液压机械臂
-      - 7功能机械臂
-      - 5功能机械臂
-      - 主从机械臂
-      - 液压机械手
+    - 多功能机械臂
+    - 液压机械臂
+    - 7功能机械臂
+    - 5功能机械臂
+    - 主从机械臂
+    - 液压机械手
     description: 多自由度高负载液压抓取与干预工具，用于水下采油树控制面板阀门操作、插拔面板、清理障碍物及重型水下工装抓握。
     capabilities:
-      - 插拔
-      - 抓取
-      - 阀门拧转
-      - 水下干预
-    weight_in_air_kg: null
-    weight_in_water_kg: null
+    - 插拔
+    - 抓取
+    - 阀门拧转
+    - 水下干预
+    weight_in_air_kg: 65.0
+    weight_in_water_kg: 46.0
+    engineering_profile:
+      category: mechanical_arm
+      mount_mode: slot_replacement
+      slot_id: main_arm_mount
+      prerequisites:
+        power_interface: hydraulic_high_flow
+        min_platform_hp: 150
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - arm_status
+      env_triggers:
+        max_recommended_current_mps: 1.0
+      rationale: 主从式七功能液压比例伺服机械臂提供大臂展高负载空间位姿包络，是采油树面板插拔、扭矩工具对中及障碍清理的核心执行载体。
+      tradeoff_note: 需平台具备主液压HPU动力回路，75HP观察级ROV与无缆AUV物理不可搭载；在150HP轻型ROV上需核算前端俯仰配平。
   side_scan_sonar:
     name: 侧扫声呐系统
     aliases:
-      - 侧扫声呐
-      - 侧扫声纳
+    - 侧扫声呐
+    - 侧扫声纳
     description: 利用水声发射和接收原理对海底两侧进行高分辨率声学成像的设备，主要用于大面积海底地质扫描、管缆悬空/埋设巡检及水下目标物搜寻。
     capabilities:
-      - 声学成像
-      - 海底扫测
-      - 管缆路由巡检
-      - 目标物搜寻
-    weight_in_air_kg: null
-    weight_in_water_kg: null
+    - 声学成像
+    - 海底扫测
+    - 管缆路由巡检
+    - 目标物搜寻
+    weight_in_air_kg: 16.0
+    weight_in_water_kg: 9.5
+    engineering_profile:
+      category: acoustic_sensor
+      mount_mode: addon
+      slot_id: null
+      prerequisites:
+        power_interface: electric_low_power
+        min_platform_hp: 0
+        allowed_locomotion:
+        - auv
+        - hover_rov
+        - hybrid_rov
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - sonar_status
+      env_triggers:
+        max_recommended_current_mps: 1.2
+      rationale: 双频条带式侧扫声呐测量系统，兼顾大刈幅路由普查与高频精细声影识别，是AUV及巡检ROV大长度裸露管缆普查的主力声学载荷。
+      tradeoff_note: 仅输出二维声强灰度瀑布图无直接绝对高程，若需精确测量沟槽三维剖面高程或悬空净高需配多波束声呐。
   imaging_sonar:
     name: 成像声呐
     aliases:
-      - 成像声呐
-      - 二维成像声呐
-      - 三维成像声呐
+    - 成像声呐
+    - 二维成像声呐
+    - 三维成像声呐
     description: 在高浑浊度或低能见度水下环境中提供近距离高清晰度二维/三维声学图像，辅助机械臂对准与结构件精确定位。
     capabilities:
-      - 高浑浊度成像
-      - 精确定位辅助
-      - 水下近景观测
-    weight_in_air_kg: null
-    weight_in_water_kg: null
+    - 高浑浊度成像
+    - 精确定位辅助
+    - 水下近景观测
+    weight_in_air_kg: 7.5
+    weight_in_water_kg: 4.2
+    engineering_profile:
+      category: acoustic_sensor
+      mount_mode: addon
+      slot_id: null
+      prerequisites:
+        power_interface: electric_low_power
+        min_platform_hp: 75
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        - towed_plough
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - sonar_status
+      env_triggers:
+        recommend_turbidity_gte: 4.0
+      rationale: 高频（1.2~2.1 MHz）声学透镜/相控阵近距二维/三维成像声呐，在泥浆零能见度下生成类光学高清声学影像，直接引导机械臂寻的对接。
+      tradeoff_note: 高频声波水体吸收衰减快，有效清晰视程约1~15m，专用于近距精细观测而非大范围路由扫测。
   hd_camera:
     name: 高清水下摄像机
     aliases:
-      - 摄像机
-      - 高清摄像机
-      - 水下摄像机
+    - 摄像机
+    - 高清摄像机
+    - 水下摄像机
     description: 提供水下高分辨率光学彩色画面，用于管缆外观腐蚀检测、油田水下结构件近距离外观巡检与作业过程实时监控。
     capabilities:
-      - 光学巡检
-      - 外观检测
-      - 实时作业监控
-    weight_in_air_kg: null
-    weight_in_water_kg: null
+    - 光学巡检
+    - 外观检测
+    - 实时作业监控
+    weight_in_air_kg: 3.2
+    weight_in_water_kg: 1.6
+    engineering_profile:
+      category: visual_sensor
+      mount_mode: inherent_baseline
+      slot_id: null
+      prerequisites:
+        power_interface: electric_low_power
+        min_platform_hp: 0
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        - towed_plough
+        - auv
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - vision_status
+      env_triggers:
+        degrade_turbidity_gte: 4.0
+      rationale: 水下耐压高清彩色光学摄像机，承担清水/低浊度海域的管缆防腐层剥落、阳极消耗、海生物附着及机械臂作业主视角监控。
+      tradeoff_note: 受水体悬浮颗粒米氏散射与强补光后向散射限制，浊度≥4.0时有效视距急剧缩短，需切换浑水相机并辅以成像声呐。
   pan_tilt_camera:
     name: 云台摄像机
     aliases:
-      - 云台摄像机
-      - 云台相机
-      - PTZ摄像机
-      - 可控云台镜头
+    - 云台摄像机
+    - 云台相机
+    - PTZ摄像机
+    - 可控云台镜头
     description: 搭载俯仰和旋转云台机构的水下高清晰度相机，用于全方位灵活观察水下作业死角与精细结构。
     capabilities:
-      - 多角度视觉观测
-      - 死角巡检
-      - 姿态可控监控
-    weight_in_air_kg: null
-    weight_in_water_kg: null
+    - 多角度视觉观测
+    - 死角巡检
+    - 姿态可控监控
+    weight_in_air_kg: 5.8
+    weight_in_water_kg: 3.2
+    engineering_profile:
+      category: visual_sensor
+      mount_mode: inherent_baseline
+      slot_id: null
+      prerequisites:
+        power_interface: electric_low_power
+        min_platform_hp: 75
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        - towed_plough
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - vision_status
+      env_triggers:
+        degrade_turbidity_gte: 4.0
+      rationale: 双轴电动俯仰旋转云台相机，在不改变ROV航向稳姿悬停姿态的前提下实现大视场死角扫视与主副机械臂协同多视角监看。
   led_lighting:
     name: LED水下照明灯
     aliases:
-      - LED水下照明灯
-      - LED照明系统
-      - 水下灯
-      - 照明灯
+    - LED水下照明灯
+    - LED照明系统
+    - 水下灯
+    - 照明灯
     description: 为深海无光或微光环境提供强光补光，确保摄像机和光学视觉系统获得清晰画面。
     capabilities:
-      - 水下补光
-      - 夜间/深海照明
-    weight_in_air_kg: null
-    weight_in_water_kg: null
+    - 水下补光
+    - 夜间/深海照明
+    weight_in_air_kg: 2.4
+    weight_in_water_kg: 1.3
+    engineering_profile:
+      category: visual_sensor
+      mount_mode: inherent_baseline
+      slot_id: null
+      prerequisites:
+        power_interface: electric_low_power
+        min_platform_hp: 0
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        - towed_plough
+        - auv
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - vision_status
+      env_triggers:
+        degrade_turbidity_gte: 5.0
+      rationale: 深海大角度高显色LED阵列补光灯，补偿真光层以下水体对红橙长波光谱的强吸收以还原结构件腐蚀真实色彩。
+      tradeoff_note: 高浊度水体中不可盲目开满强光，否则强烈后向散射会形成光幕炫光，应调暗或拉大灯机分离角。
   laser_scaling:
     name: 激光标尺
     aliases:
-      - 激光标尺
-      - 激光测量仪
+    - 激光标尺
+    - 激光测量仪
     description: 通过在被测物体表面投影已知间距的激光光点，辅助水下摄像机进行测量与尺寸评估。
     capabilities:
-      - 尺寸测量
-      - 裂纹测量
-      - 距离标定
-    weight_in_air_kg: null
-    weight_in_water_kg: null
+    - 尺寸测量
+    - 裂纹测量
+    - 距离标定
+    weight_in_air_kg: 1.6
+    weight_in_water_kg: 0.9
+    engineering_profile:
+      category: visual_sensor
+      mount_mode: addon
+      slot_id: null
+      prerequisites:
+        power_interface: electric_low_power
+        min_platform_hp: 0
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        - towed_plough
+        - auv
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - vision_status
+      env_triggers:
+        degrade_turbidity_gte: 5.0
+      rationale: 投射固定基线间距（如100mm）的532nm绿光平行激光点/线至目标表面，消除水下折射畸变实现裂纹长度、悬空高度与腐蚀坑尺寸定量标定。
   ins_nav:
     name: INS惯性导航系统
     aliases:
-      - INS
-      - 惯导
-      - INS惯性导航系统
-      - 惯性导航
+    - INS
+    - 惯导
+    - INS惯性导航系统
+    - 惯性导航
     description: 高精度自主定位与姿态测量设备，提供水下机器人的三维位置、姿态角和角速度推算。
     capabilities:
-      - 高精度定位
-      - 姿态测量
-      - 无缝导航推算
-    weight_in_air_kg: null
-    weight_in_water_kg: null
+    - 高精度定位
+    - 姿态测量
+    - 无缝导航推算
+    weight_in_air_kg: 12.5
+    weight_in_water_kg: 7.2
+    engineering_profile:
+      category: navigation_sensor
+      mount_mode: inherent_baseline
+      slot_id: null
+      prerequisites:
+        power_interface: electric_low_power
+        min_platform_hp: 0
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        - towed_plough
+        - auv
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - depth_keeping_status
+      env_triggers: {}
+      rationale: 光纤/激光陀螺捷联惯性导航系统（FOG/RLG INS），与DVL底锁测速及USBL声学定位紧耦合卡尔曼滤波，提供连续高更新率三维位姿基准。
   dvl:
     name: DVL多普勒测速仪
     aliases:
-      - DVL
-      - 多普勒测速仪
-      - DVL底锁
-      - DVL多普勒测速仪
+    - DVL
+    - 多普勒测速仪
+    - DVL底锁
+    - DVL多普勒测速仪
     description: 通过声学多普勒效应测量水下机器人相对于海床（底锁）或水体（水锁）的载体三维运动速度，有效抑制惯导漂移。
     capabilities:
-      - 底锁测速
-      - 悬停定点
-      - 速度推算
-    weight_in_air_kg: null
-    weight_in_water_kg: null
+    - 底锁测速
+    - 悬停定点
+    - 速度推算
+    weight_in_air_kg: 5.8
+    weight_in_water_kg: 3.4
+    engineering_profile:
+      category: navigation_sensor
+      mount_mode: inherent_baseline
+      slot_id: null
+      prerequisites:
+        power_interface: electric_low_power
+        min_platform_hp: 0
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        - towed_plough
+        - auv
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - depth_keeping_status
+      env_triggers: {}
+      rationale: 四波束Janus阵声学多普勒测速仪，锁定海床反射回波（Bottom-Lock）测量载体对地三维速度，将INS纯惯性位置漂移抑制至千分之一航程级。
+      tradeoff_note: 在超离底追踪量程的中水层下潜段、极软吸声浮泥区或DVL底锁风险区可能短暂失锁，需依赖USBL绝对坐标约束。
   usbl:
     name: USBL定位设备
     aliases:
-      - USBL
-      - 超短基线
-      - USBL超短基线定位系统
-      - USBL定位
-      - USBL定位设备
+    - USBL
+    - 超短基线
+    - USBL超短基线定位系统
+    - USBL定位
+    - USBL定位设备
     description: 利用母船声学换能器与机器人水下应答器进行相位差与时延测量，提供机器人相对于母船的绝对三维坐标。
     capabilities:
-      - 母船相对定位
-      - 绝对三维定位
-      - 目标追踪
-    weight_in_air_kg: null
-    weight_in_water_kg: null
+    - 母船相对定位
+    - 绝对三维定位
+    - 目标追踪
+    weight_in_air_kg: 6.2
+    weight_in_water_kg: 3.6
+    engineering_profile:
+      category: navigation_sensor
+      mount_mode: inherent_baseline
+      slot_id: null
+      prerequisites:
+        power_interface: electric_low_power
+        min_platform_hp: 0
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        - towed_plough
+        - auv
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - acoustic_comms_status
+      env_triggers: {}
+      rationale: 母船升降杆基阵与机载信标协同的超短基线声学定位设备，提供无累积漂移的大地绝对三维坐标以消除INS+DVL长航时累积误差。
+      tradeoff_note: 定位精度随斜距增大及母船推进器气泡层噪声而波动，深水高精度作业需DP母船保持良好声学视界。
   acoustic_beacon:
     name: 水下定位信标
     aliases:
-      - 水下定位信标
-      - 定位信标
-      - 应答器
+    - 水下定位信标
+    - 定位信标
+    - 应答器
     description: 用于在水下目标物或机器人上安装声学应答装置，向水面母船或 USBL 定位系统发送高精度定位声学脉冲。
     capabilities:
-      - 声学定位应答
-      - 目标标定
-      - 水下追踪
-    weight_in_air_kg: null
-    weight_in_water_kg: null
+    - 声学定位应答
+    - 目标标定
+    - 水下追踪
+    weight_in_air_kg: 3.5
+    weight_in_water_kg: 1.9
+    engineering_profile:
+      category: other_sensor
+      mount_mode: addon
+      slot_id: null
+      prerequisites:
+        power_interface: electric_low_power
+        min_platform_hp: 0
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        - towed_plough
+        - auv
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - acoustic_comms_status
+      env_triggers: {}
+      rationale: 自带独立应急锂电池的水下声学定位信标，用于关键目标点水下布放标定或机器人失电断缆后的应急声学搜寻定位。
   depth_sensor:
     name: 深度传感器
     aliases:
-      - 深度传感器
+    - 深度传感器
     description: 通过高精度压力感应测量机器人当前所在的水深与离底高度，支持自动定深与定高悬浮作业。
     capabilities:
-      - 水深测量
-      - 定深控制
-      - 离底高度测量
-    weight_in_air_kg: null
-    weight_in_water_kg: null
+    - 水深测量
+    - 定深控制
+    - 离底高度测量
+    weight_in_air_kg: 1.4
+    weight_in_water_kg: 0.9
+    engineering_profile:
+      category: navigation_sensor
+      mount_mode: inherent_baseline
+      slot_id: null
+      prerequisites:
+        power_interface: electric_low_power
+        min_platform_hp: 0
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        - towed_plough
+        - auv
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - depth_keeping_status
+      env_triggers: {}
+      rationale: 石英谐振/压阻式高精度绝压深度传感器，直接解算厘米级垂向水深，是水下机器人自动定深闭环与耐压边界保护的基准。
   tss_cable_tracker:
     name: TSS管缆跟踪传感器
     aliases:
-      - TSS
-      - TSS管缆跟踪传感器
-      - 管缆探测仪
-      - TSS 350
-      - TSS 440
-      - 管缆追踪仪
-      - TSS追踪仪
-      - 电磁管缆仪
-      - 电磁检测仪
-      - 电磁传感器
+    - TSS
+    - TSS管缆跟踪传感器
+    - 管缆探测仪
+    - TSS 350
+    - TSS 440
+    - 管缆追踪仪
+    - TSS追踪仪
+    - 电磁管缆仪
+    - 电磁检测仪
+    - 电磁传感器
     description: 利用电磁感应原理探测埋入海床底质下方的金属管缆或通电电缆，实时测量管缆的平面偏航与埋深。
     capabilities:
-      - 埋深测量
-      - 电磁管缆跟踪
-      - 路由定位
-    weight_in_air_kg: null
-    weight_in_water_kg: null
+    - 埋深测量
+    - 电磁管缆跟踪
+    - 路由定位
+    weight_in_air_kg: 26.0
+    weight_in_water_kg: 14.5
+    engineering_profile:
+      category: other_sensor
+      mount_mode: addon
+      slot_id: null
+      prerequisites:
+        power_interface: electric_high_power
+        min_platform_hp: 150
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        - towed_plough
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - survival_status
+      env_triggers:
+        buried_target_required: true
+        high_drag_penalty_current_mps: 0.8
+      rationale: 基于脉冲电磁感应（脉冲涡流/有源交流磁法）穿透海床泥沙探测掩埋金属管道与海底电缆的三轴线圈阵列，实时输出管缆横向偏航与埋深（DOB）。
+      tradeoff_note: 前置非磁性外伸线圈支架体积与迎流阻力大（空重26kg），75HP观察级ROV与324mm流线型AUV无法挂载；150HP轻型ROV在流速≥0.8 m/s挂载时需关注俯仰与抗流裕度。
   high_pressure_water_jet:
     name: 高压水射流喷冲埋设模块
     aliases:
-      - 水射流
-      - 喷冲埋设
-      - 高压水射流喷冲埋设模块
-      - 高压水枪
-      - 高压冲水
-      - 水射流开沟器
-      - 水冲开沟模块
+    - 水射流
+    - 喷冲埋设
+    - 高压水射流喷冲埋设模块
+    - 高压水枪
+    - 高压冲水
+    - 水射流开沟器
+    - 水冲开沟模块
     description: 通过高压水流冲刷松散海床土壤开辟沟槽，将海底管缆顺畅埋入泥面以下指定深度。
     capabilities:
-      - 开沟埋设
-      - 土壤冲刷
-      - 海缆埋设
-    weight_in_air_kg: null
-    weight_in_water_kg: null
+    - 开沟埋设
+    - 土壤冲刷
+    - 海缆埋设
+    weight_in_air_kg: 1450.0
+    weight_in_water_kg: 1120.0
+    engineering_profile:
+      category: operation_tool
+      mount_mode: slot_replacement
+      slot_id: primary_trencher_bay
+      prerequisites:
+        power_interface: trencher_pump_drive
+        min_platform_hp: 600
+        allowed_locomotion:
+        - crawler_trencher
+        - hybrid_rov
+        - towed_plough
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - thruster_status
+        - tether_connection_status
+      env_triggers:
+        preferred_seabed:
+        - soft_mud
+        - sand
+        - silt
+        excluded_seabed:
+        - hard_rock
+        - cobble
+        - stiff_clay
+      rationale: 通过大功率高压水泵驱动对称喷冲刀臂液化管缆下方土体，使管缆在自重与压缆器引导下非接触沉降入槽，对防腐层与光缆铠装最安全。
+      tradeoff_note: 仅限600HP~1600HP重载埋设平台搭载，且与机械切割开沟模块共用主开沟工位严格互斥；在高抗剪强度硬黏土或礁石海床冲刷效率急剧衰减。
   multibeam_sonar:
     name: 多波束声呐系统
     aliases:
-      - 多波束声呐
-      - 多波束声纳
-      - 多波束测深声呐
-      - 多波束测深声纳
-      - multibeam sonar
-      - multibeam sonar system
+    - 多波束声呐
+    - 多波束声纳
+    - 多波束测深声呐
+    - 多波束测深声纳
+    - multibeam sonar
+    - multibeam sonar system
     description: 通过多个声学波束对海床和水下目标进行条带式测量与成像，用于地形测绘、目标轮廓获取和管缆路由调查。
     capabilities:
-      - 海床测绘
-      - 地形测量
-      - 目标轮廓成像
-      - 多波束测深
-    weight_in_air_kg: null
-    weight_in_water_kg: null
+    - 海床测绘
+    - 地形测量
+    - 目标轮廓成像
+    - 多波束测深
+    weight_in_air_kg: 22.0
+    weight_in_water_kg: 12.8
+    engineering_profile:
+      category: acoustic_sensor
+      mount_mode: addon
+      slot_id: null
+      prerequisites:
+        power_interface: electric_high_power
+        min_platform_hp: 75
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        - towed_plough
+        - auv
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - sonar_status
+      env_triggers:
+        recommend_turbidity_gte: 3.5
+      rationale: 集成发射/接收换能器阵与实时声线跟踪处理单元的多波束三维地形测绘系统，提供厘米级管缆路由微地貌、冲刷坑与埋设沟槽三维模型。
+      tradeoff_note: 功耗与体积高于单探头避障声呐，在75HP观察级ROV或小型AUV上挂载时需核算22kg外载配平与实时表面声速计输入。
   mechanical_scanning_sonar:
     name: 机械式声呐
     aliases:
-      - 机械式声呐
-      - 旋转扫描声呐
+    - 机械式声呐
+    - 旋转扫描声呐
     description: 利用机械换能器旋转扫描水下环境的声学成像设备，用于机器人周侧 360 度远距离目标识别与地形扫描。
     capabilities:
-      - 环视声学成像
-      - 周侧障碍物扫描
-      - 水下目标搜寻
-    weight_in_air_kg: null
-    weight_in_water_kg: null
+    - 环视声学成像
+    - 周侧障碍物扫描
+    - 水下目标搜寻
+    weight_in_air_kg: 4.2
+    weight_in_water_kg: 2.4
+    engineering_profile:
+      category: acoustic_sensor
+      mount_mode: addon
+      slot_id: null
+      prerequisites:
+        power_interface: electric_low_power
+        min_platform_hp: 75
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        - towed_plough
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - sonar_status
+      env_triggers: {}
+      rationale: 步进电机驱动单波束换能器360度环视扫描，在悬停定点或坐底开沟时提供全周向系泊缆、井口架与沟壁边界防碰警戒。
+      tradeoff_note: 单圈机械旋转刷新周期较慢（数秒级），适合低速或定点悬停警戒，高速巡航时图像会产生运动拉伸畸变。
   corrosion_probe:
     name: 腐蚀检测探头
     aliases:
-      - 腐蚀探头
-      - 腐蚀检测传感器
-      - CP
-      - CP探头
-      - 阴极保护探头
-      - 阴极电位探头
-      - CP电位计
-      - 阴极保护电位测定仪
-      - 检测探头
+    - 腐蚀探头
+    - 腐蚀检测传感器
+    - CP
+    - CP探头
+    - 阴极保护探头
+    - 阴极电位探头
+    - CP电位计
+    - 阴极保护电位测定仪
+    - 检测探头
     description: 用于采集水下金属结构或管缆表面的腐蚀相关信号，测量阴极保护电位以评估腐蚀位置和程度。
     capabilities:
-      - 腐蚀检测
-      - 阴极电位测量
-      - 表面状态评估
-    weight_in_air_kg: null
-    weight_in_water_kg: null
+    - 腐蚀检测
+    - 阴极电位测量
+    - 表面状态评估
+    weight_in_air_kg: 3.2
+    weight_in_water_kg: 2.1
+    engineering_profile:
+      category: other_sensor
+      mount_mode: addon
+      slot_id: null
+      prerequisites:
+        power_interface: electric_low_power
+        min_platform_hp: 75
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        - towed_plough
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - survival_status
+        arm_assisted_contact_mode: true
+      env_triggers: {}
+      rationale: Ag/AgCl参比电极阴极保护（CP）电位探头，定量测定海底钢质管道牺牲阳极与裸露金属点保护电位（通常核验是否处于-800至-1100 mV有效保护区间）。
+      tradeoff_note: 固定支架挂载仅能做近距电场梯度连续扫测；若需刺破表面氧化层/海生物测准管体接触电位，须由配备机械臂与末端夹爪的ROV夹持贴靠接触。
   thickness_sensor:
     name: 厚度检测传感器
     aliases:
-      - 厚度传感器
-      - 壁厚检测传感器
-      - UT
-      - UT测厚
-      - UT测厚仪
-      - 超声波测厚仪
-      - 超声波壁厚仪
-      - 壁厚测量仪
+    - 厚度传感器
+    - 壁厚检测传感器
+    - UT
+    - UT测厚
+    - UT测厚仪
+    - 超声波测厚仪
+    - 超声波壁厚仪
+    - 壁厚测量仪
     description: 利用超声波测量管道或水下结构件的材料厚度，辅助识别减薄、磨损和腐蚀缺陷。
     capabilities:
-      - 壁厚测量
-      - 减薄检测
-      - 缺陷评估
-      - 超声波无损检测
-    weight_in_air_kg: null
-    weight_in_water_kg: null
+    - 壁厚测量
+    - 减薄检测
+    - 缺陷评估
+    - 超声波无损检测
+    weight_in_air_kg: 3.8
+    weight_in_water_kg: 2.4
+    engineering_profile:
+      category: other_sensor
+      mount_mode: addon
+      slot_id: null
+      prerequisites:
+        power_interface: electric_low_power
+        min_platform_hp: 150
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        requires_arm: true
+        min_arm_dof: 5
+        required_healthy_subsystems:
+        - arm_status
+        - end_effector_status
+      env_triggers: {}
+      rationale: 多回波免除涂层超声波测厚探头（UT），由机械臂夹持垂直贴合海管或结构件外壁精确测量母材剩余壁厚，定量评估内外部腐蚀减薄率。
+      tradeoff_note: 强依赖五自由度以上机械臂提供稳定法向贴靠接触力；若测点覆有厚硬海生物壳层，必须先配旋转清洗刷完成表面清刷预处理。
   leak_detector:
     name: 泄漏检测传感器
     aliases:
-      - 泄漏传感器
-      - 泄漏检测仪
+    - 泄漏传感器
+    - 泄漏检测仪
     description: 用于感知管缆或水下设施周边的泄漏迹象，为异常定位和风险确认提供检测信息。
     capabilities:
-      - 泄漏检测
-      - 异常定位
-      - 风险监测
-    weight_in_air_kg: null
-    weight_in_water_kg: null
+    - 泄漏检测
+    - 异常定位
+    - 风险监测
+    weight_in_air_kg: 4.5
+    weight_in_water_kg: 2.6
+    engineering_profile:
+      category: other_sensor
+      mount_mode: addon
+      slot_id: null
+      prerequisites:
+        power_interface: electric_low_power
+        min_platform_hp: 0
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        - towed_plough
+        - auv
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - survival_status
+      env_triggers:
+        max_recommended_current_mps: 1.0
+      rationale: 融合水中碳氢化合物荧光/甲烷溶解度与高频气泡声学特征的微小泄漏嗅探传感器，用于在油气海管法兰、跨接管及阀门周边溯源定位渗漏点。
+      tradeoff_note: 羽流扩散受海流方向支配，巡检路径应布置在管缆下游顺流侧迎流逆推溯源。
   visual_inspection_skid:
     name: 管缆外观检测设备
     aliases:
-      - 管缆外观检测设备
-      - 外观检测滑橇
-      - 管缆外观检测仪
+    - 管缆外观检测设备
+    - 外观检测滑橇
+    - 管缆外观检测仪
     description: 集成高清多视角相机、激光标尺和水下灯光的专用管缆巡检滑橇组件，用于高效率评估海底管缆表面防腐层与结构缺陷。
     capabilities:
-      - 外观缺陷巡检
-      - 防腐层评估
-      - 连续图像采集
-    weight_in_air_kg: null
-    weight_in_water_kg: null
+    - 外观缺陷巡检
+    - 防腐层评估
+    - 连续图像采集
+    weight_in_air_kg: 68.0
+    weight_in_water_kg: 32.0
+    engineering_profile:
+      category: operation_tool
+      mount_mode: addon
+      slot_id: undercarriage_skid_bay
+      prerequisites:
+        power_interface: electric_high_power
+        min_platform_hp: 150
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - vision_status
+      env_triggers:
+        degrade_turbidity_gte: 4.5
+        max_recommended_current_mps: 1.0
+      rationale: 腹部挂载的多视角三相机+对称频闪补光+激光标尺一体化管缆巡检滑橇，单次跨骑飞越即可同步采集海管顶部与两侧外壁全周向缺陷影像。
+      tradeoff_note: 占用腹部滑橇扩展位并扣减约68kg空气载荷额度；高浊度（≥4.5）海域光学成像受限时需配合多波束与TSS声磁数据联合判读。
   cable_burial_device:
     name: 海缆压埋装置
     aliases:
-      - 压埋装置
-      - 海缆压埋设备
+    - 压埋装置
+    - 海缆压埋设备
     description: 用于在开沟或喷冲后引导海缆进入沟槽并完成压埋，支持管缆埋设作业。
     capabilities:
-      - 海缆压埋
-      - 入沟引导
-    weight_in_air_kg: null
-    weight_in_water_kg: null
+    - 海缆压埋
+    - 入沟引导
+    weight_in_air_kg: 950.0
+    weight_in_water_kg: 780.0
+    engineering_profile:
+      category: operation_tool
+      mount_mode: inherent_baseline
+      slot_id: null
+      prerequisites:
+        power_interface: hydraulic_high_flow
+        min_platform_hp: 600
+        allowed_locomotion:
+        - crawler_trencher
+        - hybrid_rov
+        - towed_plough
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - tether_connection_status
+      env_triggers: {}
+      rationale: 与开沟机构联动的海缆入沟导向与回填压埋总成，控制入沟包角防止海缆在沉降段发生过弯或脱槽。
+      tradeoff_note: 专属于600HP及以上管缆埋设作业平台，需配合埋深感应与控制装置闭环运行。
   burial_depth_controller:
     name: 埋深控制装置
     aliases:
-      - 埋深控制器
-      - 埋深闭环控制装置
+    - 埋深控制器
+    - 埋深闭环控制装置
     description: 根据埋深测量结果调节埋设作业参数，使管缆埋深保持在任务要求范围内。
     capabilities:
-      - 埋深测量反馈
-      - 闭环控制
-    weight_in_air_kg: null
-    weight_in_water_kg: null
+    - 埋深测量反馈
+    - 闭环控制
+    weight_in_air_kg: 35.0
+    weight_in_water_kg: 24.0
+    engineering_profile:
+      category: operation_tool
+      mount_mode: inherent_baseline
+      slot_id: null
+      prerequisites:
+        power_interface: electric_low_power
+        min_platform_hp: 600
+        allowed_locomotion:
+        - crawler_trencher
+        - hybrid_rov
+        - towed_plough
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - tether_connection_status
+      env_triggers: {}
+      rationale: 实时融合埋深感应器、压缆器行程与刀臂倾角信号，闭环调节行进速度与喷冲/切割深度以确保全程达到设计目标埋深。
   mechanical_trenching_module:
     name: 机械切割开沟模块
     aliases:
-      - 机械开沟模块
-      - 切割开沟模块
+    - 机械开沟模块
+    - 切割开沟模块
     description: 通过机械切割方式破开较硬海床并形成沟槽，用于不适合单纯水射流喷冲的埋设工况。
     capabilities:
-      - 机械开沟
-      - 硬质海床切割
-    weight_in_air_kg: null
-    weight_in_water_kg: null
+    - 机械开沟
+    - 硬质海床切割
+    weight_in_air_kg: 2600.0
+    weight_in_water_kg: 2050.0
+    engineering_profile:
+      category: operation_tool
+      mount_mode: slot_replacement
+      slot_id: primary_trencher_bay
+      prerequisites:
+        power_interface: trencher_pump_drive
+        min_platform_hp: 600
+        allowed_locomotion:
+        - crawler_trencher
+        - towed_plough
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - thruster_status
+        - tether_connection_status
+      env_triggers:
+        preferred_seabed:
+        - stiff_clay
+        - hard
+        - cemented_sand
+        excluded_seabed:
+        - very_soft_ooze
+      rationale: 采用高扭矩硬质合金截齿链刀/切盘直接机械切削破碎高强度海床并排渣成槽，专攻水射流无法液化的硬质黏土、胶结砂与风化岩底质。
+      tradeoff_note: 与高压水射流喷冲埋设模块同工位互斥替换（净增重超1吨），必须依托坐底履带或重型拖橇提供巨大水平牵引反力，极软流泥底质易沉陷打滑。
   seabed_geology_detector:
     name: 海床地质探测设备
     aliases:
-      - 海床地质探测仪
-      - 海床地质传感器
+    - 海床地质探测仪
+    - 海床地质传感器
     description: 用于获取海床底质和浅层地质信息，为开沟方式选择及埋设参数设置提供依据。
     capabilities:
-      - 海床底质探测
-      - 浅层地质调查
-      - 施工辅助
-    weight_in_air_kg: null
-    weight_in_water_kg: null
+    - 海床底质探测
+    - 浅层地质调查
+    - 施工辅助
+    weight_in_air_kg: 42.0
+    weight_in_water_kg: 28.0
+    engineering_profile:
+      category: other_sensor
+      mount_mode: addon
+      slot_id: null
+      prerequisites:
+        power_interface: hydraulic_standard
+        min_platform_hp: 250
+        allowed_locomotion:
+        - crawler_trencher
+        - hybrid_rov
+        - hover_rov
+        - towed_plough
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - survival_status
+      env_triggers: {}
+      rationale: 通过微型静力触探（CPT）/声阻抗探头测定海床表层不排水抗剪强度与密实度，为选择水射流喷冲还是机械链刀开沟提供定量岩土依据。
+      tradeoff_note: 贯入测试时需载体稳定坐底或重配重压载提供垂直贯入反力，轻型75HP/150HP平台反力不足。
   stereo_vision_module:
     name: 双目水下成像系统
     aliases:
-      - 双目视觉模块
-      - 双目相机
-      - 双目视觉
+    - 双目视觉模块
+    - 双目相机
+    - 双目视觉
     description: 通过双摄像头获取目标的深度与空间信息，用于目标识别、距离估计和机械臂对准。
     capabilities:
-      - 立体视觉
-      - 距离估计
-      - 目标定位
-    weight_in_air_kg: null
-    weight_in_water_kg: null
+    - 立体视觉
+    - 距离估计
+    - 目标定位
+    weight_in_air_kg: 6.8
+    weight_in_water_kg: 3.4
+    engineering_profile:
+      category: visual_sensor
+      mount_mode: slot_replacement
+      slot_id: primary_vision_bay
+      prerequisites:
+        power_interface: electric_low_power
+        min_platform_hp: 75
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        - towed_plough
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - vision_status
+      env_triggers:
+        degrade_turbidity_gte: 3.5
+      rationale: 经水下折射标定的双目立体主视觉成像系统，为操作员与视觉伺服提供真实三维纵深感与近景结构尺寸量测。
+      tradeoff_note: 与单目/浑水成像系统共用主视觉工位互斥替换；高浊度水域立体匹配易失效，浑水海域应优先选用浑水成像系统。
   electro_hydraulic_arm:
     name: 电液机械臂
     aliases:
-      - 电液作业机械臂
-      - 电液操作臂
+    - 电液作业机械臂
+    - 电液操作臂
     description: 采用电液驱动执行水下抓取、插拔和阀门操作，为精细干预任务提供稳定的操作能力。
     capabilities:
-      - 抓取
-      - 插拔
-      - 阀门操作
-      - 水下干预
-    weight_in_air_kg: null
-    weight_in_water_kg: null
+    - 抓取
+    - 插拔
+    - 阀门操作
+    - 水下干预
+    weight_in_air_kg: 52.0
+    weight_in_water_kg: 37.0
+    engineering_profile:
+      category: mechanical_arm
+      mount_mode: slot_replacement
+      slot_id: main_arm_mount
+      prerequisites:
+        power_interface: electric_high_power
+        min_platform_hp: 150
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - arm_status
+      env_triggers:
+        max_recommended_current_mps: 1.0
+      rationale: 内置微型电液伺服泵站实现闭环关节控制，免去跨机身长高压油管敷设，适合精细面板阀门干预与低泄漏风险需求。
+      tradeoff_note: 与标准多功能液压臂共用主机械臂工位互斥替换，峰值破拆抗冲击力略低于外置大流量HPU直驱重型液压臂。
   gripper:
     name: 夹爪
     aliases:
-      - 机械夹爪
-      - 抓手
-      - 机械臂末端夹爪
-      - 末端夹爪
-      - 夹爪
+    - 机械夹爪
+    - 抓手
+    - 机械臂末端夹爪
+    - 末端夹爪
+    - 夹爪
     description: 安装在机械臂末端，用于夹持、抓取和固定水下目标或作业工具。
     capabilities:
-      - 夹持
-      - 抓取
-      - 目标固定
-    weight_in_air_kg: null
-    weight_in_water_kg: null
+    - 夹持
+    - 抓取
+    - 目标固定
+    weight_in_air_kg: 4.5
+    weight_in_water_kg: 3.2
+    engineering_profile:
+      category: end_effector
+      mount_mode: slot_replacement
+      slot_id: arm_end_interface
+      prerequisites:
+        power_interface: hydraulic_standard
+        min_platform_hp: 75
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        requires_arm: true
+        min_arm_dof: 5
+        required_healthy_subsystems:
+        - arm_status
+        - end_effector_status
+      env_triggers: {}
+      rationale: 机械臂腕部默认通用夹持末端，用于抓握T型工具手柄（Hot Stab、CP探针、采样管）及海底轻小型异物清理。
+      tradeoff_note: 作为arm_end_interface默认在位件，换装专用法兰连接扭矩工具或重型液压剪时该工位通用抓取能力下线。
   hydraulic_cutter:
     name: 液压剪切器
     aliases:
-      - 切割工具
-      - 液压剪切器
-      - 液压切割刀
-      - 水下剪切工具
+    - 切割工具
+    - 液压剪切器
+    - 液压切割刀
+    - 水下剪切工具
     description: 由高压液压驱动的重型水下切割与剪切刀具，用于切断水下钢丝绳、缆绳、钢缆或清理缠绕障碍物。
     capabilities:
-      - 水下切割
-      - 钢丝绳剪切
-      - 障碍物清除
-    weight_in_air_kg: null
-    weight_in_water_kg: null
+    - 水下切割
+    - 钢丝绳剪切
+    - 障碍物清除
+    weight_in_air_kg: 18.0
+    weight_in_water_kg: 13.5
+    engineering_profile:
+      category: end_effector
+      mount_mode: slot_replacement
+      slot_id: arm_end_interface
+      prerequisites:
+        power_interface: hydraulic_high_flow
+        min_platform_hp: 150
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        requires_arm: true
+        min_arm_dof: 5
+        required_healthy_subsystems:
+        - arm_status
+        - end_effector_status
+      env_triggers: {}
+      rationale: 高压柱塞驱动颚式水下剪切刀，用于在故障抢修或清障潜次快速剪断缠绕钢丝绳、废弃脐带索与轻型构件。
+      tradeoff_note: 占用机械臂末端工位替换默认夹爪；剪切瞬间钢缆弹跳反力较大，需副臂或机身定深稳姿配合。
   subsea_sampler:
     name: 采样器
     aliases:
-      - 采样器
-      - 水下采样器
-      - 海床底质采样器
-      - 水样采集器
+    - 采样器
+    - 水下采样器
+    - 海床底质采样器
+    - 水样采集器
     description: 安装于 ROV 上的物理/化学采样抓取装置，支持采集海底沉积物泥样、水体样品或水下附着物。
     capabilities:
-      - 底质采样
-      - 水体采样
-      - 样品抓取
-    weight_in_air_kg: null
-    weight_in_water_kg: null
+    - 底质采样
+    - 水体采样
+    - 样品抓取
+    weight_in_air_kg: 14.0
+    weight_in_water_kg: 8.5
+    engineering_profile:
+      category: operation_tool
+      mount_mode: addon
+      slot_id: null
+      prerequisites:
+        power_interface: electric_low_power
+        min_platform_hp: 75
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        - towed_plough
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - survival_status
+      env_triggers: {}
+      rationale: 机架独立电动多瓶采水器与表层抓斗采样模块，无需占用主机械臂即可在指定坐标与水层触发闭合保真取样。
   cleaning_brush:
     name: 清洗刷
     aliases:
-      - 清洗刷
-      - 水下清洗刷
-      - 液压旋转刷
-      - 海生物清理刷
+    - 清洗刷
+    - 水下清洗刷
+    - 液压旋转刷
+    - 海生物清理刷
     description: 由液压或电力驱动的旋转清理刷头，用于刷除管道表面、井口面板和结构件上的海生物附着层及泥沙。
     capabilities:
-      - 海生物清理
-      - 表面清洗
-      - 检测前处理
-    weight_in_air_kg: null
-    weight_in_water_kg: null
+    - 海生物清理
+    - 表面清洗
+    - 检测前处理
+    weight_in_air_kg: 11.0
+    weight_in_water_kg: 7.5
+    engineering_profile:
+      category: end_effector
+      mount_mode: slot_replacement
+      slot_id: arm_end_interface
+      prerequisites:
+        power_interface: hydraulic_standard
+        min_platform_hp: 150
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        requires_arm: true
+        min_arm_dof: 5
+        required_healthy_subsystems:
+        - arm_status
+        - end_effector_status
+      env_triggers: {}
+      rationale: 机械臂搭载旋转尼龙/钢丝刷，用于在UT超声波测厚、CP电位接触测量或阀门状态铭牌核查前剥离表面藤壶钙化层与海泥。
+      tradeoff_note: 清刷过程会瞬间扬起高浓度生物碎屑与泥雾导致局部浊度飙升，需顺流向停泊使羽流向下游漂离。
   synthetic_aperture_sonar:
     name: 合成孔径声呐
     aliases:
-      - 合成孔径声呐
-      - SAS
-      - SAS声呐
+    - 合成孔径声呐
+    - SAS
+    - SAS声呐
     description: 利用合成孔径技术提供超高分辨率海底声学成像的远距离扫描声呐，常用于 AUV 高精度管缆路由与海底大面积细微地貌扫测。
     capabilities:
-      - 超高分辨率成像
-      - 大范围扫测
-      - 细微目标识别
-    weight_in_air_kg: null
-    weight_in_water_kg: null
+    - 超高分辨率成像
+    - 大范围扫测
+    - 细微目标识别
+    weight_in_air_kg: 28.0
+    weight_in_water_kg: 14.0
+    engineering_profile:
+      category: acoustic_sensor
+      mount_mode: addon
+      slot_id: null
+      prerequisites:
+        power_interface: electric_high_power
+        min_platform_hp: 0
+        allowed_locomotion:
+        - auv
+        - hover_rov
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - sonar_status
+      env_triggers:
+        max_recommended_current_mps: 0.8
+      rationale: 通过沿航迹运动合成虚拟长基阵实现与距离无关的厘米级超高分辨海底成像，适合AUV对长距离海缆细微裸露与小尺度目标做精细普查。
+      tradeoff_note: 强依赖高精度INS+DVL微运动相位补偿与极高航迹直线稳定性，首选324mm级AUV搭载；脐带缆扰动大的ROV悬停工况易失相干。
   sub_bottom_profiler:
     name: 浅地层剖面仪
     aliases:
-      - 浅地层剖面仪
-      - SBP
-      - 浅剖仪
-      - 地层剖面声呐
+    - 浅地层剖面仪
+    - SBP
+    - 浅剖仪
+    - 地层剖面声呐
     description: 发射低频声波穿透海底沉积物，获取海床下方数十米地层构造与埋藏物剖面的声学调查设备。
     capabilities:
-      - 浅地层剖面探测
-      - 海底地质调查
-      - 埋藏管缆探测
-    weight_in_air_kg: null
-    weight_in_water_kg: null
+    - 浅地层剖面探测
+    - 海底地质调查
+    - 埋藏管缆探测
+    weight_in_air_kg: 32.0
+    weight_in_water_kg: 19.0
+    engineering_profile:
+      category: acoustic_sensor
+      mount_mode: addon
+      slot_id: null
+      prerequisites:
+        power_interface: electric_high_power
+        min_platform_hp: 150
+        allowed_locomotion:
+        - auv
+        - hover_rov
+        - hybrid_rov
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - sonar_status
+      env_triggers:
+        buried_target_required: true
+      rationale: 利用低频参量阵/Chirp声波穿透海床表层沉积物，获取泥面以下浅层地质分层结构、基岩起伏及深埋非金属/金属管道反射双曲线。
+      tradeoff_note: 换能器较重（空重32kg）且需一定离底高度定高平飞，75HP观察级ROV承载吃紧；探测浅埋通电电缆/铁磁海管平面偏航时TSS电磁响应更直接。
   ctd_sensor:
     name: CTD
     aliases:
-      - CTD
-      - 温盐深仪
-      - 温度传感器
-      - 压力传感器
+    - CTD
+    - 温盐深仪
+    - 温度传感器
+    - 压力传感器
     description: 高精度测量水体电导率（盐度）、温度和深度（压力）的水文测量传感器，为声学设备声速校正提供环境背景参数。
     capabilities:
-      - 水温测量
-      - 水压深度测量
-      - 盐度计算
-      - 声速校正
-    weight_in_air_kg: null
-    weight_in_water_kg: null
+    - 水温测量
+    - 水压深度测量
+    - 盐度计算
+    - 声速校正
+    weight_in_air_kg: 3.0
+    weight_in_water_kg: 1.8
+    engineering_profile:
+      category: other_sensor
+      mount_mode: addon
+      slot_id: null
+      prerequisites:
+        power_interface: electric_low_power
+        min_platform_hp: 0
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        - towed_plough
+        - auv
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - survival_status
+      env_triggers: {}
+      rationale: 同步采集电导率、水温与静水压力并实时解算海水盐度、密度与真实声速剖面，是多波束测深、SAS声呐及USBL高精度声线折射修正的必备水文基准。
   optical_measurement_module:
     name: 光学测量模块
     aliases:
-      - 光学测量模块
-      - 光学测量系统
-      - 视觉测量模块
+    - 光学测量模块
+    - 光学测量系统
+    - 视觉测量模块
     description: 集成高分辨率光学相机与激光测距标尺的综合测量套件，用于精确评估水下结构件几何尺寸与缺陷。
     capabilities:
-      - 尺寸测量
-      - 光学巡检
-      - 缺陷评估
-    weight_in_air_kg: null
-    weight_in_water_kg: null
+    - 尺寸测量
+    - 光学巡检
+    - 缺陷评估
+    weight_in_air_kg: 6.2
+    weight_in_water_kg: 3.1
+    engineering_profile:
+      category: visual_sensor
+      mount_mode: addon
+      slot_id: null
+      prerequisites:
+        power_interface: electric_low_power
+        min_platform_hp: 75
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        - towed_plough
+        - auv
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - vision_status
+      env_triggers:
+        degrade_turbidity_gte: 4.0
+      rationale: 高畸变校正度量相机与多点激光标尺刚性固联套件，用于海管阳极损耗体积、凹坑面积与悬空跨高定量视觉取证。
   water_quality_sensor_suite:
     name: 水质传感器
     aliases:
-      - 水质传感器
-      - 水质监测系统
+    - 水质传感器
+    - 水质监测系统
     description: 用于测量水体浊度、溶解氧、pH值及悬浮颗粒物深度的多参数海洋环境监测传感器组。
     capabilities:
-      - 水质监测
-      - 浊度测量
-      - 溶解氧检测
-    weight_in_air_kg: null
-    weight_in_water_kg: null
+    - 水质监测
+    - 浊度测量
+    - 溶解氧检测
+    weight_in_air_kg: 5.5
+    weight_in_water_kg: 3.2
+    engineering_profile:
+      category: other_sensor
+      mount_mode: addon
+      slot_id: null
+      prerequisites:
+        power_interface: electric_low_power
+        min_platform_hp: 0
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        - towed_plough
+        - auv
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - survival_status
+      env_triggers: {}
+      rationale: 多参数海洋环境理化传感模组（集成pH、ORP、叶绿素、浊度与溶解氧），用于海洋牧场/油田周边生态基线调查及异常排放水团化学特征核查。
   cable_protection_tool:
     name: 海缆保护施工工具
     aliases:
-      - 海缆保护施工工具
-      - 海缆保护工装
-      - 套管安装工具
+    - 海缆保护施工工具
+    - 海缆保护工装
+    - 套管安装工具
     description: 用于在海底管道或电缆交汇处安装防护套管、预制混凝土软体压块的水下施工专用工装。
     capabilities:
-      - 海缆防护
-      - 软体压块敷设
-      - 防护套管安装
-    weight_in_air_kg: null
-    weight_in_water_kg: null
+    - 海缆防护
+    - 软体压块敷设
+    - 防护套管安装
+    weight_in_air_kg: 180.0
+    weight_in_water_kg: 135.0
+    engineering_profile:
+      category: operation_tool
+      mount_mode: addon
+      slot_id: null
+      prerequisites:
+        power_interface: hydraulic_high_flow
+        min_platform_hp: 250
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        requires_arm: true
+        min_arm_dof: 7
+        required_healthy_subsystems:
+        - arm_status
+        - tether_connection_status
+      env_triggers:
+        preferred_seabed:
+        - hard_rock
+        - crossing_zone
+        max_recommended_current_mps: 0.6
+      rationale: 针对无法开沟的裸岩交越段或路由交叉点，辅助敷设半圆聚氨酯防护套管（Uraduct）与铰接混凝土压块的专用液压施工工装。
+      tradeoff_note: 工装自重大（空重180kg），需250HP重型WROV或600HP特种机器人配合母船吊放协同作业，150HP及以下平台超载不可挂。
   chassis_skid_module:
     name: 履带与滑橇组件
     aliases:
-      - 履带组件
-      - 滑橇组件
-      - 海床行走履带
-      - 水下挂载滑橇
-      - 履带与滑橇组件
+    - 履带组件
+    - 滑橇组件
+    - 海床行走履带
+    - 水下挂载滑橇
+    - 履带与滑橇组件
     description: 提供海底底质作业行走履带机构或模块化挂载工具滑橇，增强机器人在软泥海床的沉陷抵抗力与工具挂载能力。
     capabilities:
-      - 海床行走
-      - 工具挂载
-      - 底质承载
-    weight_in_air_kg: null
-    weight_in_water_kg: null
+    - 海床行走
+    - 工具挂载
+    - 底质承载
+    weight_in_air_kg: 1850.0
+    weight_in_water_kg: 1500.0
+    engineering_profile:
+      category: operation_tool
+      mount_mode: slot_replacement
+      slot_id: undercarriage_skid_bay
+      prerequisites:
+        power_interface: hydraulic_high_flow
+        min_platform_hp: 250
+        allowed_locomotion:
+        - hybrid_rov
+        - crawler_trencher
+        - hover_rov
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - thruster_status
+      env_triggers: {}
+      rationale: 模块化腹部工具滑橇或坐底行走履带底盘（如凤凰座600HP悬停滑橇与海床履带互换构型），大幅降低软底质接地比压并提供重载作业反力基座。
+      tradeoff_note: 换装重型行走履带后水中净增重可达约1.5吨，平台由三维中性浮力悬停转为重载坐底行走模式，需同步核对甲板A架收放安全工作载荷（SWL）。
   turbid_water_camera:
     name: 浑水水下成像系统
     aliases:
-      - 浑水摄像机
-      - 浑水相机
-      - OrphieCam
-      - 浊度透视摄像机
+    - 浑水摄像机
+    - 浑水相机
+    - OrphieCam
+    - 浊度透视摄像机
     description: 专用于低能见度和高浑浊度水下环境的强穿透高清晰度光学观察与巡检摄像机。
     capabilities:
-      - 低能见度巡检
-      - 高浑浊度光学成像
-      - 水下观测
+    - 低能见度巡检
+    - 高浑浊度光学成像
+    - 水下观测
     weight_in_air_kg: 4.5
-    weight_in_water_kg: null
+    weight_in_water_kg: 2.2
+    engineering_profile:
+      category: visual_sensor
+      mount_mode: slot_replacement
+      slot_id: primary_vision_bay
+      prerequisites:
+        power_interface: electric_low_power
+        min_platform_hp: 75
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        - towed_plough
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - vision_status
+      env_triggers:
+        recommend_turbidity_gte: 4.0
+      rationale: 采用光学偏振差分成像/距离选通技术剥离悬浮颗粒后向散射杂散光，在近底喷冲扬沙与河口高浑浊海域将光学有效视距提升2~3倍。
+      tradeoff_note: 通常在主视觉工位替换常规单目成像系统；当浊度极高（泥浆零能见度）时仍须与高频前视/二维成像声呐联用实现声光互补。
   independent_sampler:
     name: 独立采样器
     aliases:
-      - 车载独立采样器
-      - 水下独立采样装置
+    - 车载独立采样器
+    - 水下独立采样装置
     description: 非机械臂依赖的独立式深海水体与沉积物/环境DNA采样装置。
     capabilities:
-      - 独立水体采样
-      - 环境DNA采样
-      - 物理化学采样
+    - 独立水体采样
+    - 环境DNA采样
+    - 物理化学采样
     weight_in_air_kg: 15.0
-    weight_in_water_kg: null
+    weight_in_water_kg: 9.2
+    engineering_profile:
+      category: operation_tool
+      mount_mode: addon
+      slot_id: null
+      prerequisites:
+        power_interface: electric_low_power
+        min_platform_hp: 75
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        - towed_plough
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - survival_status
+      env_triggers: {}
+      rationale: 机架独立电动多瓶水体与沉积物/eDNA采样装置，无需占用主机械臂即可在指定坐标与水层触发闭合保真取样。
+      tradeoff_note: 占用机身外挂额度约15kg（水下约9.2kg），在75HP/150HP小型ROV上需核算剩余配载裕度。
   valve_torque_tool:
     name: 阀门扭矩工具
     aliases:
-      - Torque Tool
-      - 阀门操作工具
-      - Class 1-4 Torque Tool
+    - Torque Tool
+    - 阀门操作工具
+    - Class 1-4 Torque Tool
     description: 符合 ISO 13628-8 / API 17H 标准的工作级 ROV 阀门扭矩操作工具，用于水下采油树控制面板及管道阀门的高扭矩旋转开关操作。
     capabilities:
-      - 阀门扭矩旋转
-      - ISO接口操作
-      - 高扭矩开关
+    - 阀门扭矩旋转
+    - ISO接口操作
+    - 高扭矩开关
     weight_in_air_kg: 45.0
     weight_in_water_kg: 35.0
+    engineering_profile:
+      category: end_effector
+      mount_mode: slot_replacement
+      slot_id: arm_end_interface
+      prerequisites:
+        power_interface: hydraulic_high_flow
+        min_platform_hp: 250
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        requires_arm: true
+        min_arm_dof: 7
+        required_healthy_subsystems:
+        - arm_status
+        - end_effector_status
+        - depth_keeping_status
+      env_triggers:
+        max_recommended_current_mps: 0.8
+      rationale: 符合API 17H / ISO 13628-8标准的闭环液压扭矩扳手，提供精确限扭与圈数计量反馈，防止采油树与管汇高扭矩阀门过扭损毁阀杆。
+      tradeoff_note: 水下净重达35kg且施扭反力矩大，必须由250HP及以上重型WROV搭载（主七功能臂对中插合+五功能副臂抱死防撞杆抵消反扭），且替换默认夹爪后单潜次丧失通用抓取。
   rov_hydraulic_hot_stab:
     name: ROV液压热插拔接头
     aliases:
-      - Hot Stab
-      - 液压热插拔
-      - 水下热插拔接头
+    - Hot Stab
+    - 液压热插拔
+    - 水下热插拔接头
     description: ROV 水下液压热插拔接头，用于在水下压力环境下进行流体注液、液压回路高压连接及临时控制通道对接。
     capabilities:
-      - 水下液压热插拔
-      - 高压流体连接
-      - 临时液压控制
+    - 水下液压热插拔
+    - 高压流体连接
+    - 临时液压控制
     weight_in_air_kg: 4.6
-    weight_in_water_kg: null
+    weight_in_water_kg: 3.6
+    engineering_profile:
+      category: end_effector
+      mount_mode: addon
+      slot_id: null
+      prerequisites:
+        power_interface: hydraulic_high_flow
+        min_platform_hp: 150
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        requires_arm: true
+        min_arm_dof: 5
+        required_healthy_subsystems:
+        - arm_status
+        - end_effector_status
+      env_triggers:
+        max_recommended_current_mps: 0.8
+      rationale: API 17H标准水下高压双密封热插拔接头，由机械臂夹爪持握T柄插入采油树控制面板插孔，建立ROV液压站对水下阀门执行机构的临时供压通道。
+      tradeoff_note: 不拆换默认末端夹爪（由夹爪直接抓握T柄），但要求ROV本体具备独立可控的辅助高压注液/液压输出阀块。
   hydraulic_flying_lead_tool:
     name: 液压飞线插拔工具
     aliases:
-      - FLOT
-      - 飞线工具
-      - Flying Lead Orientation Tool
+    - FLOT
+    - 飞线工具
+    - Flying Lead Orientation Tool
     description: 液压飞线定向与对准插拔工具（FLOT），用于辅助 ROV 进行水下液压飞线的精准对准、旋转锁紧与快捷插拔操作。
     capabilities:
-      - 液压飞线对准
-      - 飞线旋转插拔
-      - 水下连接干预
+    - 液压飞线对准
+    - 飞线旋转插拔
+    - 水下连接干预
     weight_in_air_kg: 45.0
     weight_in_water_kg: 25.0
+    engineering_profile:
+      category: end_effector
+      mount_mode: slot_replacement
+      slot_id: arm_end_interface
+      prerequisites:
+        power_interface: hydraulic_high_flow
+        min_platform_hp: 250
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        requires_arm: true
+        min_arm_dof: 7
+        required_healthy_subsystems:
+        - arm_status
+        - end_effector_status
+        - depth_keeping_status
+      env_triggers:
+        max_recommended_current_mps: 0.6
+      rationale: 液压飞线定向插拔工装（FLOT）内置浮力补偿与旋转锁紧机构，解决多芯高压钢体液飞线接头在水下刚度大、人工机械臂难以同轴无偏载锁紧的难题。
+      tradeoff_note: 体积与迎流面大、单件空重45kg，限250HP及以上重型WROV在低中流速（≤0.6 m/s）窗口作业，建议配合腕部六维力传感器抑制对接卡阻。
   electric_flying_lead_tool:
     name: 电气飞线插拔工具
     aliases:
-      - EFL插拔工具
-      - 电气飞线工具
-      - EFL Connector
+    - EFL插拔工具
+    - 电气飞线工具
+    - EFL Connector
     description: 用于水下控制系统电气飞线（EFL）的专用或机械臂直接插拔操作工具，实现水下信号与电力电缆的湿插拔连接。
     capabilities:
-      - 电气飞线湿插拔
-      - 信号与电力连接
-      - 水下接头安装
+    - 电气飞线湿插拔
+    - 信号与电力连接
+    - 水下接头安装
     weight_in_air_kg: 5.0
-    weight_in_water_kg: null
+    weight_in_water_kg: 3.5
+    engineering_profile:
+      category: end_effector
+      mount_mode: addon
+      slot_id: null
+      prerequisites:
+        power_interface: passive_mechanical
+        min_platform_hp: 150
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        requires_arm: true
+        min_arm_dof: 7
+        required_healthy_subsystems:
+        - arm_status
+        - end_effector_status
+      env_triggers:
+        max_recommended_current_mps: 0.8
+      rationale: 针对水下控制模块（SCM）湿插拔电气飞线接头设计的轴向顺应导向工装，由七功能臂夹持实现精准直线推入，避免插针偏载弯折与海水短路。
+      tradeoff_note: 对机械臂末端姿态解算与视觉对中精度要求高，高浊度环境下需配合近距双目/三维视觉或高频成像声呐。
   six_axis_force_torque_sensor:
     name: 六维力 / 力矩传感器
     aliases:
-      - 六维力传感器
-      - 力矩传感器
-      - 6轴力传感器
+    - 六维力传感器
+    - 力矩传感器
+    - 6轴力传感器
     description: 安装于机械臂腕部或末端工具接口，实时感知三维空间内的力与力矩大小，为机械臂柔顺控制与精准触觉反馈提供保障。
     capabilities:
-      - 六维力控反馈
-      - 触觉感知
-      - 柔顺干预控制
+    - 六维力控反馈
+    - 触觉感知
+    - 柔顺干预控制
     weight_in_air_kg: 2.0
-    weight_in_water_kg: null
+    weight_in_water_kg: 1.4
+    engineering_profile:
+      category: other_sensor
+      mount_mode: addon
+      slot_id: null
+      prerequisites:
+        power_interface: electric_low_power
+        min_platform_hp: 150
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        requires_arm: true
+        min_arm_dof: 5
+        required_healthy_subsystems:
+        - arm_status
+      env_triggers: {}
+      rationale: 串接于机械臂腕部法兰的六维力/力矩传感器，在采油树飞线插拔、热插拔对接与扭矩工具插合时实时监测侧向卡阻力矩以实现主动柔顺防卡死。
+      tradeoff_note: 必须依托作业机械臂腕部安装，单独配置于无臂平台无效。
   manipulator_wrist_camera:
     name: 机械臂腕部摄像机
     aliases:
-      - 腕部摄像机
-      - 腕部相机
-      - Wrist Camera
+    - 腕部摄像机
+    - 腕部相机
+    - Wrist Camera
     description: 紧凑型深水高清摄像机，直接安装于机械臂腕部，为末端夹爪工具对准、热插拔及精细微操作提供近距离视角。
     capabilities:
-      - 末端对准视角
-      - 微操作监控
-      - 近距离光学观察
+    - 末端对准视角
+    - 微操作监控
+    - 近距离光学观察
     weight_in_air_kg: 0.7
-    weight_in_water_kg: null
+    weight_in_water_kg: 0.4
+    engineering_profile:
+      category: visual_sensor
+      mount_mode: addon
+      slot_id: null
+      prerequisites:
+        power_interface: electric_low_power
+        min_platform_hp: 150
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        requires_arm: true
+        min_arm_dof: 5
+        required_healthy_subsystems:
+        - vision_status
+        - arm_status
+      env_triggers:
+        degrade_turbidity_gte: 4.0
+      rationale: 固装于机械臂腕部的小型广角耐压摄像机，消除机身主相机盲区，为热插拔对孔与T柄抓取提供近距特写视角。
+      tradeoff_note: 需依托五自由度及以上机械臂走线固装；高浊度近距作业仍需配合防眩光照明调节。
   underwater_imaging_system:
     name: 单目水下成像系统
     aliases:
-      - 水下成像系统
-      - 成像系统
-      - 光学成像系统
+    - 水下成像系统
+    - 成像系统
+    - 光学成像系统
     description: 综合水下成像系统，集成高分辨率摄像机、补光灯与画面实时处理模块，用于全过程视觉观察与作业记录。
     capabilities:
-      - 全过程视觉观察
-      - 作业画面记录
-      - 水下图像感知
-    weight_in_air_kg: null
-    weight_in_water_kg: null
+    - 全过程视觉观察
+    - 作业画面记录
+    - 水下图像感知
+    weight_in_air_kg: 5.5
+    weight_in_water_kg: 2.8
+    engineering_profile:
+      category: visual_sensor
+      mount_mode: slot_replacement
+      slot_id: primary_vision_bay
+      prerequisites:
+        power_interface: electric_low_power
+        min_platform_hp: 0
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        - towed_plough
+        - auv
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - vision_status
+      env_triggers:
+        degrade_turbidity_gte: 4.0
+      rationale: 集成高清低照度主相机、同步补光与视频叠加模块的标准单目主视觉系统，作为清澈至中低浊度海域的出厂默认主观察通道。
+      tradeoff_note: 主视觉工位默认在位件；高浊度工况建议替换为浑水水下成像系统，精细双臂对接工况建议替换为双目水下成像系统。
   five_dof_manipulator:
     name: 五自由度机械臂
     aliases:
-      - 5自由度机械臂
-      - 5自由度抓持臂
+    - 5自由度机械臂
+    - 5自由度抓持臂
     description: 5自由度重型抓持或辅助机械臂，主要用于稳定贴靠构件、辅助持物及配合主臂进行水下作业。
     capabilities:
-      - 辅助抓持
-      - 构件固定
-      - 辅助干预
-    weight_in_air_kg: null
-    weight_in_water_kg: null
+    - 辅助抓持
+    - 构件固定
+    - 辅助干预
+    weight_in_air_kg: 44.0
+    weight_in_water_kg: 30.0
+    engineering_profile:
+      category: mechanical_arm
+      mount_mode: addon
+      slot_id: aux_arm_mount
+      prerequisites:
+        power_interface: hydraulic_standard
+        min_platform_hp: 75
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - arm_status
+      env_triggers:
+        max_recommended_current_mps: 1.0
+      rationale: 五自由度刚性抓持辅助臂，在双臂WROV作业中专门用于抱死采油树防撞扶手以抵消主臂拧阀/插拔反作用力矩，也可在小型ROV上承担基础抓取。
+      tradeoff_note: 缺少腕部偏航/俯仰冗余自由度，不宜单独执行需严格同轴对中的飞线湿插拔或高精扭矩操作。
   manipulator_tool_quick_change:
     name: 机械臂工具快换装置
     aliases:
-      - 工具快换装置
-      - 快换接头
+    - 工具快换装置
+    - 快换接头
     description: 用于机械臂末端快速切换不同作业工具的快捷机械/液压锁紧接口。
     capabilities:
-      - 末端工具快换
-      - 水下工装切换
-      - 多功能扩展
-    weight_in_air_kg: null
-    weight_in_water_kg: null
+    - 末端工具快换
+    - 水下工装切换
+    - 多功能扩展
+    weight_in_air_kg: 5.5
+    weight_in_water_kg: 3.8
+    engineering_profile:
+      category: end_effector
+      mount_mode: addon
+      slot_id: null
+      prerequisites:
+        power_interface: hydraulic_standard
+        min_platform_hp: 150
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        requires_arm: true
+        min_arm_dof: 5
+        required_healthy_subsystems:
+        - arm_status
+        - end_effector_status
+      env_triggers: {}
+      rationale: 水下机械/液压锁紧快换法兰接口，支持单潜次在工具篮内存放并在水下切换旋转清洗刷、剪切器等直连工装。
+      tradeoff_note: 会略微增加腕部轴向力臂与末端自重，精密扭矩作业需同步校准末端偏移。
   manipulator_sampling_tool:
     name: 机械臂相关采样工具
     aliases:
-      - 机械臂采样工具
-      - 机械臂采样工装
+    - 机械臂采样工具
+    - 机械臂采样工装
     description: 配合机械臂使用的推管采样器、抓斗或防污染密封箱，用于采集深海沉积物、岩石或生物样品。
     capabilities:
-      - 机械臂辅助采样
-      - 沉积物/样品采集
-      - 防污染封装
-    weight_in_air_kg: null
-    weight_in_water_kg: null
+    - 机械臂辅助采样
+    - 沉积物/样品采集
+    - 防污染封装
+    weight_in_air_kg: 8.5
+    weight_in_water_kg: 5.2
+    engineering_profile:
+      category: end_effector
+      mount_mode: addon
+      slot_id: null
+      prerequisites:
+        power_interface: passive_mechanical
+        min_platform_hp: 75
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        requires_arm: true
+        min_arm_dof: 5
+        required_healthy_subsystems:
+        - arm_status
+        - end_effector_status
+      env_triggers: {}
+      rationale: 带T型抓握柄的插管柱状泥样器与防污染密封采样盒，由机械臂夹爪持握垂直压入海床提取原状沉积物或生物样本。
+      tradeoff_note: 需机身腹部工具篮配合存放多个采样管，单次携带数量受平台剩余有效载荷与工具篮容积限制。
   cable_depressor:
     name: 压缆器
     aliases:
-      - 缆压器
-      - 海缆压块
+    - 缆压器
+    - 海缆压块
     description: 配合管缆埋设机使用的压缆引导装置，用于在喷冲开沟后将海底管缆顺畅压入泥面以下并保持埋设姿态。
     capabilities:
-      - 管缆压入泥面
-      - 埋设姿态控制
-      - 海缆引导
+    - 管缆压入泥面
+    - 埋设姿态控制
+    - 海缆引导
     weight_in_air_kg: 1000.0
-    weight_in_water_kg: null
+    weight_in_water_kg: 820.0
+    engineering_profile:
+      category: operation_tool
+      mount_mode: inherent_baseline
+      slot_id: null
+      prerequisites:
+        power_interface: hydraulic_high_flow
+        min_platform_hp: 600
+        allowed_locomotion:
+        - crawler_trencher
+        - hybrid_rov
+        - towed_plough
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - tether_connection_status
+      env_triggers: {}
+      rationale: 埋设机器人主框架固有液压压缆导向机构，在喷冲或开沟同时以受控最小弯曲半径（MBR）将海管/海缆平稳压入沟底。
+      tradeoff_note: 属重载埋设机本体常驻机构（已计入整机重量），严禁在悬浮式工作级/观察级ROV上选配。
   burial_depth_sensor:
     name: 埋深感应装置
     aliases:
-      - 埋深传感器
-      - 埋深检测器
+    - 埋深传感器
+    - 埋深检测器
     description: 用于实时感应管缆埋入泥面以下深度的电磁或机械触感测头，配合埋深控制系统进行闭环调节。
     capabilities:
-      - 埋深实时感应
-      - 闭环反馈
-      - 路由埋深测量
+    - 埋深实时感应
+    - 闭环反馈
+    - 路由埋深测量
     weight_in_air_kg: 150.0
-    weight_in_water_kg: null
+    weight_in_water_kg: 115.0
+    engineering_profile:
+      category: other_sensor
+      mount_mode: inherent_baseline
+      slot_id: null
+      prerequisites:
+        power_interface: electric_high_power
+        min_platform_hp: 600
+        allowed_locomotion:
+        - crawler_trencher
+        - hybrid_rov
+        - towed_plough
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - tether_connection_status
+      env_triggers: {}
+      rationale: 安装在管缆埋设机后部压缆/导向工位的重型电磁与机械复合埋深实时感应装置，在开沟回填当下同步验算管顶入泥深度（TOP/DOB）。
+      tradeoff_note: 空重150kg，属600HP~1600HP埋设平台后置专用基线装备，悬浮巡检ROV探测埋深应改配26kg级TSS管缆跟踪系统。
   usbl_auxiliary_positioning_module:
     name: USBL辅助定位模块
     aliases:
-      - USBL辅助定位
-      - AUV定位辅助模块
+    - USBL辅助定位
+    - AUV定位辅助模块
     description: 专用于 AUV 或小型 ROV 的超短基线辅助声学定位与应答模块，提升定位精度与数据传输效率。
     capabilities:
-      - AUV辅助定位
-      - 声学坐标修正
-      - 水下定位导航
-    weight_in_air_kg: null
-    weight_in_water_kg: null
+    - AUV辅助定位
+    - 声学坐标修正
+    - 水下定位导航
+    weight_in_air_kg: 2.8
+    weight_in_water_kg: 1.5
+    engineering_profile:
+      category: navigation_sensor
+      mount_mode: addon
+      slot_id: null
+      prerequisites:
+        power_interface: electric_low_power
+        min_platform_hp: 0
+        allowed_locomotion:
+        - auv
+        - hover_rov
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - acoustic_comms_status
+      env_triggers: {}
+      rationale: 面向324mm级细长AUV与紧凑型ROV的低功耗声学调制解调/超短基线合一辅助定位模块，兼顾周期性声学位置修正与低速状态回传。
   dissolved_oxygen_sensor:
     name: 溶解氧传感器
     aliases:
-      - DO传感器
-      - 光学溶解氧传感器
+    - DO传感器
+    - 光学溶解氧传感器
     description: 用于精确测量水体中溶解氧浓度与饱和度的光学/电化学传感器，广泛应用于海洋生态与环境监测。
     capabilities:
-      - 溶解氧测量
-      - 海洋水质监测
-      - 生态环境评估
-    weight_in_air_kg: null
-    weight_in_water_kg: null
+    - 溶解氧测量
+    - 海洋水质监测
+    - 生态环境评估
+    weight_in_air_kg: 1.5
+    weight_in_water_kg: 0.9
+    engineering_profile:
+      category: other_sensor
+      mount_mode: addon
+      slot_id: null
+      prerequisites:
+        power_interface: electric_low_power
+        min_platform_hp: 0
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        - towed_plough
+        - auv
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - survival_status
+      env_triggers: {}
+      rationale: 荧光猝灭法光学溶解氧传感器，响应快且无流速依赖，用于深海低氧区水文调查及海底油气渗漏伴生微生物耗氧异常辅助识别。
   turbidity_sensor:
     name: 浊度传感器
     aliases:
-      - 光学浊度传感器
-      - 浊度计
+    - 光学浊度传感器
+    - 浊度计
     description: 利用光学散射原理测量水体悬浮物浓度与浊度的传感器，用于监测海底施工羽流与泥沙扰动。
     capabilities:
-      - 浊度监测
-      - 施工羽流跟踪
-      - 悬浮物浓度测量
-    weight_in_air_kg: null
-    weight_in_water_kg: null
+    - 浊度监测
+    - 施工羽流跟踪
+    - 悬浮物浓度测量
+    weight_in_air_kg: 1.4
+    weight_in_water_kg: 0.8
+    engineering_profile:
+      category: other_sensor
+      mount_mode: addon
+      slot_id: null
+      prerequisites:
+        power_interface: electric_low_power
+        min_platform_hp: 0
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        - towed_plough
+        - auv
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - survival_status
+      env_triggers: {}
+      rationale: 90度红外散射光学浊度计（NTU），实时量化环境水体悬浮颗粒物浓度与开沟施工悬浮泥沙羽流强度，为自动提示切换浑水相机/声学导航提供客观阈值。
   forward_looking_sonar_system:
     name: 前视声呐系统
     aliases:
-      - FLS声呐系统
-      - FLS声呐
-      - FLS
-      - 前视声呐
-      - 前视声纳
-      - 避障声呐
+    - FLS声呐系统
+    - FLS声呐
+    - FLS
+    - 前视声呐
+    - 前视声纳
+    - 避障声呐
     description: 用于机器人前方水域远距离障碍物探测、地形识别与水下碰撞预警的前视声学感知系统。
     capabilities:
-      - 水下避障
-      - 前方地形探测
-      - 导航辅助
+    - 水下避障
+    - 前方地形探测
+    - 导航辅助
+    weight_in_air_kg: 6.5
+    weight_in_water_kg: 3.8
+    engineering_profile:
+      category: acoustic_sensor
+      mount_mode: inherent_baseline
+      slot_id: null
+      prerequisites:
+        power_interface: electric_low_power
+        min_platform_hp: 0
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        - towed_plough
+        - auv
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - sonar_status
+      env_triggers:
+        recommend_turbidity_gte: 3.0
+      rationale: 机身常驻双频前视声学感知系统（远距搜寻+近距避障模式），在低能见度海域为ROV/AUV接近海管和井口设施提供核心态势导引。
   dvl_speed_measurement_system:
     name: DVL测速系统
     aliases:
-      - DVL测速仪
-      - DVL底锁测速
+    - DVL测速仪
+    - DVL底锁测速
+    - DVL测速
     description: 通过声学多普勒效应测量水下机器人相对海床或水体三维运动速度的多普勒测速系统。
     capabilities:
-      - 底锁测速
-      - 悬停定点
-      - 相对位移测量
-    weight_in_air_kg: null
-    weight_in_water_kg: null
+    - 底锁测速
+    - 悬停定点
+    - 相对位移测量
+    weight_in_air_kg: 5.8
+    weight_in_water_kg: 3.4
+    engineering_profile:
+      category: navigation_sensor
+      mount_mode: inherent_baseline
+      slot_id: null
+      prerequisites:
+        power_interface: electric_low_power
+        min_platform_hp: 0
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        - towed_plough
+        - auv
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - depth_keeping_status
+      env_triggers: {}
+      rationale: 平台常驻DVL多普勒对地/对水测速系统，支撑ROV抗流自动定点悬停（Station Keeping）与AUV航位推算。
+      tradeoff_note: 穿越海沟陡坎或高浓度开沟泥沙羽流区注意DVL底锁信噪比衰减风险。
   usbl_positioning_system:
     name: USBL定位系统
     aliases:
-      - USBL定位
+    - USBL定位
     description: 利用水下声学换能器与应答器进行测量，提供机器人相对于母船的绝对三维坐标定位系统。
     capabilities:
-      - 水下绝对定位
-      - 目标追踪
-      - 母船相对定位
+    - 水下绝对定位
+    - 目标追踪
+    - 母船相对定位
+    weight_in_air_kg: 6.2
+    weight_in_water_kg: 3.6
+    engineering_profile:
+      category: navigation_sensor
+      mount_mode: inherent_baseline
+      slot_id: null
+      prerequisites:
+        power_interface: electric_low_power
+        min_platform_hp: 0
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        - towed_plough
+        - auv
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - acoustic_comms_status
+      env_triggers: {}
+      rationale: 平台标配USBL水下绝对声学定位系统，实现母船监控台对水下机器人全局空间位置与禁入区边界的实时跟踪。
   depth_gauge:
     name: 深度计
     aliases:
-      - 水深计
+    - 水深计
     description: 通过水压感应高精度测量机器人所在水深，支持自动定深悬浮作业。
     capabilities:
-      - 深度测量
-      - 定深控制
+    - 深度测量
+    - 定深控制
+    weight_in_air_kg: 1.4
+    weight_in_water_kg: 0.9
+    engineering_profile:
+      category: navigation_sensor
+      mount_mode: inherent_baseline
+      slot_id: null
+      prerequisites:
+        power_interface: electric_low_power
+        min_platform_hp: 0
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        - towed_plough
+        - auv
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - depth_keeping_status
+      env_triggers: {}
+      rationale: 平台固有高精度水深压力计，提供连续无漂移的绝对深度观测以约束INS垂向通道发散。
   altimeter:
     name: 高度计
     aliases:
-      - 离底高度计
+    - 离底高度计
     description: 用于高精度测量机器人离海床底部高度，支持离底定高行走与悬浮作业。
     capabilities:
-      - 离底高度测量
-      - 定高控制
+    - 离底高度测量
+    - 定高控制
+    weight_in_air_kg: 1.8
+    weight_in_water_kg: 1.1
+    engineering_profile:
+      category: navigation_sensor
+      mount_mode: inherent_baseline
+      slot_id: null
+      prerequisites:
+        power_interface: electric_low_power
+        min_platform_hp: 0
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        - towed_plough
+        - auv
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - depth_keeping_status
+        - sonar_status
+      env_triggers: {}
+      rationale: 单波束高频垂直测距声学高度计，实时反馈载体距海床泥面的净离底高度，支撑AUV/ROV贴底定高循线巡检与防触底保护。
   crawler_module:
     name: 履带模块
     aliases:
-      - 海床履带模块
+    - 海床履带模块
     description: 提供海底底质作业行走履带机构，增强机器人在软泥海床的沉陷抵抗力与平稳行走能力。
     capabilities:
-      - 海床行走
-      - 稳定支撑
-      - 底质承载
+    - 海床行走
+    - 稳定支撑
+    - 底质承载
+    weight_in_air_kg: 1800.0
+    weight_in_water_kg: 1460.0
+    engineering_profile:
+      category: operation_tool
+      mount_mode: slot_replacement
+      slot_id: undercarriage_skid_bay
+      prerequisites:
+        power_interface: hydraulic_high_flow
+        min_platform_hp: 600
+        allowed_locomotion:
+        - crawler_trencher
+        - hybrid_rov
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - thruster_status
+      env_triggers:
+        excluded_seabed:
+        - steep_scarp
+      rationale: 宽履带板液压驱动行走底盘，为海底喷冲/机械开沟提供持续稳定的海底牵引力与抗强流抗倾覆支撑。
+      tradeoff_note: 仅适用于海底履带车与600HP复合型埋设机器人，不可在纯悬浮观察级/轻型工作级ROV或AUV上选配。
   rotary_cleaning_brush:
     name: 旋转清洗刷
     aliases:
-      - 液压旋转刷
+    - 液压旋转刷
     description: 由液压或电力驱动的高速旋转清理刷头，用于刷除管道接口、阀门控制面板上的海生物与泥沙。
     capabilities:
-      - 接口清洁
-      - 检测面清洁
-      - 海生物清理
+    - 接口清洁
+    - 检测面清洁
+    - 海生物清理
+    weight_in_air_kg: 11.5
+    weight_in_water_kg: 7.8
+    engineering_profile:
+      category: end_effector
+      mount_mode: slot_replacement
+      slot_id: arm_end_interface
+      prerequisites:
+        power_interface: hydraulic_standard
+        min_platform_hp: 150
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        requires_arm: true
+        min_arm_dof: 5
+        required_healthy_subsystems:
+        - arm_status
+        - end_effector_status
+      env_triggers: {}
+      rationale: 针对采油树热插拔插孔、阀门扭矩杯口（Receptacle）及管汇法兰面设计的高速旋转清理刷，保障后续精密工装零卡阻对接。
+      tradeoff_note: 与扭矩工具/夹爪同属末端接口，若同一潜次需“先清刷再插扭矩工具”，必须借助水下工具快换装置或由夹爪抓握T柄式刷头。
   manipulator_intermeshing_gripper:
     name: 机械臂末端夹爪 / 夹具
     aliases:
-      - 末端夹爪夹具
+    - 末端夹爪夹具
     description: 安装于机械臂腕部末端，用于夹持、抓取、持握手柄及固定水下工具工装。
     capabilities:
-      - 夹持
-      - 抓取
-      - 操作辅助
+    - 夹持
+    - 抓取
+    - 操作辅助
+    weight_in_air_kg: 4.8
+    weight_in_water_kg: 3.4
+    engineering_profile:
+      category: end_effector
+      mount_mode: slot_replacement
+      slot_id: arm_end_interface
+      prerequisites:
+        power_interface: hydraulic_standard
+        min_platform_hp: 75
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        requires_arm: true
+        min_arm_dof: 5
+        required_healthy_subsystems:
+        - arm_status
+        - end_effector_status
+      env_triggers: {}
+      rationale: 交错齿防滑啮合末端夹爪，专为稳固锁紧水下圆柱形T型手柄、软缆及防滑定位销设计，是标配通用干预末端。
+      tradeoff_note: 同末端接口N选1互斥；若单潜次既需夹持探针又需法兰直连重型工装，需配水下工具篮与快换接口。
   hydraulic_cutting_saw_tool:
     name: 液压剪切 / 水下锯切工具
     aliases:
-      - 水下锯切工具
+    - 水下锯切工具
     description: 高压液压驱动的切削与锯切工装，用于切割构件、水下钢丝绳及清理结构缠绕物。
     capabilities:
-      - 构件切割
-      - 线缆切割
-      - 水下锯切
+    - 构件切割
+    - 线缆切割
+    - 水下锯切
+    weight_in_air_kg: 24.0
+    weight_in_water_kg: 17.5
+    engineering_profile:
+      category: end_effector
+      mount_mode: slot_replacement
+      slot_id: arm_end_interface
+      prerequisites:
+        power_interface: hydraulic_high_flow
+        min_platform_hp: 150
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        requires_arm: true
+        min_arm_dof: 5
+        required_healthy_subsystems:
+        - arm_status
+        - end_effector_status
+      env_triggers: {}
+      rationale: 液压马达驱动金刚石/硬质合金圆盘锯切工装，适用于颚式剪无法咬合的大截面管材、格栅与结构件水下切割。
+      tradeoff_note: 持续锯切进给需稳定接触反力，替换默认末端夹爪，且作业过程产生局部金属/泥沙碎屑羽流降低近距光学视距。
   hydraulic_cable_cutter:
     name: 液压电缆剪切器
     aliases:
-      - 海缆剪切器
+    - 海缆剪切器
     description: 专用于水下强力切断海底电缆、铠装缆绳及管缆防护层的重型液压剪切器。
     capabilities:
-      - 海缆剪切
-      - 电缆切断
-      - 应急剪切
+    - 海缆剪切
+    - 电缆切断
+    - 应急剪切
+    weight_in_air_kg: 32.0
+    weight_in_water_kg: 24.5
+    engineering_profile:
+      category: end_effector
+      mount_mode: slot_replacement
+      slot_id: arm_end_interface
+      prerequisites:
+        power_interface: hydraulic_high_flow
+        min_platform_hp: 250
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        requires_arm: true
+        min_arm_dof: 5
+        required_healthy_subsystems:
+        - arm_status
+        - end_effector_status
+      env_triggers: {}
+      rationale: 大口径高吨位铡刀式重型海缆剪切器，专用于应急工况下一次性切断多层钢丝铠装海底电力电缆或复合脐带缆。
+      tradeoff_note: 水下重达24.5kg且需超高压液压输出，仅限250HP及以上工作级ROV或重载特种平台搭载，剪断前须确认海缆断电卸荷。
   electromagnetic_detection_sensor:
     name: 电磁检测传感器
     aliases:
-      - 电磁异常传感器
+    - 电磁异常传感器
     description: 利用电磁感应原理检测金属管道防腐层缺陷、开裂及埋深电磁异常的传感器。
     capabilities:
-      - 电磁异常检测
-      - 缺陷检测
-      - 电磁感应
+    - 电磁异常检测
+    - 缺陷检测
+    - 电磁感应
+    weight_in_air_kg: 4.2
+    weight_in_water_kg: 2.5
+    engineering_profile:
+      category: other_sensor
+      mount_mode: addon
+      slot_id: null
+      prerequisites:
+        power_interface: electric_low_power
+        min_platform_hp: 75
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - survival_status
+      env_triggers: {}
+      rationale: 基于交变电磁场测量（ACFM/涡流）的表面裂纹与金属防腐层电磁异常阵列传感器，常与旋转清洗刷配合开展海管焊缝无损探伤。
+      tradeoff_note: 需保持探头贴近被测金属结构件表面扫查，强附着海生物区域宜先清刷后检测。
   acoustic_transponder:
     name: 声学应答器
     aliases:
-      - 水下定位应答器
+    - 水下定位应答器
     description: 用于水下目标标定与测距应答的声学设备，向定位系统发送高精度定位脉冲。
     capabilities:
-      - 声学测距
-      - 应答定位
-      - 目标标定
+    - 声学测距
+    - 应答定位
+    - 目标标定
+    weight_in_air_kg: 3.8
+    weight_in_water_kg: 2.1
+    engineering_profile:
+      category: navigation_sensor
+      mount_mode: addon
+      slot_id: null
+      prerequisites:
+        power_interface: electric_low_power
+        min_platform_hp: 0
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        - towed_plough
+        - auv
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - acoustic_comms_status
+      env_triggers: {}
+      rationale: 询问-应答式高精度测距声学应答器，可布设于海床管汇/采油树周围构建局部LBL长基线高精度定位网或标定开沟起止基准点。
   light_multi_function_hydraulic_arm:
     name: 轻型多功能液压机械臂
     aliases:
-      - 轻型7功能臂
+    - 轻型7功能臂
     description: 适用于轻型工作级 ROV 的轻量化多功能液压机械臂，用于辅助抓持与精细干预。
     capabilities:
-      - 辅助操作
-      - 持物
-      - 水下干预
+    - 辅助操作
+    - 持物
+    - 水下干预
+    weight_in_air_kg: 26.0
+    weight_in_water_kg: 18.0
+    engineering_profile:
+      category: mechanical_arm
+      mount_mode: slot_replacement
+      slot_id: main_arm_mount
+      prerequisites:
+        power_interface: hydraulic_standard
+        min_platform_hp: 150
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - arm_status
+      env_triggers:
+        max_recommended_current_mps: 0.8
+      rationale: 针对150HP级紧凑型工作ROV优化的轻量化多功能液压臂，在200kg级有限外载额度下兼顾多自由度灵巧度与基础液压抓持力。
+      tradeoff_note: 末端额定举升力低于重型65kg级主臂，不可直接驱动45kg级重型Class 4扭矩扳手或FLOT飞线工装。
   light_electro_hydraulic_arm:
     name: 轻型电液机械臂
     aliases:
-      - 轻型电液臂
+    - 轻型电液臂
     description: 适用于轻型作业机器人的电液混合驱动机械臂，提供稳定的辅助抓取与面板操作能力。
     capabilities:
-      - 轻型替换操作
-      - 抓取
-      - 阀门干预
+    - 轻型替换操作
+    - 抓取
+    - 阀门干预
+    weight_in_air_kg: 22.0
+    weight_in_water_kg: 15.0
+    engineering_profile:
+      category: mechanical_arm
+      mount_mode: slot_replacement
+      slot_id: main_arm_mount
+      prerequisites:
+        power_interface: electric_high_power
+        min_platform_hp: 75
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - arm_status
+      env_triggers:
+        max_recommended_current_mps: 0.7
+      rationale: 轻量化电液一体驱动臂，无需机身主液压站即可为观察级75HP或轻型150HP平台扩展水下采样、轻型CP探针夹持与简易开关干预能力。
+      tradeoff_note: 在75HP观察级ROV上加装后占用较大推重比裕度，强流（≥0.7 m/s）下需预留足够推进定深功率。
   mechanical_scanning_sonar_sys:
     name: 机械扫描声呐
     aliases:
-      - 机械扫描声纳
+    - 机械扫描声纳
     description: 利用机械换能器旋转扫描水下环境的声学成像设备，用于周侧 360 度远距离目标识别与声学成像。
     capabilities:
-      - 环视声学成像
-      - 周侧障碍物扫描
-      - 水下目标搜寻
+    - 环视声学成像
+    - 周侧障碍物扫描
+    - 水下目标搜寻
+    weight_in_air_kg: 4.5
+    weight_in_water_kg: 2.6
+    engineering_profile:
+      category: acoustic_sensor
+      mount_mode: addon
+      slot_id: null
+      prerequisites:
+        power_interface: electric_low_power
+        min_platform_hp: 75
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        - towed_plough
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - sonar_status
+      env_triggers: {}
+      rationale: 360度全周向机械旋转扫描声呐系统，弥补前视声呐侧后方视野盲区，防止脐带缆在复杂采油树丛与桩腿间发生缠绕。
   tss_cable_tracking_system:
     name: TSS管缆跟踪系统
     aliases:
-      - TSS管缆跟踪仪
-      - TSS系统
+    - TSS管缆跟踪仪
+    - TSS系统
     description: 利用电磁感应原理探测埋入海床底质下方的金属管缆或通电电缆，实时测量管缆偏航与埋深的感知系统。
     capabilities:
-      - 埋深测量
-      - 电磁管缆跟踪
-      - 路由定位
-  dvl_speed_system:
-    name: DVL测速系统
-    aliases:
-      - DVL测速
-    description: 通过声学多普勒效应测量水下机器人相对海床或水体三维运动速度的多普勒测速系统。
-    capabilities:
-      - 底锁测速
-      - 悬停定点
-      - 相对位移测量
+    - 埋深测量
+    - 电磁管缆跟踪
+    - 路由定位
+    weight_in_air_kg: 26.0
+    weight_in_water_kg: 14.5
+    engineering_profile:
+      category: other_sensor
+      mount_mode: addon
+      slot_id: null
+      prerequisites:
+        power_interface: electric_high_power
+        min_platform_hp: 150
+        allowed_locomotion:
+        - hover_rov
+        - hybrid_rov
+        - crawler_trencher
+        - towed_plough
+        requires_arm: false
+        min_arm_dof: 0
+        required_healthy_subsystems:
+        - survival_status
+      env_triggers:
+        buried_target_required: true
+        high_drag_penalty_current_mps: 0.8
+      rationale: 行业标准电磁管缆路由与埋深跟踪系统（如TSS 440/350系列），解决已掩埋或高浊度零视距海管/海缆无法靠光学与高频声呐追踪的核心痛点。
+      tradeoff_note: 要求150HP及以上工作级ROV或埋设机平台搭载并保持离管顶1~3m贴底飞行，纯无金属护套的非导电光缆无法产生电磁涡流响应。
