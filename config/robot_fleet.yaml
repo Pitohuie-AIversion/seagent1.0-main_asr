@@ -211,12 +211,6 @@ robot_families:
       - inspection
       - hydrographic_survey
       compatible: []
-#   towed_heavy_seabed_robot:
-#     full_name: "拖曳式海底重载作业机器人"
-#     robot_class: "cable_burial_robot"
-#     capabilities: ["cable_burial"]
-#     aliases: ["拖曳式", "拖曳式机器人", "拖曳式重载机器人", "拖曳式海底机器人", "拖曳拖拉机", "海底拖曳拖拉机", "御夫座", "拖曳埋缆机器人", "拖曳式管缆埋设机器人"]
-
 model_variants:
   crawler_heavy_seabed_robot_1600hp:
     family_id: crawler_heavy_seabed_robot
@@ -258,7 +252,7 @@ model_variants:
         Navigation_sensor:
         - INS惯性导航系统
         - DVL测速系统
-        - USBL定位系统
+        - USBL机载声学应答器
         - 深度计
         - 高度计
         Other_sensor:
@@ -280,7 +274,7 @@ model_variants:
         - 多波束声呐系统
         - 成像声呐
         Navigation_sensor:
-        - 声学应答器
+        - LBL长基线声学应答器
         Other_sensor:
         - TSS管缆跟踪系统
         - 海床地质探测设备
@@ -373,12 +367,14 @@ model_variants:
         - 机械扫描声呐
         - 侧扫声呐系统
         - 多波束声呐系统
+        - 成像声呐
         navigation_sensor:
         - LBL长基线声学应答器
         other_sensor:
         - TSS管缆跟踪系统
         - 海床地质探测设备
         - 腐蚀检测探头
+        - 水下定位信标
         operation_tool:
         - 海缆保护施工工具
       replaceable_slots:
@@ -432,7 +428,7 @@ model_variants:
         Navigation_sensor:
         - INS惯性导航系统
         - DVL测速系统
-        - USBL定位系统
+        - USBL机载声学应答器
         - 深度计
         - 高度计
         Other_sensor:
@@ -454,7 +450,7 @@ model_variants:
         - 多波束声呐系统
         - 成像声呐
         Navigation_sensor:
-        - 声学应答器
+        - LBL长基线声学应答器
         Other_sensor:
         - TSS管缆跟踪系统
         - 海床地质探测设备
@@ -465,7 +461,6 @@ model_variants:
         - 浊度传感器
         Operation_tool:
         - 机械切割开沟模块
-        - 履带与滑橇组件
         - 海缆保护施工工具
       max_payload_weight_kg: 2000
       structural_lifting_capacity_kg: null
@@ -552,6 +547,7 @@ model_variants:
         - 机械扫描声呐
         - 侧扫声呐系统
         - 多波束声呐系统
+        - 成像声呐
         navigation_sensor:
         - LBL长基线声学应答器
         other_sensor:
@@ -559,7 +555,9 @@ model_variants:
         - 海床地质探测设备
         - 腐蚀检测探头
         - 水下定位信标
-        operation_tool: []
+        - 泄漏检测传感器
+        operation_tool:
+        - 海缆保护施工工具
       replaceable_slots:
         primary_trencher_bay:
           category: operation_tool
@@ -610,6 +608,7 @@ model_variants:
       - soft
       onboard_payloads:
         Mechanical_arm:
+        - 五功能重型抓持机械臂
         - 多功能液压机械臂
         End_effector:
         - 机械臂末端夹爪 / 夹具
@@ -624,7 +623,7 @@ model_variants:
         - DVL测速系统
         - 深度计
         - 高度计
-        - USBL定位系统
+        - USBL机载声学应答器
         Other_sensor: null
         Operation_tool: null
       supported_payloads:
@@ -643,6 +642,7 @@ model_variants:
         - 浑水水下成像系统
         - 机械臂腕部摄像机
         - 激光标尺
+        - 光学测量模块
         Propulsion_module: null
         Acoustic_sensor:
         - 机械扫描声呐
@@ -650,7 +650,7 @@ model_variants:
         - 多波束声呐系统
         - 成像声呐
         Navigation_sensor:
-        - 声学应答器
+        - LBL长基线声学应答器
         Other_sensor:
         - 电磁检测传感器
         - 腐蚀检测探头
@@ -746,15 +746,19 @@ model_variants:
         - 液压剪切 / 水下锯切工具
         - 液压电缆剪切器
         - 阀门扭矩工具
+        - ROV液压热插拔接头
         - 机械臂工具快换装置
         visual_sensor:
         - 机械臂腕部摄像机
         - 激光标尺
+        - 光学测量模块
         acoustic_sensor:
         - 机械扫描声呐
         - 侧扫声呐系统
         - 多波束声呐系统
-        navigation_sensor: []
+        - 成像声呐
+        navigation_sensor:
+        - LBL长基线声学应答器
         other_sensor:
         - 电磁检测传感器
         - 腐蚀检测探头
@@ -762,6 +766,9 @@ model_variants:
         - 水质传感器
         - TSS管缆跟踪系统
         - 六维力 / 力矩传感器
+        - CTD
+        - 水下定位信标
+        - 泄漏检测传感器
         operation_tool:
         - 液压飞线插拔工具
         - 电气飞线插拔工具
@@ -837,7 +844,7 @@ model_variants:
         - DVL测速系统
         - 深度计
         - 高度计
-        - USBL定位系统
+        - USBL机载声学应答器
         Other_sensor: null
         Operation_tool: null
       supported_payloads:
@@ -853,6 +860,7 @@ model_variants:
         - 浑水水下成像系统
         - 机械臂腕部摄像机
         - 激光标尺
+        - 光学测量模块
         Propulsion_module: null
         Acoustic_sensor:
         - 机械扫描声呐
@@ -860,7 +868,7 @@ model_variants:
         - 多波束声呐系统
         - 成像声呐
         Navigation_sensor:
-        - 声学应答器
+        - LBL长基线声学应答器
         Other_sensor:
         - 电磁检测传感器
         - 腐蚀检测探头
@@ -953,11 +961,14 @@ model_variants:
         visual_sensor:
         - 机械臂腕部摄像机
         - 激光标尺
+        - 光学测量模块
         acoustic_sensor:
         - 机械扫描声呐
         - 侧扫声呐系统
         - 多波束声呐系统
-        navigation_sensor: []
+        - 成像声呐
+        navigation_sensor:
+        - LBL长基线声学应答器
         other_sensor:
         - 电磁检测传感器
         - 腐蚀检测探头
@@ -965,6 +976,10 @@ model_variants:
         - 水质传感器
         - TSS管缆跟踪系统
         - 六维力 / 力矩传感器
+        - CTD
+        - 水下定位信标
+        - 浊度传感器
+        - 泄漏检测传感器
         operation_tool:
         - 独立采样器
       replaceable_slots:
@@ -1029,7 +1044,7 @@ model_variants:
         - DVL测速系统
         - 深度计
         - 高度计
-        - USBL定位系统
+        - USBL机载声学应答器
         Other_sensor: null
         Operation_tool: null
       supported_payloads:
@@ -1039,6 +1054,7 @@ model_variants:
         - 双目水下成像系统
         - 浑水水下成像系统
         - 激光标尺
+        - 光学测量模块
         Propulsion_module: null
         Acoustic_sensor:
         - 机械扫描声呐
@@ -1046,7 +1062,7 @@ model_variants:
         - 多波束声呐系统
         - 成像声呐
         Navigation_sensor:
-        - 声学应答器
+        - LBL长基线声学应答器
         Other_sensor:
         - 电磁检测传感器
         - 腐蚀检测探头
@@ -1133,16 +1149,24 @@ model_variants:
         end_effector: []
         visual_sensor:
         - 激光标尺
+        - 光学测量模块
         acoustic_sensor:
         - 机械扫描声呐
         - 侧扫声呐系统
         - 多波束声呐系统
-        navigation_sensor: []
+        - 成像声呐
+        navigation_sensor:
+        - LBL长基线声学应答器
         other_sensor:
         - 电磁检测传感器
         - 腐蚀检测探头
         - 厚度检测传感器
         - 水质传感器
+        - CTD
+        - 溶解氧传感器
+        - 浊度传感器
+        - 水下定位信标
+        - 泄漏检测传感器
         operation_tool:
         - 独立采样器
       replaceable_slots:
@@ -1305,6 +1329,7 @@ model_variants:
         - 水质传感器
         - 溶解氧传感器
         - 浊度传感器
+        - 泄漏检测传感器
         operation_tool: []
       replaceable_slots:
         flank_sonar_hull_section:
@@ -1320,45 +1345,6 @@ model_variants:
         control_link: autonomous
       fiber_tethered_rov_mode:
         control_link: fiber_optic_realtime
-#   towed_heavy_seabed_robot_1500hp:
-#     family_id: "towed_heavy_seabed_robot"
-#     full_name: "拖曳式海底重载作业机器人 1500HP"
-#     aliases: ["拖曳式海底重载作业机器人1500HP", "拖曳式重载机器人1500HP", "拖曳式1500HP", "1500HP拖曳式机器人", "御夫座1500HP"]
-#     hard_params:
-#       max_depth_m: 650
-#       max_burial_depth_m: 6
-#       max_operating_sea_state_level: 5
-#       dimensions: "13m×5.4m×3.2m"
-#       diameter_mm: "不适用"
-#       weight_in_air_kg: 25000
-#       power_hp: 1500
-#       supported_seabed: ["hard"]
-#       onboard_payloads:
-#         Mechanical_arm: null
-#         End_effector: null
-#         Visual_sensor: ["高清水下摄像机", "云台摄像机", "LED水下照明灯", "单目水下成像系统"]
-#         Propulsion_module: null
-#         Acoustic_sensor: ["前视声呐系统", "成像声呐"]
-#         Navigation_sensor: ["INS惯性导航系统", "DVL测速系统", "USBL定位系统", "深度计", "高度计"]
-#         Other_sensor: ["埋深感应装置"]
-#         Operation_tool: ["高压水射流喷冲埋设模块", "海缆压埋装置", "压缆器", "埋深控制装置"]
-#       supported_payloads:
-#         Mechanical_arm: null
-#         End_effector: null
-#         Visual_sensor: ["浑水水下成像系统", "管缆外观检测设备", "激光标尺"]
-#         Propulsion_module: null
-#         Acoustic_sensor: ["多波束声呐系统", "机械扫描声呐"]
-#         Navigation_sensor: ["声学应答器"]
-#         Other_sensor: ["海床地质探测设备", "腐蚀检测探头", "CTD", "TSS管缆跟踪系统", "浊度传感器", "水下定位信标"]
-#         Operation_tool: ["机械切割开沟模块", "海缆保护施工工具"]
-#       max_payload_weight_kg: 3000
-#       structural_lifting_capacity_kg: "不适用"
-#       min_turning_radius_m: 25.0
-#       max_travel_speed_kn: 1.0
-#       max_operating_speed_kn: 0.5
-#       max_range_km: "不适用"
-#       max_endurance_h: "不适用"
-
 fleet_units:
 - unit_id: CRAWLER-1600-001
   variant_id: crawler_heavy_seabed_robot_1600hp
@@ -1642,8 +1628,1245 @@ conformation_tree_v2:
       units:
         AUV-324cc-001: AUV-324-001
     payload_name_aliases:
+      DVL多普勒测速仪: DVL测速系统
       USBL定位系统: USBL机载声学应答器
+      USBL定位设备: USBL机载声学应答器
       声学应答器: LBL长基线声学应答器
+      深度传感器: 深度计
+      机械式声呐: 机械扫描声呐
+      TSS管缆跟踪传感器: TSS管缆跟踪系统
+      夹爪: 机械臂末端夹爪 / 夹具
+      清洗刷: 旋转清洗刷
+      液压剪切器: 液压剪切 / 水下锯切工具
+      采样器: 独立采样器
+      高清水下摄像机: 单目水下成像系统
+      海缆压埋装置: 压缆器
+  payload_taxonomy_v2:
+    多功能液压机械臂:
+      catalog_id: multi_function_hydraulic_arm
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: mechanical_arm
+      domain: manipulation_and_wrist
+      sub_category: dexterous_manipulator_arm
+      parent_subsystem: vehicle_frame
+      deployment_method: replaceable_slot
+      mount_mode: slot_replacement
+      slot_id: starboard_dexterous_arm_mount
+      requires_arm: false
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: ISO 13628-8 / API 17H; IMCA R 004
+      aliases:
+      - 多功能机械臂
+      - 液压机械臂
+      - 7功能机械臂
+      - 主从机械臂
+      - 液压机械手
+    侧扫声呐系统:
+      catalog_id: side_scan_sonar
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: acoustic_sensor
+      domain: acoustic_sensor
+      sub_category: swath_mapping_sonar
+      parent_subsystem: vehicle_frame
+      deployment_method: auxiliary_port
+      mount_mode: addon
+      slot_id: null
+      requires_arm: false
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: IMCA S 015 / NORSOK U-102
+      aliases:
+      - 侧扫声呐
+      - 侧扫声纳
+    成像声呐:
+      catalog_id: imaging_sonar
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: acoustic_sensor
+      domain: acoustic_sensor
+      sub_category: scanning_imaging_sonar
+      parent_subsystem: vehicle_frame
+      deployment_method: auxiliary_port
+      mount_mode: addon
+      slot_id: null
+      requires_arm: false
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: IMCA R 004 / NORSOK U-102
+      aliases:
+      - 二维成像声呐
+      - 三维成像声呐
+    云台摄像机:
+      catalog_id: pan_tilt_camera
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: visual_sensor
+      domain: visual_sensor
+      sub_category: auxiliary_pan_tilt_camera
+      parent_subsystem: vehicle_frame
+      deployment_method: inherent_fixed
+      mount_mode: inherent_baseline
+      slot_id: null
+      requires_arm: false
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: IMCA R 004 / NORSOK U-102
+      aliases:
+      - 云台相机
+      - PTZ摄像机
+      - 可控云台镜头
+    LED水下照明灯:
+      catalog_id: led_lighting
+      hierarchy_level: L0_platform_utility
+      is_mission_payload: false
+      category: visual_sensor
+      domain: platform_utility
+      sub_category: platform_illumination
+      parent_subsystem: vehicle_utility
+      deployment_method: platform_utility
+      mount_mode: inherent_baseline
+      slot_id: null
+      requires_arm: false
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: IMCA R 004
+      aliases:
+      - LED照明系统
+      - 水下灯
+      - 照明灯
+    激光标尺:
+      catalog_id: laser_scaling
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: visual_sensor
+      domain: visual_sensor
+      sub_category: optical_laser_metrology
+      parent_subsystem: vehicle_frame
+      deployment_method: auxiliary_port
+      mount_mode: addon
+      slot_id: null
+      requires_arm: false
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: NORSOK U-102 / IMCA R 004
+      aliases:
+      - 激光测量仪
+    INS惯性导航系统:
+      catalog_id: ins_nav
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: navigation_sensor
+      domain: navigation_and_recovery
+      sub_category: inertial_navigation
+      parent_subsystem: vehicle_frame
+      deployment_method: inherent_fixed
+      mount_mode: inherent_baseline
+      slot_id: null
+      requires_arm: false
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: IMCA R 004 / IMCA S 015
+      aliases:
+      - INS
+      - 惯导
+      - 惯性导航
+    水下定位信标:
+      catalog_id: acoustic_beacon
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: other_sensor
+      domain: navigation_and_recovery
+      sub_category: emergency_recovery_pinger
+      parent_subsystem: vehicle_frame
+      deployment_method: auxiliary_port
+      mount_mode: addon
+      slot_id: null
+      requires_arm: false
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: IMCA R 004
+      aliases:
+      - 定位信标
+      - 应急定位信标
+      - 应急找回信标
+      - 寻位信标
+      - 水下应急信标
+    高压水射流喷冲埋设模块:
+      catalog_id: high_pressure_water_jet
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: operation_tool
+      domain: trenching_and_burial_skids
+      sub_category: primary_trenching_module
+      parent_subsystem: trencher_chassis
+      deployment_method: replaceable_slot
+      mount_mode: slot_replacement
+      slot_id: primary_trencher_bay
+      requires_arm: false
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: IMCA R 004 / DNV-RP-J301
+      aliases:
+      - 水射流
+      - 喷冲埋设
+      - 高压水枪
+      - 高压冲水
+      - 水射流开沟器
+      - 水冲开沟模块
+      recommended_companion_tools:
+      - name: 成像声呐
+        reason: 高压喷冲易产生高浓度泥沙羽流，高频成像声呐可在零视距下监控沟槽形态。
+    多波束声呐系统:
+      catalog_id: multibeam_sonar
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: acoustic_sensor
+      domain: acoustic_sensor
+      sub_category: swath_mapping_sonar
+      parent_subsystem: vehicle_frame
+      deployment_method: auxiliary_port
+      mount_mode: addon
+      slot_id: null
+      requires_arm: false
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: IMCA S 015 / IHO S-44
+      aliases:
+      - 多波束声呐
+      - 多波束声纳
+      - 多波束测深声呐
+      - 多波束测深声纳
+      - multibeam sonar
+      - multibeam sonar system
+      recommended_companion_tools:
+      - name: CTD
+        reason: 实时采集声速剖面（SVP）修正多波束测深声线折射误差。
+    腐蚀检测探头:
+      catalog_id: corrosion_probe
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: other_sensor
+      domain: ndt_and_geotechnical
+      sub_category: ndt_and_pipeline_inspection
+      parent_subsystem: vehicle_frame
+      deployment_method: auxiliary_port
+      mount_mode: addon
+      slot_id: null
+      requires_arm: false
+      requires_gripper: false
+      arm_assisted_contact_mode: true
+      standards_ref: NORSOK U-102 / DNV-RP-B401
+      aliases:
+      - 腐蚀探头
+      - 腐蚀检测传感器
+      - CP
+      - CP探头
+      - 阴极保护探头
+      - 阴极电位探头
+      - CP电位计
+      - 阴极保护电位测定仪
+      recommended_companion_tools:
+      - name: 旋转清洗刷
+        reason: 依据 NORSOK U-102，接触式阴极保护电位（CP）测量前需清刷局部海生物以建立可靠金属接触。
+    厚度检测传感器:
+      catalog_id: thickness_sensor
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: other_sensor
+      domain: ndt_and_geotechnical
+      sub_category: ndt_and_pipeline_inspection
+      parent_subsystem: mechanical_arm
+      deployment_method: auxiliary_port
+      mount_mode: addon
+      slot_id: null
+      requires_arm: true
+      requires_gripper: true
+      arm_assisted_contact_mode: true
+      standards_ref: NORSOK U-102 / DNV-RP-F116
+      aliases:
+      - 厚度传感器
+      - 壁厚检测传感器
+      - UT
+      - UT测厚
+      - UT测厚仪
+      - 超声波测厚仪
+      - 超声波壁厚仪
+      - 壁厚测量仪
+      recommended_companion_tools:
+      - name: 旋转清洗刷
+        reason: 依据 NORSOK U-102，多回波超声波测厚（UT）前须清除海生物与松散腐蚀层以确保声学耦合。
+    泄漏检测传感器:
+      catalog_id: leak_detector
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: other_sensor
+      domain: ndt_and_geotechnical
+      sub_category: ndt_and_pipeline_inspection
+      parent_subsystem: vehicle_frame
+      deployment_method: auxiliary_port
+      mount_mode: addon
+      slot_id: null
+      requires_arm: false
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: NORSOK U-102 / DNV-RP-F116
+      aliases:
+      - 泄漏传感器
+      - 泄漏检测仪
+    管缆外观检测设备:
+      catalog_id: visual_inspection_skid
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: visual_sensor
+      domain: visual_sensor
+      sub_category: visual_inspection_skid
+      parent_subsystem: undercarriage_skid
+      deployment_method: skid_addon
+      mount_mode: addon
+      slot_id: undercarriage_skid_bay
+      requires_arm: false
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: NORSOK U-102 / IMCA R 004
+      aliases:
+      - 外观检测滑橇
+      - 管缆外观检测仪
+    埋深控制装置:
+      catalog_id: burial_depth_controller
+      hierarchy_level: L0_platform_utility
+      is_mission_payload: false
+      category: operation_tool
+      domain: platform_utility
+      sub_category: trencher_depth_control_loop
+      parent_subsystem: vehicle_utility
+      deployment_method: platform_utility
+      mount_mode: inherent_baseline
+      slot_id: null
+      requires_arm: false
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: IMCA R 004 / DNV-RP-J301
+      aliases:
+      - 埋深控制器
+      - 埋深闭环控制装置
+    机械切割开沟模块:
+      catalog_id: mechanical_trenching_module
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: operation_tool
+      domain: trenching_and_burial_skids
+      sub_category: primary_trenching_module
+      parent_subsystem: trencher_chassis
+      deployment_method: replaceable_slot
+      mount_mode: slot_replacement
+      slot_id: primary_trencher_bay
+      requires_arm: false
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: IMCA R 004 / DNV-RP-J301
+      aliases:
+      - 机械开沟模块
+      - 切割开沟模块
+      recommended_companion_tools:
+      - name: 海床地质探测设备
+        reason: 硬黏土/软岩机械链锯开沟前建议勘测海床贯入阻力与剪切强度以规划切深。
+    海床地质探测设备:
+      catalog_id: seabed_geology_detector
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: other_sensor
+      domain: ndt_and_geotechnical
+      sub_category: geotechnical_and_burial_sensing
+      parent_subsystem: trencher_chassis
+      deployment_method: skid_addon
+      mount_mode: addon
+      slot_id: null
+      requires_arm: false
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: IMCA R 004 / ISO 19901-8
+      aliases:
+      - 海床地质探测仪
+      - 海床地质传感器
+    双目水下成像系统:
+      catalog_id: stereo_vision_module
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: visual_sensor
+      domain: visual_sensor
+      sub_category: primary_optical_imaging
+      parent_subsystem: vehicle_frame
+      deployment_method: replaceable_slot
+      mount_mode: slot_replacement
+      slot_id: primary_vision_bay
+      requires_arm: false
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: NORSOK U-102 / IMCA R 004
+      aliases:
+      - 双目视觉模块
+      - 双目相机
+      - 双目视觉
+    电液机械臂:
+      catalog_id: electro_hydraulic_arm
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: mechanical_arm
+      domain: manipulation_and_wrist
+      sub_category: dexterous_manipulator_arm
+      parent_subsystem: vehicle_frame
+      deployment_method: replaceable_slot
+      mount_mode: slot_replacement
+      slot_id: starboard_dexterous_arm_mount
+      requires_arm: false
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: ISO 13628-8 / API 17H; IMCA R 004
+      aliases:
+      - 电液作业机械臂
+      - 电液操作臂
+    合成孔径声呐:
+      catalog_id: synthetic_aperture_sonar
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: acoustic_sensor
+      domain: acoustic_sensor
+      sub_category: swath_mapping_sonar
+      parent_subsystem: hull_wet_bay
+      deployment_method: replaceable_slot
+      mount_mode: slot_replacement
+      slot_id: flank_sonar_hull_section
+      requires_arm: false
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: IMCA S 015 / NORSOK U-102
+      aliases:
+      - SAS
+      - SAS声呐
+    浅地层剖面仪:
+      catalog_id: sub_bottom_profiler
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: acoustic_sensor
+      domain: acoustic_sensor
+      sub_category: sub_bottom_profiling
+      parent_subsystem: vehicle_frame
+      deployment_method: auxiliary_port
+      mount_mode: addon
+      slot_id: null
+      requires_arm: false
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: IMCA S 015 / NORSOK U-102
+      aliases:
+      - SBP
+      - 浅剖仪
+      - 地层剖面声呐
+    CTD:
+      catalog_id: ctd_sensor
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: other_sensor
+      domain: oceanographic_and_sampling
+      sub_category: oceanographic_monitoring
+      parent_subsystem: vehicle_frame
+      deployment_method: auxiliary_port
+      mount_mode: addon
+      slot_id: null
+      requires_arm: false
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: IMCA S 015 / NORSOK U-102
+      aliases:
+      - 温盐深仪
+      - 温度传感器
+      - 压力传感器
+    光学测量模块:
+      catalog_id: optical_measurement_module
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: visual_sensor
+      domain: visual_sensor
+      sub_category: optical_laser_metrology
+      parent_subsystem: vehicle_frame
+      deployment_method: auxiliary_port
+      mount_mode: addon
+      slot_id: null
+      requires_arm: false
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: NORSOK U-102 / DNV-RP-F116
+      aliases:
+      - 光学测量系统
+      - 视觉测量模块
+      - 三维激光测量模块
+      - 水下光学计量模块
+    水质传感器:
+      catalog_id: water_quality_sensor_suite
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: other_sensor
+      domain: oceanographic_and_sampling
+      sub_category: oceanographic_monitoring
+      parent_subsystem: vehicle_frame
+      deployment_method: auxiliary_port
+      mount_mode: addon
+      slot_id: null
+      requires_arm: false
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: NORSOK U-102 / IMCA R 004
+      aliases:
+      - 水质监测系统
+    海缆保护施工工具:
+      catalog_id: cable_protection_tool
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: operation_tool
+      domain: intervention_and_end_effector
+      sub_category: subsea_protection_tooling
+      parent_subsystem: trencher_chassis
+      deployment_method: skid_addon
+      mount_mode: addon
+      slot_id: null
+      requires_arm: false
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: IMCA R 004 / DNV-RP-J301
+      aliases:
+      - 海缆保护工装
+      - 套管安装工具
+    履带与滑橇组件:
+      catalog_id: chassis_skid_module
+      hierarchy_level: L0_platform_mobility
+      is_mission_payload: false
+      category: propulsion_module
+      domain: platform_mobility
+      sub_category: crawler_undercarriage
+      parent_subsystem: chassis_mobility
+      deployment_method: platform_mobility
+      mount_mode: slot_replacement
+      slot_id: undercarriage_skid_bay
+      requires_arm: false
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: IMCA R 004
+      aliases:
+      - 履带组件
+      - 滑橇组件
+      - 海床行走履带
+      - 水下挂载滑橇
+    浑水水下成像系统:
+      catalog_id: turbid_water_camera
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: visual_sensor
+      domain: visual_sensor
+      sub_category: primary_optical_imaging
+      parent_subsystem: vehicle_frame
+      deployment_method: replaceable_slot
+      mount_mode: slot_replacement
+      slot_id: primary_vision_bay
+      requires_arm: false
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: NORSOK U-102 / IMCA R 004
+      aliases:
+      - 浑水摄像机
+      - 浑水相机
+      - OrphieCam
+      - 浊度透视摄像机
+    独立采样器:
+      catalog_id: independent_sampler
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: operation_tool
+      domain: oceanographic_and_sampling
+      sub_category: independent_sampling_skid
+      parent_subsystem: vehicle_frame
+      deployment_method: skid_addon
+      mount_mode: addon
+      slot_id: null
+      requires_arm: false
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: IMCA R 004 / NORSOK U-102
+      aliases:
+      - 采样器
+      - 水下采样器
+      - 海床底质采样器
+      - 水样采集器
+      - 车载独立采样器
+      - 水下独立采样装置
+    阀门扭矩工具:
+      catalog_id: valve_torque_tool
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: end_effector
+      domain: intervention_and_end_effector
+      sub_category: iso13628_8_t_handle_tool
+      parent_subsystem: mechanical_arm
+      deployment_method: manipulator_t_handle
+      mount_mode: addon
+      slot_id: null
+      requires_arm: true
+      requires_gripper: true
+      arm_assisted_contact_mode: false
+      standards_ref: ISO 13628-8 / API 17H
+      aliases:
+      - Torque Tool
+      - 阀门操作工具
+      - Class 1-4 Torque Tool
+      recommended_companion_tools:
+      - name: 旋转清洗刷
+        reason: 依据 ISO 13628-8 / API 17H，扭矩杯口（Receptacle）插合前建议清理海生物与沉积物防卡阻。
+      - name: 机械臂腕部摄像机
+        reason: 提供扭矩套筒与采油树阀门接口近距对中特写视角。
+    ROV液压热插拔接头:
+      catalog_id: rov_hydraulic_hot_stab
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: end_effector
+      domain: intervention_and_end_effector
+      sub_category: iso13628_8_t_handle_tool
+      parent_subsystem: mechanical_arm
+      deployment_method: manipulator_t_handle
+      mount_mode: addon
+      slot_id: null
+      requires_arm: true
+      requires_gripper: true
+      arm_assisted_contact_mode: false
+      standards_ref: ISO 13628-8 / API 17H
+      aliases:
+      - Hot Stab
+      - 液压热插拔
+      - 水下热插拔接头
+      recommended_companion_tools:
+      - name: 旋转清洗刷
+        reason: 热插拔插孔清刷去污，防止泥沙颗粒划伤 API 17H Type A/B 双密封圈。
+      - name: 六维力 / 力矩传感器
+        reason: 实时感知插合偏载侧向力矩，防止高压热插拔探针卡阻或弯折。
+    液压飞线插拔工具:
+      catalog_id: hydraulic_flying_lead_tool
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: operation_tool
+      domain: intervention_and_end_effector
+      sub_category: flying_lead_orientation_tool
+      parent_subsystem: front_tool_frame
+      deployment_method: manipulator_t_handle
+      mount_mode: addon
+      slot_id: null
+      requires_arm: true
+      requires_gripper: true
+      arm_assisted_contact_mode: false
+      standards_ref: ISO 13628-8 / API 17H
+      aliases:
+      - FLOT
+      - 飞线工具
+      - Flying Lead Orientation Tool
+      co_mount_dependencies:
+      - 阀门扭矩工具
+      recommended_companion_tools:
+      - name: 六维力 / 力矩传感器
+        reason: 监测多芯液压飞线 MQC 对接侧向卡阻力矩，实现柔顺防卡死插入。
+      - name: 机械臂腕部摄像机
+        reason: 提供飞线对接销与导向套近距特写监控。
+    电气飞线插拔工具:
+      catalog_id: electric_flying_lead_tool
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: operation_tool
+      domain: intervention_and_end_effector
+      sub_category: flying_lead_orientation_tool
+      parent_subsystem: mechanical_arm
+      deployment_method: manipulator_t_handle
+      mount_mode: addon
+      slot_id: null
+      requires_arm: true
+      requires_gripper: true
+      arm_assisted_contact_mode: false
+      standards_ref: ISO 13628-8 / API 17H
+      aliases:
+      - EFL插拔工具
+      - 电气飞线工具
+      - EFL Connector
+      co_mount_dependencies:
+      - 阀门扭矩工具
+      recommended_companion_tools:
+      - name: 六维力 / 力矩传感器
+        reason: 湿插拔电气飞线插针精密脆弱，力控反馈可显著降低偏载弯针风险。
+      - name: 双目水下成像系统
+        reason: 提供三维深度感知辅助湿插拔接头精准同轴对中。
+    六维力 / 力矩传感器:
+      catalog_id: six_axis_force_torque_sensor
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: other_sensor
+      domain: manipulation_and_wrist
+      sub_category: wrist_instrumentation
+      parent_subsystem: mechanical_arm
+      deployment_method: auxiliary_port
+      mount_mode: addon
+      slot_id: null
+      requires_arm: true
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: ISO 13628-8 / API 17H
+      aliases:
+      - 六维力/力矩传感器
+      - 六维力传感器
+      - 力矩传感器
+      - 6轴力传感器
+      - 腕部力传感器
+    机械臂腕部摄像机:
+      catalog_id: manipulator_wrist_camera
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: visual_sensor
+      domain: visual_sensor
+      sub_category: manipulator_wrist_vision
+      parent_subsystem: mechanical_arm
+      deployment_method: auxiliary_port
+      mount_mode: addon
+      slot_id: null
+      requires_arm: true
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: ISO 13628-8 / API 17H; IMCA R 004
+      aliases:
+      - 腕部摄像机
+      - 腕部相机
+      - Wrist Camera
+    单目水下成像系统:
+      catalog_id: underwater_imaging_system
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: visual_sensor
+      domain: visual_sensor
+      sub_category: primary_optical_imaging
+      parent_subsystem: vehicle_frame
+      deployment_method: replaceable_slot
+      mount_mode: slot_replacement
+      slot_id: primary_vision_bay
+      requires_arm: false
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: NORSOK U-102 / IMCA R 004
+      aliases:
+      - 高清水下摄像机
+      - 水下成像系统
+      - 成像系统
+      - 光学成像系统
+      - 高清摄像机
+      - 水下摄像机
+      - 单目摄像机
+    五自由度机械臂:
+      catalog_id: five_dof_manipulator
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: mechanical_arm
+      domain: manipulation_and_wrist
+      sub_category: compact_auxiliary_arm
+      parent_subsystem: vehicle_frame
+      deployment_method: auxiliary_port
+      mount_mode: addon
+      slot_id: null
+      requires_arm: false
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: ISO 13628-8 / API 17H; IMCA R 004
+      aliases:
+      - 5自由度机械臂
+      - 5自由度辅助臂
+      - 轻型五自由度机械臂
+    机械臂工具快换装置:
+      catalog_id: manipulator_tool_quick_change
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: end_effector
+      domain: manipulation_and_wrist
+      sub_category: wrist_quick_change_interface
+      parent_subsystem: mechanical_arm
+      deployment_method: auxiliary_port
+      mount_mode: addon
+      slot_id: null
+      requires_arm: true
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: ISO 13628-8 / API 17H
+      aliases:
+      - 工具快换装置
+      - 快换接头
+    机械臂相关采样工具:
+      catalog_id: manipulator_sampling_tool
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: end_effector
+      domain: intervention_and_end_effector
+      sub_category: iso13628_8_t_handle_tool
+      parent_subsystem: mechanical_arm
+      deployment_method: manipulator_t_handle
+      mount_mode: addon
+      slot_id: null
+      requires_arm: true
+      requires_gripper: true
+      arm_assisted_contact_mode: false
+      standards_ref: ISO 13628-8 / API 17H; IMCA R 004
+      aliases:
+      - 机械臂采样工具
+      - 机械臂采样工装
+    压缆器:
+      catalog_id: cable_depressor
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: operation_tool
+      domain: trenching_and_burial_skids
+      sub_category: cable_depressor_mechanism
+      parent_subsystem: trencher_chassis
+      deployment_method: inherent_fixed
+      mount_mode: inherent_baseline
+      slot_id: null
+      requires_arm: false
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: IMCA R 004 / DNV-RP-J301
+      aliases:
+      - 海缆压埋装置
+      - 压埋装置
+      - 海缆压埋设备
+      - 缆压器
+      - 海缆压块
+    埋深感应装置:
+      catalog_id: burial_depth_sensor
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: other_sensor
+      domain: ndt_and_geotechnical
+      sub_category: geotechnical_and_burial_sensing
+      parent_subsystem: trencher_chassis
+      deployment_method: inherent_fixed
+      mount_mode: inherent_baseline
+      slot_id: null
+      requires_arm: false
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: IMCA R 004 / DNV-RP-J301
+      aliases:
+      - 埋深传感器
+      - 埋深检测器
+    USBL辅助定位模块:
+      catalog_id: usbl_auxiliary_positioning_module
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: navigation_sensor
+      domain: navigation_and_recovery
+      sub_category: usbl_acoustic_positioning
+      parent_subsystem: hull_wet_bay
+      deployment_method: auxiliary_port
+      mount_mode: addon
+      slot_id: null
+      requires_arm: false
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: IMCA S 017 / IMCA R 004
+      aliases:
+      - USBL辅助定位
+      - AUV定位辅助模块
+    溶解氧传感器:
+      catalog_id: dissolved_oxygen_sensor
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: other_sensor
+      domain: oceanographic_and_sampling
+      sub_category: oceanographic_monitoring
+      parent_subsystem: vehicle_frame
+      deployment_method: auxiliary_port
+      mount_mode: addon
+      slot_id: null
+      requires_arm: false
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: NORSOK U-102 / IMCA R 004
+      aliases:
+      - DO传感器
+      - 光学溶解氧传感器
+    浊度传感器:
+      catalog_id: turbidity_sensor
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: other_sensor
+      domain: oceanographic_and_sampling
+      sub_category: oceanographic_monitoring
+      parent_subsystem: vehicle_frame
+      deployment_method: auxiliary_port
+      mount_mode: addon
+      slot_id: null
+      requires_arm: false
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: NORSOK U-102 / IMCA R 004
+      aliases:
+      - 光学浊度传感器
+      - 浊度计
+    前视声呐系统:
+      catalog_id: forward_looking_sonar_system
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: acoustic_sensor
+      domain: acoustic_sensor
+      sub_category: obstacle_avoidance_sonar
+      parent_subsystem: vehicle_frame
+      deployment_method: inherent_fixed
+      mount_mode: inherent_baseline
+      slot_id: null
+      requires_arm: false
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: IMCA R 004 / IMCA S 015
+      aliases:
+      - FLS声呐系统
+      - FLS声呐
+      - FLS
+      - 前视声呐
+      - 前视声纳
+      - 避障声呐
+    DVL测速系统:
+      catalog_id: dvl_speed_measurement_system
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: navigation_sensor
+      domain: navigation_and_recovery
+      sub_category: doppler_velocity_log
+      parent_subsystem: vehicle_frame
+      deployment_method: inherent_fixed
+      mount_mode: inherent_baseline
+      slot_id: null
+      requires_arm: false
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: IMCA R 004 / IMCA S 015
+      aliases:
+      - DVL
+      - DVL多普勒测速仪
+      - 多普勒测速仪
+      - DVL底锁
+      - DVL测速仪
+      - DVL底锁测速
+      - DVL测速
+    深度计:
+      catalog_id: depth_gauge
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: navigation_sensor
+      domain: navigation_and_recovery
+      sub_category: pressure_depth_sensing
+      parent_subsystem: vehicle_frame
+      deployment_method: inherent_fixed
+      mount_mode: inherent_baseline
+      slot_id: null
+      requires_arm: false
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: IMCA R 004 / IMCA S 015
+      aliases:
+      - 深度传感器
+      - 水深计
+      - 压力深度传感器
+    高度计:
+      catalog_id: altimeter
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: navigation_sensor
+      domain: navigation_and_recovery
+      sub_category: acoustic_altimetry
+      parent_subsystem: vehicle_frame
+      deployment_method: inherent_fixed
+      mount_mode: inherent_baseline
+      slot_id: null
+      requires_arm: false
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: IMCA R 004 / IMCA S 015
+      aliases:
+      - 离底高度计
+    履带模块:
+      catalog_id: crawler_module
+      hierarchy_level: L0_platform_mobility
+      is_mission_payload: false
+      category: propulsion_module
+      domain: platform_mobility
+      sub_category: crawler_undercarriage
+      parent_subsystem: chassis_mobility
+      deployment_method: platform_mobility
+      mount_mode: inherent_baseline
+      slot_id: undercarriage_skid_bay
+      requires_arm: false
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: IMCA R 004
+      aliases:
+      - 海床履带模块
+    旋转清洗刷:
+      catalog_id: rotary_cleaning_brush
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: end_effector
+      domain: intervention_and_end_effector
+      sub_category: iso13628_8_t_handle_tool
+      parent_subsystem: mechanical_arm
+      deployment_method: manipulator_t_handle
+      mount_mode: addon
+      slot_id: null
+      requires_arm: true
+      requires_gripper: true
+      arm_assisted_contact_mode: false
+      standards_ref: ISO 13628-8 / API 17H; NORSOK U-102
+      aliases:
+      - 清洗刷
+      - 水下清洗刷
+      - 液压旋转刷
+      - 海生物清理刷
+    机械臂末端夹爪 / 夹具:
+      catalog_id: manipulator_intermeshing_gripper
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: end_effector
+      domain: manipulation_and_wrist
+      sub_category: inherent_wrist_gripper
+      parent_subsystem: mechanical_arm
+      deployment_method: inherent_fixed
+      mount_mode: inherent_baseline
+      slot_id: null
+      requires_arm: true
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: ISO 13628-8 / API 17H
+      aliases:
+      - 机械臂末端夹爪/夹具
+      - 末端夹爪夹具
+      - 夹爪
+      - 机械夹爪
+      - 抓手
+      - 机械臂末端夹爪
+      - 末端夹爪
+    液压剪切 / 水下锯切工具:
+      catalog_id: hydraulic_cutting_saw_tool
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: end_effector
+      domain: intervention_and_end_effector
+      sub_category: iso13628_8_t_handle_tool
+      parent_subsystem: mechanical_arm
+      deployment_method: manipulator_t_handle
+      mount_mode: addon
+      slot_id: null
+      requires_arm: true
+      requires_gripper: true
+      arm_assisted_contact_mode: false
+      standards_ref: ISO 13628-8 / API 17H
+      aliases:
+      - 液压剪切/水下锯切工具
+      - 液压剪切器
+      - 水下锯切工具
+      - 水下剪切工具
+      - 液压切割刀
+      - 切割工具
+    液压电缆剪切器:
+      catalog_id: hydraulic_cable_cutter
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: end_effector
+      domain: intervention_and_end_effector
+      sub_category: iso13628_8_t_handle_tool
+      parent_subsystem: mechanical_arm
+      deployment_method: manipulator_t_handle
+      mount_mode: addon
+      slot_id: null
+      requires_arm: true
+      requires_gripper: true
+      arm_assisted_contact_mode: false
+      standards_ref: ISO 13628-8 / API 17H
+      aliases:
+      - 海缆剪切器
+    电磁检测传感器:
+      catalog_id: electromagnetic_detection_sensor
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: other_sensor
+      domain: ndt_and_geotechnical
+      sub_category: ndt_and_pipeline_inspection
+      parent_subsystem: vehicle_frame
+      deployment_method: auxiliary_port
+      mount_mode: addon
+      slot_id: null
+      requires_arm: false
+      requires_gripper: false
+      arm_assisted_contact_mode: true
+      standards_ref: NORSOK U-102 / DNV-RP-F116
+      aliases:
+      - 电磁异常传感器
+      - ACFM
+      - ACFM探头
+      - 交流电磁场检测传感器
+      - 电磁裂纹探头
+      - 电磁检测仪
+      recommended_companion_tools:
+      - name: 旋转清洗刷
+        reason: 依据 NORSOK U-102，焊缝 ACFM 表面裂纹扫查前建议清刷厚重海生物与钙化层。
+    轻型多功能液压机械臂:
+      catalog_id: light_multi_function_hydraulic_arm
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: mechanical_arm
+      domain: manipulation_and_wrist
+      sub_category: dexterous_manipulator_arm
+      parent_subsystem: vehicle_frame
+      deployment_method: replaceable_slot
+      mount_mode: slot_replacement
+      slot_id: single_arm_mount
+      requires_arm: false
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: ISO 13628-8 / API 17H; IMCA R 004
+      aliases:
+      - 轻型7功能臂
+    轻型电液机械臂:
+      catalog_id: light_electro_hydraulic_arm
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: mechanical_arm
+      domain: manipulation_and_wrist
+      sub_category: dexterous_manipulator_arm
+      parent_subsystem: vehicle_frame
+      deployment_method: replaceable_slot
+      mount_mode: slot_replacement
+      slot_id: single_arm_mount
+      requires_arm: false
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: ISO 13628-8 / API 17H; IMCA R 004
+      aliases:
+      - 轻型电液臂
+    机械扫描声呐:
+      catalog_id: mechanical_scanning_sonar_sys
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: acoustic_sensor
+      domain: acoustic_sensor
+      sub_category: scanning_imaging_sonar
+      parent_subsystem: vehicle_frame
+      deployment_method: auxiliary_port
+      mount_mode: addon
+      slot_id: null
+      requires_arm: false
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: IMCA R 004 / IMCA S 015
+      aliases:
+      - 机械式声呐
+      - 旋转扫描声呐
+      - 机械扫描声纳
+      - 机械式扫描声呐
+    TSS管缆跟踪系统:
+      catalog_id: tss_cable_tracking_system
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: other_sensor
+      domain: ndt_and_geotechnical
+      sub_category: ndt_and_pipeline_inspection
+      parent_subsystem: front_tool_frame
+      deployment_method: skid_addon
+      mount_mode: addon
+      slot_id: null
+      requires_arm: false
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: NORSOK U-102 / IMCA R 004
+      aliases:
+      - TSS
+      - TSS管缆跟踪传感器
+      - TSS管缆跟踪仪
+      - TSS系统
+      - 管缆探测仪
+      - TSS 350
+      - TSS 440
+      - 管缆追踪仪
+      - TSS追踪仪
+      - 电磁管缆仪
+      co_mount_dependencies:
+      - 高度计
+    五功能重型抓持机械臂:
+      catalog_id: five_function_grabber_arm
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: mechanical_arm
+      domain: manipulation_and_wrist
+      sub_category: port_grabber_arm
+      parent_subsystem: vehicle_frame
+      deployment_method: inherent_fixed
+      mount_mode: inherent_baseline
+      slot_id: null
+      requires_arm: false
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: ISO 13628-8 / API 17H; IMCA R 004
+      aliases:
+      - 五功能抓持臂
+      - 5功能抓持臂
+      - 左舷抓持臂
+      - 左舷五功能抓持臂
+      - RigMaster
+      - 重型抓持臂
+    USBL机载声学应答器:
+      catalog_id: usbl_onboard_transponder
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: navigation_sensor
+      domain: navigation_and_recovery
+      sub_category: usbl_acoustic_positioning
+      parent_subsystem: vehicle_frame
+      deployment_method: inherent_fixed
+      mount_mode: inherent_baseline
+      slot_id: null
+      requires_arm: false
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: IMCA R 004 / IMCA S 017
+      aliases:
+      - USBL定位系统
+      - USBL定位设备
+      - USBL
+      - 超短基线
+      - USBL超短基线定位系统
+      - USBL定位
+      - USBL应答器
+      - USBL机载信标
+    LBL长基线声学应答器:
+      catalog_id: lbl_acoustic_transponder
+      hierarchy_level: L1_payload
+      is_mission_payload: true
+      category: navigation_sensor
+      domain: navigation_and_recovery
+      sub_category: lbl_acoustic_positioning
+      parent_subsystem: vehicle_frame
+      deployment_method: auxiliary_port
+      mount_mode: addon
+      slot_id: null
+      requires_arm: false
+      requires_gripper: false
+      arm_assisted_contact_mode: false
+      standards_ref: IMCA S 017 / IMCA R 004
+      aliases:
+      - 声学应答器
+      - 水下定位应答器
+      - LBL应答器
+      - LBL收发机
+      - LBL长基线声学收发机
+      - ROVNav
 
 #   - unit_id: "TOWED-1500-001"
 #     variant_id: "towed_heavy_seabed_robot_1500hp"

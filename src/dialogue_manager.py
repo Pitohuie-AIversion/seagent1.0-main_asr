@@ -1059,6 +1059,8 @@ class DialogueManager:
             w_txt = f"+{dw:g}kg" if isinstance(dw, (int, float)) else ""
             if item.get("mount_mode") == "slot_replacement" and item.get("replaces"):
                 action = f"工位换装(拆【{item['replaces']}】换【{name}】{(' ' + w_txt) if w_txt else ''})"
+            elif item.get("held_by_gripper") or item.get("deployment_method") == "manipulator_t_handle":
+                action = f"{name}(夹爪持握{(' ' + w_txt) if w_txt else ''})"
             else:
                 action = f"{name}{('(' + w_txt + ')') if w_txt else '(增量加装)'}"
             deps = item.get("co_mount_dependencies") or []
@@ -1068,6 +1070,13 @@ class DialogueManager:
                     for d in deps
                 )
                 action += f"[依赖:{dep_txt}]"
+            comps = [
+                c for c in (item.get("recommended_companion_tools") or [])
+                if isinstance(c, dict) and c.get("name") and c.get("status") in ("recommended_companion_addon", "already_recommended")
+            ]
+            if comps:
+                comp_txt = "、".join(c["name"] for c in comps[:2])
+                action += f"[配套:{comp_txt}]"
             return action
 
         core_items = (rec4d.get("core_task_recommendations") or [])[:5]
@@ -1084,11 +1093,15 @@ class DialogueManager:
         else:
             budget_str = f"预计新增 {wb.get('estimated_added_kg', 0):g} kg"
 
+        l0_ctx = rec4d.get("platform_mobility_and_utility_context") or []
+        l0_line = ""
+        if l0_ctx and any(e.get("reason_code") == "platform_l0_non_mission_payload" for e in (rec4d.get("capability_exclusions") or [])):
+            l0_line = "\n- 平台构型(L0非任务外挂)：" + "、".join(x["name"] for x in l0_ctx[:3]) + "。"
         part2 = (
             f"2. 本体基线与分级配载方案：\n"
             f"- 在线基线(免装)：{baseline_str}。\n"
             f"- 核心推荐：{core_str}。\n"
-            f"- 工况增强：{cond_str}。\n"
+            f"- 工况增强：{cond_str}。{l0_line}\n"
             f"- 余重核算：{budget_str}。"
         )
 
@@ -1168,7 +1181,30 @@ class DialogueManager:
                         tools = item.get("tools", [])
 
             if matched_payloads:
-                p_desc = "；".join(f"【{p.get('name')}】：{p.get('description')}" for p in matched_payloads if p.get("name"))
+                p_chunks = []
+                for p in matched_payloads:
+                    pname = p.get("name")
+                    if not pname:
+                        continue
+                    ep = p.get("engineering_profile") if isinstance(p.get("engineering_profile"), dict) else {}
+                    hl = str(ep.get("hierarchy_level") or "")
+                    dm_mode = str(ep.get("deployment_method") or "")
+                    sub_cat = str(ep.get("sub_category") or "")
+                    parent_sub = ep.get("parent_subsystem")
+                    tags = []
+                    if ep.get("is_mission_payload") is False or hl.startswith("L0_"):
+                        tags.append("L0平台行走机构" if hl == "L0_platform_mobility" else "L0平台基础公用设施")
+                    elif dm_mode == "manipulator_t_handle":
+                        tags.append("ISO 13628-8 T型手柄夹爪持握外挂，不替换腕部夹爪")
+                    elif dm_mode == "replaceable_slot" and ep.get("slot_id"):
+                        tags.append(f"可替换工位({ep['slot_id']})")
+                    if sub_cat == "wrist_instrumentation" and parent_sub == "mechanical_arm":
+                        tags.append("机械臂腕部感知仪表")
+                    elif sub_cat == "emergency_recovery_pinger":
+                        tags.append("独立电池应急找回信标")
+                    tag_txt = f"（{'，'.join(tags)}）" if tags else ""
+                    p_chunks.append(f"【{pname}】{tag_txt}：{p.get('description')}")
+                p_desc = "；".join(p_chunks)
                 if p_desc:
                     return f"已查询到相关载荷说明：{p_desc}"
 
@@ -3509,7 +3545,12 @@ class DialogueManager:
                     eq_type = self.task_state.get("equipment_type") if has_draft else None
                     robot_tools = saved_tools if (eq_type and named_robot.get("full_name") == str(eq_type)) else []
                     return self._record_urgency_reply(
-                        user_message, payload_editor.format_onboard_summary(named_robot, robot_tools)
+                        user_message,
+                        payload_editor.format_onboard_summary(
+                            named_robot,
+                            robot_tools,
+                            catalog=(self.kb.assets or {}).get("payload_catalog"),
+                        ),
                     )
         if (has_draft and tools.read and not tools.edits and tools_only
                 and not execution_control_requested and self.phase not in {"done", "rejected"}):
@@ -3520,7 +3561,12 @@ class DialogueManager:
                     robot = self.kb.get_rov(str(eq_type))
                     if robot:
                         return self._record_urgency_reply(
-                            user_message, payload_editor.format_onboard_summary(robot, saved_tools)
+                            user_message,
+                            payload_editor.format_onboard_summary(
+                                robot,
+                                saved_tools,
+                                catalog=(self.kb.assets or {}).get("payload_catalog"),
+                            ),
                         )
                 request = read_routing.payload_question(self, original_turn)
                 if request:
@@ -4632,6 +4678,12 @@ class DialogueManager:
                         eval_field.setdefault("onboard_payload_groups", eval_robot.get("onboard_payload_groups") or {})
                         eval_field.setdefault("payload_groups", eval_robot.get("payload_groups") or {})
                         eval_field.setdefault("onboard_payloads", eval_robot.get("onboard_payloads") or [])
+                        eval_field.setdefault("payload_spec_v2", eval_robot.get("payload_spec_v2") or {})
+                        if hasattr(self.kb, "resolve_payload_hierarchy"):
+                            eval_field.setdefault(
+                                "payload_metadata",
+                                self.kb.resolve_payload_hierarchy(eval_robot).get("payload_metadata") or {},
+                            )
                     tool_result = payload_editor.evaluate(tools.edits, prior_tools, eval_field, catalog)
                 except payload_editor.InvalidEdit as exc:
                     decision_trace.hold("payload_invalid")
@@ -5183,16 +5235,33 @@ class DialogueManager:
             asks_missing=asks_missing,
             explicit_tool_edit=bool(tools.edits),
             tool_receipt=(("已取消工具修改，候选清单未写入任务状态。" if resolution == "cancel" else "")
-                          + payload_editor.receipt(
+                          + (lambda _eq_robot, _new_tools: payload_editor.receipt(
                               saved_tools,
-                              self.task_state.get("payload") or [],
-                              replacements=(
-                                  payload_editor.compute_onboard_replacements(
-                                      self.task_state.get("payload") or [],
-                                      (self.kb.get_rov(str(self.task_state.get("equipment_type") or "")) or {}).get("onboard_payload_groups"),
-                                      (self.kb.get_rov(str(self.task_state.get("equipment_type") or "")) or {}).get("payload_groups"),
-                                  )[1]
+                              _new_tools,
+                              replacements=payload_editor.compute_onboard_replacements(
+                                  _new_tools,
+                                  (_eq_robot or {}).get("onboard_payload_groups"),
+                                  (_eq_robot or {}).get("payload_groups"),
+                                  payload_spec_v2=(_eq_robot or {}).get("payload_spec_v2"),
+                                  catalog=(self.kb.assets or {}).get("payload_catalog"),
+                                  payload_metadata=(
+                                      self.kb.resolve_payload_hierarchy(_eq_robot).get("payload_metadata")
+                                      if _eq_robot and hasattr(self.kb, "resolve_payload_hierarchy") else None
+                                  ),
+                              )[1],
+                              held_by_gripper=payload_editor.compute_gripper_held_tools(
+                                  _new_tools,
+                                  (_eq_robot or {}).get("onboard_payload_groups"),
+                                  payload_spec_v2=(_eq_robot or {}).get("payload_spec_v2"),
+                                  catalog=(self.kb.assets or {}).get("payload_catalog"),
+                                  payload_metadata=(
+                                      self.kb.resolve_payload_hierarchy(_eq_robot).get("payload_metadata")
+                                      if _eq_robot and hasattr(self.kb, "resolve_payload_hierarchy") else None
+                                  ),
                               ),
+                          ))(
+                              self.kb.get_rov(str(self.task_state.get("equipment_type") or "")),
+                              self.task_state.get("payload") or [],
                           )
                           if tool_result is not None and tools.edits and not self._reply_in_english else ""),
         )

@@ -208,10 +208,22 @@ def bucket_items(ps: dict, category: str) -> set[str]:
 def test_assets_constraints_oilfield_schemas_and_state_enrichments():
     assets = _load_yaml(ASSETS_PATH)
     catalog = assets["payload_catalog"]
-    assert len(catalog) == 70
+    assert len(catalog) == 60
     assert "dvl_speed_system" not in catalog
     names = [item["name"] for item in catalog.values()]
-    assert len(names) == len(set(names)) == 70
+    assert len(names) == len(set(names)) == 60
+    l1_names = [
+        item["name"]
+        for item in catalog.values()
+        if item.get("engineering_profile", {}).get("is_mission_payload") is True
+    ]
+    l0_names = [
+        item["name"]
+        for item in catalog.values()
+        if item.get("engineering_profile", {}).get("is_mission_payload") is False
+    ]
+    assert len(l1_names) == 56
+    assert set(l0_names) == {"履带模块", "履带与滑橇组件", "LED水下照明灯", "埋深控制装置"}
 
     for key, item in catalog.items():
         assert isinstance(item.get("weight_in_air_kg"), (int, float)), key
@@ -325,13 +337,13 @@ def test_recommend_payloads_4d_canonical_bridge_weights_deps_and_hydrology():
 
     kb = KnowledgeBase()
 
-    # 1. Canonical bridge: USBL定位系统 <-> USBL机载声学应答器; 声学应答器 <-> LBL长基线声学应答器
+    # 1. Canonical bridge: legacy names converge to canonical USBL/LBL transponder entries
     meta_usbl_v1 = kb._resolve_payload_meta("USBL定位系统")
     meta_usbl_v2 = kb._resolve_payload_meta("USBL机载声学应答器")
     meta_lbl_v1 = kb._resolve_payload_meta("声学应答器")
     meta_lbl_v2 = kb._resolve_payload_meta("LBL长基线声学应答器")
-    assert meta_usbl_v2.get("name") == meta_usbl_v1.get("name") == "USBL定位系统"
-    assert meta_lbl_v2.get("name") == meta_lbl_v1.get("name") == "声学应答器"
+    assert meta_usbl_v2.get("name") == meta_usbl_v1.get("name") == "USBL机载声学应答器"
+    assert meta_lbl_v2.get("name") == meta_lbl_v1.get("name") == "LBL长基线声学应答器"
 
     rec_usbl = kb.recommend_payloads_4d(
         "通用工作级深海机器人 250HP",

@@ -36,7 +36,7 @@ class GroupedPayloadsTest(unittest.TestCase):
         self.assertIn("双目水下成像系统", robot["supported_payloads"])
         self.assertIn("多功能液压机械臂", robot["onboard_payloads"])
         self.assertIn("机械臂末端夹爪 / 夹具", robot["onboard_payloads"])
-        self.assertEqual(["多功能液压机械臂"], robot["onboard_payload_groups"]["Mechanical_arm"])
+        self.assertEqual(["五功能重型抓持机械臂", "多功能液压机械臂"], robot["onboard_payload_groups"]["Mechanical_arm"])
         self.assertEqual([], robot["onboard_payload_groups"]["Propulsion_module"])
 
         crawler = self.kb.get_rov("履带式海底重载作业机器人 1600HP")

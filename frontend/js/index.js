@@ -1247,17 +1247,30 @@ Please describe your operational requirements directly, or ask the question you 
           const heading = document.createElement('summary');
           heading.textContent = currentLang === 'zh' ? `固有载荷（${onboard.length} 项）` : `Default onboard payloads (${onboard.length})`;
           details.append(heading, document.createTextNode(onboard.join(currentLang === 'zh' ? '、' : ', ')));
-          if (Array.isArray(payloadSlot?.payload_replacements) && payloadSlot.payload_replacements.length > 0) {
+          const repItems = Array.isArray(payloadSlot?.payload_replacements) ? payloadSlot.payload_replacements : [];
+          const heldItems = Array.isArray(payloadSlot?.payload_gripper_held) ? payloadSlot.payload_gripper_held : [];
+          if (repItems.length > 0 || heldItems.length > 0) {
             const repNote = document.createElement('div');
             repNote.className = 'payload-replacement-note';
             repNote.style.cssText = 'font-size:0.82em; opacity:0.85; margin-top:4px;';
             const sep = currentLang === 'zh' ? '、' : ', ';
-            const parts = payloadSlot.payload_replacements.map(r => {
+            const parts = repItems.map(r => {
               const oldList = Array.isArray(r.replaced) ? r.replaced.join(sep) : '';
               return currentLang === 'zh'
                 ? `已用 ${r.replacement || ''} 替换原装 ${oldList}`
                 : `Replaced ${oldList} with ${r.replacement || ''}`;
             });
+            if (heldItems.length > 0) {
+              const heldTools = heldItems.map(h => h.tool).filter(Boolean).join(sep);
+              const gripper = heldItems[0]?.gripper || (currentLang === 'zh' ? '机械臂末端夹爪 / 夹具' : 'wrist gripper');
+              if (heldTools) {
+                parts.push(
+                  currentLang === 'zh'
+                    ? `夹爪持握：${heldTools}（原装 ${gripper} 保留）`
+                    : `Gripper-held: ${heldTools} (${gripper} retained)`
+                );
+              }
+            }
             repNote.textContent = parts.join(currentLang === 'zh' ? '；' : '; ');
             details.appendChild(repNote);
           }
@@ -1581,10 +1594,53 @@ Please describe your operational requirements directly, or ask the question you 
         existingValues.add(rawSlotVal);
       }
 
+      const payloadMeta = (slot && typeof slot.payload_metadata === 'object' && slot.payload_metadata)
+        ? slot.payload_metadata
+        : {};
+      const hasBackendMeta = Object.keys(payloadMeta).length > 0;
+      const getMeta = (name) => (name && payloadMeta[name] && typeof payloadMeta[name] === 'object') ? payloadMeta[name] : {};
+
+      const isSlotReplacementItem = (name, sectionKey) => {
+        const meta = getMeta(name);
+        if (hasBackendMeta && Object.keys(meta).length > 0) {
+          return meta.mount_mode === 'slot_replacement' || meta.deployment_method === 'replaceable_slot';
+        }
+        if (sectionKey === 'Mechanical_arm') return true;
+        if (sectionKey === 'Visual_sensor') return name.includes('成像系统');
+        return false;
+      };
+
+      const isGripperHeldItem = (name, sectionKey) => {
+        const meta = getMeta(name);
+        if (hasBackendMeta && Object.keys(meta).length > 0) {
+          return Boolean(
+            meta.held_by_gripper
+            || meta.deployment_method === 'manipulator_t_handle'
+            || (sectionKey === 'End_effector' && meta.arm_assisted_contact_mode)
+          );
+        }
+        return sectionKey === 'End_effector' && (
+          name.includes('探头') || name.includes('采样') || name.includes('扭矩')
+          || name.includes('热插拔') || name.includes('清洗刷') || name.includes('剪切') || name.includes('飞线')
+        );
+      };
+
+      const isPermanentOnboardItem = (name, sectionKey) => {
+        const meta = getMeta(name);
+        if (sectionKey === 'End_effector' && (meta.sub_category === 'inherent_wrist_gripper' || name.includes('夹爪'))) {
+          // Keep the inherent wrist gripper in the primary slot so [夹爪持握] renders right beside it.
+          return false;
+        }
+        if (hasBackendMeta && typeof meta.is_permanent_auxiliary === 'boolean') {
+          return meta.is_permanent_auxiliary;
+        }
+        return name.includes('云台') || (name.includes('摄像机') && !name.includes('成像系统')) || name.includes('抓持机械臂');
+      };
+
       const selected = {
-        Mechanical_arm: null,
-        End_effector: null,
-        Visual_sensor: null,
+        Mechanical_arm: new Set(),
+        End_effector: new Set(),
+        Visual_sensor: new Set(),
         Propulsion_module: new Set(),
         Acoustic_sensor: new Set(),
         Navigation_sensor: new Set(),
@@ -1596,11 +1652,7 @@ Please describe your operational requirements directly, or ask the question you 
       sections.forEach(sec => {
         sec.options.forEach(opt => {
           if (existingValues.has(opt)) {
-            if (sec.mode === 'single') {
-              selected[sec.key] = opt;
-            } else {
-              selected[sec.key].add(opt);
-            }
+            selected[sec.key].add(opt);
           }
         });
       });
@@ -1632,9 +1684,9 @@ Please describe your operational requirements directly, or ask the question you 
 
       const getSelectedList = () => {
         const result = [];
-        if (selected.Mechanical_arm) result.push(selected.Mechanical_arm);
-        if (selected.End_effector) result.push(selected.End_effector);
-        if (selected.Visual_sensor) result.push(selected.Visual_sensor);
+        result.push(...Array.from(selected.Mechanical_arm));
+        result.push(...Array.from(selected.End_effector));
+        result.push(...Array.from(selected.Visual_sensor));
         result.push(...Array.from(selected.Propulsion_module));
         result.push(...Array.from(selected.Acoustic_sensor));
         result.push(...Array.from(selected.Navigation_sensor));
@@ -1646,50 +1698,68 @@ Please describe your operational requirements directly, or ask the question you 
       const updateStyles = () => {
         buttonsBySection.forEach((buttons, sectionKey) => {
           buttons.forEach((btn, val) => {
-            const isSelected = selected[sectionKey] instanceof Set
-              ? selected[sectionKey].has(val)
-              : selected[sectionKey] === val;
+            const isSelected = selected[sectionKey].has(val);
             btn.classList.toggle('selected', isSelected);
             btn.textContent = isSelected ? `✓ ${val}` : val;
           });
         });
 
-        // 更新方案 A 对调槽位 UI 状态
+        // 更新方案 A 对调/持握槽位 UI 状态（完全由后端 YAML payload_metadata 驱动）
         exchangeRefsBySection.forEach((refs, sectionKey) => {
-          const activeVal = selected[sectionKey];
-          const hasActive = Boolean(activeVal);
+          const vals = Array.from(selected[sectionKey]);
+          const repVals = vals.filter(v => isSlotReplacementItem(v, sectionKey));
+          const heldVals = vals.filter(v => !isSlotReplacementItem(v, sectionKey) && isGripperHeldItem(v, sectionKey));
+          const addonVals = vals.filter(v => !isSlotReplacementItem(v, sectionKey) && !isGripperHeldItem(v, sectionKey));
+          const sep = currentLang === 'zh' ? '、' : ', ';
 
-          if (sectionKey === 'End_effector' && hasActive) {
-            // 智能识别末端设备物理模式：探头/采样类为夹爪持握，剪切/扭矩/工具类为接口替换
-            const isHolding = activeVal.includes('探头') || activeVal.includes('采样');
-            const isReplaced = !isHolding;
-
-            refs.onboardSlot.classList.toggle('is-replaced', isReplaced);
+          if (repVals.length > 0) {
+            refs.onboardSlot.classList.toggle('is-replaced', true);
             if (refs.onboardBadge) {
-              refs.onboardBadge.className = isHolding ? 'badge-holding' : 'badge-replaced';
-              refs.onboardBadge.textContent = isHolding
-                ? (currentLang === 'zh' ? '[夹爪持握]' : '[Jaw Clamping]')
-                : (currentLang === 'zh' ? '[将被覆盖]' : '[Will Cover]');
+              refs.onboardBadge.className = 'badge-replaced';
+              refs.onboardBadge.textContent = currentLang === 'zh' ? '[将被覆盖]' : '[Will Cover]';
             }
             refs.arrow.classList.add('active');
             refs.targetSlot.classList.add('active');
-            refs.targetValEl.textContent = isHolding
-              ? (currentLang === 'zh' ? `持握: ${activeVal}` : `Clamped: ${activeVal}`)
-              : activeVal;
+            const extras = [...heldVals, ...addonVals];
+            refs.targetValEl.textContent = extras.length > 0
+              ? `${repVals.join(sep)}（+ ${extras.join(sep)}）`
+              : repVals.join(sep);
+          } else if (heldVals.length > 0) {
+            refs.onboardSlot.classList.toggle('is-replaced', false);
+            if (refs.onboardBadge) {
+              refs.onboardBadge.className = 'badge-holding';
+              refs.onboardBadge.textContent = currentLang === 'zh' ? '[夹爪持握]' : '[Jaw Clamping]';
+            }
+            refs.arrow.classList.add('active');
+            refs.targetSlot.classList.add('active');
+            const allHeld = [...heldVals, ...addonVals];
+            refs.targetValEl.textContent = currentLang === 'zh'
+              ? `持握: ${allHeld.join(sep)}`
+              : `Clamped: ${allHeld.join(sep)}`;
+          } else if (addonVals.length > 0) {
+            refs.onboardSlot.classList.toggle('is-replaced', false);
+            const isQuickChangeOnly = sectionKey === 'End_effector'
+              && addonVals.every(v => getMeta(v).sub_category === 'wrist_quick_change_interface');
+            if (refs.onboardBadge) {
+              refs.onboardBadge.className = 'badge-holding';
+              refs.onboardBadge.textContent = isQuickChangeOnly
+                ? (currentLang === 'zh' ? '[腕部快换]' : '[Wrist Adapter]')
+                : (currentLang === 'zh' ? '[增量加装]' : '[Add-on]');
+            }
+            refs.arrow.classList.add('active');
+            refs.targetSlot.classList.add('active');
+            refs.targetValEl.textContent = currentLang === 'zh'
+              ? `增配: ${addonVals.join(sep)}`
+              : `Add-on: ${addonVals.join(sep)}`;
           } else {
-            const isReplaced = hasActive;
-            refs.onboardSlot.classList.toggle('is-replaced', isReplaced);
+            refs.onboardSlot.classList.toggle('is-replaced', false);
             if (refs.onboardBadge) {
               refs.onboardBadge.className = 'badge-replaced';
-              refs.onboardBadge.textContent = isReplaced
-                ? (currentLang === 'zh' ? '[将被覆盖]' : '[Will Cover]')
-                : '';
+              refs.onboardBadge.textContent = '';
             }
-            refs.arrow.classList.toggle('active', isReplaced);
-            refs.targetSlot.classList.toggle('active', isReplaced);
-            refs.targetValEl.textContent = isReplaced
-              ? activeVal
-              : (currentLang === 'zh' ? '未替换 (维持默认)' : 'Default (No Swap)');
+            refs.arrow.classList.remove('active');
+            refs.targetSlot.classList.remove('active');
+            refs.targetValEl.textContent = currentLang === 'zh' ? '未替换 (维持默认)' : 'Default (No Swap)';
           }
         });
 
@@ -1713,25 +1783,26 @@ Please describe your operational requirements directly, or ask the question you 
         cardTitle.textContent = section.title;
         const cardMode = document.createElement('div');
         cardMode.className = 'payload-section-mode';
-        cardMode.textContent = section.mode === 'single'
-          ? (currentLang === 'zh' ? '单选替换' : 'Single Swap')
-          : (currentLang === 'zh' ? '多选' : 'Multiple');
+        cardMode.textContent = section.key === 'End_effector'
+          ? (currentLang === 'zh' ? '夹爪持握 / 腕部扩展' : 'Gripper Held / Wrist')
+          : section.mode === 'single'
+            ? (currentLang === 'zh' ? '单选替换' : 'Single Swap')
+            : (currentLang === 'zh' ? '多选' : 'Multiple');
         cardHeader.appendChild(cardTitle);
         cardHeader.appendChild(cardMode);
         card.appendChild(cardHeader);
 
-        // 方案 A：单选替换类卡片 - 显式通道插槽体系 (Explicit Channel Slot System)
+        // 方案 A：显式通道插槽体系 (Explicit Channel Slot System)
         if (section.mode === 'single') {
           const channelListContainer = document.createElement('div');
           channelListContainer.className = 'payload-channel-list';
 
-          // 识别并拆分主替换通道与常驻辅助通道 (如 云台摄像机)
+          // 依据后端 payload_metadata 拆分主通道与常驻保留通道 (如 云台摄像机、250HP 五功能重型抓持机械臂)
           const primaryOnboard = [];
           const permanentOnboard = [];
 
           section.onboard.forEach(item => {
-            // 云台摄像机等辅助观察设备作为常驻硬件
-            if (item.includes('云台') || item.includes('摄像机') && !item.includes('成像系统')) {
+            if (isPermanentOnboardItem(item, section.key)) {
               permanentOnboard.push(item);
             } else {
               primaryOnboard.push(item);
@@ -1861,11 +1932,22 @@ Please describe your operational requirements directly, or ask the question you 
           btn.className = 'payload-option-btn';
           btn.textContent = val;
           btn.addEventListener('click', () => {
-            if (selected[section.key] instanceof Set) {
-              if (selected[section.key].has(val)) selected[section.key].delete(val);
-              else selected[section.key].add(val);
+            const set = selected[section.key];
+            if (set.has(val)) {
+              set.delete(val);
             } else {
-              selected[section.key] = selected[section.key] === val ? null : val;
+              if (isSlotReplacementItem(val, section.key)) {
+                const targetSlotId = getMeta(val).slot_id || section.key;
+                Array.from(set).forEach(existing => {
+                  if (isSlotReplacementItem(existing, section.key)) {
+                    const existingSlotId = getMeta(existing).slot_id || section.key;
+                    if (existingSlotId === targetSlotId) {
+                      set.delete(existing);
+                    }
+                  }
+                });
+              }
+              set.add(val);
             }
             updateStyles();
           });

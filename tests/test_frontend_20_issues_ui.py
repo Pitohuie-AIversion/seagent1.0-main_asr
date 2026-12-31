@@ -489,3 +489,112 @@ def test_i09_i13_i18_i20_sidebar_payload_card_and_anomaly_e2e(fx_env):
         return pub && pub.disabled === false;
         """
     )
+
+
+def test_subsea_taxonomy_ui_gripper_hold_vs_slot_replace(fx_env):
+    """Verify [夹爪持握] vs [将被覆盖] vs [常驻保留] are driven by backend payload_metadata."""
+    drv = fx_env["driver"]
+    llm = fx_env["llm"]
+    drv.get(fx_env["base_url"] + "/")
+    drv.wait_js("return document.getElementById('messageInput') !== null;")
+
+    llm.queue_plan(make_plan("WRITE"))
+    _send_via_composer(
+        drv,
+        "创建一个采油树控制面板插入任务，水深800米，油田名称陵水17-2，油田经纬度(17.52,110.15)，井口编号B07，"
+        "立式采油树，现在开始，持续三小时，使用通用工作级深海机器人250HP，具体机器人编号WROV-250-001。",
+    )
+    drv.wait_js("return document.querySelector('#seagent-option-chips-bar .payload-selector-panel') !== null;")
+
+    result = drv.js(
+        """
+        const cards = Array.from(document.querySelectorAll('.payload-section-card'));
+        const byTitle = (kw) => cards.find(c => (c.querySelector('.payload-section-title')?.textContent || '').includes(kw));
+        const clickOpt = (card, name) => {
+            const btn = Array.from(card.querySelectorAll('.payload-option-btn'))
+                .find(b => b.textContent.replace(/^✓\\s*/, '').trim() === name);
+            if (!btn) return false;
+            btn.click();
+            return true;
+        };
+        const slotState = (card) => {
+            const onboard = card.querySelector('.payload-exchange-container:not(.readonly-channel) .payload-exchange-slot.onboard');
+            const badge = onboard?.querySelector('.payload-slot-tag span:last-child');
+            const target = card.querySelector('.payload-exchange-slot.target .payload-slot-value');
+            const perm = card.querySelector('.payload-exchange-container.readonly-channel');
+            return {
+                isReplaced: Boolean(onboard && onboard.classList.contains('is-replaced')),
+                badgeClass: badge?.className || '',
+                badgeText: badge?.textContent || '',
+                onboardText: onboard?.querySelector('.payload-slot-value')?.textContent || '',
+                targetText: target?.textContent || '',
+                permBadge: perm?.querySelector('.badge-permanent')?.textContent || '',
+                permText: perm?.textContent || '',
+            };
+        };
+
+        const armCard = byTitle('机械臂');
+        const eeCard = byTitle('末端执行器');
+        const visCard = byTitle('视觉传感器');
+        if (!armCard || !eeCard || !visCard) return { error: 'missing section cards', titles: cards.map(c => c.querySelector('.payload-section-title')?.textContent) };
+
+        // 1. T-handle multi-select holds both tools inside wrist gripper ([夹爪持握], NOT .is-replaced)
+        const cTorque = clickOpt(eeCard, '阀门扭矩工具');
+        const cBrush = clickOpt(eeCard, '旋转清洗刷');
+        const eeHeld = slotState(eeCard);
+
+        // 2. Arm slot swap replaces 多功能液压机械臂 ([将被覆盖]) while 250HP 五功能重型抓持机械臂 stays [常驻保留]
+        const cArm = clickOpt(armCard, '电液机械臂');
+        const armSwap = slotState(armCard);
+
+        // 3. Visual addon 激光标尺 must NOT overwrite 单目水下成像系统, whereas 双目水下成像系统 MUST
+        const cLaser = clickOpt(visCard, '激光标尺');
+        const visLaserOnly = slotState(visCard);
+        const cStereo = clickOpt(visCard, '双目水下成像系统');
+        const visStereo = slotState(visCard);
+
+        // 4. Inspect backend /api/session/state payload_metadata
+        const sid = localStorage.getItem('seagent_session_id');
+        let meta = null;
+        if (sid) {
+            const xhr = new XMLHttpRequest();
+            xhr.open('GET', '/api/session/state?session_id=' + encodeURIComponent(sid), false);
+            xhr.send(null);
+            const data = JSON.parse(xhr.responseText);
+            const pSlot = (data.ui_state?.slots || []).find(s => s.key === 'payload');
+            meta = pSlot?.payload_metadata || null;
+        }
+        return { cTorque, cBrush, eeHeld, cArm, armSwap, cLaser, visLaserOnly, cStereo, visStereo, meta };
+        """
+    )
+    assert "error" not in result, result
+    assert result["cTorque"] is True and result["cBrush"] is True
+    assert result["eeHeld"]["isReplaced"] is False
+    assert result["eeHeld"]["badgeClass"] == "badge-holding"
+    assert "[夹爪持握]" in result["eeHeld"]["badgeText"]
+    assert "机械臂末端夹爪 / 夹具" in result["eeHeld"]["onboardText"]
+    assert "阀门扭矩工具" in result["eeHeld"]["targetText"] and "旋转清洗刷" in result["eeHeld"]["targetText"]
+
+    assert result["cArm"] is True
+    assert result["armSwap"]["isReplaced"] is True
+    assert result["armSwap"]["badgeClass"] == "badge-replaced"
+    assert "[将被覆盖]" in result["armSwap"]["badgeText"]
+    assert "多功能液压机械臂" in result["armSwap"]["onboardText"]
+    assert "[常驻保留]" in result["armSwap"]["permBadge"]
+    assert "五功能重型抓持机械臂" in result["armSwap"]["permText"]
+
+    assert result["cLaser"] is True
+    assert result["visLaserOnly"]["isReplaced"] is False
+    assert "[将被覆盖]" not in result["visLaserOnly"]["badgeText"]
+    assert result["cStereo"] is True
+    assert result["visStereo"]["isReplaced"] is True
+    assert "[将被覆盖]" in result["visStereo"]["badgeText"]
+    assert "激光标尺" in result["visStereo"]["targetText"]
+    assert "[常驻保留]" in result["visStereo"]["permBadge"]
+    assert "云台摄像机" in result["visStereo"]["permText"]
+
+    assert result["meta"] is not None
+    assert result["meta"]["阀门扭矩工具"]["deployment_method"] == "manipulator_t_handle"
+    assert result["meta"]["阀门扭矩工具"]["held_by_gripper"] is True
+    assert result["meta"]["双目水下成像系统"]["mount_mode"] == "slot_replacement"
+    assert result["meta"]["激光标尺"]["mount_mode"] == "addon"

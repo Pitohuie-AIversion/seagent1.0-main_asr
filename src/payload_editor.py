@@ -49,18 +49,202 @@ _KEEP = re.compile(r"保持不变|还是留着|不要改|先别|不要|请勿|�
                    r"如果|假如|假设|是否|能否|可以吗|吗$|还是|或者|[?？]|\b(?:if|without|don't|do not)\b", re.I)
 REPLACEABLE_SINGLE_GROUPS = ("Mechanical_arm", "End_effector", "Visual_sensor")
 
+_V2_CATEGORY_TO_UI_GROUP = {
+    "mechanical_arm": "Mechanical_arm",
+    "end_effector": "End_effector",
+    "visual_sensor": "Visual_sensor",
+    "propulsion_module": "Propulsion_module",
+    "acoustic_sensor": "Acoustic_sensor",
+    "navigation_sensor": "Navigation_sensor",
+    "other_sensor": "Other_sensor",
+    "operation_tool": "Operation_tool",
+}
 
-def is_permanent_auxiliary(name: str) -> bool:
-    """PTZ/auxiliary cameras remain mounted even when the primary imaging sensor is swapped."""
-    return "云台" in name or ("摄像机" in name and "成像系统" not in name)
+
+def _lookup_catalog_entry(label: str, catalog: dict | None) -> dict | None:
+    if not label or not isinstance(catalog, dict):
+        return None
+    token = key(label)
+    if not token:
+        return None
+    for entry in catalog.values():
+        if not isinstance(entry, dict):
+            continue
+        if key(entry.get("name") or "") == token:
+            return entry
+    for entry in catalog.values():
+        if not isinstance(entry, dict):
+            continue
+        for alias in entry.get("aliases") or []:
+            if key(alias) == token:
+                return entry
+    return None
+
+
+def _resolve_item_taxonomy(
+    name: str,
+    *,
+    catalog: dict | None = None,
+    payload_metadata: dict | None = None,
+) -> dict:
+    if isinstance(payload_metadata, dict):
+        if name in payload_metadata and isinstance(payload_metadata[name], dict):
+            return payload_metadata[name]
+        tk = key(name)
+        for mk, mv in payload_metadata.items():
+            if isinstance(mv, dict) and (key(mk) == tk or key(mv.get("canonical_name") or "") == tk):
+                return mv
+    entry = _lookup_catalog_entry(name, catalog)
+    if isinstance(entry, dict):
+        ep = entry.get("engineering_profile") if isinstance(entry.get("engineering_profile"), dict) else {}
+        prereq = ep.get("prerequisites") if isinstance(ep.get("prerequisites"), dict) else {}
+        hl = str(ep.get("hierarchy_level") or "L1_payload")
+        is_mission = bool(ep["is_mission_payload"]) if "is_mission_payload" in ep else (not hl.startswith("L0_"))
+        dm = str(ep.get("deployment_method") or "")
+        mm = str(ep.get("mount_mode") or ("inherent_baseline" if not is_mission else "addon"))
+        return {
+            "canonical_name": entry.get("name") or name,
+            "hierarchy_level": hl,
+            "is_mission_payload": is_mission,
+            "category": str(ep.get("category") or ""),
+            "domain": str(ep.get("domain") or ""),
+            "sub_category": str(ep.get("sub_category") or ""),
+            "parent_subsystem": ep.get("parent_subsystem"),
+            "deployment_method": dm,
+            "mount_mode": mm,
+            "slot_id": ep.get("slot_id"),
+            "held_by_gripper": bool(dm == "manipulator_t_handle" or prereq.get("requires_gripper")),
+            "arm_assisted_contact_mode": bool(prereq.get("arm_assisted_contact_mode")),
+            "requires_arm": bool(prereq.get("requires_arm")),
+            "requires_gripper": bool(prereq.get("requires_gripper")),
+            "is_permanent_auxiliary": bool(not is_mission or dm == "inherent_fixed" or mm == "inherent_baseline"),
+        }
+    return {}
+
+
+def _l0_rejection_message(
+    label: str,
+    catalog: dict | None = None,
+    payload_metadata: dict | None = None,
+) -> str | None:
+    meta = _resolve_item_taxonomy(label, catalog=catalog, payload_metadata=payload_metadata)
+    if not meta:
+        return None
+    hl = str(meta.get("hierarchy_level") or "")
+    if meta.get("is_mission_payload") is False or hl.startswith("L0_"):
+        canon = meta.get("canonical_name") or label
+        dm = str(meta.get("deployment_method") or "")
+        if hl == "L0_platform_mobility" or dm == "platform_mobility":
+            return f"“{canon}”属于平台行走/底盘构型（L0平台固有运动机构），不属于可选任务载荷，不能通过选配清单增减或替换"
+        return f"“{canon}”属于平台基础公用设施（L0平台固有辅助系统），不属于可选任务载荷，不能通过选配清单增减或替换"
+    return None
+
+
+def is_permanent_auxiliary(
+    name: str,
+    *,
+    payload_spec_v2: dict | None = None,
+    payload_metadata: dict | None = None,
+    catalog: dict | None = None,
+) -> bool:
+    """Authoritatively distinguish permanent inherent hardware (e.g. PTZ camera, 5F grabber, wrist gripper) from replaceable slot primaries."""
+    if isinstance(payload_metadata, dict):
+        meta = _resolve_item_taxonomy(name, payload_metadata=payload_metadata)
+        if "is_permanent_auxiliary" in meta:
+            return bool(meta["is_permanent_auxiliary"])
+    if isinstance(payload_spec_v2, dict) and payload_spec_v2:
+        tk = key(name)
+        for scfg in (payload_spec_v2.get("replaceable_slots") or {}).values():
+            if not isinstance(scfg, dict):
+                continue
+            slot_names = [scfg.get("default"), *(scfg.get("alternatives") or [])]
+            if any(isinstance(s, str) and key(s) == tk for s in slot_names):
+                return False
+        for items in (payload_spec_v2.get("inherent") or {}).values():
+            if isinstance(items, list) and any(isinstance(s, str) and key(s) == tk for s in items):
+                return True
+    if isinstance(catalog, dict) and catalog:
+        meta = _resolve_item_taxonomy(name, catalog=catalog)
+        if meta:
+            if meta.get("mount_mode") == "slot_replacement" or meta.get("deployment_method") == "replaceable_slot":
+                return False
+            if meta.get("deployment_method") == "inherent_fixed" or meta.get("mount_mode") == "inherent_baseline":
+                return True
+    return "云台" in name or ("摄像机" in name and "成像系统" not in name) or "抓持机械臂" in name
+
+
+def _find_onboard_gripper(
+    onboard_groups: dict | None,
+    payload_spec_v2: dict | None = None,
+    catalog: dict | None = None,
+    payload_metadata: dict | None = None,
+) -> str | None:
+    candidates: list[str] = []
+    if isinstance(onboard_groups, dict):
+        for item in onboard_groups.get("End_effector") or []:
+            if isinstance(item, str) and item.strip():
+                candidates.append(item)
+    if isinstance(payload_spec_v2, dict):
+        for item in ((payload_spec_v2.get("inherent") or {}).get("end_effector")) or []:
+            if isinstance(item, str) and item.strip() and item not in candidates:
+                candidates.append(item)
+    for cand in candidates:
+        meta = _resolve_item_taxonomy(cand, catalog=catalog, payload_metadata=payload_metadata)
+        if meta.get("sub_category") == "inherent_wrist_gripper" or "夹爪" in cand:
+            return cand
+    return candidates[0] if candidates else None
+
+
+def compute_gripper_held_tools(
+    selected_payloads: list[str] | tuple[str, ...] | None,
+    onboard_groups: dict | None,
+    *,
+    payload_spec_v2: dict | None = None,
+    catalog: dict | None = None,
+    payload_metadata: dict | None = None,
+) -> list[dict]:
+    """Identify selected ISO 13628-8 T-handle / gripper-held tools without replacing the inherent wrist gripper."""
+    if not selected_payloads:
+        return []
+    gripper = _find_onboard_gripper(
+        onboard_groups,
+        payload_spec_v2=payload_spec_v2,
+        catalog=catalog,
+        payload_metadata=payload_metadata,
+    )
+    if not gripper:
+        return []
+    held: list[dict] = []
+    for item in selected_payloads:
+        if not isinstance(item, str) or not item.strip():
+            continue
+        meta = _resolve_item_taxonomy(item, catalog=catalog, payload_metadata=payload_metadata)
+        dm = str(meta.get("deployment_method") or "")
+        if meta.get("held_by_gripper") or dm == "manipulator_t_handle":
+            ui_group = _V2_CATEGORY_TO_UI_GROUP.get(str(meta.get("category") or "").lower(), "End_effector")
+            held.append({
+                "group": ui_group,
+                "gripper": gripper,
+                "tool": item,
+                "deployment_method": dm or "manipulator_t_handle",
+            })
+    return held
 
 
 def compute_onboard_replacements(
     selected_payloads: list[str] | tuple[str, ...] | None,
     onboard_groups: dict | None,
     supported_groups: dict | None,
+    *,
+    payload_spec_v2: dict | None = None,
+    catalog: dict | None = None,
+    payload_metadata: dict | None = None,
 ) -> tuple[dict, list[dict]]:
-    """Compute effective onboard groups and explicit single-channel replacements."""
+    """Compute effective onboard groups and explicit mutually-exclusive slot replacements driven by YAML SSOT.
+
+    ISO 13628-8 T-handle tools (manipulator_t_handle) and auxiliary addons never replace the inherent wrist gripper
+    or primary onboard imaging/arm hardware.
+    """
     effective = {
         k: (list(v) if isinstance(v, list) else v)
         for k, v in (onboard_groups or {}).items()
@@ -69,34 +253,144 @@ def compute_onboard_replacements(
     if not selected_payloads or not isinstance(supported_groups, dict):
         return effective, replacements
     selected_list = [str(item) for item in selected_payloads if isinstance(item, str) and item.strip()]
-    for group in REPLACEABLE_SINGLE_GROUPS:
+
+    # Path 1: Authoritative per-robot payload_spec_v2.replaceable_slots
+    rslots = payload_spec_v2.get("replaceable_slots") if isinstance(payload_spec_v2, dict) else None
+    if isinstance(rslots, dict) and rslots:
+        for scfg in rslots.values():
+            if not isinstance(scfg, dict):
+                continue
+            group = _V2_CATEGORY_TO_UI_GROUP.get(str(scfg.get("category") or "").lower())
+            if not group:
+                continue
+            ob_items = effective.get(group)
+            if not isinstance(ob_items, list) or not ob_items:
+                continue
+            default_item = scfg.get("default")
+            alts = [x for x in (scfg.get("alternatives") or []) if isinstance(x, str) and x.strip()]
+            if not default_item or not alts:
+                continue
+            alt_keys = {key(x): x for x in alts}
+            matched = []
+            for s in selected_list:
+                sk = key(s)
+                if sk in alt_keys:
+                    matched.append(alt_keys[sk])
+                    continue
+                s_meta = _resolve_item_taxonomy(s, catalog=catalog, payload_metadata=payload_metadata)
+                ck = key(s_meta.get("canonical_name") or "")
+                if ck and ck in alt_keys:
+                    matched.append(alt_keys[ck])
+            if not matched:
+                continue
+            replacement = matched[-1]
+            def_k = key(default_item)
+            replaced = [x for x in ob_items if isinstance(x, str) and key(x) == def_k]
+            if not replaced:
+                continue
+            updated: list[str] = []
+            inserted = False
+            for x in ob_items:
+                if isinstance(x, str) and key(x) == def_k:
+                    if not inserted:
+                        updated.append(replacement)
+                        inserted = True
+                else:
+                    updated.append(x)
+            effective[group] = updated
+            replacements.append({"group": group, "replaced": replaced, "replacement": replacement})
+        return effective, replacements
+
+    # Path 2: Metadata/catalog-driven slot_replacement check (when payload_spec_v2 wasn't supplied)
+    has_taxonomy = bool(payload_metadata or catalog)
+    candidate_groups = ("Mechanical_arm", "Visual_sensor", "Operation_tool", "Acoustic_sensor", "End_effector") if has_taxonomy else ("Mechanical_arm", "Visual_sensor")
+    for group in candidate_groups:
         sup_items = supported_groups.get(group)
         ob_items = effective.get(group)
         if not isinstance(sup_items, list) or not isinstance(ob_items, list):
             continue
         sup_keys = {key(x): x for x in sup_items if isinstance(x, str)}
-        matched = [sup_keys[key(s)] for s in selected_list if key(s) in sup_keys]
+        matched = []
+        for s in selected_list:
+            if key(s) not in sup_keys:
+                continue
+            canon_sup = sup_keys[key(s)]
+            if has_taxonomy:
+                meta = _resolve_item_taxonomy(canon_sup, catalog=catalog, payload_metadata=payload_metadata)
+                if meta:
+                    if meta.get("deployment_method") == "manipulator_t_handle" or meta.get("held_by_gripper"):
+                        continue
+                    if meta.get("mount_mode") != "slot_replacement" and meta.get("deployment_method") != "replaceable_slot":
+                        continue
+            elif group == "Visual_sensor" and "成像系统" not in canon_sup:
+                continue
+            matched.append(canon_sup)
         if not matched:
             continue
         replacement = matched[-1]
-        primary = [x for x in ob_items if isinstance(x, str) and not is_permanent_auxiliary(x)]
-        permanent = [x for x in ob_items if isinstance(x, str) and is_permanent_auxiliary(x)]
+        primary = [
+            x for x in ob_items
+            if isinstance(x, str)
+            and not is_permanent_auxiliary(
+                x,
+                payload_spec_v2=payload_spec_v2,
+                payload_metadata=payload_metadata,
+                catalog=catalog,
+            )
+        ]
+        permanent = [
+            x for x in ob_items
+            if isinstance(x, str)
+            and is_permanent_auxiliary(
+                x,
+                payload_spec_v2=payload_spec_v2,
+                payload_metadata=payload_metadata,
+                catalog=catalog,
+            )
+        ]
         if primary:
             effective[group] = [replacement, *permanent]
             replacements.append({"group": group, "replaced": primary, "replacement": replacement})
     return effective, replacements
 
 
-def format_onboard_summary(robot: dict, selected_payloads: list[str] | None) -> str:
-    """Format an authoritative summary separating onboard payloads, replacements and optional addons."""
+def format_onboard_summary(
+    robot: dict,
+    selected_payloads: list[str] | None,
+    *,
+    catalog: dict | None = None,
+) -> str:
+    """Format an authoritative summary separating L0 mobility, L1 inherent baseline, slot replacements, gripper-held tools and addons."""
     onboard_groups = robot.get("onboard_payload_groups") or {}
     supported_groups = robot.get("payload_groups") or {}
-    effective_groups, replacements = compute_onboard_replacements(selected_payloads, onboard_groups, supported_groups)
+    ps2 = robot.get("payload_spec_v2") if isinstance(robot.get("payload_spec_v2"), dict) else None
+    pmeta = robot.get("payload_metadata") if isinstance(robot.get("payload_metadata"), dict) else None
+    effective_groups, replacements = compute_onboard_replacements(
+        selected_payloads,
+        onboard_groups,
+        supported_groups,
+        payload_spec_v2=ps2,
+        catalog=catalog,
+        payload_metadata=pmeta,
+    )
+    held_tools = compute_gripper_held_tools(
+        selected_payloads,
+        onboard_groups,
+        payload_spec_v2=ps2,
+        catalog=catalog,
+        payload_metadata=pmeta,
+    )
     eq_name = robot.get("full_name") or "当前设备"
-    active_onboard = []
+    active_onboard: list[str] = []
+    l0_platform_items: list[str] = []
     for items in effective_groups.values():
         if isinstance(items, list):
             for x in items:
+                meta = _resolve_item_taxonomy(x, catalog=catalog, payload_metadata=pmeta)
+                if meta and (meta.get("is_mission_payload") is False or str(meta.get("hierarchy_level") or "").startswith("L0_")):
+                    if x not in l0_platform_items:
+                        l0_platform_items.append(x)
+                    continue
                 if x not in active_onboard:
                     active_onboard.append(x)
     if not active_onboard:
@@ -108,8 +402,13 @@ def format_onboard_summary(robot: dict, selected_payloads: list[str] | None) -> 
     ]
     parts = [f"【{eq_name}】"]
     parts.append("当前固有/主搭载载荷：" + ("、".join(active_onboard) if active_onboard else "无") + "。")
+    if l0_platform_items:
+        parts.append("平台固有行走/公用机构（L0，非任务选配）：" + "、".join(l0_platform_items) + "。")
     if rep_notes:
         parts.append("替换关系：" + "；".join(rep_notes) + "。")
+    if held_tools:
+        t_names = "、".join(h["tool"] for h in held_tools)
+        parts.append(f"夹爪持握作业工具：{t_names}（由原装{held_tools[0]['gripper']}持握，原装夹爪保留）。")
     parts.append("支持增配或替换的选装载荷：" + ("、".join(supported) if supported else "无") + "。")
     parts.append("当前已选选装/替换载荷：" + describe(selected_payloads or []) + "。")
     return "".join(parts)
@@ -238,9 +537,10 @@ def parse_request(text, catalog):
             if re.search(r"(?:稍后|以后|待定|再选|还没决定|先不选|过会)", part):
                 read = "hold"
                 continue
-            if re.search(r"携带了哪些|当前有哪些工具|查.*(?:清单|工具)|现在.+工具|工具清单是什么|带了什么工具|"
-                         r"固有载荷|选装载荷|自带.*(?:载荷|工具)|已(?:经)?搭载.*(?:载荷|工具)|原装.*(?:载荷|工具)|"
-                         r"增配.*(?:载荷|工具)|哪些.*(?:载荷|工具)|(?:载荷|工具).*哪些", part):
+            if (not (_REPLACE.fullmatch(part) or _REMOVE.fullmatch(part) or _SET.fullmatch(part))
+                    and re.search(r"携带了哪些|当前有哪些工具|查.*(?:清单|工具)|现在.+工具|工具清单是什么|带了什么工具|"
+                                  r"固有载荷|选装载荷|自带.*(?:载荷|工具)|已(?:经)?搭载.*(?:载荷|工具)|原装.*(?:载荷|工具)|"
+                                  r"增配.*(?:载荷|工具)|哪些.*(?:载荷|工具)|(?:载荷|工具).*哪些", part)):
                 read = "query"
                 continue
             if _KEEP.search(part):
@@ -297,58 +597,192 @@ def _resolver(field, catalog):
     return resolve
 
 
-def _replaceable_group_for_onboard(label: str, onboard_groups: dict, catalog: dict) -> tuple[str | None, str | None]:
-    """Return (group, canonical_name) if label matches a replaceable primary onboard item."""
+def _build_slot_index(
+    onboard_groups: dict,
+    supported_groups: dict,
+    payload_spec_v2: dict | None,
+    catalog: dict | None,
+    payload_metadata: dict | None,
+) -> tuple[dict[str, tuple[str, set[str]]], dict[str, str]]:
+    """Return (onboard_default_key -> (slot_id, alt_keys), supported_item_key -> slot_id)."""
+    default_to_slot: dict[str, tuple[str, set[str]]] = {}
+    item_to_slot: dict[str, str] = {}
+
+    rslots = payload_spec_v2.get("replaceable_slots") if isinstance(payload_spec_v2, dict) else None
+    if isinstance(rslots, dict) and rslots:
+        for sid, scfg in rslots.items():
+            if not isinstance(scfg, dict):
+                continue
+            default_item = scfg.get("default")
+            alts = [x for x in (scfg.get("alternatives") or []) if isinstance(x, str) and x.strip()]
+            alt_keys = {key(a) for a in alts}
+            if default_item:
+                default_to_slot[key(default_item)] = (str(sid), alt_keys)
+            for a in alts:
+                item_to_slot[key(a)] = str(sid)
+        return default_to_slot, item_to_slot
+
+    # Fallback: build slots from payload_metadata / catalog slot_id when payload_spec_v2 wasn't provided
+    has_taxonomy = bool(payload_metadata or catalog)
+    slot_alts: dict[str, set[str]] = {}
+    for grp, items in (supported_groups or {}).items():
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if not isinstance(item, str):
+                continue
+            meta = _resolve_item_taxonomy(item, catalog=catalog, payload_metadata=payload_metadata)
+            if has_taxonomy and meta:
+                if meta.get("mount_mode") == "slot_replacement" or meta.get("deployment_method") == "replaceable_slot":
+                    sid = str(meta.get("slot_id") or grp)
+                    item_to_slot[key(item)] = sid
+                    slot_alts.setdefault(sid, set()).add(key(item))
+            elif not has_taxonomy and grp in ("Mechanical_arm", "Visual_sensor"):
+                if grp == "Visual_sensor" and "成像系统" not in item:
+                    continue
+                item_to_slot[key(item)] = grp
+                slot_alts.setdefault(grp, set()).add(key(item))
+
+    for grp, items in (onboard_groups or {}).items():
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if not isinstance(item, str):
+                continue
+            if is_permanent_auxiliary(item, payload_spec_v2=payload_spec_v2, payload_metadata=payload_metadata, catalog=catalog):
+                continue
+            meta = _resolve_item_taxonomy(item, catalog=catalog, payload_metadata=payload_metadata)
+            if has_taxonomy and meta:
+                if meta.get("mount_mode") == "slot_replacement" or meta.get("deployment_method") == "replaceable_slot":
+                    sid = str(meta.get("slot_id") or grp)
+                    if sid in slot_alts:
+                        default_to_slot[key(item)] = (sid, slot_alts[sid])
+            elif not has_taxonomy and grp in ("Mechanical_arm", "Visual_sensor") and grp in slot_alts:
+                default_to_slot[key(item)] = (grp, slot_alts[grp])
+    return default_to_slot, item_to_slot
+
+
+def _match_replaceable_onboard_slot(
+    label: str,
+    onboard_groups: dict,
+    default_to_slot: dict[str, tuple[str, set[str]]],
+    catalog: dict | None,
+) -> tuple[str | None, set[str]]:
     token = key(label)
-    for group in REPLACEABLE_SINGLE_GROUPS:
-        ob_items = onboard_groups.get(group)
-        if not isinstance(ob_items, list):
-            continue
-        primary = [x for x in ob_items if isinstance(x, str) and not is_permanent_auxiliary(x)]
-        if not primary:
-            continue
+    if token in default_to_slot:
+        return default_to_slot[token]
+    entry = _lookup_catalog_entry(label, catalog)
+    if entry and key(entry.get("name") or "") in default_to_slot:
+        return default_to_slot[key(entry["name"])]
+    onboard_defaults = [
+        item
+        for items in (onboard_groups or {}).values()
+        if isinstance(items, list)
+        for item in items
+        if isinstance(item, str) and key(item) in default_to_slot
+    ]
+    if onboard_defaults:
         try:
-            resolved = _resolver({"allowed_values": primary}, catalog)(label)
-            return group, resolved
+            resolved = _resolver({"allowed_values": onboard_defaults}, catalog or {})(label)
+            if key(resolved) in default_to_slot:
+                return default_to_slot[key(resolved)]
         except InvalidEdit:
-            for item in primary:
-                if key(item) == token:
-                    return group, item
-    return None, None
+            pass
+    return None, set()
 
 
-def _single_group_for_supported(item_name: str, supported_groups: dict) -> str | None:
-    token = key(item_name)
-    for group in REPLACEABLE_SINGLE_GROUPS:
-        items = supported_groups.get(group)
-        if isinstance(items, list) and any(key(x) == token for x in items if isinstance(x, str)):
-            return group
-    return None
+def _is_inherent_wrist_gripper(
+    label: str,
+    onboard_groups: dict,
+    payload_spec_v2: dict | None,
+    catalog: dict | None,
+    payload_metadata: dict | None,
+) -> bool:
+    gripper = _find_onboard_gripper(
+        onboard_groups,
+        payload_spec_v2=payload_spec_v2,
+        catalog=catalog,
+        payload_metadata=payload_metadata,
+    )
+    if not gripper:
+        return False
+    tk = key(label)
+    if tk == key(gripper):
+        return True
+    meta = _resolve_item_taxonomy(label, catalog=catalog, payload_metadata=payload_metadata)
+    return bool(meta.get("sub_category") == "inherent_wrist_gripper")
 
 
 def evaluate(edits, original, field, catalog):
-    """Resolve deletion targets against old names or replaceable onboard channels, additions against new device."""
+    """Resolve deletion targets against old names or replaceable onboard slots, enforcing L0/T-handle/slot semantics."""
     resolve = _resolver(field, catalog)
     result = list(original)
-    onboard = {key(item) for item in field.get("onboard_payloads", [])}
+    onboard_list = list(field.get("onboard_payloads") or [])
+    onboard = {key(item) for item in onboard_list}
+    for ob_item in onboard_list:
+        ob_meta = _resolve_item_taxonomy(ob_item, catalog=catalog, payload_metadata=field.get("payload_metadata"))
+        if ob_meta.get("canonical_name"):
+            onboard.add(key(ob_meta["canonical_name"]))
     onboard_groups = field.get("onboard_payload_groups") or {}
     supported_groups = field.get("payload_groups") or {}
+    ps2 = field.get("payload_spec_v2") if isinstance(field.get("payload_spec_v2"), dict) else None
+    pmeta = field.get("payload_metadata") if isinstance(field.get("payload_metadata"), dict) else None
+    default_to_slot, item_to_slot = _build_slot_index(
+        onboard_groups, supported_groups, ps2, catalog, pmeta
+    )
+
+    def _is_in_onboard(label: str) -> bool:
+        tk = key(label)
+        if tk in onboard:
+            return True
+        entry = _lookup_catalog_entry(label, catalog)
+        return bool(entry and key(entry.get("name") or "") in onboard)
+
     for edit in edits:
-        onboard_replace_groups: set[str] = set()
+        # 1. Reject L0 platform mobility/utility items immediately with clear engineering reason
+        for label in (*edit.targets, *edit.items):
+            l0_msg = _l0_rejection_message(label, catalog=catalog, payload_metadata=pmeta)
+            if l0_msg:
+                raise InvalidEdit(l0_msg)
+
+        onboard_replace_slots: set[str] = set()
+        wrist_quick_change_replace = False
         if edit.action == "replace":
             for label in edit.targets:
-                grp, _ = _replaceable_group_for_onboard(label, onboard_groups, catalog)
-                if grp and label not in original:
-                    onboard_replace_groups.add(grp)
-                elif key(label) in onboard and label not in original:
+                slot_id, _ = _match_replaceable_onboard_slot(label, onboard_groups, default_to_slot, catalog)
+                if slot_id and label not in original:
+                    onboard_replace_slots.add(slot_id)
+                elif _is_inherent_wrist_gripper(label, onboard_groups, ps2, catalog, pmeta) and label not in original:
+                    # Explicit swap targeting the inherent wrist gripper:
+                    # allow wrist quick-change adapter; reject T-handle tools with ISO 13628-8 explanation.
+                    item_metas = [
+                        _resolve_item_taxonomy(it, catalog=catalog, payload_metadata=pmeta)
+                        for it in edit.items
+                    ]
+                    if item_metas and all(m.get("sub_category") == "wrist_quick_change_interface" for m in item_metas):
+                        wrist_quick_change_replace = True
+                    else:
+                        t_handle_item = next(
+                            (m for m in item_metas if m.get("deployment_method") == "manipulator_t_handle" or m.get("held_by_gripper")),
+                            None,
+                        )
+                        if t_handle_item:
+                            cname = t_handle_item.get("canonical_name") or edit.items[0]
+                            raise InvalidEdit(
+                                f"“{cname}”属于 ISO 13628-8 T型手柄工具，由固有“机械臂末端夹爪 / 夹具”持握作业，"
+                                f"无需拆除替换原装夹爪；如需携带请直接添加“{cname}”"
+                            )
+                        raise InvalidEdit(f"“{label}”是该设备的固有载荷，不能通过选配清单增减或替换")
+                elif _is_in_onboard(label) and label not in original:
                     raise InvalidEdit(f"“{label}”是该设备的固有载荷，不能通过选配清单增减或替换")
             for label in edit.items:
-                if key(label) in onboard and label not in original:
+                if _is_in_onboard(label) and label not in original:
                     raise InvalidEdit(f"“{label}”是该设备的固有载荷，不能通过选配清单增减或替换")
         else:
             for label in (*edit.targets, *edit.items):
-                if key(label) in onboard and label not in original:
+                if _is_in_onboard(label) and label not in original:
                     raise InvalidEdit(f"“{label}”是该设备的固有载荷，不能通过选配清单增减或替换")
+
         if edit.action == "all":
             result = list(field.get("allowed_values") or [])
             if not result:
@@ -362,11 +796,11 @@ def evaluate(edits, original, field, catalog):
             targets = edit.targets if edit.action == "replace" else edit.items
             for label in targets:
                 if edit.action == "replace":
-                    grp, _ = _replaceable_group_for_onboard(label, onboard_groups, catalog)
-                    if grp and label not in result:
-                        # Remove any previously selected replacement in the same single-select channel.
-                        sup_keys = {key(x) for x in (supported_groups.get(grp) or []) if isinstance(x, str)}
-                        result = [r for r in result if key(r) not in sup_keys]
+                    slot_id, alt_keys = _match_replaceable_onboard_slot(label, onboard_groups, default_to_slot, catalog)
+                    if slot_id and label not in result:
+                        result = [r for r in result if key(r) not in alt_keys]
+                        continue
+                    if wrist_quick_change_replace and _is_inherent_wrist_gripper(label, onboard_groups, ps2, catalog, pmeta) and label not in result:
                         continue
                 try:
                     target = selected(label)
@@ -382,19 +816,17 @@ def evaluate(edits, original, field, catalog):
             try:
                 resolved = [resolve(label)]
             except InvalidEdit:
-                # A space may be part of one official name. Try it as a list
-                # separator only when every complete piece resolves uniquely.
                 pieces = re.split(r"\s+", label.strip())
                 if len(pieces) < 2:
                     raise
                 resolved = [resolve(piece) for piece in pieces]
             for item in resolved:
-                item_grp = _single_group_for_supported(item, supported_groups)
-                if onboard_replace_groups and item_grp not in onboard_replace_groups:
+                item_slot = item_to_slot.get(key(item))
+                if onboard_replace_slots and item_slot not in onboard_replace_slots:
                     raise InvalidEdit(f"“{item}”与待替换的原装载荷不属于同一可替换通道")
-                if item_grp:
-                    sup_keys = {key(x) for x in (supported_groups.get(item_grp) or []) if isinstance(x, str)}
-                    result = [r for r in result if key(r) not in sup_keys]
+                if item_slot:
+                    same_slot_keys = {k for k, sid in item_to_slot.items() if sid == item_slot}
+                    result = [r for r in result if key(r) not in same_slot_keys]
                 if item not in result:
                     result.append(item)
     # Also validate unchanged items. Changing the parent must never silently
@@ -406,7 +838,7 @@ def describe(items):
     return "、".join(items) if items else "无"
 
 
-def receipt(old, new, replacements=None):
+def receipt(old, new, replacements=None, held_by_gripper=None):
     added = [item for item in new if item not in old]
     removed = [item for item in old if item not in new]
     kept = [item for item in new if item in old]
@@ -416,6 +848,14 @@ def receipt(old, new, replacements=None):
         f"已用{rep['replacement']}替换原装{'、'.join(rep['replaced'])}"
         for rep in (replacements or [])
     ]
+    t_handle_held = [
+        h for h in (held_by_gripper or [])
+        if isinstance(h, dict) and h.get("deployment_method") == "manipulator_t_handle" and h.get("tool") in new
+    ]
+    if t_handle_held:
+        tools_txt = "、".join(h["tool"] for h in t_handle_held)
+        gripper_name = t_handle_held[0].get("gripper") or "机械臂末端夹爪 / 夹具"
+        rep_notes.append(f"{tools_txt}由原装{gripper_name}持握作业（原装夹爪保留）")
     prefix = ("；".join(rep_notes) + "。") if rep_notes else ""
     if not old and new:
         return prefix + "当前携带工具：" + describe(new) + "。"

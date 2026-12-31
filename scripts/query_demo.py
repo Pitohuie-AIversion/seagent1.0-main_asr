@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """
-水下机器人知识库（v2.2）检索、旧协议转译、口语路由与单机配载合成参考实现
+水下机器人知识库（v2.2）检索、旧协议转译、四层载荷分类、口语路由与单机配载合成参考实现
 运行方式：
     python3 scripts/query_demo.py
 """
-import re
 from pathlib import Path
 import yaml
 
@@ -26,8 +25,9 @@ class RobotKnowledgeBase:
         self.variants = self.raw["model_variants"]
         self.units = self.raw["fleet_units"]
         self.redirects = self.raw.get("legacy_redirects", {})
+        self.payload_taxonomy = self.raw.get("payload_taxonomy", {})
 
-        # 构建归一化口语别名索引
+        # 构建归一化口语别名索引（机器人 4 层）
         self.alias_index = {}
         for tier, tmap in [
             ("class", self.classes),
@@ -46,8 +46,31 @@ class RobotKnowledgeBase:
             for old_k, new_k in self.redirects.get("key_aliases", {}).get(tier_plural, {}).items():
                 self.alias_index[normalize_text(old_k)] = (tier_singular, new_k)
 
+        # 构建载荷规范名与别名索引（涵盖 L1 任务载荷 + L0 平台条目）
+        self.payload_alias_index = {}
+        for pname, pentry in self.payload_taxonomy.items():
+            self.payload_alias_index[normalize_text(pname)] = pname
+            for a in pentry.get("aliases") or []:
+                self.payload_alias_index[normalize_text(a)] = pname
+        for old_p, new_p in (self.redirects.get("payload_name_aliases") or {}).items():
+            self.payload_alias_index[normalize_text(old_p)] = new_p
+
     def resolve_query(self, text: str):
         return self.alias_index.get(normalize_text(text))
+
+    def resolve_payload_name(self, text: str) -> str:
+        return self.payload_alias_index.get(normalize_text(text), text)
+
+    def get_payload_taxonomy_entry(self, name: str) -> dict | None:
+        canonical = self.resolve_payload_name(name)
+        entry = self.payload_taxonomy.get(canonical)
+        if entry is None:
+            return None
+        return {"name": canonical, **entry}
+
+    def is_mission_payload(self, name: str) -> bool:
+        entry = self.get_payload_taxonomy_entry(name)
+        return bool(entry and entry.get("is_mission_payload", False))
 
     def get_unit_online_payloads(self, unit_id: str) -> set:
         unit = self.units[unit_id]
@@ -83,9 +106,19 @@ class RobotKnowledgeBase:
             else:
                 exp_classes.add(c)
 
-        # 载荷旧名称转译
-        p_alias = self.redirects.get("payload_name_aliases", {})
-        req_p = [p_alias.get(p, p) for p in required_payloads]
+        # 载荷旧名称转译与 L0 非任务载荷拦截
+        req_p = []
+        rejected_l0 = []
+        for p in required_payloads:
+            canonical = self.resolve_payload_name(p)
+            entry = self.payload_taxonomy.get(canonical)
+            if entry is not None and not entry.get("is_mission_payload", True):
+                rejected_l0.append(canonical)
+                continue
+            req_p.append(canonical)
+
+        if rejected_l0:
+            return []
 
         results = []
         for vk, vnode in self.variants.items():
@@ -120,7 +153,7 @@ class RobotKnowledgeBase:
                 if b_d is None:
                     unverified.append("max_burial_depth_m")
 
-            # 3. 校验载荷（区分当前即刻在线 vs 甲板加装 vs 工位拆旧换新）
+            # 3. 校验载荷（区分当前即刻在线 vs 甲板加装/工具篮持握 vs 工位拆旧换新）
             ps = vnode["payload_spec"]
             inh_set = {x for items in ps["inherent"].values() for x in items}
             add_set = {x for items in ps["addons"].values() for x in items}
@@ -136,13 +169,22 @@ class RobotKnowledgeBase:
             possible = True
             deck_addons_needed = []
             deck_swaps_needed = {}
+            t_handle_tools_held = []
+            recommended_companions = []
             used_slots = {}
 
             for p in expanded_req_p:
+                t_meta = self.payload_taxonomy.get(p) or {}
                 if p in inh_set:
                     continue
                 if p in add_set:
                     deck_addons_needed.append(p)
+                    if t_meta.get("deployment_method") == "manipulator_t_handle":
+                        t_handle_tools_held.append(p)
+                    for comp in t_meta.get("recommended_companion_tools") or []:
+                        cname = comp["name"] if isinstance(comp, dict) else comp
+                        if cname not in expanded_req_p and (cname in inh_set or cname in add_set) and cname not in recommended_companions:
+                            recommended_companions.append(cname)
                     continue
                 matched_slot = None
                 for slot_id, scfg in slots.items():
@@ -170,6 +212,8 @@ class RobotKnowledgeBase:
                     "weight_kg": hp["physical_spec"]["weight_in_air_kg"] or 999999,
                     "deck_addons_needed": deck_addons_needed,
                     "deck_swaps_needed": deck_swaps_needed,
+                    "t_handle_tools_held_by_gripper": t_handle_tools_held,
+                    "recommended_companion_tools": recommended_companions,
                     "unverified_fields": unverified,
                 }
             )
@@ -209,4 +253,16 @@ if __name__ == "__main__":
         required_payloads=["旋转清洗刷", "电磁检测传感器", "液压飞线插拔工具"],
     )
     for r in res4:
-        print(f"  推荐：{r['full_name']} | 自动补齐耦合依赖后的甲板加装单：{r['deck_addons_needed']}")
+        print(
+            f"  推荐：{r['full_name']} | 自动补齐耦合依赖后的甲板加装单：{r['deck_addons_needed']} | "
+            f"夹爪持握 T 柄工装：{r['t_handle_tools_held_by_gripper']} | 推荐伴随工装：{r['recommended_companion_tools']}"
+        )
+
+    print("\n=== 演示 5：四层海工分类、旧名转译、L0 拦截与 NORSOK U-102 伴随工装 ===")
+    for p in ["USBL定位系统", "声学应答器", "六维力/力矩传感器", "水下定位信标", "ROV液压热插拔接头", "履带模块", "LED水下照明灯"]:
+        entry = kb.get_payload_taxonomy_entry(p)
+        print(
+            f"  '{p}' -> 规范名='{entry['name']}' | level={entry['hierarchy_level']} | "
+            f"mission={entry['is_mission_payload']} | domain={entry['domain']} | "
+            f"sub={entry['sub_category']} | deploy={entry['deployment_method']}"
+        )

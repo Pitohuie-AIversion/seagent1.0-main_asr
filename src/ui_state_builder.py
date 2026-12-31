@@ -288,15 +288,39 @@ def _build_slots(
                 if isinstance(payload_groups, dict):
                     slot_entry["payload_groups"] = payload_groups
                 onboard_payload_groups = robot.get("onboard_payload_groups") if robot else None
+                ps2 = robot.get("payload_spec_v2") if isinstance(robot, dict) else None
+                catalog = (getattr(manager.kb, "assets", {}) or {}).get("payload_catalog") or {}
+                hierarchy = (
+                    manager.kb.resolve_payload_hierarchy(robot)
+                    if robot and hasattr(manager.kb, "resolve_payload_hierarchy")
+                    else {}
+                )
+                payload_metadata = hierarchy.get("payload_metadata") or {}
+                if payload_metadata:
+                    slot_entry["payload_metadata"] = payload_metadata
+                if hierarchy.get("l0_platform_context"):
+                    slot_entry["l0_platform_context"] = hierarchy["l0_platform_context"]
                 if isinstance(onboard_payload_groups, dict):
+                    selected_list = slot_val if isinstance(slot_val, list) else []
                     effective_onboard, replacements = payload_editor.compute_onboard_replacements(
-                        slot_val if isinstance(slot_val, list) else [],
+                        selected_list,
                         onboard_payload_groups,
                         payload_groups if isinstance(payload_groups, dict) else {},
+                        payload_spec_v2=ps2 if isinstance(ps2, dict) else None,
+                        catalog=catalog,
+                        payload_metadata=payload_metadata,
+                    )
+                    held_by_gripper = payload_editor.compute_gripper_held_tools(
+                        selected_list,
+                        onboard_payload_groups,
+                        payload_spec_v2=ps2 if isinstance(ps2, dict) else None,
+                        catalog=catalog,
+                        payload_metadata=payload_metadata,
                     )
                     slot_entry["base_onboard_payload_groups"] = copy.deepcopy(onboard_payload_groups)
                     slot_entry["onboard_payload_groups"] = effective_onboard
                     slot_entry["payload_replacements"] = replacements
+                    slot_entry["payload_gripper_held"] = held_by_gripper
             except Exception as exc:
                 logger.debug("build_frontend_ui_state: payload_groups unavailable: %s", exc)
         basis = getattr(manager, "field_basis", {}).get(key)

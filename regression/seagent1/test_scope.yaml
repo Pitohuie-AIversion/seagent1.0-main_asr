@@ -143,6 +143,7 @@ modules:
   - tests/test_slot_collection_telemetry_deferral.py
   - tests/test_state_status_enum_and_curl.py
   - tests/test_slot_consistency.py
+  - tests/test_subsea_taxonomy_alignment.py
   - tests/test_slot_store_snapshot_contract.py
   - tests/test_src_p0_p1_repairs.py
   - tests/test_src_types_routing.py

@@ -11,6 +11,7 @@ output_builder.py — 标准 JSON 构建器 & 完整性检查器
 - 唯一例外：type=coord 的字段值为 {"lat": float, "lon": float}
 """
 
+import copy
 import logging
 from typing import Any
 
@@ -76,6 +77,12 @@ class OutputBuilder:
                     robot = self.kb.get_rov(task_state["equipment_type"])
                     if robot:
                         item["onboard_payloads"] = list(robot.get("onboard_payloads") or [])
+                        item["onboard_payload_groups"] = copy.deepcopy(robot.get("onboard_payload_groups") or {})
+                        item["payload_groups"] = copy.deepcopy(robot.get("payload_groups") or {})
+                        item["payload_spec_v2"] = copy.deepcopy(robot.get("payload_spec_v2") or {})
+                        if hasattr(self.kb, "resolve_payload_hierarchy"):
+                            hier = self.kb.resolve_payload_hierarchy(robot)
+                            item["payload_metadata"] = hier.get("payload_metadata") or {}
                 required.append(item)
 
         return required
@@ -172,10 +179,14 @@ class OutputBuilder:
             for item in robot.get("onboard_payloads", [])
             if item is not None and str(item).strip()
         ]
-        return {
+        ctx = {
             "equipment_type": robot.get("full_name") or task_state.get("equipment_type") or "选定机器人",
             "onboard_payloads": onboard,
         }
+        if hasattr(self.kb, "resolve_payload_hierarchy"):
+            hier = self.kb.resolve_payload_hierarchy(robot)
+            ctx["payload_metadata"] = hier.get("payload_metadata") or {}
+        return ctx
 
     def get_allowed_values(self, task_type_key: str, field_key: str, mode: str = "normal") -> list[str]:
         """查询某个字段的合法值列表（供 normalizer 调用）"""
@@ -690,18 +701,44 @@ class OutputBuilder:
                     )
             return catalog
 
-        aliases_by_name = {}
+        aliases_by_name: dict[str, list[str]] = {}
         if field_def.get("key") == "payload":
             assets = getattr(self.kb, "assets", {}) or {}
-            aliases_by_name = {
-                item["name"]: item.get("aliases") or []
-                for item in (assets.get("payload_catalog") or {}).values()
-                if item.get("name")
-            }
+            legacy_redirects = (
+                (getattr(self.kb, "robot_fleet", {}) or {})
+                .get("conformation_tree_v2", {})
+                .get("legacy_redirects", {})
+                .get("payload_name_aliases", {})
+            ) or {}
+            for item in (assets.get("payload_catalog") or {}).values():
+                if not isinstance(item, dict) or not item.get("name"):
+                    continue
+                cname = item["name"]
+                merged = list(dict.fromkeys([*(item.get("aliases") or [])]))
+                for old_n, new_n in legacy_redirects.items():
+                    if new_n == cname and old_n != cname and old_n not in merged:
+                        merged.append(old_n)
+                aliases_by_name[cname] = merged
+                for old_n, new_n in legacy_redirects.items():
+                    if new_n == cname and old_n not in aliases_by_name:
+                        aliases_by_name[old_n] = list(dict.fromkeys([cname, *merged]))
+
+        def _payload_aliases_for(val: str) -> list[str]:
+            if field_def.get("key") != "payload":
+                return []
+            if val in aliases_by_name:
+                return [a for a in aliases_by_name[val] if a != val]
+            if hasattr(self.kb, "get_payload_taxonomy_entry"):
+                tax = self.kb.get_payload_taxonomy_entry(val)
+                if tax:
+                    cands = [tax["canonical_name"], *(tax.get("aliases") or [])]
+                    return list(dict.fromkeys(a for a in cands if a and a != val))
+            return []
+
         return [
             {
                 "canonical_value": value,
-                "aliases": aliases_by_name.get(value, []),
+                "aliases": _payload_aliases_for(value),
                 "display_name": None,
                 "parent": None,
             }
@@ -924,7 +961,14 @@ class OutputBuilder:
 
         if ref.startswith("payload_options."):
             task_key = ref.split(".", 1)[1]
-            task_commons = list(self.kb.assets.get("payload_options", {}).get(task_key, {}).get("common", []))
+            raw_commons = list(self.kb.assets.get("payload_options", {}).get(task_key, {}).get("common", []))
+            if hasattr(self.kb, "get_payload_taxonomy_entry"):
+                task_commons = [
+                    p for p in raw_commons
+                    if (self.kb.get_payload_taxonomy_entry(p) or {}).get("is_mission_payload", True)
+                ]
+            else:
+                task_commons = raw_commons
             eq_type = str(task_state.get("equipment_type") or "") if task_state else ""
             if eq_type:
                 robot = self.kb.get_rov(eq_type)
